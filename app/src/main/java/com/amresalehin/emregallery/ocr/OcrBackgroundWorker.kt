@@ -36,7 +36,9 @@ class OcrBackgroundWorker(
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
 
         val prefs = PreferencesRepository.getInstance(applicationContext)
-        val enabled = runCatching { prefs.ocrAutoIndexEnabled.first() }.getOrDefault(false)
+        val enabled = runCatching { prefs.ocrAutoIndexEnabled.first() }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(false)
         if (!enabled) return@withContext Result.success()
 
         // Yield if the user's manual foreground indexing service is actively running.
@@ -44,11 +46,21 @@ class OcrBackgroundWorker(
             return@withContext Result.retry()
         }
 
-        val engineRaw = runCatching { prefs.ocrEngine.first() }.getOrDefault("tesseract")
-        val modelRaw = runCatching { prefs.ocrModel.first() }.getOrDefault("fast")
-        val tessLanguages = runCatching { prefs.ocrLanguages.first() }.getOrDefault(setOf("eng"))
-        val mlKitLanguages = runCatching { prefs.mlKitLanguages.first() }.getOrDefault(setOf("latin"))
-        val ppOcrPacks = runCatching { prefs.ppOcrScriptPacks.first() }.getOrDefault(PpOcrV5ScriptPack.DEFAULT_SELECTION)
+        val engineRaw = runCatching { prefs.ocrEngine.first() }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrDefault("tesseract")
+        val modelRaw = runCatching { prefs.ocrModel.first() }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrDefault("fast")
+        val tessLanguages = runCatching { prefs.ocrLanguages.first() }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(setOf("eng"))
+        val mlKitLanguages = runCatching { prefs.mlKitLanguages.first() }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(setOf("latin"))
+        val ppOcrPacks = runCatching { prefs.ppOcrScriptPacks.first() }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(PpOcrV5ScriptPack.DEFAULT_SELECTION)
 
         val selectedDeepReadModel = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager
             .getSelectedModel(applicationContext)
@@ -61,14 +73,19 @@ class OcrBackgroundWorker(
             deepReadModelId = selectedDeepReadModel.id
         )
 
-        val hiddenUris = runCatching { prefs.hidden.first() }.getOrDefault(emptySet())
-        val binUris = runCatching { prefs.bin.first() }.getOrDefault(emptySet())
+        val hiddenUris = runCatching { prefs.hidden.first() }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(emptySet())
+        val binUris = runCatching { prefs.bin.first() }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(emptySet())
         val includeVideos = OcrIndexingSettings.isVideoOcrEnabled(applicationContext)
         val allPhotos = runCatching {
             MediaRepository(applicationContext.contentResolver).loadMedia().filterNot {
                 (!includeVideos && it.isVideo) || it.isTrashed || it.uri in hiddenUris || it.uri in binUris
             }
-        }.getOrElse {
+        }.getOrElse { err ->
+            if (err is CancellationException) throw err
             return@withContext Result.retry()
         }
         val photos = OcrIndexingSettings.filterMediaForOcrIndexing(

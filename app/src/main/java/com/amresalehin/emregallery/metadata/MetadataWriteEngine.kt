@@ -245,7 +245,9 @@ object MetadataWriteEngine {
         }
 
         if (pendingUndoSnapshot != null && (wroteEmbedded || wroteSidecar)) {
-            MetadataUndoStore.getInstance(context).recordSnapshots(listOf(pendingUndoSnapshot))
+            MetadataUndoStore.getInstance(context).recordSnapshots(
+                listOf(pendingUndoSnapshot.copy(wroteEmbedded = wroteEmbedded))
+            )
         }
 
         // 3. Sync MediaStore DATE_TAKEN & file mtime when capture date changed
@@ -333,6 +335,43 @@ object MetadataWriteEngine {
                 SidecarSyncManager.findExistingSidecarFile(item)?.let { runCatching { it.delete() } }
             }
 
+            // If the original edit only wrote a sidecar (or never modified embedded bytes),
+            // do not touch embedded JPEG bytes or override C2PA signatures on revert:
+            // re-extract directly into UnifiedMetadataStore and dependent caches.
+            val isSidecarOnlyRevert = !snap.wroteEmbedded || snap.writeMode == MetadataWriteMode.SIDECAR_ONLY
+            if (isSidecarOnlyRevert) {
+                val restored = UnifiedMetadataExtractor.extract(context, item, includeAllTags = false)
+                UnifiedMetadataStore.getInstance(context).save(restored)
+                PhotoMapLocationCache.getInstance(context).save(
+                    item.uri,
+                    if (restored.latitude != null && restored.longitude != null) {
+                        GeoPoint(restored.latitude, restored.longitude)
+                    } else null
+                )
+                ExifMetadataCache.getInstance(context).saveEntry(
+                    ExifMetadataCache.CachedExif(
+                        mediaUri = item.uri,
+                        make = restored.make,
+                        model = restored.model,
+                        lens = restored.lens,
+                        iso = restored.iso,
+                        aperture = restored.aperture,
+                        shutterSeconds = restored.shutterSeconds,
+                        focalLengthMm = restored.focalLengthMm,
+                        focalLength35mm = restored.focalLength35mm,
+                        flashFired = restored.flashFired,
+                        software = restored.software,
+                        whiteBalance = restored.whiteBalance,
+                        hasExif = restored.hasExif
+                    ),
+                    sizeBytes = item.sizeBytes,
+                    dateModifiedSeconds = item.dateModifiedSeconds
+                )
+                MetadataSyncEvents.notifyMutated(item.uri)
+                revertedCount++
+                continue
+            }
+
             val restorePatch = MetadataEditPatch(
                 title = snap.title,
                 description = snap.description,
@@ -351,7 +390,7 @@ object MetadataWriteEngine {
                 city = snap.city,
                 state = snap.state,
                 country = snap.country,
-                writeMode = if (snap.hadSidecarXmp) snap.writeMode else MetadataWriteMode.EMBEDDED_ONLY,
+                writeMode = MetadataWriteMode.EMBEDDED_ONLY,
                 allowC2paOverride = true
             )
             val outcome = applyEdit(context, item, restorePatch, recordUndo = false, skipSidecarWrite = true)

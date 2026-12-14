@@ -174,22 +174,24 @@ object MediaKnowledgeEmbedder {
         val env = OrtEnvironment.getEnvironment()
 
         return withSession(context, profile) { ortSession ->
-            val inputIdsTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(inputIds), longArrayOf(1L, seqLen))
-            val attentionMaskTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(attentionMask), longArrayOf(1L, seqLen))
-            val tokenTypeIdsTensor = if ("token_type_ids" in ortSession.inputNames) {
-                val typeArr = tokenTypeIds ?: LongArray(inputIds.size) { 0L }
-                OnnxTensor.createTensor(env, LongBuffer.wrap(typeArr), longArrayOf(1L, seqLen))
-            } else null
+            var inputIdsTensor: OnnxTensor? = null
+            var attentionMaskTensor: OnnxTensor? = null
+            var tokenTypeIdsTensor: OnnxTensor? = null
 
             try {
+                inputIdsTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(inputIds), longArrayOf(1L, seqLen))
+                attentionMaskTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(attentionMask), longArrayOf(1L, seqLen))
+                if ("token_type_ids" in ortSession.inputNames) {
+                    val typeArr = tokenTypeIds ?: LongArray(inputIds.size) { 0L }
+                    tokenTypeIdsTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(typeArr), longArrayOf(1L, seqLen))
+                }
+
                 val inputs = HashMap<String, OnnxTensor>(3)
                 inputs["input_ids"] = inputIdsTensor
                 if ("attention_mask" in ortSession.inputNames) {
                     inputs["attention_mask"] = attentionMaskTensor
                 }
-                if (tokenTypeIdsTensor != null) {
-                    inputs["token_type_ids"] = tokenTypeIdsTensor
-                }
+                tokenTypeIdsTensor?.let { inputs["token_type_ids"] = it }
 
                 ortSession.run(inputs).use { results ->
                     val outName = when {
@@ -201,9 +203,9 @@ object MediaKnowledgeEmbedder {
                     SemanticVectorMath.l2Normalize(pooled)
                 }
             } finally {
-                inputIdsTensor.close()
-                attentionMaskTensor.close()
-                tokenTypeIdsTensor?.close()
+                runCatching { inputIdsTensor?.close() }
+                runCatching { attentionMaskTensor?.close() }
+                runCatching { tokenTypeIdsTensor?.close() }
             }
         }
     }

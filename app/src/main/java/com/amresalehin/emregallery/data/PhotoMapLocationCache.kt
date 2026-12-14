@@ -235,6 +235,7 @@ class PhotoMapLocationCache(context: Context) :
         val pending = if (forceRescan) items else items.filterNot { it.uri in scannedUris }
         if (pending.isEmpty()) return 0
 
+        var scannedCount = 0
         var newlyLocated = 0
         var totalLocated = if (forceRescan) 0 else countLocated()
 
@@ -273,7 +274,8 @@ class PhotoMapLocationCache(context: Context) :
             } finally {
                 db.endTransaction()
             }
-            onProgress?.invoke(newlyLocated, pending.size, totalLocated)
+            scannedCount += batch.size
+            onProgress?.invoke(scannedCount, pending.size, totalLocated)
         }
         return newlyLocated
     }
@@ -437,7 +439,15 @@ class PhotoMapLocationCache(context: Context) :
                 val fromMetadata = runCatching {
                     val retriever = MediaMetadataRetriever()
                     try {
-                        retriever.setDataSource(context, uri)
+                        try {
+                            retriever.setDataSource(context, targetUri)
+                        } catch (e: SecurityException) {
+                            if (targetUri != uri) {
+                                retriever.setDataSource(context, uri)
+                            } else {
+                                throw e
+                            }
+                        }
                         val locStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)
                         parseIso6709(locStr)
                     } finally {

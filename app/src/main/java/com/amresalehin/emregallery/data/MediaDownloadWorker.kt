@@ -173,6 +173,13 @@ class MediaDownloadWorker(
             }
         }
 
+        var willRetryByWorkManager = false
+
+        fun isUserPausedOrCancelled(item: DownloadActivityItem?): Boolean =
+            item == null ||
+                item.status == DownloadActivityStatus.PAUSED ||
+                item.errorMessage == "Cancelled by user"
+
         try {
             setProgress(workDataOf(KEY_PROGRESS to 0.1f, KEY_STATUS to "Downloading via yt-dlp / gallery-dl: $title..."))
             val downloadResult = GalleryDlEngine.downloadMediaDetailed(
@@ -196,8 +203,14 @@ class MediaDownloadWorker(
             val errorDiagnostic: String? = downloadResult.errorMessage
 
             if (isStopped) {
-                Log.d(TAG, "MediaDownloadWorker was stopped for $mediaUrl")
-                return@withContext Result.failure()
+                val currentItem = DownloadActivityManager.activities.value.firstOrNull { it.id == itemId }
+                if (isUserPausedOrCancelled(currentItem)) {
+                    Log.d(TAG, "MediaDownloadWorker was stopped by user for $mediaUrl")
+                    return@withContext Result.failure()
+                }
+                Log.d(TAG, "MediaDownloadWorker was preempted by OS for $mediaUrl; scheduling retry")
+                willRetryByWorkManager = true
+                return@withContext Result.retry()
             }
 
             if (downloadResult.isSuccessful && downloadedFile != null && downloadedFile.exists() && downloadedFile.length() > 0L) {
@@ -268,11 +281,14 @@ class MediaDownloadWorker(
                 val retryAfter = downloadResult.retryAfterSeconds
 
                 val currentItem = DownloadActivityManager.activities.value.firstOrNull { it.id == itemId }
-                val isPausedOrCancelled = isStopped ||
-                    currentItem?.status == DownloadActivityStatus.PAUSED ||
-                    currentItem?.errorMessage == "Cancelled by user"
+                val userStopped = isUserPausedOrCancelled(currentItem)
+                if (isStopped && !userStopped) {
+                    Log.d(TAG, "MediaDownloadWorker was preempted during download for $mediaUrl; scheduling retry")
+                    willRetryByWorkManager = true
+                    return@withContext Result.retry()
+                }
 
-                if (!isPausedOrCancelled) {
+                if (!userStopped && !isStopped) {
                     DownloadActivityManager.handleDownloadFailure(
                         context = applicationContext,
                         itemId = itemId,
@@ -284,16 +300,23 @@ class MediaDownloadWorker(
                 Result.failure(workDataOf(KEY_ERROR to finalError))
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            val currentItem = DownloadActivityManager.activities.value.firstOrNull { it.id == itemId }
+            if (isStopped && !isUserPausedOrCancelled(currentItem)) {
+                willRetryByWorkManager = true
+            }
             throw cancelled
         } catch (e: Exception) {
             Log.e(TAG, "Error in MediaDownloadWorker for $mediaUrl", e)
             val err = e.message ?: "Unknown error"
             val currentItem = DownloadActivityManager.activities.value.firstOrNull { it.id == itemId }
-            val isPausedOrCancelled = isStopped ||
-                currentItem?.status == DownloadActivityStatus.PAUSED ||
-                currentItem?.errorMessage == "Cancelled by user"
+            val userStopped = isUserPausedOrCancelled(currentItem)
+            if (isStopped && !userStopped) {
+                Log.d(TAG, "MediaDownloadWorker threw after OS preemption for $mediaUrl; scheduling retry")
+                willRetryByWorkManager = true
+                return@withContext Result.retry()
+            }
 
-            if (!isPausedOrCancelled) {
+            if (!userStopped && !isStopped) {
                 DownloadActivityManager.handleDownloadFailure(
                     context = applicationContext,
                     itemId = itemId,
@@ -305,6 +328,15 @@ class MediaDownloadWorker(
             Result.failure(workDataOf(KEY_ERROR to err))
         } finally {
             val latest = DownloadActivityManager.activities.value.firstOrNull { it.id == itemId }
+            if (willRetryByWorkManager && latest != null && latest.status == DownloadActivityStatus.DOWNLOADING) {
+                DownloadActivityManager.updateProgress(
+                    itemId = itemId,
+                    progress = latest.progress,
+                    bytesRead = latest.bytesRead,
+                    totalBytes = latest.totalBytes,
+                    speedBytesPerSec = 0L
+                )
+            }
             when {
                 latest?.status == DownloadActivityStatus.PAUSED -> {
                     AppNotifications.showPausedDownloadNotification(
@@ -335,7 +367,9 @@ class MediaDownloadWorker(
                     AppNotifications.safeCancel(applicationContext, notificationId)
                 }
             }
-            DownloadQueueManager.markDownloadCompleted(itemId)
+            if (!willRetryByWorkManager) {
+                DownloadQueueManager.markDownloadCompleted(itemId, workId = this.id)
+            }
         }
     }
 

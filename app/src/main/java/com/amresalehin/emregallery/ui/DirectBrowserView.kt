@@ -63,6 +63,9 @@ import coil.request.ImageRequest
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.amresalehin.emregallery.data.AdBlockEngine
 import com.amresalehin.emregallery.data.BrowserBlobCaptureStore
 import com.amresalehin.emregallery.data.BrowserHistoryManager
@@ -341,11 +344,36 @@ fun DirectBrowserView(
         browserToolbarFirstFrameReady = true
     }
 
-    // Keep the retained browser's page state, but pause its own processing while it is hidden.
+    // Keep the retained browser's page state, but pause its own processing while hidden or backgrounded.
     // Do not use pauseTimers(): that API affects every WebView in the process, including extractors.
-    LaunchedEffect(webViewInstance, isActive) {
-        val activeView = webViewInstance ?: return@LaunchedEffect
-        if (isActive) activeView.onResume() else activeView.onPause()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, webViewInstance, isActive) {
+        val activeView = webViewInstance
+        if (activeView == null) {
+            onDispose { }
+        } else {
+            val lifecycle = lifecycleOwner.lifecycle
+            if (isActive && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                activeView.onResume()
+            } else {
+                activeView.onPause()
+            }
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> {
+                        if (isActive) activeView.onResume() else activeView.onPause()
+                    }
+                    Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                        activeView.onPause()
+                    }
+                    else -> Unit
+                }
+            }
+            lifecycle.addObserver(observer)
+            onDispose {
+                lifecycle.removeObserver(observer)
+            }
+        }
     }
 
     val clipboardManager = LocalClipboardManager.current
@@ -1495,12 +1523,20 @@ fun DirectBrowserView(
                                         try {
                                             val intent = Intent.parseUri(urlString, Intent.URI_INTENT_SCHEME)
                                             if (intent != null) {
-                                                val pm = context.packageManager
-                                                val resolveInfo = intent.resolveActivity(pm)
-                                                if (resolveInfo != null) {
-                                                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                intent.addCategory(Intent.CATEGORY_BROWSABLE)
+                                                intent.component = null
+                                                intent.selector = null
+                                                val parsedScheme = intent.data?.scheme?.lowercase()
+                                                if (parsedScheme == "file" || parsedScheme == "content" || parsedScheme == "javascript") {
+                                                    Log.w("DirectBrowserView", "Blocked unsafe intent URI scheme: $parsedScheme")
+                                                    return true
+                                                }
+                                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                try {
                                                     context.startActivity(intent)
                                                     return true
+                                                } catch (_: ActivityNotFoundException) {
+                                                    // Target app is not installed; fall back below.
                                                 }
 
                                                 // If target app is not installed, check for browser_fallback_url
@@ -1516,12 +1552,13 @@ fun DirectBrowserView(
                                                 val packageName = intent.`package`
                                                 if (!packageName.isNullOrBlank()) {
                                                     val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName")).apply {
+                                                        addCategory(Intent.CATEGORY_BROWSABLE)
                                                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                                     }
-                                                    if (marketIntent.resolveActivity(pm) != null) {
+                                                    try {
                                                         context.startActivity(marketIntent)
                                                         return true
-                                                    } else {
+                                                    } catch (_: ActivityNotFoundException) {
                                                         view?.loadUrl("https://play.google.com/store/apps/details?id=$packageName")
                                                         return true
                                                     }
@@ -1536,23 +1573,29 @@ fun DirectBrowserView(
                                     // 2. Handle specific app/system schemes: market://, tel:, mailto:, sms:, geo:, whatsapp:, tg:, etc.
                                     try {
                                         val uri = Uri.parse(urlString)
+                                        val scheme = uri.scheme?.lowercase()
+                                        if (scheme == "file" || scheme == "content" || scheme == "javascript") {
+                                            Log.w("DirectBrowserView", "Blocked unsafe external URI scheme: $scheme")
+                                            return true
+                                        }
                                         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                                            addCategory(Intent.CATEGORY_BROWSABLE)
                                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         }
-                                        val pm = context.packageManager
-                                        if (intent.resolveActivity(pm) != null) {
+                                        try {
                                             context.startActivity(intent)
                                             return true
-                                        } else if (lower.startsWith("market://details?id=")) {
-                                            val pkg = uri.getQueryParameter("id")
-                                            if (!pkg.isNullOrBlank()) {
-                                                view?.loadUrl("https://play.google.com/store/apps/details?id=$pkg")
-                                                return true
+                                        } catch (_: ActivityNotFoundException) {
+                                            if (lower.startsWith("market://details?id=")) {
+                                                val pkg = uri.getQueryParameter("id")
+                                                if (!pkg.isNullOrBlank()) {
+                                                    view?.loadUrl("https://play.google.com/store/apps/details?id=$pkg")
+                                                    return true
+                                                }
                                             }
+                                            Log.w("DirectBrowserView", "No app available to handle scheme: $urlString")
+                                            return true
                                         }
-                                    } catch (e: ActivityNotFoundException) {
-                                        Log.w("DirectBrowserView", "No app available to handle scheme: $urlString", e)
-                                        return true
                                     } catch (e: Exception) {
                                         Log.w("DirectBrowserView", "Failed to handle external URI: $urlString", e)
                                         return true

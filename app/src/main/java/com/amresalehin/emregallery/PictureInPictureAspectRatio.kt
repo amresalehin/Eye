@@ -155,11 +155,13 @@ internal fun computeFittedSourceRect(
 internal fun shouldAutoEnterPictureInPicture(
     isPlaying: Boolean,
     isFirstFrameRendered: Boolean,
-    isPreparing: Boolean
+    isPreparing: Boolean,
+    isAudioOnly: Boolean = false
 ): Boolean =
     isPlaying &&
         isFirstFrameRendered &&
-        !isPreparing
+        !isPreparing &&
+        !isAudioOnly
 
 
 /**

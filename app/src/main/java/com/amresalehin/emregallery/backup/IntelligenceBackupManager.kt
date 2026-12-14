@@ -27,6 +27,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -47,6 +48,9 @@ object IntelligenceBackupManager {
     private const val BUFFER_BYTES = 64 * 1024
 
     private val operationMutex = Mutex()
+    private val activeOperations = AtomicInteger(0)
+
+    fun isOperationInProgress(): Boolean = activeOperations.get() > 0
 
     @Volatile
     private var cachedLocalSummary: LocalIntelligenceSummary? = null
@@ -118,7 +122,13 @@ object IntelligenceBackupManager {
             val categories = options.categories
             require(categories.isNotEmpty()) { "Select at least one category to back up." }
 
-            val stagingDir = createStagingDir(appCtx, "export")
+            activeOperations.incrementAndGet()
+            val stagingDir = try {
+                createStagingDir(appCtx, "export")
+            } catch (t: Throwable) {
+                activeOperations.decrementAndGet()
+                throw t
+            }
             try {
                 onProgress(BackupProgress("Preparing local databases…", 0.1f))
                 val stagedDbFiles = LinkedHashMap<String, File>()
@@ -243,7 +253,11 @@ object IntelligenceBackupManager {
                     encrypted = encrypted
                 )
             } finally {
-                stagingDir.deleteRecursively()
+                try {
+                    stagingDir.deleteRecursively()
+                } finally {
+                    activeOperations.decrementAndGet()
+                }
             }
         }
     }
@@ -260,7 +274,13 @@ object IntelligenceBackupManager {
         onProgress: (BackupProgress) -> Unit = {}
     ): BackupPreview = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
-        val stagingDir = createStagingDir(appCtx, "inspect")
+        activeOperations.incrementAndGet()
+        val stagingDir = try {
+            createStagingDir(appCtx, "inspect")
+        } catch (t: Throwable) {
+            activeOperations.decrementAndGet()
+            throw t
+        }
         try {
             onProgress(BackupProgress("Reading backup file…", 0.2f))
             val copiedInput = copyInputToTempFile(appCtx, inputUri, stagingDir)
@@ -293,7 +313,11 @@ object IntelligenceBackupManager {
                 archiveSizeBytes = copiedInput.length()
             )
         } finally {
-            stagingDir.deleteRecursively()
+            try {
+                stagingDir.deleteRecursively()
+            } finally {
+                activeOperations.decrementAndGet()
+            }
         }
     }
 
@@ -313,7 +337,13 @@ object IntelligenceBackupManager {
     ): BackupRestoreResult = operationMutex.withLock {
         withContext(Dispatchers.IO) {
             val appCtx = context.applicationContext
-            val stagingDir = createStagingDir(appCtx, "restore")
+            activeOperations.incrementAndGet()
+            val stagingDir = try {
+                createStagingDir(appCtx, "restore")
+            } catch (t: Throwable) {
+                activeOperations.decrementAndGet()
+                throw t
+            }
             try {
                 onProgress(BackupProgress("Reading backup archive…", 0.1f))
                 val copiedInput = copyInputToTempFile(appCtx, inputUri, stagingDir)
@@ -382,19 +412,19 @@ object IntelligenceBackupManager {
                         if (liveDb.isFile && liveDb.length() > 0L) {
                             val liveSnapshot = File(stagingDir, "live_$dbName")
                             val mergedDb = File(stagingDir, "merged_$dbName")
-                            runCatching {
-                                snapshotDatabaseForExport(liveDb, liveSnapshot)
-                                if (BackupDatabaseRewriter.validateSqliteFile(liveSnapshot)) {
-                                    if (dbName == "emre_ai_metadata.db") {
-                                        BackupDatabaseRewriter.mergeAiMetadataDatabase(liveSnapshot, stagedDb, mergedDb)
-                                    } else {
-                                        BackupDatabaseRewriter.mergeGenericDatabase(liveSnapshot, stagedDb, mergedDb, dbName)
-                                    }
-                                    if (BackupDatabaseRewriter.validateSqliteFile(mergedDb)) mergedDb else stagedDb
-                                } else {
-                                    stagedDb
-                                }
-                            }.getOrDefault(stagedDb)
+                            snapshotDatabaseForExport(liveDb, liveSnapshot)
+                            if (!BackupDatabaseRewriter.validateSqliteFile(liveSnapshot)) {
+                                throw IllegalStateException("Live database '$dbName' could not be snapshotted cleanly for merge.")
+                            }
+                            if (dbName == "emre_ai_metadata.db") {
+                                BackupDatabaseRewriter.mergeAiMetadataDatabase(liveSnapshot, stagedDb, mergedDb)
+                            } else {
+                                BackupDatabaseRewriter.mergeGenericDatabase(liveSnapshot, stagedDb, mergedDb, dbName)
+                            }
+                            if (!BackupDatabaseRewriter.validateSqliteFile(mergedDb)) {
+                                throw IllegalStateException("Merged database '$dbName' failed integrity verification.")
+                            }
+                            mergedDb
                         } else {
                             stagedDb
                         }
@@ -456,7 +486,11 @@ object IntelligenceBackupManager {
                     unmatchedCount = remapResult.unmatchedCount
                 )
             } finally {
-                stagingDir.deleteRecursively()
+                try {
+                    stagingDir.deleteRecursively()
+                } finally {
+                    activeOperations.decrementAndGet()
+                }
             }
         }
     }

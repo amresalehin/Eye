@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.backup
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
@@ -128,6 +129,8 @@ internal object BackupDatabaseRewriter {
 
                     if (dbName == "ocr_search.db") {
                         rebuildOcrSearchFts(db)
+                    } else if (dbName == "emre_metadata.db") {
+                        rebuildUnifiedMetadataFts(db)
                     }
 
                 }
@@ -298,26 +301,8 @@ internal object BackupDatabaseRewriter {
                         rebuildOcrSearchFts(targetDb)
                     } else if (dbName == "emre_ai_metadata.db") {
                         rebuildAiSearchFts(targetDb)
-                    } else if (
-                        dbName == "emre_metadata.db" &&
-                        targetTables.containsKey("unified_metadata_fts") &&
-                        sourceTables.containsKey("unified_metadata_fts")
-                    ) {
-                        val ftsCols = readTableColumns(targetDb, "main", "unified_metadata_fts")
-                        val srcFtsCols = readTableColumns(targetDb, "backup_src", "unified_metadata_fts").toSet()
-                        val sharedFtsCols = ftsCols.filter { it in srcFtsCols }
-                        if (sharedFtsCols.isNotEmpty() && "media_uri" in sharedFtsCols) {
-                            val colList = sharedFtsCols.joinToString(", ") { quoteIdentifier(it) }
-                            runCatching {
-                                targetDb.execSQL(
-                                    """
-                                    INSERT INTO main."unified_metadata_fts" ($colList)
-                                    SELECT $colList FROM backup_src."unified_metadata_fts"
-                                    WHERE media_uri NOT IN (SELECT media_uri FROM main."unified_metadata_fts")
-                                    """.trimIndent()
-                                )
-                            }
-                        }
+                    } else if (dbName == "emre_metadata.db") {
+                        rebuildUnifiedMetadataFts(targetDb)
                     }
 
                     targetDb.setTransactionSuccessful()
@@ -540,6 +525,94 @@ internal object BackupDatabaseRewriter {
                         put("search_grams", grams)
                     }
                     db.insert("ai_search_fts", null, values)
+                }
+            }
+        }
+    }
+
+    internal fun rebuildUnifiedMetadataFts(db: SQLiteDatabase) {
+        if (!tableExists(db, "unified_metadata")) return
+        runCatching {
+            if (!tableExists(db, "unified_metadata_fts")) {
+                db.execSQL(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS unified_metadata_fts USING fts4(
+                        media_uri,
+                        author,
+                        copyright,
+                        title,
+                        description,
+                        keywords,
+                        city,
+                        country,
+                        label,
+                        camera,
+                        video_codec,
+                        c2pa_text,
+                        tokenize=unicode61
+                    )
+                    """.trimIndent()
+                )
+            }
+            db.delete("unified_metadata_fts", null, null)
+            db.rawQuery(
+                """
+                SELECT media_uri, author, copyright, title, description, keywords_json,
+                       city, country, label, make, model, lens, software,
+                       video_codec, video_hdr_format, audio_codec, c2pa_json
+                FROM unified_metadata
+                """.trimIndent(),
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val mediaUri = cursor.getString(0) ?: continue
+                    val author = cursor.getString(1) ?: ""
+                    val copyright = cursor.getString(2) ?: ""
+                    val title = cursor.getString(3) ?: ""
+                    val description = cursor.getString(4) ?: ""
+                    val keywords = flattenJsonArray(cursor.getString(5))
+                    val city = cursor.getString(6) ?: ""
+                    val country = cursor.getString(7) ?: ""
+                    val label = cursor.getString(8) ?: ""
+                    val make = cursor.getString(9) ?: ""
+                    val model = cursor.getString(10) ?: ""
+                    val lens = cursor.getString(11) ?: ""
+                    val software = cursor.getString(12) ?: ""
+                    val videoCodec = cursor.getString(13) ?: ""
+                    val videoHdrFormat = cursor.getString(14) ?: ""
+                    val audioCodec = cursor.getString(15) ?: ""
+                    val c2paJson = cursor.getString(16) ?: ""
+
+                    val cameraDisplayName = when {
+                        make.isBlank() -> model
+                        model.isBlank() -> make
+                        model.startsWith(make, ignoreCase = true) -> model
+                        else -> "$make $model"
+                    }
+                    val camera = "$cameraDisplayName $lens $software".trim()
+                    val videoText = "$videoCodec $videoHdrFormat $audioCodec".trim()
+                    val c2paText = if (c2paJson.isNotBlank()) {
+                        runCatching {
+                            val obj = JSONObject(c2paJson)
+                            "${obj.optString("claimGenerator")} ${obj.optString("signerName")}".trim()
+                        }.getOrDefault("")
+                    } else ""
+
+                    val values = ContentValues().apply {
+                        put("media_uri", mediaUri)
+                        put("author", author)
+                        put("copyright", copyright)
+                        put("title", title)
+                        put("description", description)
+                        put("keywords", keywords)
+                        put("city", city)
+                        put("country", country)
+                        put("label", label)
+                        put("camera", camera)
+                        put("video_codec", videoText)
+                        put("c2pa_text", c2paText)
+                    }
+                    db.insert("unified_metadata_fts", null, values)
                 }
             }
         }

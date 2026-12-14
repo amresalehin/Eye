@@ -171,7 +171,9 @@ data class MergeUndoSnapshot(
     val removedPeople: List<RestorablePersonRecord>,
     val movedFaces: List<StoredFace>,
     val migratedVideoTracks: List<MigratedVideoTrackRef> = emptyList(),
-    val migratedPetDetections: List<MigratedPetDetectionRef> = emptyList()
+    val migratedPetDetections: List<MigratedPetDetectionRef> = emptyList(),
+    val previousTargetName: String = "",
+    val correctionHistoryId: String? = null
 )
 
 data class PersonMediaIndex(
@@ -877,13 +879,36 @@ class FaceClusterStore(context: Context) :
                 return existingClusterId
             }
             if (!existingClusterId.isNullOrBlank()) {
-                val clusterStillExists = db.rawQuery(
-                    "SELECT 1 FROM clusters WHERE id=? LIMIT 1",
+                var clusterValid = false
+                var clusterPersonId: String? = null
+                db.rawQuery(
+                    """SELECT c.person_id FROM clusters c
+                       INNER JOIN people p ON c.person_id = p.id
+                       WHERE c.id=? AND c.person_id IS NOT NULL LIMIT 1""".trimIndent(),
                     arrayOf(existingClusterId)
+                ).use { c ->
+                    if (c.moveToFirst() && !c.isNull(0)) {
+                        clusterValid = true
+                        clusterPersonId = c.getString(0)
+                    }
+                }
+                if (!clusterValid) {
+                    priorClusterId = null
+                } else if (priorPersonId.isNullOrBlank()) {
+                    priorPersonId = clusterPersonId
+                }
+            }
+            if (!priorPersonId.isNullOrBlank()) {
+                val personStillExists = db.rawQuery(
+                    "SELECT 1 FROM people WHERE id=? LIMIT 1",
+                    arrayOf(priorPersonId)
                 ).use { it.moveToFirst() }
-                if (!clusterStillExists) {
+                if (!personStillExists) {
+                    priorPersonId = null
                     priorClusterId = null
                 }
+            } else {
+                priorClusterId = null
             }
         }
 
@@ -924,8 +949,9 @@ class FaceClusterStore(context: Context) :
         db.rawQuery(
             """SELECT c.id, c.centroid, c.person_id
                FROM clusters c
-               LEFT JOIN people p ON c.person_id = p.id
+               INNER JOIN people p ON c.person_id = p.id
                WHERE c.engine_id=? AND c.model_version=? AND c.embedding_dim=?
+                 AND c.person_id IS NOT NULL
                  AND COALESCE(p.allow_recognition, 1) = 1
                  AND COALESCE(p.entity_type, 'human') != 'pet'""",
             arrayOf(provenance.engineId, provenance.modelVersion, provenance.dimension.toString())
@@ -974,13 +1000,12 @@ class FaceClusterStore(context: Context) :
             val assignedClusterId: String
             val assignedPersonId: String
 
-            if (priorClusterId != null) {
+            if (priorClusterId != null && priorPersonId != null) {
                 assignedClusterId = priorClusterId
-                assignedPersonId = priorPersonId ?: priorClusterId
-            } else if (isConfidentMatch && !isAmbiguous && bestClusterId != null) {
-                val clusterId = bestClusterId
-                assignedClusterId = clusterId
-                assignedPersonId = bestPersonId ?: clusterId
+                assignedPersonId = priorPersonId
+            } else if (isConfidentMatch && !isAmbiguous && bestClusterId != null && bestPersonId != null) {
+                assignedClusterId = bestClusterId
+                assignedPersonId = bestPersonId
             } else {
                 val newId = UUID.randomUUID().toString()
                 assignedClusterId = newId
@@ -1356,6 +1381,30 @@ class FaceClusterStore(context: Context) :
         }
         db.update("people", targetVals, "id=?", arrayOf(targetPersonId))
 
+        val remapFeedbackVals = ContentValues().apply {
+            put("target_id", targetPersonId)
+        }
+        db.update(
+            "face_feedback",
+            remapFeedbackVals,
+            "feedback_type='ASSIGN_FACE_TO_PERSON' AND target_id=? AND engine_id=?",
+            arrayOf(sourcePersonId, engineId)
+        )
+        db.delete(
+            "face_feedback",
+            """engine_id=? AND target_id=? AND feedback_type IN ('REMOVE_FACE_FROM_PERSON', 'REJECTED_MATCH')
+               AND source_id IN (
+                   SELECT source_id FROM face_feedback
+                   WHERE engine_id=? AND target_id=? AND feedback_type='ASSIGN_FACE_TO_PERSON'
+               )""".trimIndent(),
+            arrayOf(engineId, targetPersonId, engineId, targetPersonId)
+        )
+        db.delete(
+            "face_feedback",
+            "engine_id=? AND target_id=? AND feedback_type IN ('REMOVE_FACE_FROM_PERSON', 'REJECTED_MATCH')",
+            arrayOf(engineId, sourcePersonId)
+        )
+
         recordFeedback(db, "MERGE_PEOPLE", sourcePersonId, targetPersonId, engineId = engineId)
         db.delete("people", "id=?", arrayOf(sourcePersonId))
         db.delete("review_suggestions", "suggested_person_id=?", arrayOf(sourcePersonId))
@@ -1396,6 +1445,21 @@ class FaceClusterStore(context: Context) :
                 put("person_id", newPersonId)
             }
             db.update("faces", faceVals, "cluster_id=?", arrayOf(clusterId))
+            db.rawQuery(
+                "SELECT media_uri, face_index FROM faces WHERE cluster_id=? AND engine_id=?",
+                arrayOf(clusterId, engineId)
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    syncVideoFaceTrack(
+                        db = db,
+                        engineId = engineId,
+                        mediaUri = cursor.getString(0),
+                        faceIndex = cursor.getInt(1),
+                        personId = newPersonId,
+                        clusterId = clusterId
+                    )
+                }
+            }
 
             recordFeedback(db, "SPLIT_CLUSTER", clusterId, newPersonId, engineId = engineId)
             db.setTransactionSuccessful()
@@ -1480,6 +1544,7 @@ class FaceClusterStore(context: Context) :
                 put("person_id", newPersonId)
             }
             db.update("faces", faceVals, "media_uri=? AND face_index=? AND engine_id=?", arrayOf(mediaUri, faceIndex.toString(), engineId))
+            syncVideoFaceTrack(db, engineId, mediaUri, faceIndex, newPersonId, newClusterId)
 
             if (oldPersonId != null) {
                 recordFeedback(db, "REMOVE_FACE_FROM_PERSON", faceId, oldPersonId, engineId = engineId)
@@ -1660,6 +1725,7 @@ class FaceClusterStore(context: Context) :
                     arrayOf(mediaUri, faceIndex.toString(), engineId)
                 )
                 if (rows > 0) {
+                    syncVideoFaceTrack(db, engineId, mediaUri, faceIndex, targetPersonId, targetClusterId)
                     updatedCount++
                     val faceId = "${engineId}#${mediaUri}#${faceIndex}"
                     recordFeedback(db, "ASSIGN_FACE_TO_PERSON", faceId, targetPersonId, engineId = engineId)
@@ -1847,6 +1913,7 @@ class FaceClusterStore(context: Context) :
                     "media_uri=? AND face_index=? AND engine_id=?",
                     arrayOf(mediaUri, faceIndex.toString(), engineId)
                 )
+                syncVideoFaceTrack(db, engineId, mediaUri, faceIndex, newPersonId, newClusterId)
                 val faceId = "${engineId}#${mediaUri}#${faceIndex}"
                 if (!oldPerson.isNullOrBlank()) {
                     recordFeedback(db, "REMOVE_FACE_FROM_PERSON", faceId, oldPerson, engineId = engineId)
@@ -2954,6 +3021,7 @@ class FaceClusterStore(context: Context) :
                 put("cluster_id", targetClusterId)
             }
             db.update("faces", vals, "media_uri=? AND face_index=? AND engine_id=?", arrayOf(uri, index.toString(), engineId))
+            syncVideoFaceTrack(db, engineId, uri, index, pId, targetClusterId)
             recordFeedback(db, "ASSIGN_FACE_TO_PERSON", fId, pId, engineId = engineId)
 
             val acceptedVal = ContentValues().apply { put("status", "accepted") }
@@ -3529,6 +3597,7 @@ class FaceClusterStore(context: Context) :
             }
             db.update("faces", faceReset, "engine_id=?", arrayOf(engineId))
             db.delete("people", "engine_id=?", arrayOf(engineId))
+            db.delete("face_feedback", "engine_id=?", arrayOf(engineId))
             db.delete("review_suggestions", "engine_id=?", arrayOf(engineId))
             db.delete("grouping_state", "engine_id=?", arrayOf(engineId))
             db.setTransactionSuccessful()
@@ -3567,6 +3636,39 @@ class FaceClusterStore(context: Context) :
 
     // --- Internal Helpers ---
 
+    private fun expectedEmbeddingDim(engineId: String): Int =
+        if (engineId == EnteFaceConstants.ENGINE_ID) {
+            EnteFaceConstants.EMBEDDING_DIMENSION
+        } else {
+            BuffaloLFaceEngine.EMBEDDING_DIMENSION
+        }
+
+    private fun vectorNorm(vector: FloatArray): Float {
+        var sumSq = 0.0
+        for (value in vector) sumSq += value.toDouble() * value.toDouble()
+        return kotlin.math.sqrt(sumSq).toFloat()
+    }
+
+    private fun syncVideoFaceTrack(
+        db: SQLiteDatabase,
+        engineId: String,
+        mediaUri: String,
+        faceIndex: Int,
+        personId: String?,
+        clusterId: String?
+    ) {
+        val trackVals = ContentValues().apply {
+            if (personId != null) put("person_id", personId) else putNull("person_id")
+            if (clusterId != null) put("cluster_id", clusterId) else putNull("cluster_id")
+        }
+        db.update(
+            "video_face_tracks",
+            trackVals,
+            "media_uri=? AND track_index=? AND engine_id=?",
+            arrayOf(mediaUri, faceIndex.toString(), engineId)
+        )
+    }
+
     private fun updateCentroidIncremental(
         db: SQLiteDatabase,
         clusterId: String,
@@ -3574,12 +3676,16 @@ class FaceClusterStore(context: Context) :
         engineId: String,
         modelVersion: String
     ) {
+        if (newEmbedding.isEmpty() || vectorNorm(newEmbedding) < 1e-6f) {
+            recomputeCentroid(db, clusterId, engineId, modelVersion)
+            return
+        }
         var updated = false
         db.rawQuery("SELECT centroid, face_count FROM clusters WHERE id=?", arrayOf(clusterId)).use { cursor ->
             if (cursor.moveToFirst() && !cursor.isNull(0)) {
                 val oldCentroid = bytesToFloats(cursor.getBlob(0))
                 val oldCount = cursor.getInt(1)
-                if (oldCount > 0 && oldCentroid.size == newEmbedding.size) {
+                if (oldCount > 0 && oldCentroid.size == newEmbedding.size && vectorNorm(oldCentroid) >= 1e-6f) {
                     val newCount = oldCount + 1
                     val newCentroidRaw = FloatArray(newEmbedding.size)
                     for (i in newCentroidRaw.indices) {
@@ -3588,6 +3694,7 @@ class FaceClusterStore(context: Context) :
                     val updatedCentroid = normalize(newCentroidRaw)
                     val vals = ContentValues().apply {
                         put("centroid", floatsToBytes(updatedCentroid))
+                        put("embedding_dim", updatedCentroid.size)
                         put("face_count", newCount)
                         put("updated_at", System.currentTimeMillis())
                     }
@@ -3620,16 +3727,23 @@ class FaceClusterStore(context: Context) :
             return
         }
 
-        val dimensions = vectors.first().size
-        val mean = FloatArray(dimensions)
-        vectors.forEach { vector ->
-            if (vector.size == dimensions) {
-                for (i in vector.indices) mean[i] += vector[i]
+        val validVectors = vectors.filter { it.isNotEmpty() && vectorNorm(it) >= 1e-6f }
+        val centroid = if (validVectors.isNotEmpty()) {
+            val dimensions = validVectors.first().size
+            val mean = FloatArray(dimensions)
+            validVectors.forEach { vector ->
+                if (vector.size == dimensions) {
+                    for (i in vector.indices) mean[i] += vector[i]
+                }
             }
+            normalize(mean)
+        } else {
+            val dimensions = vectors.firstOrNull { it.isNotEmpty() }?.size ?: expectedEmbeddingDim(engineId)
+            FloatArray(dimensions)
         }
-        val centroid = normalize(mean)
         val vals = ContentValues().apply {
             put("centroid", floatsToBytes(centroid))
+            put("embedding_dim", centroid.size)
             put("face_count", vectors.size)
             put("updated_at", System.currentTimeMillis())
         }
@@ -3767,12 +3881,23 @@ class FaceClusterStore(context: Context) :
     fun dismissFacesWithSnapshot(
         faces: Collection<Pair<String, Int>>,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
-    ): List<StoredFace> {
-        if (faces.isEmpty()) return emptyList()
+    ): List<StoredFace> = dismissFacesWithHistoryId(faces, engineId).first
+
+    /**
+     * Same as [dismissFacesWithSnapshot], also returning the persisted `correction_history` ID
+     * (if recorded) so UI Undo actions can revert through [undoCorrectionById].
+     */
+    @Synchronized
+    fun dismissFacesWithHistoryId(
+        faces: Collection<Pair<String, Int>>,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+    ): Pair<List<StoredFace>, String?> {
+        if (faces.isEmpty()) return emptyList<StoredFace>() to null
         val db = writableDatabase
         val affectedClusters = mutableMapOf<String, String>()
         val affectedPeople = mutableSetOf<String>()
         val dismissedSnapshots = mutableListOf<StoredFace>()
+        var historyId: String? = null
         val now = System.currentTimeMillis()
 
         db.beginTransaction()
@@ -3885,13 +4010,16 @@ class FaceClusterStore(context: Context) :
                 } else {
                     basePayload
                 }
-                recordCorrectionHistory(
+                val recordedId = recordCorrectionHistory(
                     db = db,
                     engineId = engineId,
                     actionType = CorrectionActionType.DISMISS_FACES,
                     summary = "Dismissed ${dismissedSnapshots.size} face${if (dismissedSnapshots.size == 1) "" else "s"}",
                     payloadJson = payloadWithPeople
                 )
+                if (payloadWithPeople.length <= 1_000_000) {
+                    historyId = recordedId
+                }
             }
 
             db.setTransactionSuccessful()
@@ -3903,7 +4031,7 @@ class FaceClusterStore(context: Context) :
             clearPeopleMemoryCache()
             FaceStoreEvents.notifyAllUpdated()
         }
-        return dismissedSnapshots
+        return dismissedSnapshots to historyId
     }
 
     /**
@@ -3940,12 +4068,13 @@ class FaceClusterStore(context: Context) :
                 db.insertWithOnConflict("people", null, pVals, SQLiteDatabase.CONFLICT_IGNORE)
 
                 val personName = getPersonName(db, pId)
+                val seedDim = if (face.embedding.isNotEmpty()) face.embedding.size else expectedEmbeddingDim(resolvedEngineId)
                 val cVals = ContentValues().apply {
                     put("id", cId)
                     put("person_id", pId)
                     put("display_name", personName)
                     put("centroid", floatsToBytes(face.embedding))
-                    put("embedding_dim", face.embedding.size.coerceAtLeast(1))
+                    put("embedding_dim", seedDim)
                     put("engine_id", resolvedEngineId)
                     put("model_version", face.modelVersion.ifBlank { BuffaloLFaceEngine.MODEL_VERSION })
                     put("face_count", 1)
@@ -3963,7 +4092,7 @@ class FaceClusterStore(context: Context) :
                     put("person_id", pId)
                     put("embedding", floatsToBytes(face.embedding))
                     put("model_version", face.modelVersion.ifBlank { BuffaloLFaceEngine.MODEL_VERSION })
-                    put("embedding_dim", face.embedding.size.coerceAtLeast(1))
+                    put("embedding_dim", seedDim)
                     put("box_left", face.boxLeft)
                     put("box_top", face.boxTop)
                     put("box_right", face.boxRight)
@@ -4272,9 +4401,10 @@ class FaceClusterStore(context: Context) :
             }
             recordFeedback(
                 db = db,
-                type = "MANUAL_ADD_FACE",
-                sourceId = "$mediaUri#$nextIndex",
+                type = "ASSIGN_FACE_TO_PERSON",
+                sourceId = "$engineId#$mediaUri#$nextIndex",
                 targetId = resolvedPersonId,
+                notes = "manual_add_face",
                 engineId = engineId
             )
             db.setTransactionSuccessful()
@@ -4428,6 +4558,7 @@ class FaceClusterStore(context: Context) :
         ).use { c ->
             if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } ?: engineId else engineId
         }
+        val previousTargetName = getPersonName(db, targetPersonId)
         val removedPeople = mutableListOf<RestorablePersonRecord>()
         val movedFaces = mutableListOf<StoredFace>()
         val migratedVideoTracks = mutableListOf<MigratedVideoTrackRef>()
@@ -4473,7 +4604,8 @@ class FaceClusterStore(context: Context) :
             removedPeople = removedPeople,
             movedFaces = movedFaces,
             migratedVideoTracks = migratedVideoTracks,
-            migratedPetDetections = migratedPetDetections
+            migratedPetDetections = migratedPetDetections,
+            previousTargetName = previousTargetName
         )
         val targetLabel = getPersonName(targetPersonId).ifBlank { "person" }
         val payloadJson = JSONObject(CorrectionHistoryCodec.encodeMergeSnapshot(snapshot)).apply {
@@ -4500,14 +4632,15 @@ class FaceClusterStore(context: Context) :
                 })
             }
         }.toString()
-        recordCorrectionHistory(
+        val recordedHistoryId = recordCorrectionHistory(
             db = writableDatabase,
             engineId = resolvedEngineId,
             actionType = CorrectionActionType.MERGE_PEOPLE,
             summary = "Merged ${cleanSources.size} group${if (cleanSources.size == 1) "" else "s"} into $targetLabel",
             payloadJson = payloadJson
         )
-        return snapshot
+        val persistedHistoryId = recordedHistoryId.takeIf { payloadJson.length <= 1_000_000 }
+        return snapshot.copy(correctionHistoryId = persistedHistoryId)
     }
 
     /**
@@ -4530,16 +4663,33 @@ class FaceClusterStore(context: Context) :
                 upsertRestorablePerson(db, person, now)
             }
 
+            val targetPersonVals = ContentValues().apply {
+                put("name", snapshot.previousTargetName)
+                put("updated_at", now)
+            }
+            db.update("people", targetPersonVals, "id=?", arrayOf(snapshot.targetPersonId))
+            val targetClusterVals = ContentValues().apply {
+                put("display_name", snapshot.previousTargetName)
+                put("updated_at", now)
+            }
+            db.update(
+                "clusters",
+                targetClusterVals,
+                "person_id=? AND engine_id=?",
+                arrayOf(snapshot.targetPersonId, snapshot.engineId)
+            )
+
             for (face in snapshot.movedFaces) {
                 val origPersonId = face.personId ?: continue
                 val origClusterId = face.clusterId.ifBlank { UUID.randomUUID().toString() }
                 val origPersonName = getPersonName(db, origPersonId)
+                val seedDim = if (face.embedding.isNotEmpty()) face.embedding.size else expectedEmbeddingDim(face.engineId)
                 val cVals = ContentValues().apply {
                     put("id", origClusterId)
                     put("person_id", origPersonId)
                     put("display_name", origPersonName)
                     put("centroid", floatsToBytes(face.embedding))
-                    put("embedding_dim", face.embedding.size.coerceAtLeast(1))
+                    put("embedding_dim", seedDim)
                     put("engine_id", face.engineId)
                     put("model_version", face.modelVersion.ifBlank { BuffaloLFaceEngine.MODEL_VERSION })
                     put("face_count", 1)
@@ -5562,7 +5712,19 @@ class FaceClusterStore(context: Context) :
             CorrectionActionType.MERGE_PEOPLE -> {
                 val baseSnap = CorrectionHistoryCodec.decodeMergeSnapshot(payloadJson!!)
                 val enrichedSnap = enrichMergeSnapshotFromPayload(baseSnap, payloadJson!!)
-                undoMerge(enrichedSnap)
+                val restored = undoMerge(enrichedSnap)
+                if (restored) {
+                    val sourceIds = (enrichedSnap.removedPeople.map { it.id } +
+                        enrichedSnap.movedFaces.mapNotNull { it.personId }).distinct()
+                    for (srcId in sourceIds) {
+                        db.delete(
+                            "face_feedback",
+                            "feedback_type='MERGE_PEOPLE' AND source_id=? AND target_id=? AND engine_id=?",
+                            arrayOf(srcId, enrichedSnap.targetPersonId, enrichedSnap.engineId)
+                        )
+                    }
+                }
+                restored
             }
             CorrectionActionType.RENAME_PERSON -> {
                 val p = CorrectionHistoryCodec.decodeRenamePayload(payloadJson!!)
@@ -5588,13 +5750,24 @@ class FaceClusterStore(context: Context) :
             CorrectionActionType.ASSIGN_FACES -> {
                 val p = CorrectionHistoryCodec.decodeAssignFacesPayload(payloadJson!!)
                 val removedPeople = decodeRestorablePeopleFromPayload(payloadJson!!)
-                restoreFacesToPriorAssignments(
+                val restored = restoreFacesToPriorAssignments(
                     db = db,
                     priorFaces = p.previousFaces,
                     engineId = p.engineId,
                     removedPeople = removedPeople,
                     targetPersonIdToRecompute = p.targetPersonId
                 )
+                if (restored) {
+                    for (face in p.previousFaces) {
+                        val faceId = "${p.engineId}#${face.mediaUri}#${face.faceIndex}"
+                        db.delete(
+                            "face_feedback",
+                            "feedback_type='ASSIGN_FACE_TO_PERSON' AND source_id=? AND target_id=? AND engine_id=?",
+                            arrayOf(faceId, p.targetPersonId, p.engineId)
+                        )
+                    }
+                }
+                restored
             }
             CorrectionActionType.SPLIT_FACES -> {
                 val p = CorrectionHistoryCodec.decodeSplitFacesPayload(payloadJson!!)
@@ -5606,6 +5779,21 @@ class FaceClusterStore(context: Context) :
                     removedPeople = removedPeople
                 )
                 if (restored) {
+                    for (face in p.previousFaces) {
+                        val faceId = "${p.engineId}#${face.mediaUri}#${face.faceIndex}"
+                        db.delete(
+                            "face_feedback",
+                            "feedback_type='ASSIGN_FACE_TO_PERSON' AND source_id=? AND target_id=? AND engine_id=?",
+                            arrayOf(faceId, p.createdPersonId, p.engineId)
+                        )
+                        if (!face.personId.isNullOrBlank()) {
+                            db.delete(
+                                "face_feedback",
+                                "feedback_type='REMOVE_FACE_FROM_PERSON' AND source_id=? AND target_id=? AND engine_id=?",
+                                arrayOf(faceId, face.personId, p.engineId)
+                            )
+                        }
+                    }
                     db.delete("clusters", "person_id=? AND engine_id=?", arrayOf(p.createdPersonId, p.engineId))
                     db.delete("people", "id=?", arrayOf(p.createdPersonId))
                 }
@@ -5698,12 +5886,13 @@ class FaceClusterStore(context: Context) :
                 }
                 if (origClusterId.isNotBlank() && !origPersonId.isNullOrBlank()) {
                     val origPersonName = getPersonName(db, origPersonId)
+                    val seedDim = if (face.embedding.isNotEmpty()) face.embedding.size else expectedEmbeddingDim(engineId)
                     val cVals = ContentValues().apply {
                         put("id", origClusterId)
                         put("person_id", origPersonId)
                         put("display_name", origPersonName)
                         put("centroid", floatsToBytes(face.embedding))
-                        put("embedding_dim", face.embedding.size.coerceAtLeast(1))
+                        put("embedding_dim", seedDim)
                         put("engine_id", engineId)
                         put("model_version", face.modelVersion.ifBlank { BuffaloLFaceEngine.MODEL_VERSION })
                         put("face_count", 1)

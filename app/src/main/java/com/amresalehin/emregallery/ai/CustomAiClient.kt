@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.ai
 
+import android.content.ContentResolver
 import android.content.Context
 import android.os.Build
 import android.provider.MediaStore
@@ -31,6 +32,8 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -251,6 +254,37 @@ class CustomAiClient(
     ): Result<EndpointCapabilityReport> =
         withContext(Dispatchers.IO) {
             suspendRunCatching {
+                if (com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+                    val model = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.resolveModel(
+                        config.baseUrl,
+                        config.modelId
+                    )
+                    val runtimeReady = model.isOnnxFlorence2 ||
+                        com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.isAvailable()
+                    val visionSupported = model.supportsGeneralVision && runtimeReady
+                    val visionDetail = when {
+                        !model.supportsGeneralVision ->
+                            "${model.shortName} is an OCR-only model and does not support general vision."
+                        !runtimeReady ->
+                            "On-device llama.cpp runtime is not bundled in this APK."
+                        else ->
+                            "On-device vision ready (${model.shortName})"
+                    }
+                    return@suspendRunCatching EndpointCapabilityReport(
+                        protocolLabel = "On-device VLM",
+                        text = CapabilityCheckResult(
+                            supported = false,
+                            latencyMs = 0L,
+                            detail = "On-device VLM is vision-only (text-only features require a remote or Ollama endpoint)."
+                        ),
+                        vision = CapabilityCheckResult(
+                            supported = visionSupported,
+                            latencyMs = 0L,
+                            detail = visionDetail
+                        )
+                    )
+                }
+
                 validateCredentials(config)
                 val adapter = selectAdapter(config.normalizedBaseUrl)
 
@@ -271,6 +305,7 @@ class CustomAiClient(
                         detail = "${latency}ms · ${reply.take(36)}"
                     )
                 }.getOrElse { err ->
+                    if (err is CancellationException) throw err
                     val latency = (System.currentTimeMillis() - textStart).coerceAtLeast(1L)
                     CapabilityCheckResult(
                         supported = false,
@@ -297,6 +332,7 @@ class CustomAiClient(
                         detail = "${latency}ms · ${reply.take(36)}"
                     )
                 }.getOrElse { err ->
+                    if (err is CancellationException) throw err
                     val latency = (System.currentTimeMillis() - visionStart).coerceAtLeast(1L)
                     CapabilityCheckResult(
                         supported = false,
@@ -1028,10 +1064,15 @@ class CustomAiClient(
         ): String {
             val base = config.normalizedBaseUrl
             val model = config.modelId.removePrefix("models/")
+            val v1betaModelsIdx = base.indexOf("/v1beta/models/", ignoreCase = true)
+            val v1ModelsIdx = base.indexOf("/v1/models/", ignoreCase = true)
             val url = when {
                 base.endsWith(":generateContent", ignoreCase = true) -> base
-                base.endsWith("/models") -> "$base/$model:generateContent"
-                base.endsWith("/v1beta") || base.endsWith("/v1") -> "$base/models/$model:generateContent"
+                v1betaModelsIdx >= 0 -> "${base.substring(0, v1betaModelsIdx + "/v1beta/models".length)}/$model:generateContent"
+                v1ModelsIdx >= 0 -> "${base.substring(0, v1ModelsIdx + "/v1/models".length)}/$model:generateContent"
+                base.endsWith("/models", ignoreCase = true) -> "$base/$model:generateContent"
+                base.endsWith("/v1beta", ignoreCase = true) || base.endsWith("/v1", ignoreCase = true) ->
+                    "$base/models/$model:generateContent"
                 else -> "$base/v1beta/models/$model:generateContent"
             }
 
@@ -1211,22 +1252,6 @@ class CustomAiClient(
                 ?: json.optString("message").takeIf { it.isNotBlank() }
                 ?: json.optString("detail").takeIf { it.isNotBlank() }
         }.getOrNull()
-    }
-
-    private fun stripThinkingBlocks(raw: String): String {
-        val withoutClosedThink = raw.replace(
-            Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE),
-            ""
-        )
-        val withoutLeadingClose = withoutClosedThink.replace(
-            Regex("""^\s*</think>\s*""", RegexOption.IGNORE_CASE),
-            ""
-        )
-        val withoutOpenThink = withoutLeadingClose.replace(
-            Regex("""<think>[\s\S]*$""", RegexOption.IGNORE_CASE),
-            ""
-        )
-        return withoutOpenThink.trim()
     }
 
     internal fun buildAnalysisPrompt(
@@ -1430,8 +1455,16 @@ class CustomAiClient(
 
     private fun decodeOrientedScaledBitmap(context: Context, uriString: String, maxDimension: Int = 1024): Bitmap? {
         val uri = Uri.parse(uriString)
+        val localFile = if (uri.scheme == null || uri.scheme == ContentResolver.SCHEME_FILE) {
+            (uri.path ?: uriString).takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
+        } else {
+            null
+        }
+        fun openImageStream(): InputStream? =
+            if (localFile != null) FileInputStream(localFile) else context.contentResolver.openInputStream(uri)
+
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { input ->
+        openImageStream()?.use { input ->
             BitmapFactory.decodeStream(input, null, boundsOpts)
         }
         val origW = boundsOpts.outWidth
@@ -1447,12 +1480,12 @@ class CustomAiClient(
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        val decoded = context.contentResolver.openInputStream(uri)?.use { input ->
+        val decoded = openImageStream()?.use { input ->
             BitmapFactory.decodeStream(input, null, decodeOpts)
         } ?: return null
 
         val orientation = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            openImageStream()?.use { input ->
                 ExifInterface(input).getAttributeInt(
                     ExifInterface.TAG_ORIENTATION,
                     ExifInterface.ORIENTATION_NORMAL
@@ -1645,7 +1678,14 @@ class CustomAiClient(
                 Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE),
                 ""
             )
-            return withoutClosedThink.replace(
+            val closingTag = "</think>"
+            val lastCloseIdx = withoutClosedThink.lastIndexOf(closingTag, ignoreCase = true)
+            val withoutStrayClose = if (lastCloseIdx >= 0) {
+                withoutClosedThink.substring(lastCloseIdx + closingTag.length)
+            } else {
+                withoutClosedThink
+            }
+            return withoutStrayClose.replace(
                 Regex("""<think>[\s\S]*$""", RegexOption.IGNORE_CASE),
                 ""
             )

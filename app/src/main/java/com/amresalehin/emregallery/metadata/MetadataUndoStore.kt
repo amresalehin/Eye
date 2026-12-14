@@ -38,7 +38,8 @@ data class MetadataUndoSnapshot(
     val hadSidecarXmp: Boolean,
     val sidecarXmpPath: String,
     val previousSidecarXml: String?,
-    val writeMode: MetadataWriteMode
+    val writeMode: MetadataWriteMode,
+    val wroteEmbedded: Boolean = writeMode != MetadataWriteMode.SIDECAR_ONLY
 )
 
 data class MetadataUndoBatchSummary(
@@ -221,6 +222,7 @@ class MetadataUndoStore(context: Context) :
         put("sidecarXmpPath", s.sidecarXmpPath)
         s.previousSidecarXml?.let { put("previousSidecarXml", it) }
         put("writeMode", s.writeMode.name)
+        put("wroteEmbedded", s.wroteEmbedded)
     }.toString()
 
     private fun deserializeSnapshot(
@@ -264,7 +266,16 @@ class MetadataUndoStore(context: Context) :
             sidecarXmpPath = j.optString("sidecarXmpPath"),
             previousSidecarXml = if (j.has("previousSidecarXml")) j.optString("previousSidecarXml") else null,
             writeMode = runCatching { MetadataWriteMode.valueOf(j.optString("writeMode")) }
-                .getOrDefault(MetadataWriteMode.AUTO)
+                .getOrDefault(MetadataWriteMode.AUTO),
+            wroteEmbedded = run {
+                val mode = runCatching { MetadataWriteMode.valueOf(j.optString("writeMode")) }
+                    .getOrDefault(MetadataWriteMode.AUTO)
+                if (j.has("wroteEmbedded")) {
+                    j.optBoolean("wroteEmbedded", mode != MetadataWriteMode.SIDECAR_ONLY)
+                } else {
+                    mode != MetadataWriteMode.SIDECAR_ONLY
+                }
+            }
         )
     }.getOrNull()
 

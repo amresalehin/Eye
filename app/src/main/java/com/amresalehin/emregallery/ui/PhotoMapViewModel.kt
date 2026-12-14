@@ -347,12 +347,17 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
-    /** Kept for compatibility; background map indexing now continues when leaving the Map screen. */
-    fun cancelIndexing() {
+    /** Stops UI-scoped observation and place-geocoding jobs while background indexing continues. */
+    fun stopObserving() {
         observeJob?.cancel()
         observeJob = null
         geocodePlacesJob?.cancel()
         geocodePlacesJob = null
+    }
+
+    /** Kept for compatibility; background map indexing now continues when leaving the Map screen. */
+    fun cancelIndexing() {
+        stopObserving()
     }
 
     fun rescanMedia(media: List<MediaItem>) {

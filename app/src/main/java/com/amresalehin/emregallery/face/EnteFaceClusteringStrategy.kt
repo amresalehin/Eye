@@ -136,7 +136,7 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
         val explicitlyAssignedFaceToPerson = mutableMapOf<String, String>()
         val lockedPeople = mutableSetOf<String>()
         readDb.rawQuery(
-            "SELECT source_id, target_id, feedback_type FROM face_feedback WHERE engine_id=?",
+            "SELECT source_id, target_id, feedback_type FROM face_feedback WHERE engine_id=? ORDER BY created_at ASC, id ASC",
             arrayOf(engineId)
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -149,10 +149,14 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
                     }
                     "REMOVE_FACE_FROM_PERSON" -> {
                         exclusions.getOrPut(src) { mutableSetOf() }.add(tgt)
+                        if (explicitlyAssignedFaceToPerson[src] == tgt) {
+                            explicitlyAssignedFaceToPerson.remove(src)
+                        }
                         if (tgt.isNotBlank()) lockedPeople.add(tgt)
                     }
                     "ASSIGN_FACE_TO_PERSON" -> {
                         explicitlyAssignedFaceToPerson[src] = tgt
+                        exclusions[src]?.remove(tgt)
                         if (tgt.isNotBlank()) lockedPeople.add(tgt)
                     }
                     "MERGE_PEOPLE" -> {

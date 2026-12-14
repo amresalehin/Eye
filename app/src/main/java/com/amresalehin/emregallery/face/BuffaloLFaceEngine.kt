@@ -767,24 +767,24 @@ class BuffaloLFaceEngine private constructor(
                 "Buffalo_L model is not installed. Please download it first."
             }
             val modelDir = File(context.filesDir, "face-models/buffalo_l")
-            val options = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(2)
-                setInterOpNumThreads(1)
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
-            }
             val env = OrtEnvironment.getEnvironment()
-            val detector = env.createSession(modelDir.resolve("det_10g.onnx").absolutePath, options)
-            try {
-                val recognizer = env.createSession(modelDir.resolve("w600k_r50.onnx").absolutePath, options)
-                return BuffaloLFaceEngine(
-                    context.applicationContext,
-                    detector,
-                    recognizer,
-                    detectionThreshold.coerceIn(0.30f, 0.90f)
-                )
-            } catch (error: Throwable) {
-                detector.close()
-                throw error
+            return OrtSession.SessionOptions().use { options ->
+                options.setIntraOpNumThreads(2)
+                options.setInterOpNumThreads(1)
+                options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
+                val detector = env.createSession(modelDir.resolve("det_10g.onnx").absolutePath, options)
+                try {
+                    val recognizer = env.createSession(modelDir.resolve("w600k_r50.onnx").absolutePath, options)
+                    BuffaloLFaceEngine(
+                        context.applicationContext,
+                        detector,
+                        recognizer,
+                        detectionThreshold.coerceIn(0.30f, 0.90f)
+                    )
+                } catch (error: Throwable) {
+                    detector.close()
+                    throw error
+                }
             }
         }
     }

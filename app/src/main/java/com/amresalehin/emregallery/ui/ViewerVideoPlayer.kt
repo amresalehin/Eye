@@ -1701,13 +1701,19 @@ fun rememberViewerVideoState(
 
     DisposableEffect(lifecycleOwner, state) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_PAUSE) {
-                val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                    activity?.isInPictureInPictureMode == true
-                val inMultiWindow = activity?.isInMultiWindowMode == true
-                if (shouldPausePlaybackForLifecycle(inPip, inMultiWindow)) {
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        activity?.isInPictureInPictureMode == true
+                    val inMultiWindow = activity?.isInMultiWindowMode == true
+                    if (shouldPausePlaybackForLifecycle(inPip, inMultiWindow)) {
+                        state.pauseForLifecycle()
+                    }
+                }
+                Lifecycle.Event.ON_STOP -> {
                     state.pauseForLifecycle()
                 }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

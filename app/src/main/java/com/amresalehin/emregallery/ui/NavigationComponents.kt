@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -246,6 +247,7 @@ fun SideNavigationDrawer(
         exit = fadeOut(animationSpec = tween(180)),
         modifier = Modifier.fillMaxSize().zIndex(200f)
     ) {
+        BackHandler(enabled = visible) { onClose() }
         Box(
             modifier = Modifier
                 .fillMaxSize()

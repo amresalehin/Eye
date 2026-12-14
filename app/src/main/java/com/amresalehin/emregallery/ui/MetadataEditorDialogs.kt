@@ -19,6 +19,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.metadata.*
 import kotlinx.coroutines.Dispatchers
@@ -447,6 +450,33 @@ fun MetadataEditorBottomSheet(
                             // Interactive OSMDroid pin-drop map
                             val initialLat = latText.toDoubleOrNull() ?: 22.5726
                             val initialLon = lonText.toDoubleOrNull() ?: 88.3639
+                            var mapViewRef by remember { mutableStateOf<MapView?>(null) }
+                            var lastAppliedCoords by remember {
+                                mutableStateOf<Pair<Double, Double>?>(
+                                    latText.toDoubleOrNull()?.let { la ->
+                                        lonText.toDoubleOrNull()?.let { lo -> la to lo }
+                                    }
+                                )
+                            }
+                            val lifecycleOwner = LocalLifecycleOwner.current
+                            DisposableEffect(lifecycleOwner) {
+                                val observer = LifecycleEventObserver { _, event ->
+                                    when (event) {
+                                        Lifecycle.Event.ON_RESUME -> mapViewRef?.onResume()
+                                        Lifecycle.Event.ON_PAUSE -> mapViewRef?.onPause()
+                                        else -> Unit
+                                    }
+                                }
+                                lifecycleOwner.lifecycle.addObserver(observer)
+                                onDispose {
+                                    lifecycleOwner.lifecycle.removeObserver(observer)
+                                    mapViewRef?.let { map ->
+                                        map.onPause()
+                                        map.onDetach()
+                                    }
+                                    mapViewRef = null
+                                }
+                            }
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -472,8 +502,13 @@ fun MetadataEditorBottomSheet(
                                                 MapEventsOverlay(object : MapEventsReceiver {
                                                     override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
                                                         marker.position = p
-                                                        latText = String.format(Locale.US, "%.6f", p.latitude)
-                                                        lonText = String.format(Locale.US, "%.6f", p.longitude)
+                                                        val formattedLat = String.format(Locale.US, "%.6f", p.latitude)
+                                                        val formattedLon = String.format(Locale.US, "%.6f", p.longitude)
+                                                        latText = formattedLat
+                                                        lonText = formattedLon
+                                                        lastAppliedCoords = formattedLat.toDoubleOrNull()?.let { la ->
+                                                            formattedLon.toDoubleOrNull()?.let { lo -> la to lo }
+                                                        }
                                                         invalidate()
                                                         return true
                                                     }
@@ -481,16 +516,32 @@ fun MetadataEditorBottomSheet(
                                                     override fun longPressHelper(p: GeoPoint): Boolean = false
                                                 })
                                             )
+                                            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                                onResume()
+                                            }
+                                            mapViewRef = this
                                         }
                                     },
                                     update = { mapView ->
+                                        mapViewRef = mapView
                                         val la = latText.toDoubleOrNull()
                                         val lo = lonText.toDoubleOrNull()
                                         if (la != null && lo != null) {
-                                            val pt = GeoPoint(la, lo)
-                                            mapView.overlays.filterIsInstance<Marker>().firstOrNull()?.position = pt
-                                            mapView.controller.animateTo(pt)
-                                            mapView.invalidate()
+                                            val coords = la to lo
+                                            if (lastAppliedCoords != coords) {
+                                                lastAppliedCoords = coords
+                                                val pt = GeoPoint(la, lo)
+                                                mapView.overlays.filterIsInstance<Marker>().firstOrNull()?.position = pt
+                                                mapView.controller.animateTo(pt)
+                                                mapView.invalidate()
+                                            }
+                                        }
+                                    },
+                                    onRelease = { mapView ->
+                                        mapView.onPause()
+                                        mapView.onDetach()
+                                        if (mapViewRef === mapView) {
+                                            mapViewRef = null
                                         }
                                     }
                                 )

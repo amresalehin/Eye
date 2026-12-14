@@ -69,6 +69,7 @@ import java.util.concurrent.atomic.AtomicReference
 import androidx.compose.ui.draw.alpha
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.face.FaceProcessingCoordinator
+import com.amresalehin.emregallery.face.FaceProcessingOperation
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items as rowItems
 import androidx.compose.foundation.text.KeyboardActions
@@ -343,7 +344,7 @@ fun PeopleScreen(
     var personMenuExpanded by remember { mutableStateOf(false) }
     var selectedMediaForAction by remember { mutableStateOf<MediaItem?>(null) }
 
-    fun reload() {
+    fun reload(forceRefresh: Boolean = false) {
         val request = reloadGeneration.incrementAndGet()
         val job = reloadScope.launch(start = CoroutineStart.LAZY) {
             val engineId = selectedEngineId
@@ -385,7 +386,7 @@ fun PeopleScreen(
                 unknownFaceCount = loadedUnknownCount
                 duplicateSuggestions = loadedDuplicates
                 hasLoadedSecondaryData = true
-                if (changed) dataRefreshTick++
+                if (changed || forceRefresh) dataRefreshTick++
             }
         }
         // Cancel obsolete snapshots before starting another read. The generation check
@@ -531,7 +532,7 @@ fun PeopleScreen(
                 ).debounce {
                     if (FaceProcessingCoordinator.isBusy(context)) 1_500L else 180L
                 }.collectLatest {
-                    reload()
+                    reload(forceRefresh = true)
                 }
             }
             launch {
@@ -1033,10 +1034,10 @@ fun PeopleScreen(
                 onDismissFaces = { keys ->
                     val engId = selectedEngineId
                     reloadScope.launch {
-                        val snapshot = withContext(Dispatchers.IO) {
-                            store.dismissFacesWithSnapshot(faces = keys, engineId = engId)
+                        val (snapshot, historyId) = withContext(Dispatchers.IO) {
+                            store.dismissFacesWithHistoryId(faces = keys, engineId = engId)
                         }
-                        reload()
+                        reload(forceRefresh = true)
                         if (snapshot.isNotEmpty()) {
                             snackbarHostState.currentSnackbarData?.dismiss()
                             val res = snackbarHostState.showSnackbar(
@@ -1046,9 +1047,12 @@ fun PeopleScreen(
                             )
                             if (res == SnackbarResult.ActionPerformed) {
                                 withContext(Dispatchers.IO) {
-                                    store.restoreDismissedFaces(snapshot, engineId = engId)
+                                    val undone = historyId?.let { store.undoCorrectionById(it) } == true
+                                    if (!undone) {
+                                        store.restoreDismissedFaces(snapshot, engineId = engId)
+                                    }
                                 }
-                                reload()
+                                reload(forceRefresh = true)
                             }
                         }
                     }
@@ -1983,9 +1987,14 @@ fun PeopleScreen(
                                                 )
                                                 if (res == SnackbarResult.ActionPerformed) {
                                                     withContext(Dispatchers.IO) {
-                                                        store.undoMerge(snapshot)
+                                                        val undone = snapshot.correctionHistoryId?.let {
+                                                            store.undoCorrectionById(it)
+                                                        } == true
+                                                        if (!undone) {
+                                                            store.undoMerge(snapshot)
+                                                        }
                                                     }
-                                                    reload()
+                                                    reload(forceRefresh = true)
                                                 }
                                             }
                                         }
@@ -2301,10 +2310,10 @@ fun PeopleScreen(
                 assignSourceMediaUri = null
                 isBulkManagingPersonFaces = false
                 reloadScope.launch {
-                    val snapshot = withContext(Dispatchers.IO) {
-                        store.dismissFacesWithSnapshot(faces = keys, engineId = engId)
+                    val (snapshot, historyId) = withContext(Dispatchers.IO) {
+                        store.dismissFacesWithHistoryId(faces = keys, engineId = engId)
                     }
-                    reload()
+                    reload(forceRefresh = true)
                     if (snapshot.isNotEmpty()) {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         val res = snackbarHostState.showSnackbar(
@@ -2314,9 +2323,12 @@ fun PeopleScreen(
                         )
                         if (res == SnackbarResult.ActionPerformed) {
                             withContext(Dispatchers.IO) {
-                                store.restoreDismissedFaces(snapshot, engineId = engId)
+                                val undone = historyId?.let { store.undoCorrectionById(it) } == true
+                                if (!undone) {
+                                    store.restoreDismissedFaces(snapshot, engineId = engId)
+                                }
                             }
-                            reload()
+                            reload(forceRefresh = true)
                         }
                     }
                 }
@@ -2376,19 +2388,31 @@ fun PeopleScreen(
                 reloadScope.launch(Dispatchers.IO) {
                     val reEmbedded = runCatching {
                         val factory = FaceEngineRegistry.getFactory(engId)
-                        if (factory != null && factory.isInstalled(context)) {
-                            val threshold = FaceRecognitionSettings.detectionConfidence(context, engId)
-                            factory.create(context, threshold).use { engine ->
-                                engine.embedFaces(
-                                    Uri.parse(target.mediaUri),
-                                    listOf(
-                                        RawFaceDetection(
-                                            faceIndex = target.faceIndex,
-                                            bounds = android.graphics.RectF(left, top, right, bottom)
-                                        )
-                                    )
-                                ).firstOrNull()?.embedding
+                        if (factory != null && factory.isInstalled(context) && !FaceProcessingCoordinator.isBusy(context)) {
+                            val opHandle = FaceProcessingCoordinator.runIfIdle {
+                                FaceProcessingCoordinator.beginOperation(
+                                    operationId = "reembed_box_${System.nanoTime()}",
+                                    type = FaceProcessingOperation.EMBEDDING,
+                                    engineId = engId,
+                                    description = "Re-embedding edited face box"
+                                )
                             }
+                            if (opHandle != null) {
+                                opHandle.use {
+                                    val threshold = FaceRecognitionSettings.detectionConfidence(context, engId)
+                                    factory.create(context, threshold).use { engine ->
+                                        engine.embedFaces(
+                                            Uri.parse(target.mediaUri),
+                                            listOf(
+                                                RawFaceDetection(
+                                                    faceIndex = target.faceIndex,
+                                                    bounds = android.graphics.RectF(left, top, right, bottom)
+                                                )
+                                            )
+                                        ).firstOrNull()?.embedding
+                                    }
+                                }
+                            } else null
                         } else null
                     }.getOrNull()
                     store.updateFaceBoundingBox(
@@ -2401,7 +2425,7 @@ fun PeopleScreen(
                         engineId = engId,
                         newEmbedding = reEmbedded
                     )
-                    reload()
+                    reload(forceRefresh = true)
                 }
             }
         )
@@ -2448,7 +2472,7 @@ fun PeopleScreen(
                     val snapshot = withContext(Dispatchers.IO) {
                         store.mergePeopleWithUndoSnapshot(sourceIds, targetId, engineId = selectedEngineId)
                     }
-                    reload()
+                    reload(forceRefresh = true)
                     if (snapshot != null) {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         val res = snackbarHostState.showSnackbar(
@@ -2458,9 +2482,14 @@ fun PeopleScreen(
                         )
                         if (res == SnackbarResult.ActionPerformed) {
                             withContext(Dispatchers.IO) {
-                                store.undoMerge(snapshot)
+                                val undone = snapshot.correctionHistoryId?.let {
+                                    store.undoCorrectionById(it)
+                                } == true
+                                if (!undone) {
+                                    store.undoMerge(snapshot)
+                                }
                             }
-                            reload()
+                            reload(forceRefresh = true)
                         }
                     }
                 }
@@ -2478,7 +2507,7 @@ fun PeopleScreen(
                     val snapshot = withContext(Dispatchers.IO) {
                         store.mergePeopleWithUndoSnapshot(listOf(sourceId), targetId, engineId = selectedEngineId)
                     }
-                    reload()
+                    reload(forceRefresh = true)
                     if (snapshot != null) {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         val res = snackbarHostState.showSnackbar(
@@ -2488,9 +2517,14 @@ fun PeopleScreen(
                         )
                         if (res == SnackbarResult.ActionPerformed) {
                             withContext(Dispatchers.IO) {
-                                store.undoMerge(snapshot)
+                                val undone = snapshot.correctionHistoryId?.let {
+                                    store.undoCorrectionById(it)
+                                } == true
+                                if (!undone) {
+                                    store.undoMerge(snapshot)
+                                }
                             }
-                            reload()
+                            reload(forceRefresh = true)
                         }
                     }
                 }
@@ -2548,7 +2582,7 @@ fun PeopleScreen(
                         store.getCorrectionHistory(engineId = selectedEngineId, includeReverted = true)
                     }
                     correctionHistory = loaded
-                    reload()
+                    reload(forceRefresh = true)
                 }
             }
         )

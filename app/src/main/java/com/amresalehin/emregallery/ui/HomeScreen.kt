@@ -113,6 +113,7 @@ internal class HomeGridBuildInputs(
     private val sortOrder: String,
     private val groupBy: String,
     private val folderSortOrder: String,
+    private val randomSeed: Long,
     internal val gridColumns: Int,
     private val isTrueMosaic: Boolean,
     private val isCollectionMediaView: Boolean,
@@ -123,6 +124,7 @@ internal class HomeGridBuildInputs(
         sortOrder: String,
         groupBy: String,
         folderSortOrder: String,
+        randomSeed: Long,
         gridColumns: Int,
         isTrueMosaic: Boolean,
         isCollectionMediaView: Boolean,
@@ -132,6 +134,7 @@ internal class HomeGridBuildInputs(
             this.sortOrder == sortOrder &&
             this.groupBy == groupBy &&
             this.folderSortOrder == folderSortOrder &&
+            this.randomSeed == randomSeed &&
             this.gridColumns == gridColumns &&
             this.isTrueMosaic == isTrueMosaic &&
             this.isCollectionMediaView == isCollectionMediaView &&
@@ -499,6 +502,7 @@ fun HomeScreen(
                 sortOrder = sortOrder,
                 groupBy = groupBy,
                 folderSortOrder = folderSortOrder,
+                randomSeed = randomSeed,
                 gridColumns = pinchGridColumns,
                 isTrueMosaic = isTrueMosaic,
                 isCollectionMediaView = true,
@@ -556,6 +560,7 @@ fun HomeScreen(
                 sortOrder = sortOrder,
                 groupBy = groupBy,
                 folderSortOrder = folderSortOrder,
+                randomSeed = randomSeed,
                 gridColumns = pinchGridColumns,
                 isTrueMosaic = isTrueMosaic,
                 isCollectionMediaView = isCollectionMediaView,
@@ -715,6 +720,7 @@ fun HomeScreen(
             sortOrder = sortOrder,
             groupBy = groupBy,
             folderSortOrder = folderSortOrder,
+            randomSeed = randomSeed,
             gridColumns = pinchGridColumns,
             isTrueMosaic = isTrueMosaic,
             isCollectionMediaView = isCollectionMediaView,

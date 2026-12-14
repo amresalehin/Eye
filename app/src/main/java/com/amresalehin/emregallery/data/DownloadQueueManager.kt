@@ -56,13 +56,22 @@ object DownloadQueueManager {
         _inMemoryDownloading.value = activeItemIds.isNotEmpty() || activeDownloadCount.get() > 0
     }
 
-    fun markDownloadCompleted(itemId: String? = null) {
+    fun markDownloadCompleted(itemId: String? = null, workId: UUID? = null) {
         val shouldDecrement = if (itemId != null) {
-            val removed = activeItemIds.remove(itemId)
-            uniqueNameByItemId.remove(itemId)?.let { uniqueName ->
-                activeWorkIdsByUniqueName.remove(uniqueName)
+            if (workId != null) {
+                val uniqueName = uniqueNameByItemId[itemId] ?: return
+                if (!activeWorkIdsByUniqueName.remove(uniqueName, workId)) {
+                    return
+                }
+                uniqueNameByItemId.remove(itemId, uniqueName)
+                activeItemIds.remove(itemId)
+            } else {
+                val removed = activeItemIds.remove(itemId)
+                uniqueNameByItemId.remove(itemId)?.let { uniqueName ->
+                    activeWorkIdsByUniqueName.remove(uniqueName)
+                }
+                removed
             }
-            removed
         } else {
             true
         }

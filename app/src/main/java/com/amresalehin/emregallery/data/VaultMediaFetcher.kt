@@ -64,7 +64,9 @@ class VaultMediaFetcher(
             (reqWidth != null && reqWidth <= THUMB_REQUEST_LIMIT_PX) ||
                 (reqHeight != null && reqHeight <= THUMB_REQUEST_LIMIT_PX)
 
-        val isVideo = LockedVaultManager.isVideoThumbFile(existingThumb) || VideoThumbnailExtractor.looksLikeVideoUri(uri)
+        val isVideo = LockedVaultManager.isVideoThumbFile(existingThumb) ||
+            VideoThumbnailExtractor.looksLikeVideoUri(uri) ||
+            LockedVaultManager(context).isVaultFileVideo(file, uri)
         if (isVideo) {
             // Fast path: use the compact encrypted thumbnail generated at lock time without decrypting the video.
             existingThumb?.let { decodeEncryptedThumb(it) }?.let { return it }

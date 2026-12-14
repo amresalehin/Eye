@@ -298,8 +298,14 @@ fun PhotoMapScreen(
 
 // Map GPS indexing continues in the background via PhotoMapBackgroundIndexer.
 
-    LaunchedEffect(media) {
+    LaunchedEffect(viewModel, media) {
         viewModel.loadAndScanMedia(media)
+    }
+
+    DisposableEffect(viewModel) {
+        onDispose {
+            viewModel.stopObserving()
+        }
     }
 
     // A requested photo is an explicit navigation action, so it may move the camera.

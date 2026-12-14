@@ -156,9 +156,9 @@ class GalleryApplication : Application() {
                     com.amresalehin.emregallery.semantic.SemanticEmbeddingStore.trimCacheIfInitialized()
                     com.amresalehin.emregallery.semantic.MediaKnowledgeStore.trimCacheIfInitialized()
                     if (level >= TRIM_MEMORY_COMPLETE || level == TRIM_MEMORY_RUNNING_CRITICAL) {
-                        com.amresalehin.emregallery.semantic.ClipOnnxEngine.closeAll()
-                        com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder.close()
                         CoroutineScope(Dispatchers.IO).launch {
+                            runCatching { com.amresalehin.emregallery.semantic.ClipOnnxEngine.closeAll() }
+                            runCatching { com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder.close() }
                             runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
                         }
                     }
@@ -178,9 +178,9 @@ class GalleryApplication : Application() {
             com.amresalehin.emregallery.face.FaceThumbnailHelper.clearCache()
             com.amresalehin.emregallery.semantic.SemanticEmbeddingStore.trimCacheIfInitialized()
             com.amresalehin.emregallery.semantic.MediaKnowledgeStore.trimCacheIfInitialized()
-            com.amresalehin.emregallery.semantic.ClipOnnxEngine.closeAll()
-            com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder.close()
             CoroutineScope(Dispatchers.IO).launch {
+                runCatching { com.amresalehin.emregallery.semantic.ClipOnnxEngine.closeAll() }
+                runCatching { com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder.close() }
                 runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
             }
         }

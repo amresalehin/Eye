@@ -181,6 +181,29 @@ object EmbeddingGraphEngine {
     }
 
     /**
+     * Selects a single consistent vector dimension (modal dimension, breaking ties deterministically
+     * toward the larger dimension) so mixed-dimension caches can never cause out-of-bounds access.
+     */
+    internal fun selectConsistentDimension(dims: Sequence<Int>): Int {
+        val counts = HashMap<Int, Int>()
+        for (d in dims) {
+            if (d > 0) {
+                counts[d] = (counts[d] ?: 0) + 1
+            }
+        }
+        if (counts.isEmpty()) return 0
+        var bestDim = 0
+        var bestCount = -1
+        for ((d, c) in counts) {
+            if (c > bestCount || (c == bestCount && d > bestDim)) {
+                bestDim = d
+                bestCount = c
+            }
+        }
+        return bestDim
+    }
+
+    /**
      * Primary memory-safe entry point operating directly on compact Int8 [QuantizedVector]s
      * (4x lower RAM than Float32, zero full-matrix copies).
      */
@@ -191,11 +214,17 @@ object EmbeddingGraphEngine {
         minSimilarity: Float = 0.52f,
         exactPipelineLimit: Int = EXACT_PIPELINE_LIMIT
     ): EmbeddingGraphSnapshot {
-        val validEntries = vectors.entries
+        val nonEmptyEntries = vectors.entries
             .asSequence()
             .filter { it.key.isNotBlank() && it.value.dim > 0 }
             .sortedBy { it.key }
             .toList()
+        val expectedDim = selectConsistentDimension(nonEmptyEntries.asSequence().map { it.value.dim })
+        val validEntries = if (expectedDim > 0) {
+            nonEmptyEntries.filter { it.value.dim == expectedDim }
+        } else {
+            emptyList()
+        }
 
         val signature = computeSignature(modelId, validEntries.map { it.key })
         if (validEntries.isEmpty()) {

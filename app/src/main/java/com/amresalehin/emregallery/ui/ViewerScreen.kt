@@ -355,9 +355,12 @@ fun ViewerScreen(
     val shouldAutoEnterPictureInPicture by rememberUpdatedState(
         item.isVideo &&
             mainActivity?.supportsPictureInPicture() == true &&
-            videoState.isPlaying &&
-            videoState.isFirstFrameRendered &&
-            !videoState.isPreparing &&
+            com.amresalehin.emregallery.shouldAutoEnterPictureInPicture(
+                isPlaying = videoState.isPlaying,
+                isFirstFrameRendered = videoState.isFirstFrameRendered,
+                isPreparing = videoState.isPreparing,
+                isAudioOnly = videoState.isAudioOnly
+            ) &&
             !isClosing
     )
     LaunchedEffect(item.uri) {

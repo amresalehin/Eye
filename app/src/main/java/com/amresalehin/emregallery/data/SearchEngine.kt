@@ -238,13 +238,26 @@ object PlaceLocationResolver {
         if (hydratedFromDisk) return
         synchronized(this) {
             if (hydratedFromDisk) return
+            val cache = PhotoMapLocationCache.getInstance(context.applicationContext)
             val buckets = runCatching {
-                PhotoMapLocationCache.getInstance(context.applicationContext).loadAllGeocodeBuckets()
+                cache.loadAllGeocodeBuckets()
             }.getOrDefault(emptyMap())
             for ((bucket, entry) in buckets) {
                 coordBucketToPlaceCache.putIfAbsent(bucket, entry.placeName)
                 if (entry.subtitle.isNotBlank()) {
                     coordBucketToSubtitleCache.putIfAbsent(bucket, entry.subtitle)
+                }
+            }
+            if (coordBucketToPlaceCache.isNotEmpty()) {
+                val cachedLocations = runCatching {
+                    cache.loadAll()
+                }.getOrDefault(emptyMap())
+                for ((uri, cached) in cachedLocations) {
+                    val point = cached.point ?: continue
+                    val place = getCachedPlaceForPoint(point.latitude, point.longitude) ?: continue
+                    if (!uriToPlaceCache.containsKey(uri)) {
+                        cachePlace(uri, place)
+                    }
                 }
             }
             hydratedFromDisk = true
@@ -1253,6 +1266,12 @@ class SearchEngine(private val context: Context) {
         val q = query.trim()
         val now = System.currentTimeMillis()
         val rawParsedQuery = SearchQueryParser.parse(q)
+
+        // Hydrate persisted geocode buckets and URI->place mappings before NL entity lookup,
+        // free-text place search, filter.selectedPlace, and place:/has:place operators.
+        withContext(Dispatchers.IO) {
+            PlaceLocationResolver.hydrateFromDisk(context)
+        }
 
         // Layer 1 (On-device Natural Language Query Parser): extract structured intents,
         // dates, traits, negations, sorting, and known library entities from free text.
@@ -2845,9 +2864,15 @@ class SearchEngine(private val context: Context) {
             }
 
             SearchOperatorKey.PLACE -> {
+                val point = cachedLocations[item.uri]?.point ?: customPlaceLocations[item.uri]?.point
                 val place = PlaceLocationResolver.getCachedPlace(item.uri)
+                    ?: point?.let { pt ->
+                        PlaceLocationResolver.getCachedPlaceForPoint(pt.latitude, pt.longitude)?.also {
+                            PlaceLocationResolver.bindCachedUriToPlace(item.uri, it)
+                        }
+                    }
                 if (place != null && FuzzySearchMatcher.matches(place, v)) return true
-                val pt = customPlaceLocations[item.uri]?.point ?: return false
+                val pt = point ?: return false
                 allCustomPlaces.any { cp ->
                     FuzzySearchMatcher.matches(cp.name, v) && cp.contains(pt.latitude, pt.longitude)
                 }

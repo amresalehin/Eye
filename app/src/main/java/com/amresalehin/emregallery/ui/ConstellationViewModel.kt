@@ -98,13 +98,14 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
         val snap = lastLoadedSnapshot
         val semTask = IndexingForegroundService.taskStates.value[IndexingForegroundService.TASK_SEMANTIC]
         val dlTask = IndexingForegroundService.taskStates.value[IndexingForegroundService.TASK_SEMANTIC_MODEL]
+        val initialProfile = lastLoadedProfile ?: selected
         return ConstellationUiState(
             nodes = snap?.nodes.orEmpty(),
             edges = snap?.edges.orEmpty(),
             clusters = snap?.clusters.orEmpty(),
-            activeProfile = lastLoadedProfile ?: selected,
-            activeModelId = snap?.modelId ?: selected.visionModelId,
-            modelInstalled = SemanticModelManager.isInstalled(appCtx, selected),
+            activeProfile = initialProfile,
+            activeModelId = snap?.modelId ?: initialProfile.visionModelId,
+            modelInstalled = SemanticModelManager.isInstalled(appCtx, initialProfile),
             isLoading = snap == null,
             isSemanticIndexing = semTask?.running == true,
             semanticIndexPercent = progressPercent(semTask?.processed ?: 0, semTask?.total ?: 0),
@@ -146,9 +147,8 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                 val dl = states[IndexingForegroundService.TASK_SEMANTIC_MODEL]
                 val semRunning = sem?.running == true
                 val dlRunning = dl?.running == true
-                val selected = SemanticIndexingSettings.getSelectedProfile(appCtx)
-                val installed = SemanticModelManager.isInstalled(appCtx, selected)
                 _uiState.update {
+                    val installed = SemanticModelManager.isInstalled(appCtx, it.activeProfile)
                     it.copy(
                         modelInstalled = installed,
                         isSemanticIndexing = semRunning,
@@ -241,7 +241,7 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
         resolveJob = viewModelScope.launch {
             try {
                 val selectedProfile = SemanticIndexingSettings.getSelectedProfile(appCtx)
-                val installed = SemanticModelManager.isInstalled(appCtx, selectedProfile)
+                val selectedInstalled = SemanticModelManager.isInstalled(appCtx, selectedProfile)
 
                 // Fast cold-start path: surface the persisted SQLite constellation immediately
                 // before scanning all raw embedding vectors from disk.
@@ -252,7 +252,7 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                     if (quickCached != null && quickCached.nodes.isNotEmpty()) {
                         lastLoadedSnapshot = quickCached
                         lastLoadedProfile = selectedProfile
-                        publishCanonicalSnapshot(quickCached, selectedProfile, selectedProfile.visionModelId, installed)
+                        publishCanonicalSnapshot(quickCached, selectedProfile, selectedProfile.visionModelId, selectedInstalled)
                     }
                 }
 
@@ -272,12 +272,21 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                             selectedProfile to emptyMap()
                         }
                     }
-                    // Filter with the exact same predicate as EmbeddingGraphEngine.buildGraphQuantized
-                    // so the cache signature always matches the computed snapshot signature.
-                    val valid = raw.filter { it.key.isNotBlank() && it.value.dim > 0 }
+                    // Filter with the exact same predicate and consistent-dimension guard as
+                    // EmbeddingGraphEngine.buildGraphQuantized so the cache signature always matches.
+                    val nonEmpty = raw.filter { it.key.isNotBlank() && it.value.dim > 0 }
+                    val expectedDim = EmbeddingGraphEngine.selectConsistentDimension(
+                        nonEmpty.values.asSequence().map { it.dim }
+                    )
+                    val valid = if (expectedDim > 0) {
+                        nonEmpty.filterValues { it.dim == expectedDim }
+                    } else {
+                        emptyMap()
+                    }
                     prof to valid
                 }
 
+                val resolvedInstalled = SemanticModelManager.isInstalled(appCtx, resolvedProfile)
                 val modelId = resolvedProfile.visionModelId
                 if (validVectors.isEmpty()) {
                     computeJob?.cancel()
@@ -291,7 +300,7 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                             clusters = emptyList(),
                             activeProfile = resolvedProfile,
                             activeModelId = modelId,
-                            modelInstalled = installed,
+                            modelInstalled = resolvedInstalled,
                             isLoading = false,
                             isComputingLayout = false
                         )
@@ -313,7 +322,7 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                 // 1. Fast path: in-memory canonical snapshot matches
                 val inMem = lastLoadedSnapshot
                 if (!forceRecompute && inMem != null && inMem.signatureHash == signature) {
-                    publishCanonicalSnapshot(inMem, resolvedProfile, modelId, installed)
+                    publishCanonicalSnapshot(inMem, resolvedProfile, modelId, resolvedInstalled)
                     return@launch
                 }
 
@@ -325,7 +334,7 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                     if (cached != null) {
                         lastLoadedSnapshot = cached
                         lastLoadedProfile = resolvedProfile
-                        publishCanonicalSnapshot(cached, resolvedProfile, modelId, installed)
+                        publishCanonicalSnapshot(cached, resolvedProfile, modelId, resolvedInstalled)
                         return@launch
                     }
 
@@ -347,7 +356,7 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                             }
                             lastLoadedSnapshot = pruned
                             lastLoadedProfile = resolvedProfile
-                            publishCanonicalSnapshot(pruned, resolvedProfile, modelId, installed)
+                            publishCanonicalSnapshot(pruned, resolvedProfile, modelId, resolvedInstalled)
                             return@launch
                         }
                         // Stale-while-revalidate: keep showing the cached constellation while
@@ -355,7 +364,7 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                         if (_uiState.value.nodes.isEmpty() && baseCandidate.nodes.isNotEmpty()) {
                             lastLoadedSnapshot = baseCandidate
                             lastLoadedProfile = resolvedProfile
-                            publishCanonicalSnapshot(baseCandidate, resolvedProfile, modelId, installed)
+                            publishCanonicalSnapshot(baseCandidate, resolvedProfile, modelId, resolvedInstalled)
                         }
                     }
                 }
@@ -367,7 +376,7 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                     it.copy(
                         activeProfile = resolvedProfile,
                         activeModelId = modelId,
-                        modelInstalled = installed,
+                        modelInstalled = resolvedInstalled,
                         isComputingLayout = true
                     )
                 }
@@ -387,7 +396,7 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
 
                         lastLoadedSnapshot = snapshot
                         lastLoadedProfile = resolvedProfile
-                        publishCanonicalSnapshot(snapshot, resolvedProfile, modelId, installed)
+                        publishCanonicalSnapshot(snapshot, resolvedProfile, modelId, resolvedInstalled)
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (_: Throwable) {

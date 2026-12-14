@@ -89,6 +89,7 @@ object CorrectionHistoryCodec {
         val root = JSONObject()
         root.put("targetPersonId", snapshot.targetPersonId)
         root.put("engineId", snapshot.engineId)
+        root.put("previousTargetName", snapshot.previousTargetName)
         root.put("removedPeople", JSONArray().apply {
             snapshot.removedPeople.forEach { put(encodePerson(it)) }
         })
@@ -116,7 +117,8 @@ object CorrectionHistoryCodec {
             targetPersonId = root.getString("targetPersonId"),
             engineId = root.optString("engineId", BuffaloLFaceEngine.ENGINE_ID),
             removedPeople = removed,
-            movedFaces = moved
+            movedFaces = moved,
+            previousTargetName = root.optString("previousTargetName", "")
         )
     }
 

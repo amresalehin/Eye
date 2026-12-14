@@ -269,20 +269,21 @@ fun BoxScope.GalleryChromeAndOverlays(
         )
     }
 
-    if (navState.hasOpenedAlbumBrowser && !isInPipMode) {
+    if (navState.hasOpenedAlbumBrowser) {
+        val isBrowserActive = navState.isAlbumBrowserVisible && !isInPipMode
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(if (navState.isAlbumBrowserVisible) 100f else -1f)
+                .zIndex(if (isBrowserActive) 100f else -1f)
                 .graphicsLayer {
-                    alpha = if (navState.isAlbumBrowserVisible) 1f else 0f
-                    translationX = if (navState.isAlbumBrowserVisible) 0f else size.width * 2f
+                    alpha = if (isBrowserActive) 1f else 0f
+                    translationX = if (isBrowserActive) 0f else size.width * 2f
                 }
         ) {
             FullScreenBrowserView(
                 initialUrl = navState.albumBrowserInitialUrl,
                 navigationRequestId = navState.albumBrowserNavigationRequestId,
-                isActive = navState.isAlbumBrowserVisible,
+                isActive = isBrowserActive,
                 onClose = onCloseBrowser,
                 onDownloadComplete = onBrowserDownloadComplete,
                 onOpenSidePanel = onOpenSidePanel,

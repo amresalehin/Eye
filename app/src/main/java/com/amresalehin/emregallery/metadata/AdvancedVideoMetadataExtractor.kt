@@ -1,11 +1,13 @@
 package com.amresalehin.emregallery.metadata
 
+import android.content.ContentResolver
 import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -22,6 +24,17 @@ object AdvancedVideoMetadataExtractor {
 
     fun extract(context: Context, uriString: String): VideoStreamMetadata {
         val uri = Uri.parse(uriString)
+        val targetUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == ContentResolver.SCHEME_CONTENT) {
+            try {
+                MediaStore.setRequireOriginal(uri)
+            } catch (_: SecurityException) {
+                uri
+            } catch (_: Throwable) {
+                uri
+            }
+        } else {
+            uri
+        }
         var videoCodec = ""
         var videoProfile = ""
         var width = 0
@@ -133,7 +146,15 @@ object AdvancedVideoMetadataExtractor {
         // 2. MediaMetadataRetriever for container-level tags (bitrate, capture FPS, date, location, color)
         val retriever = MediaMetadataRetriever()
         runCatching {
-            retriever.setDataSource(context, uri)
+            try {
+                retriever.setDataSource(context, targetUri)
+            } catch (e: SecurityException) {
+                if (targetUri != uri) {
+                    retriever.setDataSource(context, uri)
+                } else {
+                    throw e
+                }
+            }
             fun get(key: Int): String? =
                 runCatching { retriever.extractMetadata(key) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -179,7 +200,16 @@ object AdvancedVideoMetadataExtractor {
 
         // 3. Lightweight ISO-BMFF atom scan for QuickTime/Android camera make/model/software & ISO-6709 altitude
         runCatching {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
+            val inputStream = try {
+                context.contentResolver.openInputStream(targetUri)
+            } catch (e: SecurityException) {
+                if (targetUri != uri) {
+                    context.contentResolver.openInputStream(uri)
+                } else {
+                    throw e
+                }
+            }
+            inputStream?.use { stream ->
                 val header = readBounded(stream, 512 * 1024)
                 val atomInfo = parseIsoBmffMetadataHints(header)
                 if (atomInfo.make.isNotBlank()) qtMake = atomInfo.make

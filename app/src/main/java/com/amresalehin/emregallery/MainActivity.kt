@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.amresalehin.emregallery.data.PreferencesRepository
@@ -198,7 +199,8 @@ class MainActivity : FragmentActivity() {
             shouldAutoEnterPictureInPicture(
                 isPlaying = state.isPlaying,
                 isFirstFrameRendered = state.isFirstFrameRendered,
-                isPreparing = state.isPreparing
+                isPreparing = state.isPreparing,
+                isAudioOnly = state.isAudioOnly
             )
 
     private fun buildRemoteAction(controlType: Int, iconRes: Int, title: String): RemoteAction {
@@ -385,6 +387,9 @@ class MainActivity : FragmentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
+        if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            activePipPlaybackState?.pauseForLifecycle()
+        }
         updatePictureInPictureParams()
     }
 

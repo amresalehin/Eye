@@ -88,6 +88,17 @@ class LockedVaultManager(private val context: Context) {
             .map { it.item }
             .sortedByDescending { if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }
 
+    fun isVaultFileVideo(vaultFile: File, uri: Uri? = null): Boolean {
+        val targetPath = vaultFile.absolutePath
+        val targetUriStr = uri?.toString()
+        val match = readVaultRecords().firstOrNull { record ->
+            val recUri = record.item.uri
+            (targetUriStr != null && recUri == targetUriStr) ||
+                (Uri.parse(recUri).path == targetPath)
+        }?.item ?: return false
+        return match.isVideo || match.mimeType?.startsWith("video/", ignoreCase = true) == true
+    }
+
     private fun readVaultRecordsStrict(): List<VaultRecord> = readVaultRecords(strict = true)
 
     private fun readVaultRecords(strict: Boolean = false): List<VaultRecord> = synchronized(metaIoLock) {
@@ -309,9 +320,15 @@ class LockedVaultManager(private val context: Context) {
 
                         // Remove original from device mainline storage; if Scoped Storage requires
                         // user confirmation, record the URI so the caller can launch createDeleteRequest.
-                        val deleted = runCatching {
-                            context.contentResolver.delete(srcUri, null, null) > 0
-                        }.getOrDefault(false)
+                        val deleted = if (srcUri.scheme.equals("file", ignoreCase = true)) {
+                            runCatching {
+                                srcUri.path?.let { File(it).let { f -> !f.exists() || f.delete() } } ?: false
+                            }.getOrDefault(false)
+                        } else {
+                            runCatching {
+                                context.contentResolver.delete(srcUri, null, null) > 0
+                            }.getOrDefault(false)
+                        }
                         if (!deleted && srcUri.scheme.equals("content", ignoreCase = true)) {
                             pendingDeleteSourceUris.add(item.uri)
                         }

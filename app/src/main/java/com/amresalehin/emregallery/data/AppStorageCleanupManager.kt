@@ -7,6 +7,7 @@ import android.webkit.WebStorage
 import coil.Coil
 import coil.annotation.ExperimentalCoilApi
 import com.amresalehin.emregallery.IndexingForegroundService
+import com.amresalehin.emregallery.backup.IntelligenceBackupManager
 import com.amresalehin.emregallery.face.EnteFaceModelManager
 import com.amresalehin.emregallery.face.FaceProcessingCoordinator
 import com.amresalehin.emregallery.face.FaceThumbnailHelper
@@ -208,6 +209,9 @@ object AppStorageCleanupManager {
             if (!root.isDirectory) continue
             root.listFiles()?.forEach { entry ->
                 if (isCrashOrphanTempEntry(entry)) {
+                    if (entry.name == BACKUP_STAGING_DIR && IntelligenceBackupManager.isOperationInProgress()) {
+                        return@forEach
+                    }
                     // For directories (e.g. emre_backup_staging), check the newest nested file
                     // timestamp so an actively written staging directory is never deleted.
                     val latestModified = newestModifiedMillis(entry)

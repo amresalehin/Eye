@@ -574,7 +574,7 @@ class CustomAiClient(
 
     private fun hashKnownEntities(entities: NaturalLanguageKnownEntities): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
-        fun feed(tag: String, items: List<String>, limit: Int) {
+        fun feed(tag: String, items: Collection<String>, limit: Int) {
             digest.update(tag.toByteArray(Charsets.UTF_8))
             digest.update(0.toByte())
             for (item in items.take(limit)) {

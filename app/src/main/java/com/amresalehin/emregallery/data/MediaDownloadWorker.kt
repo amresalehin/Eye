@@ -368,7 +368,7 @@ class MediaDownloadWorker(
                 }
             }
             if (!willRetryByWorkManager) {
-                DownloadQueueManager.markDownloadCompleted(itemId, workId = this.id)
+                DownloadQueueManager.markDownloadCompleted(itemId, workId = this@MediaDownloadWorker.id)
             }
         }
     }

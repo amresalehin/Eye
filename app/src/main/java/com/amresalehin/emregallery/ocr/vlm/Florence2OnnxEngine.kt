@@ -395,103 +395,100 @@ object Florence2OnnxEngine {
                 FloatBuffer.wrap(encoderHiddenStates),
                 longArrayOf(1L, totalSeqLen.toLong(), hiddenDim.toLong())
             ).use { encHiddenTensor ->
-                val falseFlag = OnnxTensor.createTensor(env, booleanArrayOf(false))
-                val trueFlag = OnnxTensor.createTensor(env, booleanArrayOf(true))
-                try {
-                    for (step in 0 until maxNewTokens) {
-                        val currentTokenId = generated.last().toLong()
-                        val (stepEmbeds, _) = embedTokens(rt, longArrayOf(currentTokenId))
-                        val stepEmbedTensor = OnnxTensor.createTensor(
-                            env,
-                            FloatBuffer.wrap(stepEmbeds),
-                            longArrayOf(1L, 1L, hiddenDim.toLong())
-                        )
+                OnnxTensor.createTensor(env, booleanArrayOf(false)).use { falseFlag ->
+                    OnnxTensor.createTensor(env, booleanArrayOf(true)).use { trueFlag ->
+                        for (step in 0 until maxNewTokens) {
+                            val currentTokenId = generated.last().toLong()
+                            val (stepEmbeds, _) = embedTokens(rt, longArrayOf(currentTokenId))
+                            val tempTensors = ArrayList<OnnxTensor>(numLayers * 4 + 1)
+                            val nextTokenId: Int
+                            try {
+                                val stepEmbedTensor = OnnxTensor.createTensor(
+                                    env,
+                                    FloatBuffer.wrap(stepEmbeds),
+                                    longArrayOf(1L, 1L, hiddenDim.toLong())
+                                )
+                                tempTensors.add(stepEmbedTensor)
 
-                        val tempTensors = ArrayList<OnnxTensor>(numLayers * 4 + 1)
-                        tempTensors.add(stepEmbedTensor)
-                        val inputs = HashMap<String, OnnxTensor>(numLayers * 4 + 4)
-                        inputs["encoder_attention_mask"] = encMaskTensor
-                        inputs["encoder_hidden_states"] = encHiddenTensor
-                        inputs["inputs_embeds"] = stepEmbedTensor
-                        inputs["use_cache_branch"] = if (step == 0) falseFlag else trueFlag
+                                val inputs = HashMap<String, OnnxTensor>(numLayers * 4 + 4)
+                                inputs["encoder_attention_mask"] = encMaskTensor
+                                inputs["encoder_hidden_states"] = encHiddenTensor
+                                inputs["inputs_embeds"] = stepEmbedTensor
+                                inputs["use_cache_branch"] = if (step == 0) falseFlag else trueFlag
 
-                        val decShape = longArrayOf(1L, numHeads.toLong(), pastDecLen.toLong(), headDim.toLong())
-                        val encShape = longArrayOf(1L, numHeads.toLong(), pastEncLen.toLong(), headDim.toLong())
-                        for (i in 0 until numLayers) {
-                            val dk = OnnxTensor.createTensor(env, FloatBuffer.wrap(decKeys[i]), decShape)
-                            val dv = OnnxTensor.createTensor(env, FloatBuffer.wrap(decVals[i]), decShape)
-                            val ek = OnnxTensor.createTensor(env, FloatBuffer.wrap(encKeys[i]), encShape)
-                            val ev = OnnxTensor.createTensor(env, FloatBuffer.wrap(encVals[i]), encShape)
-                            tempTensors.add(dk)
-                            tempTensors.add(dv)
-                            tempTensors.add(ek)
-                            tempTensors.add(ev)
-                            inputs["past_key_values.$i.decoder.key"] = dk
-                            inputs["past_key_values.$i.decoder.value"] = dv
-                            inputs["past_key_values.$i.encoder.key"] = ek
-                            inputs["past_key_values.$i.encoder.value"] = ev
-                        }
-
-                        val nextTokenId: Int
-                        try {
-                            rt.decoderSession.run(inputs).use { decResult ->
-                                val logitsTensor = decResult["logits"].get() as OnnxTensor
-                                val logitsBuf = logitsTensor.floatBuffer
-                                val vocabSize = logitsTensor.info.shape.last().toInt()
-                                val logits = FloatArray(vocabSize)
-                                logitsBuf.position(logitsBuf.remaining() - vocabSize)
-                                logitsBuf.get(logits)
-
-                                nextTokenId = if (step == 0) {
-                                    FORCED_BOS_TOKEN_ID
-                                } else {
-                                    selectNextToken(logits, generated)
+                                val decShape = longArrayOf(1L, numHeads.toLong(), pastDecLen.toLong(), headDim.toLong())
+                                val encShape = longArrayOf(1L, numHeads.toLong(), pastEncLen.toLong(), headDim.toLong())
+                                for (i in 0 until numLayers) {
+                                    val dk = OnnxTensor.createTensor(env, FloatBuffer.wrap(decKeys[i]), decShape)
+                                    tempTensors.add(dk)
+                                    val dv = OnnxTensor.createTensor(env, FloatBuffer.wrap(decVals[i]), decShape)
+                                    tempTensors.add(dv)
+                                    val ek = OnnxTensor.createTensor(env, FloatBuffer.wrap(encKeys[i]), encShape)
+                                    tempTensors.add(ek)
+                                    val ev = OnnxTensor.createTensor(env, FloatBuffer.wrap(encVals[i]), encShape)
+                                    tempTensors.add(ev)
+                                    inputs["past_key_values.$i.decoder.key"] = dk
+                                    inputs["past_key_values.$i.decoder.value"] = dv
+                                    inputs["past_key_values.$i.encoder.key"] = ek
+                                    inputs["past_key_values.$i.encoder.value"] = ev
                                 }
 
-                                // Update decoder KV cache every step
-                                val nextDecKeys = Array(numLayers) { i ->
-                                    val t = decResult["present.$i.decoder.key"].get() as OnnxTensor
-                                    val b = t.floatBuffer
-                                    FloatArray(b.remaining()).also { b.get(it) }
-                                }
-                                val nextDecVals = Array(numLayers) { i ->
-                                    val t = decResult["present.$i.decoder.value"].get() as OnnxTensor
-                                    val b = t.floatBuffer
-                                    FloatArray(b.remaining()).also { b.get(it) }
-                                }
-                                decKeys = nextDecKeys
-                                decVals = nextDecVals
-                                pastDecLen += 1
+                                rt.decoderSession.run(inputs).use { decResult ->
+                                    val logitsTensor = decResult["logits"].get() as OnnxTensor
+                                    val logitsBuf = logitsTensor.floatBuffer
+                                    val vocabSize = logitsTensor.info.shape.last().toInt()
+                                    val logits = FloatArray(vocabSize)
+                                    logitsBuf.position(logitsBuf.remaining() - vocabSize)
+                                    logitsBuf.get(logits)
 
-                                // Populate encoder cross-attention KV cache on step 0 and reuse thereafter
-                                if (step == 0) {
-                                    encKeys = Array(numLayers) { i ->
-                                        val t = decResult["present.$i.encoder.key"].get() as OnnxTensor
+                                    nextTokenId = if (step == 0) {
+                                        FORCED_BOS_TOKEN_ID
+                                    } else {
+                                        selectNextToken(logits, generated)
+                                    }
+
+                                    // Update decoder KV cache every step
+                                    val nextDecKeys = Array(numLayers) { i ->
+                                        val t = decResult["present.$i.decoder.key"].get() as OnnxTensor
                                         val b = t.floatBuffer
                                         FloatArray(b.remaining()).also { b.get(it) }
                                     }
-                                    encVals = Array(numLayers) { i ->
-                                        val t = decResult["present.$i.encoder.value"].get() as OnnxTensor
+                                    val nextDecVals = Array(numLayers) { i ->
+                                        val t = decResult["present.$i.decoder.value"].get() as OnnxTensor
                                         val b = t.floatBuffer
                                         FloatArray(b.remaining()).also { b.get(it) }
                                     }
-                                    pastEncLen = totalSeqLen
+                                    decKeys = nextDecKeys
+                                    decVals = nextDecVals
+                                    pastDecLen += 1
+
+                                    // Populate encoder cross-attention KV cache on step 0 and reuse thereafter
+                                    if (step == 0) {
+                                        encKeys = Array(numLayers) { i ->
+                                            val t = decResult["present.$i.encoder.key"].get() as OnnxTensor
+                                            val b = t.floatBuffer
+                                            FloatArray(b.remaining()).also { b.get(it) }
+                                        }
+                                        encVals = Array(numLayers) { i ->
+                                            val t = decResult["present.$i.encoder.value"].get() as OnnxTensor
+                                            val b = t.floatBuffer
+                                            FloatArray(b.remaining()).also { b.get(it) }
+                                        }
+                                        pastEncLen = totalSeqLen
+                                    }
+                                }
+                            } finally {
+                                for (t in tempTensors) {
+                                    runCatching { t.close() }
                                 }
                             }
-                        } finally {
-                            for (t in tempTensors) {
-                                runCatching { t.close() }
-                            }
-                        }
 
-                        generated.add(nextTokenId)
-                        if (step > 0 && nextTokenId == EOS_TOKEN_ID) {
-                            break
+                            generated.add(nextTokenId)
+                            if (step > 0 && nextTokenId == EOS_TOKEN_ID) {
+                                break
+                            }
                         }
                     }
-                } finally {
-                    runCatching { falseFlag.close() }
-                    runCatching { trueFlag.close() }
                 }
             }
         }

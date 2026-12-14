@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.ModelDownloadHttpClient
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
@@ -566,6 +567,10 @@ object TesseractOcr {
 
     private val trainedDataLock = Any()
 
+    private val httpClient: OkHttpClient by lazy {
+        ModelDownloadHttpClient.createClient(connectTimeoutSec = 15L, readTimeoutSec = 60L)
+    }
+
     private fun copyBundledTrainedData(
         context: Context,
         code: String,
@@ -609,7 +614,6 @@ object TesseractOcr {
             // 3. Download on-demand from GitHub (with DoH DNS fallback + jsDelivr CDN mirror)
             if (!loaded) {
                 val primaryUrl = "${model.repoUrl}/$code.traineddata"
-                val client = ModelDownloadHttpClient.createClient(connectTimeoutSec = 15L, readTimeoutSec = 60L)
                 var lastError: Throwable? = null
                 var downloaded = false
                 for (candidateUrl in ModelDownloadHttpClient.expandWithMirrorFallbacks(primaryUrl)) {
@@ -620,22 +624,40 @@ object TesseractOcr {
                             .header("User-Agent", "EmreGallery-Android/1.0")
                             .get()
                             .build()
-                        client.newCall(req).execute().use { resp ->
+                        httpClient.newCall(req).execute().use { resp ->
                             if (!resp.isSuccessful) error("HTTP ${resp.code} while fetching $candidateUrl")
+                            val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                            if ("text/html" in contentType) {
+                                error("Unexpected HTML response ($contentType) while fetching $candidateUrl")
+                            }
                             val body = resp.body ?: error("Empty response body while fetching $candidateUrl")
+                            val expectedLength = body.contentLength()
                             body.byteStream().use { input ->
                                 temporary.outputStream().use { output -> input.copyTo(output) }
+                            }
+                            if (expectedLength > 0L && temporary.length() != expectedLength) {
+                                error("Incomplete traineddata download from $candidateUrl (${temporary.length()} / $expectedLength bytes)")
                             }
                         }
                         if (temporary.length() < 1024L) {
                             error("Incomplete traineddata download from $candidateUrl (${temporary.length()} bytes)")
+                        }
+                        val head = temporary.inputStream().use { input ->
+                            val buf = ByteArray(64)
+                            val read = input.read(buf)
+                            if (read > 0) String(buf, 0, read, Charsets.UTF_8).trimStart() else ""
+                        }
+                        if (head.startsWith("<!doctype", ignoreCase = true) || head.startsWith("<html", ignoreCase = true)) {
+                            error("Received HTML error page instead of traineddata from $candidateUrl")
                         }
                     }
                     if (result.isSuccess) {
                         downloaded = true
                         break
                     } else {
-                        lastError = result.exceptionOrNull()
+                        val err = result.exceptionOrNull()
+                        if (err is kotlinx.coroutines.CancellationException) throw err
+                        lastError = err
                     }
                 }
                 if (!downloaded) {

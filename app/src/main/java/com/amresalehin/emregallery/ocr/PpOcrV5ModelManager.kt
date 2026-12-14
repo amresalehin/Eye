@@ -252,6 +252,8 @@ object PpOcrV5ModelManager {
                             minBytes = MIN_ONNX_BYTES,
                             candidateUrls = resolveClsCandidateUrls(appCtx)
                         )
+                    }.onFailure { err ->
+                        if (err is kotlinx.coroutines.CancellationException) throw err
                     }
                     completedSteps++
                 }
@@ -341,6 +343,7 @@ object PpOcrV5ModelManager {
             commitTemporaryFile(temporary, destination, minBytes, fileName)
         } catch (e: Exception) {
             temporary.delete()
+            if (e is kotlinx.coroutines.CancellationException) throw e
             throw IllegalStateException("PP-OCRv5 asset '$fileName' could not be installed: ${e.message}", e)
         }
     }
@@ -377,7 +380,9 @@ object PpOcrV5ModelManager {
                         installed = true
                         break
                     } else {
-                        lastError = result.exceptionOrNull()
+                        val err = result.exceptionOrNull()
+                        if (err is kotlinx.coroutines.CancellationException) throw err
+                        lastError = err
                     }
                 }
                 if (!installed) {
@@ -389,6 +394,7 @@ object PpOcrV5ModelManager {
         } catch (e: Exception) {
             recTemp.delete()
             dictTemp.delete()
+            if (e is kotlinx.coroutines.CancellationException) throw e
             throw IllegalStateException("PP-OCRv5 asset '${family.recModelFile}' could not be installed: ${e.message}", e)
         }
     }
@@ -444,7 +450,9 @@ object PpOcrV5ModelManager {
             destination.delete()
             val result = runCatching { downloadUrlToFile(url, destination, minBytes, expectOnnxBinary) }
             if (result.isSuccess && destination.length() >= minBytes) return
-            lastError = result.exceptionOrNull()
+            val err = result.exceptionOrNull()
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            lastError = err
         }
         throw (lastError ?: IllegalStateException("Could not download $assetLabel."))
     }
@@ -458,7 +466,9 @@ object PpOcrV5ModelManager {
                 downloadSingleUrlToFile(candidateUrl, destination, minBytes, expectOnnxBinary)
             }
             if (attempt.isSuccess) return
-            lastError = attempt.exceptionOrNull()
+            val err = attempt.exceptionOrNull()
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            lastError = err
         }
         throw (lastError ?: IllegalStateException("Could not download $urlString"))
     }
@@ -476,8 +486,12 @@ object PpOcrV5ModelManager {
                 error("Unexpected HTML response ($contentType) while fetching $urlString")
             }
             val body = response.body ?: error("Empty response body while fetching $urlString")
+            val expectedLength = body.contentLength()
             body.byteStream().use { input ->
                 destination.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (expectedLength > 0L && destination.length() != expectedLength) {
+                error("Incomplete download from $urlString (${destination.length()} / $expectedLength bytes).")
             }
         }
         if (destination.length() < minBytes) {

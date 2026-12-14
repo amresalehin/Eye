@@ -4,6 +4,12 @@ import android.content.Context
 import android.os.SystemClock
 import com.amresalehin.emregallery.AppNotifications
 import com.amresalehin.emregallery.data.ModelDownloadHttpClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -91,11 +97,10 @@ object DeepReadModelManager {
     fun isValidOnnxFile(file: File): Boolean {
         if (!file.isFile || file.length() < MIN_ONNX_BYTES) return false
         return runCatching {
-            val header = ByteArray(16)
-            RandomAccessFile(file, "r").use { raf ->
-                if (raf.read(header) < 8) return false
-            }
-            val headStr = String(header, Charsets.US_ASCII).trimStart().lowercase()
+            val header = ByteArray(64)
+            val read = RandomAccessFile(file, "r").use { raf -> raf.read(header) }
+            if (read < 8) return false
+            val headStr = String(header, 0, read, Charsets.US_ASCII).trimStart().lowercase()
             !headStr.startsWith("<!doctype") && !headStr.startsWith("<html") && !headStr.startsWith("version https://git-lfs")
         }.getOrDefault(false)
     }
@@ -141,7 +146,7 @@ object DeepReadModelManager {
         return root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
-    fun downloadModel(
+    suspend fun downloadModel(
         context: Context,
         model: DeepReadModel,
         onProgress: ((downloadedBytes: Long, totalBytes: Long, stage: String) -> Unit)? = null
@@ -155,12 +160,19 @@ object DeepReadModelManager {
         val openIntent = AppNotifications.createOpenOcrSettingsPendingIntent(appCtx)
         var lastNotifMs = 0L
 
-        fun notifyModelProgress(downloadedBytes: Long, totalBytes: Long, force: Boolean = false) {
+        fun notifyModelProgress(
+            downloadedBytes: Long,
+            totalBytes: Long,
+            force: Boolean = false,
+            percentOverride: Int? = null,
+            detailOverride: String? = null
+        ) {
             val now = SystemClock.elapsedRealtime()
             if (!force && now - lastNotifMs < 450L) return
             lastNotifMs = now
-            val pct = if (totalBytes > 0L) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100) else -1
-            val detail = AppNotifications.formatDownloadDetail(downloadedBytes, totalBytes)
+            val pct = percentOverride
+                ?: if (totalBytes > 0L) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100) else -1
+            val detail = detailOverride ?: AppNotifications.formatDownloadDetail(downloadedBytes, totalBytes)
             AppNotifications.showTaskProgressNotification(
                 context = appCtx,
                 channelId = AppNotifications.CHANNEL_DOWNLOADS,
@@ -185,6 +197,7 @@ object DeepReadModelManager {
             if (model.isOnnxFlorence2) {
                 val files = Florence2OnnxEngine.REQUIRED_FILES
                 files.forEachIndexed { idx, req ->
+                    currentCoroutineContext().ensureActive()
                     val dest = File(dir, req.localFileName)
                     val stage = "Downloading ${model.shortName} (${idx + 1}/${files.size})…"
                     downloadValidatedFile(
@@ -195,8 +208,20 @@ object DeepReadModelManager {
                         invalidMessage = "Downloaded file '${dest.name}' is not a valid ${if (req.isJson) "JSON tokenizer" else "ONNX model"}.",
                         onProgress = { fileDone, fileTotal, st ->
                             val frac = if (fileTotal > 0L) (fileDone.toDouble() / fileTotal.toDouble()).coerceIn(0.0, 1.0) else 0.0
-                            val overallPct = (((idx.toDouble() + frac) / files.size.toDouble()) * 1000.0).toLong().coerceIn(0L, 1000L)
-                            combinedProgress(overallPct, 1000L, st)
+                            val overallPermille = (((idx.toDouble() + frac) / files.size.toDouble()) * 1000.0).toLong().coerceIn(0L, 1000L)
+                            val overallPct = (overallPermille / 10L).toInt().coerceIn(0, 100)
+                            val detail = if (fileTotal > 0L || fileDone > 0L) {
+                                "File ${idx + 1}/${files.size} · ${AppNotifications.formatDownloadDetail(fileDone, fileTotal)}"
+                            } else {
+                                "File ${idx + 1}/${files.size} · $overallPct%"
+                            }
+                            notifyModelProgress(
+                                downloadedBytes = fileDone,
+                                totalBytes = fileTotal,
+                                percentOverride = overallPct,
+                                detailOverride = detail
+                            )
+                            onProgress?.invoke(overallPermille, 1000L, st)
                         }
                     )
                 }
@@ -229,7 +254,7 @@ object DeepReadModelManager {
                     contentIntent = openIntent
                 )
             }
-        } catch (ce: kotlinx.coroutines.CancellationException) {
+        } catch (ce: CancellationException) {
             AppNotifications.safeCancel(appCtx, notifId)
             throw ce
         } catch (t: Throwable) {
@@ -258,9 +283,9 @@ object DeepReadModelManager {
         }
     }
 
-    private val downloadLock = Any()
+    private val downloadMutex = Mutex()
 
-    private fun downloadValidatedFile(
+    private suspend fun downloadValidatedFile(
         urlString: String,
         destination: File,
         stageLabel: String,
@@ -268,24 +293,29 @@ object DeepReadModelManager {
         invalidMessage: String,
         onProgress: ((Long, Long, String) -> Unit)?
     ) {
-        synchronized(downloadLock) {
+        downloadMutex.withLock {
             if (validator(destination)) return
+            val partFile = File(destination.parentFile, "${destination.name}.part")
             val candidates = ModelDownloadHttpClient.expandWithMirrorFallbacks(urlString)
             var lastError: Throwable? = null
-            for (candidateUrl in candidates) {
+            candidates.forEachIndexed { index, candidateUrl ->
+                currentCoroutineContext().ensureActive()
+                if (index > 0) {
+                    partFile.delete()
+                }
                 val result = runCatching {
                     downloadFileFromUrl(candidateUrl, destination, stageLabel, validator, invalidMessage, onProgress)
                 }
                 if (result.isSuccess) return
                 val err = result.exceptionOrNull()
-                if (err is kotlinx.coroutines.CancellationException) throw err
+                if (err is CancellationException) throw err
                 lastError = err
             }
             throw (lastError ?: IllegalStateException("Deep Read download failed for $urlString"))
         }
     }
 
-    private fun downloadFileFromUrl(
+    private suspend fun downloadFileFromUrl(
         urlString: String,
         destination: File,
         stageLabel: String,
@@ -297,6 +327,7 @@ object DeepReadModelManager {
         try {
             var retriedRange = false
             while (true) {
+                currentCoroutineContext().ensureActive()
                 val existingBytes = if (partFile.isFile) partFile.length() else 0L
                 val requestBuilder = Request.Builder()
                     .url(urlString)
@@ -306,48 +337,84 @@ object DeepReadModelManager {
                 }
 
                 var shouldRetryFromZero = false
-                httpClient.newCall(requestBuilder.build()).execute().use { response ->
-                    val isPartial = response.code == 206 && existingBytes > 0L
-                    if (!response.isSuccessful && !isPartial) {
-                        if (response.code == 416 && existingBytes > 0L && !retriedRange) {
-                            partFile.delete()
-                            retriedRange = true
-                            shouldRetryFromZero = true
-                            return@use
-                        }
-                        if (response.code == 416 && existingBytes > 0L) {
-                            partFile.delete()
-                        }
-                        error("HTTP ${response.code} while downloading $urlString")
+                val call = httpClient.newCall(requestBuilder.build())
+                val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                    if (cause is CancellationException) {
+                        call.cancel()
                     }
+                }
+                try {
+                    call.execute().use { response ->
+                        val isPartial = response.code == 206 && existingBytes > 0L
+                        if (!response.isSuccessful && !isPartial) {
+                            if (response.code == 416 && existingBytes > 0L && !retriedRange) {
+                                partFile.delete()
+                                retriedRange = true
+                                shouldRetryFromZero = true
+                                return@use
+                            }
+                            if (response.code == 416 && existingBytes > 0L) {
+                                partFile.delete()
+                            }
+                            error("HTTP ${response.code} while downloading $urlString")
+                        }
 
-                    val body = response.body ?: error("Empty response body for $urlString")
-                    val contentLength = body.contentLength()
-                    val resumeOffset = if (isPartial) existingBytes else 0L
-                    val totalBytes = if (contentLength > 0L) resumeOffset + contentLength else 0L
-
-                    var downloaded = resumeOffset
-                    var lastReportTime = 0L
-                    val buffer = ByteArray(64 * 1024)
-
-                    body.byteStream().use { input ->
-                        FileOutputStream(partFile, isPartial).use { output ->
-                            while (true) {
-                                if (Thread.currentThread().isInterrupted) {
-                                    throw kotlinx.coroutines.CancellationException("Deep Read download cancelled")
+                        if (isPartial) {
+                            val contentRange = response.header("Content-Range")?.trim().orEmpty()
+                            if (!contentRange.startsWith("bytes $existingBytes-", ignoreCase = true)) {
+                                partFile.delete()
+                                if (!retriedRange) {
+                                    retriedRange = true
+                                    shouldRetryFromZero = true
+                                    return@use
                                 }
-                                val read = input.read(buffer)
-                                if (read <= 0) break
-                                output.write(buffer, 0, read)
-                                downloaded += read
-                                val now = System.currentTimeMillis()
-                                if (now - lastReportTime >= 250L || (totalBytes > 0L && downloaded >= totalBytes)) {
-                                    lastReportTime = now
-                                    onProgress?.invoke(downloaded, totalBytes, stageLabel)
+                                error("Unexpected Content-Range '$contentRange' for offset $existingBytes from $urlString")
+                            }
+                        }
+
+                        val body = response.body ?: error("Empty response body for $urlString")
+                        val contentLength = body.contentLength()
+                        val resumeOffset = if (isPartial) existingBytes else 0L
+                        val totalBytes = if (contentLength > 0L) resumeOffset + contentLength else 0L
+
+                        var downloaded = resumeOffset
+                        var lastReportTime = 0L
+                        val buffer = ByteArray(64 * 1024)
+
+                        body.byteStream().use { input ->
+                            FileOutputStream(partFile, isPartial).use { output ->
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    if (Thread.currentThread().isInterrupted) {
+                                        call.cancel()
+                                        throw CancellationException("Deep Read download cancelled")
+                                    }
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    output.write(buffer, 0, read)
+                                    downloaded += read
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastReportTime >= 250L || (totalBytes > 0L && downloaded >= totalBytes)) {
+                                        lastReportTime = now
+                                        onProgress?.invoke(downloaded, totalBytes, stageLabel)
+                                    }
                                 }
                             }
                         }
+
+                        if (totalBytes > 0L && downloaded < totalBytes) {
+                            error("Incomplete download ($downloaded / $totalBytes bytes) from $urlString")
+                        }
                     }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    currentCoroutineContext().ensureActive()
+                    if (call.isCanceled() || Thread.currentThread().isInterrupted) {
+                        throw CancellationException("Deep Read download cancelled")
+                    }
+                    throw e
+                } finally {
+                    cancelHandle?.dispose()
                 }
                 if (!shouldRetryFromZero) break
             }
@@ -362,7 +429,7 @@ object DeepReadModelManager {
                 partFile.delete()
             }
         } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (e is CancellationException) throw e
             throw IllegalStateException("Deep Read download failed: ${e.message}", e)
         }
     }

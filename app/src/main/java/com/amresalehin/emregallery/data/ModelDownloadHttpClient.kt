@@ -101,18 +101,23 @@ object ModelDownloadHttpClient {
         }
     }
 
+    private val baseClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(fallbackDohDns)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
     fun createClient(
         connectTimeoutSec: Long = 20L,
         readTimeoutSec: Long = 120L,
         writeTimeoutSec: Long = 30L
-    ): OkHttpClient = OkHttpClient.Builder()
-        .dns(fallbackDohDns)
+    ): OkHttpClient = baseClient.newBuilder()
         .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
         .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
         .writeTimeout(writeTimeoutSec, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .retryOnConnectionFailure(true)
         .build()
 
     /**

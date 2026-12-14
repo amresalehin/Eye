@@ -443,8 +443,9 @@ fun ConstellationScreen(
 
     // Functional gyroscope camera look-around when toggled on in the top bar
     val currentIsUserTouching by rememberUpdatedState(isUserTouchingCanvas)
-    DisposableEffect(gyroEnabled, context, lifecycleOwner) {
-        if (!gyroEnabled) {
+    val gyroActive = gyroEnabled && !drawerExpanded
+    DisposableEffect(gyroActive, context, lifecycleOwner) {
+        if (!gyroActive) {
             onDispose { }
         } else {
             val sensorManager = context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
@@ -517,7 +518,9 @@ fun ConstellationScreen(
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(gyroLifecycleObserver)
-                startListening()
+                if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    startListening()
+                }
 
                 onDispose {
                     lifecycleOwner.lifecycle.removeObserver(gyroLifecycleObserver)
@@ -671,10 +674,13 @@ fun ConstellationScreen(
         )
     }
 
+    var hadClusterSelection by remember { mutableStateOf(false) }
     LaunchedEffect(selectedClusterId) {
         if (selectedClusterId != null) {
+            hadClusterSelection = true
             fitToNodes3D(visibleNodes)
-        } else {
+        } else if (hadClusterSelection) {
+            hadClusterSelection = false
             animateScale3D(1f)
         }
     }
@@ -1529,62 +1535,64 @@ private fun EmbeddingGraphCanvasCard(
                                 var zoomAccum = 1f
                                 var panAccum = Offset.Zero
 
-                                do {
-                                    val event = awaitPointerEvent()
-                                    val canceled = event.changes.any { it.isConsumed }
-                                    if (canceled) break
+                                try {
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val canceled = event.changes.any { it.isConsumed }
+                                        if (canceled) break
 
-                                    val pressedCount = event.changes.count { it.pressed }
-                                    if (pressedCount > maxPointerCount) maxPointerCount = pressedCount
-                                    if (pressedCount >= 2) hadMultiTouch = true
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        if (pressedCount > maxPointerCount) maxPointerCount = pressedCount
+                                        if (pressedCount >= 2) hadMultiTouch = true
 
-                                    val zoomChange = event.calculateZoom()
-                                    val panChange = event.calculatePan()
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
 
-                                    var justBrokeSlop = false
-                                    if (!pastTouchSlop) {
-                                        zoomAccum *= zoomChange
-                                        panAccum += panChange
-                                        val isMultiTouchZoom = pressedCount >= 2 && abs(1f - zoomAccum) > 0.04f
-                                        if (panAccum.getDistance() > touchSlop || isMultiTouchZoom) {
-                                            pastTouchSlop = true
-                                            justBrokeSlop = true
-                                        }
-                                    }
-
-                                    if (pastTouchSlop) {
-                                        val effectiveZoom = if (justBrokeSlop) zoomAccum else zoomChange
-                                        val effectivePan = if (justBrokeSlop) panAccum else panChange
-
-                                        if (pressedCount >= 2) {
-                                            if (effectiveZoom != 1f) {
-                                                currentOnZoom3D(effectiveZoom)
-                                            }
-                                            if (effectivePan != Offset.Zero) {
-                                                currentOnOrbit3D(effectivePan.x, effectivePan.y)
-                                            }
-                                        } else if (pressedCount == 1) {
-                                            if (prevPressedCount >= 2) {
-                                                // Avoid centroid-jump jolt when releasing one finger after a pinch
-                                                velocityTracker.resetTracking()
-                                            } else if (effectivePan != Offset.Zero) {
-                                                syntheticPanPos += effectivePan
-                                                val ts = event.changes.firstOrNull { it.pressed }?.uptimeMillis
-                                                    ?: SystemClock.uptimeMillis()
-                                                velocityTracker.addPosition(ts, syntheticPanPos)
-                                                currentOnOrbit3D(effectivePan.x, effectivePan.y)
+                                        var justBrokeSlop = false
+                                        if (!pastTouchSlop) {
+                                            zoomAccum *= zoomChange
+                                            panAccum += panChange
+                                            val isMultiTouchZoom = pressedCount >= 2 && abs(1f - zoomAccum) > 0.04f
+                                            if (panAccum.getDistance() > touchSlop || isMultiTouchZoom) {
+                                                pastTouchSlop = true
+                                                justBrokeSlop = true
                                             }
                                         }
-                                        event.changes.forEach { change ->
-                                            if (change.pressed) change.consume()
-                                        }
-                                    } else if (maxPointerCount >= 2 && pressedCount == 0) {
-                                        event.changes.forEach { it.consume() }
-                                    }
-                                    prevPressedCount = pressedCount
-                                } while (event.changes.any { it.pressed })
 
-                                currentOnTouchUp()
+                                        if (pastTouchSlop) {
+                                            val effectiveZoom = if (justBrokeSlop) zoomAccum else zoomChange
+                                            val effectivePan = if (justBrokeSlop) panAccum else panChange
+
+                                            if (pressedCount >= 2) {
+                                                if (effectiveZoom != 1f) {
+                                                    currentOnZoom3D(effectiveZoom)
+                                                }
+                                                if (effectivePan != Offset.Zero) {
+                                                    currentOnOrbit3D(effectivePan.x, effectivePan.y)
+                                                }
+                                            } else if (pressedCount == 1) {
+                                                if (prevPressedCount >= 2) {
+                                                    // Avoid centroid-jump jolt when releasing one finger after a pinch
+                                                    velocityTracker.resetTracking()
+                                                } else if (effectivePan != Offset.Zero) {
+                                                    syntheticPanPos += effectivePan
+                                                    val ts = event.changes.firstOrNull { it.pressed }?.uptimeMillis
+                                                        ?: SystemClock.uptimeMillis()
+                                                    velocityTracker.addPosition(ts, syntheticPanPos)
+                                                    currentOnOrbit3D(effectivePan.x, effectivePan.y)
+                                                }
+                                            }
+                                            event.changes.forEach { change ->
+                                                if (change.pressed) change.consume()
+                                            }
+                                        } else if (maxPointerCount >= 2 && pressedCount == 0) {
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                        prevPressedCount = pressedCount
+                                    } while (event.changes.any { it.pressed })
+                                } finally {
+                                    currentOnTouchUp()
+                                }
 
                                 if (pastTouchSlop && !hadMultiTouch) {
                                     val velocity = velocityTracker.calculateVelocity()

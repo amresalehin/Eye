@@ -150,7 +150,9 @@ internal object ConstellationUnderlayRenderer {
             val sx = cx + rx * focal * invZ
             val sy = cy + ry * focal * invZ
             val sizeBoost = (0.75f + sqrt(clusterSizes[c].toFloat()) * 0.14f).coerceIn(0.8f, 1.9f)
-            val glowR = (focal * 0.24f * invZ * sizeBoost).coerceIn(48f, min(w, h) * 0.52f)
+            val maxGlowR = (min(w, h) * 0.52f).coerceAtLeast(1f)
+            val minGlowR = min(48f, maxGlowR)
+            val glowR = (focal * 0.24f * invZ * sizeBoost).coerceIn(minGlowR, maxGlowR)
             if (sx + glowR < 0f || sx - glowR > w || sy + glowR < 0f || sy - glowR > h) continue
 
             val accent = clusterAccent(clusterIds[c])

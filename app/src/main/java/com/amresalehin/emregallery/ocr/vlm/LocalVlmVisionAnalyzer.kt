@@ -58,8 +58,14 @@ object LocalVlmVisionAnalyzer {
             }
 
     fun resolveModel(baseUrl: String, modelId: String): DeepReadModel {
-        val idFromUrl = baseUrl.trim()
-            .removePrefix(ON_DEVICE_ENDPOINT_PREFIX)
+        val trimmedUrl = baseUrl.trim()
+        val idFromUrl = (
+            if (trimmedUrl.startsWith(ON_DEVICE_ENDPOINT_PREFIX, ignoreCase = true)) {
+                trimmedUrl.substring(ON_DEVICE_ENDPOINT_PREFIX.length)
+            } else {
+                trimmedUrl
+            }
+        )
             .substringBefore('/')
             .trim()
         val targetId = modelId.trim().ifBlank { idFromUrl }

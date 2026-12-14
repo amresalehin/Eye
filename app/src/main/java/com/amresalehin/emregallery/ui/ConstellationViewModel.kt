@@ -126,7 +126,7 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
     @Volatile
     private var inFlightComputeKey: String? = null
     @Volatile
-    private var latestVisibleUris: Set<String> = emptySet()
+    private var latestVisibleUris: Set<String>? = null
     @Volatile
     private var isScreenActive: Boolean = false
     @Volatile
@@ -233,7 +233,7 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun refreshEmbeddingGraph(
-        visibleUris: Set<String> = latestVisibleUris,
+        visibleUris: Set<String>? = latestVisibleUris,
         forceRecompute: Boolean = false
     ) {
         latestVisibleUris = visibleUris
@@ -412,7 +412,12 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
         modelId: String,
         installed: Boolean
     ) {
-        val displayed = EmbeddingGraphEngine.filterSnapshotToUris(canonical, latestVisibleUris)
+        val visibleUris = latestVisibleUris
+        val displayed = if (visibleUris == null) {
+            canonical
+        } else {
+            EmbeddingGraphEngine.filterSnapshotToUris(canonical, visibleUris)
+        }
         _uiState.update {
             it.copy(
                 nodes = displayed.nodes,

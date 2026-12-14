@@ -93,7 +93,14 @@ object EmbeddingGraphEngine {
         snapshot: EmbeddingGraphSnapshot,
         visibleUris: Set<String>
     ): EmbeddingGraphSnapshot {
-        if (visibleUris.isEmpty() || snapshot.nodes.isEmpty()) return snapshot
+        if (snapshot.nodes.isEmpty()) return snapshot
+        if (visibleUris.isEmpty()) {
+            return snapshot.copy(
+                nodes = emptyList(),
+                edges = emptyList(),
+                clusters = emptyList()
+            )
+        }
         val filteredNodes = snapshot.nodes.filter { it.uri in visibleUris }
         if (filteredNodes.size == snapshot.nodes.size) return snapshot
         if (filteredNodes.isEmpty()) {

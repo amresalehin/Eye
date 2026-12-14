@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.ocr.vlm
 import android.util.JsonReader
 import android.util.JsonToken
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStreamReader
@@ -29,6 +30,15 @@ class Florence2Tokenizer internal constructor(
 ) {
     private val bpeCache = ConcurrentHashMap<String, List<String>>()
 
+    private val addedTokensRegex: Regex? by lazy {
+        val keys = addedTokens.keys.filter { it.isNotEmpty() }
+        if (keys.isEmpty()) {
+            null
+        } else {
+            Regex(keys.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) })
+        }
+    }
+
     fun encode(text: String, addSpecialTokens: Boolean = true): LongArray {
         val ids = ArrayList<Int>(text.length / 2 + 4)
         if (addSpecialTokens) ids.add(bosId)
@@ -39,18 +49,37 @@ class Florence2Tokenizer internal constructor(
             if (exactAdded != null) {
                 ids.add(exactAdded)
             } else {
-                val matcher = PRETOKENIZE_REGEX.findAll(text)
-                for (match in matcher) {
-                    val piece = match.value
-                    val added = addedTokens[piece]
-                    if (added != null) {
-                        ids.add(added)
-                        continue
+                fun encodePlainSegment(segment: String) {
+                    if (segment.isEmpty()) return
+                    for (match in PRETOKENIZE_REGEX.findAll(segment)) {
+                        val piece = match.value
+                        val byteEncoded = bytesToUnicodeString(piece.toByteArray(StandardCharsets.UTF_8))
+                        val bpeTokens = runBpe(byteEncoded)
+                        for (tok in bpeTokens) {
+                            ids.add(vocab[tok] ?: unkId)
+                        }
                     }
-                    val byteEncoded = bytesToUnicodeString(piece.toByteArray(StandardCharsets.UTF_8))
-                    val bpeTokens = runBpe(byteEncoded)
-                    for (tok in bpeTokens) {
-                        ids.add(vocab[tok] ?: unkId)
+                }
+
+                val regex = addedTokensRegex
+                if (regex == null) {
+                    encodePlainSegment(text)
+                } else {
+                    var cursor = 0
+                    for (match in regex.findAll(text)) {
+                        if (match.range.first > cursor) {
+                            encodePlainSegment(text.substring(cursor, match.range.first))
+                        }
+                        val addedId = addedTokens[match.value]
+                        if (addedId != null) {
+                            ids.add(addedId)
+                        } else {
+                            encodePlainSegment(match.value)
+                        }
+                        cursor = match.range.last + 1
+                    }
+                    if (cursor < text.length) {
+                        encodePlainSegment(text.substring(cursor))
                     }
                 }
             }
@@ -66,18 +95,16 @@ class Florence2Tokenizer internal constructor(
         stripLocTokens: Boolean = true
     ): String {
         val out = StringBuilder(tokenIds.size * 4)
-        val byteBuf = ByteArray(tokenIds.size * 8 + 16)
-        var byteLen = 0
+        val byteBuf = ByteArrayOutputStream(tokenIds.size * 8 + 16)
 
         fun flushBytes() {
-            if (byteLen > 0) {
-                out.append(String(byteBuf, 0, byteLen, StandardCharsets.UTF_8))
-                byteLen = 0
+            if (byteBuf.size() > 0) {
+                out.append(String(byteBuf.toByteArray(), StandardCharsets.UTF_8))
+                byteBuf.reset()
             }
         }
 
         for (id in tokenIds) {
-            if (skipSpecialTokens && id in specialTokenIds) continue
             val token = if (id in idToToken.indices) idToToken[id] else null
             if (token.isNullOrEmpty()) continue
 
@@ -91,20 +118,18 @@ class Florence2Tokenizer internal constructor(
                 }
             }
 
+            if (skipSpecialTokens && id in specialTokenIds) continue
+
             if (token in addedTokens) {
-                if (!skipSpecialTokens) {
-                    flushBytes()
-                    out.append(token)
-                }
+                flushBytes()
+                out.append(token)
                 continue
             }
 
             for (ch in token) {
                 val b = UNICODE_TO_BYTE[ch]
                 if (b != null) {
-                    if (byteLen < byteBuf.size) {
-                        byteBuf[byteLen++] = b
-                    }
+                    byteBuf.write(b.toInt() and 0xFF)
                 } else {
                     flushBytes()
                     out.append(ch)

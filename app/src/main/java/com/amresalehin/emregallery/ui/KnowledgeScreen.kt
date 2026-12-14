@@ -8,9 +8,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,6 +67,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,7 +107,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.ln
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -117,6 +123,16 @@ private const val MAX_RENDERED_DOTS_2D = 1200
 private const val MAX_RENDERED_NODES_3D = 900
 private const val MAX_RENDERED_EDGES_PER_FRAME = 700
 private const val MAX_DRAWER_OVERVIEW_ITEMS = 400
+
+private fun clampEmbeddingPan(pan: Offset, scale: Float, canvasSize: IntSize): Offset {
+    if (canvasSize.width <= 0 || canvasSize.height <= 0) return pan
+    val maxX = canvasSize.width * (0.45f * scale + 0.25f)
+    val maxY = canvasSize.height * (0.45f * scale + 0.25f)
+    return Offset(
+        x = pan.x.coerceIn(-maxX, maxX),
+        y = pan.y.coerceIn(-maxY, maxY)
+    )
+}
 
 private val CLUSTER_ACCENT_PALETTE = listOf(
     Color(0xFF7C6CF0),
@@ -513,22 +529,67 @@ fun KnowledgeScreen(
                         val ratio = newScale / oldScale
                         val dx = centroid.x - cx - panOffset.x
                         val dy = centroid.y - cy - panOffset.y
-                        panOffset = Offset(
-                            x = panOffset.x + pan.x - dx * (ratio - 1f),
-                            y = panOffset.y + pan.y - dy * (ratio - 1f)
+                        panOffset = clampEmbeddingPan(
+                            Offset(
+                                x = panOffset.x + pan.x - dx * (ratio - 1f),
+                                y = panOffset.y + pan.y - dy * (ratio - 1f)
+                            ),
+                            newScale,
+                            canvasSize
                         )
                         scale = newScale
                     },
                     onOrbit3D = { dragX, dragY ->
-                        yawRad += dragX * 0.0085f
-                        pitchRad = (pitchRad + dragY * 0.0085f).coerceIn(-1.42f, 1.42f)
+                        val sensitivity = 0.0085f / scale.coerceIn(0.8f, 2.2f)
+                        yawRad += dragX * sensitivity
+                        pitchRad = (pitchRad + dragY * sensitivity).coerceIn(-1.42f, 1.42f)
+                    },
+                    onZoom3D = { zoom ->
+                        scale = (scale * zoom).coerceIn(EMBEDDING_MIN_SCALE, EMBEDDING_MAX_SCALE)
+                    },
+                    onDoubleTap = { tap ->
+                        if (is3DMode) {
+                            if (scale > 1.35f) {
+                                scale = 1f
+                                yawRad = 0.42f
+                                pitchRad = -0.28f
+                            } else {
+                                scale = 2.2f
+                            }
+                        } else {
+                            if (scale > 1.35f) {
+                                scale = 1f
+                                panOffset = Offset.Zero
+                            } else {
+                                val oldScale = scale
+                                val newScale = 2.4f.coerceIn(EMBEDDING_MIN_SCALE, EMBEDDING_MAX_SCALE)
+                                val cx = canvasSize.width * 0.5f
+                                val cy = canvasSize.height * 0.5f
+                                val ratio = newScale / oldScale
+                                val dx = tap.x - cx - panOffset.x
+                                val dy = tap.y - cy - panOffset.y
+                                panOffset = clampEmbeddingPan(
+                                    Offset(
+                                        x = panOffset.x - dx * (ratio - 1f),
+                                        y = panOffset.y - dy * (ratio - 1f)
+                                    ),
+                                    newScale,
+                                    canvasSize
+                                )
+                                scale = newScale
+                            }
+                        }
                     },
                     onZoomIn = {
                         val oldScale = scale
                         val newScale = (oldScale * EMBEDDING_ZOOM_STEP).coerceIn(EMBEDDING_MIN_SCALE, EMBEDDING_MAX_SCALE)
                         if (!is3DMode) {
                             val ratio = newScale / oldScale
-                            panOffset = Offset(panOffset.x * ratio, panOffset.y * ratio)
+                            panOffset = clampEmbeddingPan(
+                                Offset(panOffset.x * ratio, panOffset.y * ratio),
+                                newScale,
+                                canvasSize
+                            )
                         }
                         scale = newScale
                     },
@@ -537,7 +598,11 @@ fun KnowledgeScreen(
                         val newScale = (oldScale / EMBEDDING_ZOOM_STEP).coerceIn(EMBEDDING_MIN_SCALE, EMBEDDING_MAX_SCALE)
                         if (!is3DMode) {
                             val ratio = newScale / oldScale
-                            panOffset = Offset(panOffset.x * ratio, panOffset.y * ratio)
+                            panOffset = clampEmbeddingPan(
+                                Offset(panOffset.x * ratio, panOffset.y * ratio),
+                                newScale,
+                                canvasSize
+                            )
                         }
                         scale = newScale
                     },
@@ -843,6 +908,8 @@ private fun EmbeddingGraphCanvasCard(
     onCanvasSizeChanged: (IntSize) -> Unit,
     onTransform2D: (centroid: Offset, pan: Offset, zoom: Float) -> Unit,
     onOrbit3D: (dragX: Float, dragY: Float) -> Unit,
+    onZoom3D: (zoom: Float) -> Unit,
+    onDoubleTap: (Offset) -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
     onTapPhoto: (String) -> Unit,
@@ -1191,85 +1258,189 @@ private fun EmbeddingGraphCanvasCard(
                     }
                 }
             } else {
+                val currentIs3D by rememberUpdatedState(is3DMode)
+                val currentShowClusterBubbles2D by rememberUpdatedState(showClusterBubbles2D)
+                val currentOverviewClusterBubbles by rememberUpdatedState(overviewClusterBubbles)
+                val currentRenderedPhotoNodes by rememberUpdatedState(renderedPhotoNodes)
+                val currentNodes by rememberUpdatedState(nodes)
+                val currentViewportIndices2D by rememberUpdatedState(viewportIndices2D)
+                val currentNodes3D by rememberUpdatedState(nodes3D)
+                val currentNode3DIndexByUri by rememberUpdatedState(node3DIndexByUri)
+                val currentBuffers3D by rememberUpdatedState(buffers3D)
+                val currentProjected3DReady by rememberUpdatedState(projected3DReady)
+                val currentFocusedUri by rememberUpdatedState(focusedUri)
+                val currentScale by rememberUpdatedState(scale)
+                val currentPanOffset by rememberUpdatedState(panOffset)
+                val currentCanvasSize by rememberUpdatedState(canvasSize)
+                val currentOnTransform2D by rememberUpdatedState(onTransform2D)
+                val currentOnOrbit3D by rememberUpdatedState(onOrbit3D)
+                val currentOnZoom3D by rememberUpdatedState(onZoom3D)
+                val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
+                val currentOnTapPhoto by rememberUpdatedState(onTapPhoto)
+                val currentOnTapClusterBubble by rememberUpdatedState(onTapClusterBubble)
+                val currentOnTapEmpty by rememberUpdatedState(onTapEmpty)
+                val dotTapRadiusPx = with(density) { 20.dp.toPx() }
+                val tapPadPx = with(density) { 6.dp.toPx() }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .onSizeChanged(onCanvasSizeChanged)
-                        .pointerInput(is3DMode) {
-                            if (is3DMode) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    onOrbit3D(dragAmount.x, dragAmount.y)
-                                }
-                            } else {
-                                detectTransformGestures { centroid, pan, zoom, _ ->
-                                    onTransform2D(centroid, pan, zoom)
-                                }
-                            }
-                        }
-                        .pointerInput(
-                            is3DMode,
-                            showClusterBubbles2D,
-                            overviewClusterBubbles,
-                            renderedPhotoNodes,
-                            node3DIndexByUri,
-                            yawRad,
-                            pitchRad,
-                            scale,
-                            panOffset,
-                            canvasSize
-                        ) {
-                            detectTapGestures { tap ->
-                                val w = canvasSize.width.toFloat()
-                                val h = canvasSize.height.toFloat()
-                                val cx = w * 0.5f
-                                val cy = h * 0.5f
-                                val span = min(w, h) * 0.41f
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                val touchSlop = viewConfiguration.touchSlop
+                                var pastTouchSlop = false
+                                var zoomAccum = 1f
+                                var panAccum = Offset.Zero
 
-                                if (showClusterBubbles2D) {
-                                    val hitCluster = overviewClusterBubbles.minByOrNull { cluster ->
-                                        val sx = cluster.centerX * span * scale + cx + panOffset.x
-                                        val sy = cluster.centerY * span * scale + cy + panOffset.y
-                                        hypot(sx - tap.x, sy - tap.y)
-                                    }
-                                    if (hitCluster != null) {
-                                        val sx = hitCluster.centerX * span * scale + cx + panOffset.x
-                                        val sy = hitCluster.centerY * span * scale + cy + panOffset.y
-                                        if (hypot(sx - tap.x, sy - tap.y) <= clusterTapRadiusPx) {
-                                            onTapClusterBubble(hitCluster)
-                                            return@detectTapGestures
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val canceled = event.changes.any { it.isConsumed }
+                                    if (canceled) break
+
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    val centroid = event.calculateCentroid(useCurrent = true)
+
+                                    if (!pastTouchSlop) {
+                                        zoomAccum *= zoomChange
+                                        panAccum += panChange
+                                        val isMultiTouchZoom = pressedCount >= 2 && abs(1f - zoomAccum) > 0.04f
+                                        if (panAccum.getDistance() > touchSlop || isMultiTouchZoom) {
+                                            pastTouchSlop = true
                                         }
                                     }
-                                    onTapEmpty()
-                                    return@detectTapGestures
-                                }
 
-                                val candidates = if (is3DMode) renderedPhotoNodes.asReversed() else renderedPhotoNodes
-                                var bestUri: String? = null
-                                var bestDist = tapRadiusPx
-                                for (node in candidates) {
-                                    val sx: Float
-                                    val sy: Float
-                                    if (is3DMode) {
-                                        val i3 = node3DIndexByUri[node.uri] ?: continue
-                                        sx = buffers3D.screenX[i3]
-                                        sy = buffers3D.screenY[i3]
-                                    } else {
-                                        sx = node.x * span * scale + cx + panOffset.x
-                                        sy = node.y * span * scale + cy + panOffset.y
+                                    if (pastTouchSlop) {
+                                        if (currentIs3D) {
+                                            if (pressedCount >= 2 && zoomChange != 1f) {
+                                                currentOnZoom3D(zoomChange)
+                                            } else if (pressedCount == 1 && panChange != Offset.Zero) {
+                                                currentOnOrbit3D(panChange.x, panChange.y)
+                                            }
+                                        } else {
+                                            if (zoomChange != 1f || panChange != Offset.Zero) {
+                                                currentOnTransform2D(centroid, panChange, zoomChange)
+                                            }
+                                        }
+                                        event.changes.forEach { change ->
+                                            if (change.pressed) change.consume()
+                                        }
                                     }
-                                    val d = hypot(sx - tap.x, sy - tap.y)
-                                    if (d <= bestDist) {
-                                        bestDist = d
-                                        bestUri = node.uri
-                                    }
-                                }
-                                if (bestUri != null) {
-                                    onTapPhoto(bestUri)
-                                } else {
-                                    onTapEmpty()
-                                }
+                                } while (event.changes.any { it.pressed })
                             }
+                        }
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onDoubleTap = { tap ->
+                                    currentOnDoubleTap(tap)
+                                },
+                                onTap = { tap ->
+                                    val cSize = currentCanvasSize
+                                    val w = cSize.width.toFloat()
+                                    val h = cSize.height.toFloat()
+                                    if (w <= 0f || h <= 0f) return@detectTapGestures
+                                    val cx = w * 0.5f
+                                    val cy = h * 0.5f
+                                    val span = min(w, h) * 0.41f
+                                    val sc = currentScale
+                                    val pan = currentPanOffset
+
+                                    if (currentShowClusterBubbles2D) {
+                                        var bestCluster: EmbeddingCluster? = null
+                                        var bestDist = Float.MAX_VALUE
+                                        for (cluster in currentOverviewClusterBubbles) {
+                                            val sx = cluster.centerX * span * sc + cx + pan.x
+                                            val sy = cluster.centerY * span * sc + cy + pan.y
+                                            val bubbleHalfPx = (34f + min(cluster.memberUris.size.toFloat(), 40f) * 0.45f) * 0.5f * densityPxPerDp
+                                            val hitRadius = max(bubbleHalfPx + tapPadPx, clusterTapRadiusPx)
+                                            val d = hypot(sx - tap.x, sy - tap.y)
+                                            if (d <= hitRadius && d < bestDist) {
+                                                bestDist = d
+                                                bestCluster = cluster
+                                            }
+                                        }
+                                        if (bestCluster != null) {
+                                            currentOnTapClusterBubble(bestCluster)
+                                        } else {
+                                            currentOnTapEmpty()
+                                        }
+                                        return@detectTapGestures
+                                    }
+
+                                    if (currentIs3D) {
+                                        if (!currentProjected3DReady) {
+                                            currentOnTapEmpty()
+                                            return@detectTapGestures
+                                        }
+                                        val buf = currentBuffers3D
+                                        val idxMap = currentNode3DIndexByUri
+                                        val focused = currentFocusedUri
+                                        // Front-to-back depth-aware hit test: foreground photos win over occluded ones
+                                        for (node in currentRenderedPhotoNodes.asReversed()) {
+                                            val i3 = idxMap[node.uri] ?: continue
+                                            val sx = buf.screenX[i3]
+                                            val sy = buf.screenY[i3]
+                                            val baseDp = if (node.uri == focused) 44f else 28f
+                                            val cardHalfPx = (baseDp * buf.scale[i3]).coerceIn(16f, 54f) * 0.5f * densityPxPerDp
+                                            val hitRadius = max(cardHalfPx + tapPadPx, tapRadiusPx * 0.85f)
+                                            if (hypot(sx - tap.x, sy - tap.y) <= hitRadius) {
+                                                currentOnTapPhoto(node.uri)
+                                                return@detectTapGestures
+                                            }
+                                        }
+                                        // Fallback: front-most visible 3D dot near tap
+                                        var bestDotUri: String? = null
+                                        var bestDepth = Float.NEGATIVE_INFINITY
+                                        val n3d = currentNodes3D
+                                        for (i in n3d.indices) {
+                                            val d = hypot(buf.screenX[i] - tap.x, buf.screenY[i] - tap.y)
+                                            if (d <= dotTapRadiusPx && buf.depth[i] > bestDepth) {
+                                                bestDepth = buf.depth[i]
+                                                bestDotUri = n3d[i].uri
+                                            }
+                                        }
+                                        if (bestDotUri != null) currentOnTapPhoto(bestDotUri) else currentOnTapEmpty()
+                                    } else {
+                                        val zoomScale = sc.coerceIn(0.85f, 1.75f)
+                                        val focused = currentFocusedUri
+                                        var bestUri: String? = null
+                                        var bestDist = Float.MAX_VALUE
+                                        for (node in currentRenderedPhotoNodes) {
+                                            val sx = node.x * span * sc + cx + pan.x
+                                            val sy = node.y * span * sc + cy + pan.y
+                                            val cardHalfPx = ((if (node.uri == focused) 46f else 30f) * (0.72f + 0.28f * zoomScale)) * 0.5f * densityPxPerDp
+                                            val hitRadius = max(cardHalfPx + tapPadPx, tapRadiusPx)
+                                            val d = hypot(sx - tap.x, sy - tap.y)
+                                            if (d <= hitRadius && d < bestDist) {
+                                                bestDist = d
+                                                bestUri = node.uri
+                                            }
+                                        }
+                                        if (bestUri != null) {
+                                            currentOnTapPhoto(bestUri)
+                                            return@detectTapGestures
+                                        }
+                                        // Fallback: nearest visible 2D dot near tap
+                                        val allNodes = currentNodes
+                                        var bestDotUri: String? = null
+                                        var bestDotDist = dotTapRadiusPx
+                                        for (idx in currentViewportIndices2D) {
+                                            val node = allNodes[idx]
+                                            val sx = node.x * span * sc + cx + pan.x
+                                            val sy = node.y * span * sc + cy + pan.y
+                                            val d = hypot(sx - tap.x, sy - tap.y)
+                                            if (d <= bestDotDist) {
+                                                bestDotDist = d
+                                                bestDotUri = node.uri
+                                            }
+                                        }
+                                        if (bestDotUri != null) currentOnTapPhoto(bestDotUri) else currentOnTapEmpty()
+                                    }
+                                }
+                            )
                         }
                 ) {
                     // Layer 1: Heatmap (2D) + Bounded Similarity Edges + Viewport/3D Dots

@@ -438,16 +438,25 @@ private fun MediaSimilarityConstellation(
     val nodeByUri = remember(graph.nodes) { graph.nodes.associateBy { it.mediaUri } }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val expansionFraction by animateFloatAsState(
+            targetValue = if (drawerExpanded) 1f else 0f,
+            animationSpec = spring(dampingRatio = 1f, stiffness = 420f),
+            label = "knowledge_drawer_expansion"
+        )
         val graphCardHeight = if (graphExpanded) maxHeight else maxHeight * 0.53f
-        val drawerCardHeight = if (drawerExpanded) maxHeight else maxHeight * 0.46f
+        val drawerCardHeight = androidx.compose.ui.unit.lerp(
+            maxHeight * 0.46f,
+            maxHeight,
+            expansionFraction.coerceIn(0f, 1f)
+        )
         val graphOuterPadding = if (graphExpanded) 0.dp else 16.dp
-        val drawerHorizontalPadding = if (drawerExpanded) 0.dp else 16.dp
-        val drawerTopPadding = if (drawerExpanded) 0.dp else 6.dp
-        val drawerBottomPadding = if (drawerExpanded) 0.dp else 12.dp
-        val drawerCornerRadius = if (drawerExpanded) 0.dp else 20.dp
+        val drawerHorizontalPadding = androidx.compose.ui.unit.lerp(16.dp, 0.dp, expansionFraction)
+        val drawerTopPadding = androidx.compose.ui.unit.lerp(6.dp, 0.dp, expansionFraction)
+        val drawerBottomPadding = androidx.compose.ui.unit.lerp(12.dp, 0.dp, expansionFraction)
+        val drawerCornerRadius = androidx.compose.ui.unit.lerp(20.dp, 0.dp, expansionFraction)
 
         Box(Modifier.fillMaxSize()) {
-            if (!drawerExpanded) {
+            if (!graphExpanded) {
                 Card(
                     modifier = Modifier
                         .align(Alignment.TopCenter)

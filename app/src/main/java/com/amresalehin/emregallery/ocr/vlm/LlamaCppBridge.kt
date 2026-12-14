@@ -49,6 +49,7 @@ interface DeepReadBackend {
 
 object LlamaCppBridge : DeepReadBackend {
     private const val NATIVE_LIB_NAME = "emre_llama_ocr"
+    private const val MAX_DECODE_DIMENSION_PX = 4096
 
     @Volatile
     private var loadAttempted = false
@@ -90,7 +91,21 @@ object LlamaCppBridge : DeepReadBackend {
         check(ensureLoaded()) {
             "On-device llama.cpp native runtime (lib$NATIVE_LIB_NAME.so) is not packaged in this build."
         }
-        val decoded = BitmapFactory.decodeFile(imagePath)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(imagePath, bounds)
+        var sampleSize = 1
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            while (bounds.outWidth / sampleSize > MAX_DECODE_DIMENSION_PX ||
+                bounds.outHeight / sampleSize > MAX_DECODE_DIMENSION_PX
+            ) {
+                sampleSize *= 2
+            }
+        }
+        val decodeOptions = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeFile(imagePath, decodeOptions)
             ?: error("Could not decode image at $imagePath for Deep Read.")
         return try {
             val rgb = bitmapToRgbBytes(decoded)
@@ -180,13 +195,19 @@ object LlamaCppBridge : DeepReadBackend {
             bitmap
         } else {
             bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                ?: error("Failed to convert bitmap to ARGB_8888")
         }
         try {
             val width = argbBitmap.width
             val height = argbBitmap.height
+            require(width > 0 && height > 0) { "Invalid bitmap dimensions: ${width}x${height}" }
+            val rgbByteCount = width.toLong() * height.toLong() * 3L
+            require(rgbByteCount <= Int.MAX_VALUE) {
+                "Bitmap dimensions ${width}x${height} exceed maximum RGB buffer size"
+            }
             val pixels = IntArray(width * height)
             argbBitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-            val rgb = ByteArray(pixels.size * 3)
+            val rgb = ByteArray(rgbByteCount.toInt())
             var out = 0
             for (pixel in pixels) {
                 rgb[out++] = ((pixel shr 16) and 0xFF).toByte()

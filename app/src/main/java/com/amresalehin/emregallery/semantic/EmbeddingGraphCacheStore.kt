@@ -87,36 +87,46 @@ class EmbeddingGraphCacheStore(context: Context) : SQLiteOpenHelper(
 
     fun loadIfMatching(modelId: String, expectedSignature: String): EmbeddingGraphSnapshot? {
         val db = readableDatabase
-        var computedAt = 0L
-        var matches = false
-        db.rawQuery(
-            "SELECT signature_hash, computed_at_millis FROM $TABLE_META WHERE model_id = ?",
-            arrayOf(modelId)
-        ).use { cursor ->
-            if (cursor.moveToFirst()) {
-                matches = cursor.getString(0) == expectedSignature
-                computedAt = cursor.getLong(1)
+        db.beginTransactionNonExclusive()
+        return try {
+            var computedAt = 0L
+            var matches = false
+            db.rawQuery(
+                "SELECT signature_hash, computed_at_millis FROM $TABLE_META WHERE model_id = ?",
+                arrayOf(modelId)
+            ).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    matches = cursor.getString(0) == expectedSignature
+                    computedAt = cursor.getLong(1)
+                }
             }
+            if (!matches) return null
+            loadSnapshotInternal(db, modelId, expectedSignature, computedAt)
+        } finally {
+            db.endTransaction()
         }
-        if (!matches) return null
-        return loadSnapshotInternal(db, modelId, expectedSignature, computedAt)
     }
 
     fun loadLatest(modelId: String): EmbeddingGraphSnapshot? {
         val db = readableDatabase
-        var signatureHash: String? = null
-        var computedAt = 0L
-        db.rawQuery(
-            "SELECT signature_hash, computed_at_millis FROM $TABLE_META WHERE model_id = ?",
-            arrayOf(modelId)
-        ).use { cursor ->
-            if (cursor.moveToFirst()) {
-                signatureHash = cursor.getString(0)
-                computedAt = cursor.getLong(1)
+        db.beginTransactionNonExclusive()
+        return try {
+            var signatureHash: String? = null
+            var computedAt = 0L
+            db.rawQuery(
+                "SELECT signature_hash, computed_at_millis FROM $TABLE_META WHERE model_id = ?",
+                arrayOf(modelId)
+            ).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    signatureHash = cursor.getString(0)
+                    computedAt = cursor.getLong(1)
+                }
             }
+            val sig = signatureHash ?: return null
+            loadSnapshotInternal(db, modelId, sig, computedAt)
+        } finally {
+            db.endTransaction()
         }
-        val sig = signatureHash ?: return null
-        return loadSnapshotInternal(db, modelId, sig, computedAt)
     }
 
     private fun loadSnapshotInternal(
@@ -210,50 +220,50 @@ class EmbeddingGraphCacheStore(context: Context) : SQLiteOpenHelper(
             }
             db.insertWithOnConflict(TABLE_META, null, metaCv, SQLiteDatabase.CONFLICT_REPLACE)
 
-            val nodeStmt = db.compileStatement(
+            db.compileStatement(
                 "INSERT OR REPLACE INTO $TABLE_NODES (model_id, media_uri, x, y, z, cluster_id, degree) VALUES (?, ?, ?, ?, ?, ?, ?)"
-            )
-            for (node in snapshot.nodes) {
-                nodeStmt.clearBindings()
-                nodeStmt.bindString(1, snapshot.modelId)
-                nodeStmt.bindString(2, node.uri)
-                nodeStmt.bindDouble(3, node.x.toDouble())
-                nodeStmt.bindDouble(4, node.y.toDouble())
-                nodeStmt.bindDouble(5, node.z.toDouble())
-                nodeStmt.bindLong(6, node.clusterId.toLong())
-                nodeStmt.bindLong(7, node.degree.toLong())
-                nodeStmt.executeInsert()
+            ).use { nodeStmt ->
+                for (node in snapshot.nodes) {
+                    nodeStmt.clearBindings()
+                    nodeStmt.bindString(1, snapshot.modelId)
+                    nodeStmt.bindString(2, node.uri)
+                    nodeStmt.bindDouble(3, node.x.toDouble())
+                    nodeStmt.bindDouble(4, node.y.toDouble())
+                    nodeStmt.bindDouble(5, node.z.toDouble())
+                    nodeStmt.bindLong(6, node.clusterId.toLong())
+                    nodeStmt.bindLong(7, node.degree.toLong())
+                    nodeStmt.executeInsert()
+                }
             }
-            nodeStmt.close()
 
-            val edgeStmt = db.compileStatement(
+            db.compileStatement(
                 "INSERT INTO $TABLE_EDGES (model_id, source_uri, target_uri, similarity) VALUES (?, ?, ?, ?)"
-            )
-            for (edge in snapshot.edges) {
-                edgeStmt.clearBindings()
-                edgeStmt.bindString(1, snapshot.modelId)
-                edgeStmt.bindString(2, edge.sourceUri)
-                edgeStmt.bindString(3, edge.targetUri)
-                edgeStmt.bindDouble(4, edge.similarity.toDouble())
-                edgeStmt.executeInsert()
+            ).use { edgeStmt ->
+                for (edge in snapshot.edges) {
+                    edgeStmt.clearBindings()
+                    edgeStmt.bindString(1, snapshot.modelId)
+                    edgeStmt.bindString(2, edge.sourceUri)
+                    edgeStmt.bindString(3, edge.targetUri)
+                    edgeStmt.bindDouble(4, edge.similarity.toDouble())
+                    edgeStmt.executeInsert()
+                }
             }
-            edgeStmt.close()
 
-            val clusterStmt = db.compileStatement(
+            db.compileStatement(
                 "INSERT OR REPLACE INTO $TABLE_CLUSTERS (model_id, cluster_id, cover_uri, center_x, center_y, center_z, color_index) VALUES (?, ?, ?, ?, ?, ?, ?)"
-            )
-            for (cluster in snapshot.clusters) {
-                clusterStmt.clearBindings()
-                clusterStmt.bindString(1, snapshot.modelId)
-                clusterStmt.bindLong(2, cluster.id.toLong())
-                clusterStmt.bindString(3, cluster.coverUri)
-                clusterStmt.bindDouble(4, cluster.centerX.toDouble())
-                clusterStmt.bindDouble(5, cluster.centerY.toDouble())
-                clusterStmt.bindDouble(6, cluster.centerZ.toDouble())
-                clusterStmt.bindLong(7, cluster.colorIndex.toLong())
-                clusterStmt.executeInsert()
+            ).use { clusterStmt ->
+                for (cluster in snapshot.clusters) {
+                    clusterStmt.clearBindings()
+                    clusterStmt.bindString(1, snapshot.modelId)
+                    clusterStmt.bindLong(2, cluster.id.toLong())
+                    clusterStmt.bindString(3, cluster.coverUri)
+                    clusterStmt.bindDouble(4, cluster.centerX.toDouble())
+                    clusterStmt.bindDouble(5, cluster.centerY.toDouble())
+                    clusterStmt.bindDouble(6, cluster.centerZ.toDouble())
+                    clusterStmt.bindLong(7, cluster.colorIndex.toLong())
+                    clusterStmt.executeInsert()
+                }
             }
-            clusterStmt.close()
 
             db.setTransactionSuccessful()
         } finally {

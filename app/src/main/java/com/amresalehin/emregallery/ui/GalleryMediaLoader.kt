@@ -9,6 +9,8 @@ import android.provider.MediaStore
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import com.amresalehin.emregallery.data.HiddenMediaScanner
 import com.amresalehin.emregallery.data.LockedVaultManager
 import com.amresalehin.emregallery.data.MediaCatalogCache
@@ -21,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 @Immutable
 data class MediaLibraryState(
@@ -73,6 +77,9 @@ class GalleryMediaLoader(
     private var mediaStoreItems: List<MediaItem> = emptyList()
     @Volatile
     private var hiddenItems: List<MediaItem> = emptyList()
+    @Volatile
+    private var hasCompletedLiveSync: Boolean = false
+    private val activeUserRefreshCount = AtomicInteger(0)
     private var hiddenScanJob: Job? = null
 
     private fun combinedMedia(): List<MediaItem> {
@@ -111,9 +118,14 @@ class GalleryMediaLoader(
         if (visibleHiddenFoldersLower.isEmpty()) return
         hiddenScanJob?.cancel()
         hiddenScanJob = scope.launch {
-            val scanned = runCatching {
+            val scanned = try {
                 HiddenMediaScanner.scanHiddenMedia(appContext, mediaStoreItems)
-            }.getOrDefault(emptyList())
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            ensureActive()
             if (visibleHiddenFoldersLower.isEmpty()) return@launch
             hiddenItems = scanned
             _state.update { current ->
@@ -188,7 +200,7 @@ class GalleryMediaLoader(
                 legacy
             }
 
-            if (cachedCatalog.isNotEmpty() && cachedCatalog.size > mediaStoreItems.size) {
+            if (!hasCompletedLiveSync && cachedCatalog.isNotEmpty() && cachedCatalog.size > mediaStoreItems.size) {
                 mediaStoreItems = cachedCatalog
                 _state.update {
                     it.copy(
@@ -219,36 +231,55 @@ class GalleryMediaLoader(
      */
     fun refreshMedia(userInitiated: Boolean = false) {
         scope.launch {
-            val startTime = System.currentTimeMillis()
-            _state.update { current ->
-                current.copy(
-                    isRefreshing = userInitiated,
-                    loading = current.media.isEmpty() && hasPermissionProvider(),
-                    mediaLoadError = false,
-                    hasMoreMedia = false,
-                    isLoadingMoreMedia = false,
-                    isHydratingMediaOutline = false,
-                    autoLoadBlockedDestination = null
-                )
-            }
-
-            val successful = if (hasPermissionProvider()) synchronizeAndPublishCatalog() else false
-
             if (userInitiated) {
-                val elapsed = System.currentTimeMillis() - startTime
-                if (elapsed < MIN_REFRESH_INDICATOR_MS) {
-                    delay(MIN_REFRESH_INDICATOR_MS - elapsed)
-                }
+                activeUserRefreshCount.incrementAndGet()
             }
-            _state.update { current ->
-                current.copy(
-                    loading = false,
-                    isRefreshing = false,
-                    mediaLoadError = !successful && current.media.isEmpty(),
-                    hasMoreMedia = false,
-                    isLoadingMoreMedia = false,
-                    isHydratingMediaOutline = false
-                )
+            var decremented = false
+            try {
+                val startTime = System.currentTimeMillis()
+                _state.update { current ->
+                    current.copy(
+                        isRefreshing = activeUserRefreshCount.get() > 0,
+                        loading = current.media.isEmpty() && hasPermissionProvider(),
+                        mediaLoadError = false,
+                        hasMoreMedia = false,
+                        isLoadingMoreMedia = false,
+                        isHydratingMediaOutline = false,
+                        autoLoadBlockedDestination = null
+                    )
+                }
+
+                val successful = if (hasPermissionProvider()) synchronizeAndPublishCatalog() else false
+
+                if (userInitiated) {
+                    val elapsed = System.currentTimeMillis() - startTime
+                    if (elapsed < MIN_REFRESH_INDICATOR_MS) {
+                        delay(MIN_REFRESH_INDICATOR_MS - elapsed)
+                    }
+                }
+                val remainingUserRefreshes = if (userInitiated) {
+                    decremented = true
+                    activeUserRefreshCount.decrementAndGet().coerceAtLeast(0)
+                } else {
+                    activeUserRefreshCount.get()
+                }
+                _state.update { current ->
+                    current.copy(
+                        loading = false,
+                        isRefreshing = remainingUserRefreshes > 0,
+                        mediaLoadError = !successful && current.media.isEmpty(),
+                        hasMoreMedia = false,
+                        isLoadingMoreMedia = false,
+                        isHydratingMediaOutline = false
+                    )
+                }
+            } finally {
+                if (userInitiated && !decremented) {
+                    val remaining = activeUserRefreshCount.decrementAndGet().coerceAtLeast(0)
+                    _state.update { current ->
+                        current.copy(isRefreshing = remaining > 0)
+                    }
+                }
             }
         }
     }
@@ -285,6 +316,7 @@ class GalleryMediaLoader(
         if (!result.successful) return@withLock false
 
         mediaStoreItems = result.items
+        hasCompletedLiveSync = true
         if (visibleHiddenFoldersLower.isNotEmpty()) {
             hiddenItems = runCatching {
                 HiddenMediaScanner.scanHiddenMedia(appContext, mediaStoreItems)
@@ -325,6 +357,7 @@ fun MediaStoreObserverEffect(
     context: Context,
     onMediaStoreChanged: () -> Unit
 ) {
+    val latestOnMediaStoreChanged by rememberUpdatedState(onMediaStoreChanged)
     DisposableEffect(context) {
         val handler = Handler(Looper.getMainLooper())
         var pendingRefresh: Runnable? = null
@@ -333,7 +366,7 @@ fun MediaStoreObserverEffect(
                 pendingRefresh?.let(handler::removeCallbacks)
                 val task = Runnable {
                     pendingRefresh = null
-                    onMediaStoreChanged()
+                    latestOnMediaStoreChanged()
                 }
                 pendingRefresh = task
                 handler.postDelayed(task, 450L)

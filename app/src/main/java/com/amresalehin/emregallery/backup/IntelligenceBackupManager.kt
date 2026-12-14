@@ -377,7 +377,7 @@ object IntelligenceBackupManager {
                     if (remapResult.uriMap.isNotEmpty() || dbName == "emre_ai_metadata.db") {
                         BackupDatabaseRewriter.rewriteStagedDatabase(stagedDb, dbName, remapResult.uriMap)
                     }
-                    val finalStagedDb = if (restoreMode == RestoreMode.MERGE && dbName == "emre_ai_metadata.db") {
+                    val finalStagedDb = if (restoreMode == RestoreMode.MERGE) {
                         val liveDb = appCtx.getDatabasePath(dbName)
                         if (liveDb.isFile && liveDb.length() > 0L) {
                             val liveSnapshot = File(stagingDir, "live_$dbName")
@@ -385,7 +385,11 @@ object IntelligenceBackupManager {
                             runCatching {
                                 snapshotDatabaseForExport(liveDb, liveSnapshot)
                                 if (BackupDatabaseRewriter.validateSqliteFile(liveSnapshot)) {
-                                    BackupDatabaseRewriter.mergeAiMetadataDatabase(liveSnapshot, stagedDb, mergedDb)
+                                    if (dbName == "emre_ai_metadata.db") {
+                                        BackupDatabaseRewriter.mergeAiMetadataDatabase(liveSnapshot, stagedDb, mergedDb)
+                                    } else {
+                                        BackupDatabaseRewriter.mergeGenericDatabase(liveSnapshot, stagedDb, mergedDb, dbName)
+                                    }
                                     if (BackupDatabaseRewriter.validateSqliteFile(mergedDb)) mergedDb else stagedDb
                                 } else {
                                     stagedDb
@@ -479,6 +483,9 @@ object IntelligenceBackupManager {
                 val liveDb = appCtx.getDatabasePath(dbName)
                 val parent = liveDb.parentFile
                 parent?.mkdirs()
+                if (liveDb.isFile) {
+                    checkpointDatabase(liveDb)
+                }
                 deleteSqliteSidecars(liveDb)
 
                 val tmpTarget = File(parent, "$dbName.restore.tmp")

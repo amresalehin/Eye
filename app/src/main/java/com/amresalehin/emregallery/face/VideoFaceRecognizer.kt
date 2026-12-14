@@ -6,6 +6,7 @@ import android.graphics.RectF
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import kotlinx.coroutines.CancellationException
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -519,10 +520,16 @@ object VideoFaceRecognizer {
                             faces = obs
                         )
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Skip a bad/corrupt frame without aborting the remaining sampled frames.
                 } finally {
                     if (!frame.isRecycled) frame.recycle()
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             // Unreadable or unsupported codec returns whatever frames were successfully sampled.
         } finally {
@@ -532,7 +539,7 @@ object VideoFaceRecognizer {
     }
 
     private fun extractScaledFrame(retriever: MediaMetadataRetriever, timeUs: Long): Bitmap? {
-        return runCatching {
+        val raw = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 retriever.getScaledFrameAtTime(
                     timeUs,
@@ -543,6 +550,12 @@ object VideoFaceRecognizer {
             } else {
                 retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             }
-        }.getOrNull()
+        }.getOrNull() ?: return null
+        if (raw.config == Bitmap.Config.ARGB_8888) return raw
+        val converted = runCatching { raw.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+        if (converted !== raw && !raw.isRecycled) {
+            raw.recycle()
+        }
+        return converted
     }
 }

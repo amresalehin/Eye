@@ -398,50 +398,50 @@ class FaceIndexingRepository(
                     failedList.add(item.uri to errorDetail)
                     failed++
                     lastItemStatus = "Failed: $errorDetail"
-                } finally {
-                    processed++
-                    lastCompletedItemName = itemName
-                    lastCompletedItemStatus = lastItemStatus
-                    lastCompletedItemFaces = currentItemFacesCount
-                    val completedPct = if (totalPending > 0) (processed * 100 / totalPending) else 100
-                    detectionStage = StageProgress(
-                        state = if (processed >= totalPending) StageState.COMPLETED else StageState.RUNNING,
-                        processed = processed,
-                        total = totalPending,
-                        percentage = completedPct
-                    )
-                    embeddingStage = StageProgress(
-                        state = if (processed >= totalPending) StageState.COMPLETED else StageState.RUNNING,
-                        processed = processed,
-                        total = totalPending,
-                        percentage = completedPct
-                    )
-
-                    onProgress(
-                        FaceIndexingProgress(
-                            processed = processed,
-                            total = totalPending,
-                            facesFound = facesFound,
-                            photosWithFaces = photosWithFaces,
-                            failed = failed,
-                            currentItemName = itemName,
-                            currentItemStatus = lastItemStatus,
-                            currentItemFaces = currentItemFacesCount,
-                            engineId = engineId,
-                            engineName = engineFactory.displayName,
-                            detectionStage = detectionStage,
-                            embeddingStage = embeddingStage,
-                            clusteringStage = clusteringStage,
-                            failedItems = failedList.toList()
-                        )
-                    )
-                    // Thermal throttling prevention: duty-cycle cooling pause between photos keeps
-                    // CPU core temperatures within safe limits and prevents system thermal throttling.
-                    if (cooldownMillis > 0L) {
-                        kotlinx.coroutines.delay(cooldownMillis)
-                    }
-                    kotlinx.coroutines.yield()
                 }
+
+                processed++
+                lastCompletedItemName = itemName
+                lastCompletedItemStatus = lastItemStatus
+                lastCompletedItemFaces = currentItemFacesCount
+                val completedPct = if (totalPending > 0) (processed * 100 / totalPending) else 100
+                detectionStage = StageProgress(
+                    state = if (processed >= totalPending) StageState.COMPLETED else StageState.RUNNING,
+                    processed = processed,
+                    total = totalPending,
+                    percentage = completedPct
+                )
+                embeddingStage = StageProgress(
+                    state = if (processed >= totalPending) StageState.COMPLETED else StageState.RUNNING,
+                    processed = processed,
+                    total = totalPending,
+                    percentage = completedPct
+                )
+
+                onProgress(
+                    FaceIndexingProgress(
+                        processed = processed,
+                        total = totalPending,
+                        facesFound = facesFound,
+                        photosWithFaces = photosWithFaces,
+                        failed = failed,
+                        currentItemName = itemName,
+                        currentItemStatus = lastItemStatus,
+                        currentItemFaces = currentItemFacesCount,
+                        engineId = engineId,
+                        engineName = engineFactory.displayName,
+                        detectionStage = detectionStage,
+                        embeddingStage = embeddingStage,
+                        clusteringStage = clusteringStage,
+                        failedItems = failedList.toList()
+                    )
+                )
+                // Thermal throttling prevention: duty-cycle cooling pause between photos keeps
+                // CPU core temperatures within safe limits and prevents system thermal throttling.
+                if (cooldownMillis > 0L) {
+                    kotlinx.coroutines.delay(cooldownMillis)
+                }
+                kotlinx.coroutines.yield()
             }
 
             // Group only after photo embeddings finish, but retry when all photos are already indexed.

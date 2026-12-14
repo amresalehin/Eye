@@ -120,6 +120,9 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
     private var computeJob: Job? = null
     private var searchJob: Job? = null
     private var debouncedUpdateJob: Job? = null
+    private var neighborsJob: Job? = null
+    @Volatile
+    private var activeFocusedUri: String? = null
     @Volatile
     private var inFlightComputeKey: String? = null
     @Volatile
@@ -485,11 +488,13 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun loadSimilarNeighbors(focusedUri: String?) {
+        neighborsJob?.cancel()
+        activeFocusedUri = focusedUri
         if (focusedUri == null) {
             _uiState.update { it.copy(focusedNeighbors = emptyList()) }
             return
         }
-        viewModelScope.launch {
+        neighborsJob = viewModelScope.launch {
             val modelId = _uiState.value.activeModelId
             val nodeUris = _uiState.value.nodes.mapTo(HashSet()) { it.uri }
             val neighbors = withContext(Dispatchers.Default) {
@@ -502,7 +507,9 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                     .filter { it.mediaUri in nodeUris }
                     .map { SimilarPhotoNeighbor(uri = it.mediaUri, similarity = it.similarity) }
             }
-            _uiState.update { it.copy(focusedNeighbors = neighbors) }
+            if (activeFocusedUri == focusedUri) {
+                _uiState.update { it.copy(focusedNeighbors = neighbors) }
+            }
         }
     }
 

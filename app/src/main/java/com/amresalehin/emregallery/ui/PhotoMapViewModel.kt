@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,6 +96,7 @@ object PhotoMapBackgroundIndexer {
                     entry.point?.let { locatedMap[uri] = it }
                 }
                 val uncachedItems = if (forceRescan) media else media.filterNot { cached.containsKey(it.uri) }
+                ensureActive()
                 _snapshot.update { prev ->
                     prev.copy(
                         cachedLocations = HashMap(locatedMap),
@@ -108,7 +110,7 @@ object PhotoMapBackgroundIndexer {
 
                 var scanned = 0
                 for (item in uncachedItems) {
-                    if (!isActive) break
+                    ensureActive()
                     UiResponsivenessCoordinator.awaitUiIdle()
                     val point = PhotoMapLocationCache.extractLocation(appContext, item.uri, isVideo = item.isVideo)
                     locationCache.save(item.uri, point)
@@ -117,6 +119,7 @@ object PhotoMapBackgroundIndexer {
                     }
                     scanned++
                     if (scanned % 64 == 0 || scanned == uncachedItems.size) {
+                        ensureActive()
                         val copyMap = HashMap(locatedMap)
                         val currentScanned = scanned
                         _snapshot.update { prev ->
@@ -131,6 +134,7 @@ object PhotoMapBackgroundIndexer {
                         yield()
                     }
                 }
+                ensureActive()
                 _snapshot.update { prev ->
                     prev.copy(
                         cachedLocations = HashMap(locatedMap),

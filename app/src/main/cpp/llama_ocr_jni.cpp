@@ -295,15 +295,59 @@ struct OcrRuntimeState {
 OcrRuntimeState g_runtime;
 
 std::string jstring_to_utf8(JNIEnv * env, jstring value) {
-    if (value == nullptr) return {};
-    const char * chars = env->GetStringUTFChars(value, nullptr);
+    if (value == nullptr || env->ExceptionCheck()) return {};
+    const jsize len = env->GetStringLength(value);
+    if (len <= 0 || env->ExceptionCheck()) return {};
+    const jchar * chars = env->GetStringChars(value, nullptr);
     if (chars == nullptr) return {};
-    std::string out(chars);
-    env->ReleaseStringUTFChars(value, chars);
+
+    std::string out;
+    out.reserve(static_cast<size_t>(len));
+
+    auto append_codepoint = [&out](uint32_t cp) {
+        if (cp <= 0x7F) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp <= 0x7FF) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp <= 0xFFFF) {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp <= 0x10FFFF) {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    };
+
+    for (jsize i = 0; i < len; ++i) {
+        const uint32_t u = chars[i];
+        if (u >= 0xD800 && u <= 0xDBFF) {
+            if (i + 1 < len) {
+                const uint32_t low = chars[i + 1];
+                if (low >= 0xDC00 && low <= 0xDFFF) {
+                    const uint32_t cp = 0x10000 + (((u - 0xD800) << 10) | (low - 0xDC00));
+                    append_codepoint(cp);
+                    ++i;
+                    continue;
+                }
+            }
+            append_codepoint(0xFFFD);
+        } else if (u >= 0xDC00 && u <= 0xDFFF) {
+            append_codepoint(0xFFFD);
+        } else {
+            append_codepoint(u);
+        }
+    }
+
+    env->ReleaseStringChars(value, chars);
     return out;
 }
 
 void throw_illegal_state(JNIEnv * env, const std::string & message) {
+    if (env->ExceptionCheck()) return;
     jclass ex_class = env->FindClass("java/lang/IllegalStateException");
     if (ex_class != nullptr) {
         env->ThrowNew(ex_class, message.c_str());
@@ -436,7 +480,7 @@ std::string apply_model_template(const llama_model * model, const std::string & 
             buf.data(),
             static_cast<int32_t>(buf.size())
         );
-        if (res > static_cast<int32_t>(buf.size())) {
+        if (res >= static_cast<int32_t>(buf.size())) {
             buf.resize(static_cast<size_t>(res) + 1, '\0');
             res = llama_chat_apply_template(
                 tmpl,
@@ -447,7 +491,7 @@ std::string apply_model_template(const llama_model * model, const std::string & 
                 static_cast<int32_t>(buf.size())
             );
         }
-        if (res > 0) {
+        if (res > 0 && static_cast<size_t>(res) < buf.size()) {
             return append_no_think_suffix_if_needed(tmpl, std::string(buf.data(), static_cast<size_t>(res)));
         }
 
@@ -718,7 +762,7 @@ std::string apply_text_chat_template(const llama_model * model, const std::strin
             buf.data(),
             static_cast<int32_t>(buf.size())
         );
-        if (res > static_cast<int32_t>(buf.size())) {
+        if (res >= static_cast<int32_t>(buf.size())) {
             buf.resize(static_cast<size_t>(res) + 1, '\0');
             res = llama_chat_apply_template(
                 tmpl,
@@ -729,7 +773,7 @@ std::string apply_text_chat_template(const llama_model * model, const std::strin
                 static_cast<int32_t>(buf.size())
             );
         }
-        if (res > 0) {
+        if (res > 0 && static_cast<size_t>(res) < buf.size()) {
             return append_no_think_suffix_if_needed(tmpl, std::string(buf.data(), static_cast<size_t>(res)));
         }
         if (std::strstr(tmpl, "[gMASK]<sop>") != nullptr) {

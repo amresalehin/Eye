@@ -10,6 +10,7 @@ import com.amresalehin.emregallery.semantic.ClipOnnxEngine
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.semantic.SemanticModelManager
+import com.amresalehin.emregallery.semantic.SemanticVectorMath
 import java.util.Locale
 import kotlin.math.sqrt
 
@@ -336,13 +337,40 @@ object PetRecognitionEngine {
         val uniqueUris = candidateUris.distinct()
         if (uniqueUris.isEmpty()) return PetRecognitionRunResult(0, 0, 0)
 
-        val aiAnalyses = runCatching {
-            AiMetadataStore.getInstance(context).getAllCompleted()
-        }.getOrDefault(emptyMap())
+        val aiStore = runCatching { AiMetadataStore.getInstance(context) }.getOrNull()
+        val aiAnalyses = HashMap<String, AiMediaAnalysis>(uniqueUris.size)
+        if (aiStore != null) {
+            for (uri in uniqueUris) {
+                runCatching { aiStore.getAnalysis(uri) }
+                    .getOrNull()
+                    ?.takeIf { it.isCompleted }
+                    ?.let { aiAnalyses[uri] = it }
+            }
+        }
 
         val selectedProfile = SemanticIndexingSettings.getSelectedProfile(context)
         val semanticVectors = runCatching {
-            SemanticEmbeddingStore.getInstance(context).getAllVectors(selectedProfile.visionModelId)
+            val semDb = SemanticEmbeddingStore.getInstance(context).readableDatabase
+            val out = HashMap<String, FloatArray>(uniqueUris.size)
+            uniqueUris.chunked(900).forEach { chunk ->
+                val placeholders = chunk.joinToString(",") { "?" }
+                val args = arrayOf(selectedProfile.visionModelId) + chunk.toTypedArray()
+                semDb.rawQuery(
+                    "SELECT media_uri, dim, embedding FROM semantic_embeddings WHERE model_id = ? AND media_uri IN ($placeholders)",
+                    args
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val uri = cursor.getString(0)
+                        val dim = cursor.getInt(1)
+                        val blob = cursor.getBlob(2)
+                        val vec = SemanticVectorMath.fromByteArray(blob, dim)
+                        if (vec != null) {
+                            out[uri] = vec
+                        }
+                    }
+                }
+            }
+            out
         }.getOrDefault(emptyMap())
 
         val semanticSpeciesPrototypes = LinkedHashMap<PetSpecies, FloatArray>()

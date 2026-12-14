@@ -459,13 +459,14 @@ fun HomeScreen(
     }
     val normalizedGridStyle = normalizeHomeGridStyle(gridStyle)
     val isTrueMosaic = normalizedGridStyle == "mosaic"
-    remember(
+    val initialCollectionGridSeed = remember(
         persistentGridState,
         isCollectionMediaView,
         effectiveDisplayMedia,
         sortOrder,
         groupBy,
         folderSortOrder,
+        randomSeed,
         pinchGridColumns,
         isTrueMosaic,
         collectionListView
@@ -487,14 +488,13 @@ fun HomeScreen(
                 }
                 group to groupRows
             }
-            persistentGridState.gridData.value = buildHomeGridData(
+            val builtData = buildHomeGridData(
                 grouped = grouped,
                 groupedRows = rows,
                 listView = useListView,
                 viewerOrderedMedia = viewerOrdered
             )
-            persistentGridState.hasPreviouslyPublishedMedia.value = true
-            persistentGridState.completedGridInputs.value = HomeGridBuildInputs(
+            val builtInputs = HomeGridBuildInputs(
                 mediaItems = effectiveDisplayMedia,
                 sortOrder = sortOrder,
                 groupBy = groupBy,
@@ -504,8 +504,17 @@ fun HomeScreen(
                 isCollectionMediaView = true,
                 collectionListView = collectionListView
             )
+            builtData to builtInputs
+        } else {
+            null
         }
-        true
+    }
+    SideEffect {
+        if (initialCollectionGridSeed != null && !persistentGridState.hasPreviouslyPublishedMedia.value) {
+            persistentGridState.gridData.value = initialCollectionGridSeed.first
+            persistentGridState.hasPreviouslyPublishedMedia.value = true
+            persistentGridState.completedGridInputs.value = initialCollectionGridSeed.second
+        }
     }
     var gridData by persistentGridState.gridData
     var completedGridInputs by persistentGridState.completedGridInputs
@@ -1180,7 +1189,7 @@ fun HomeScreen(
                         }
                     }
                 }
-                .pointerInput(Unit) {
+                .pointerInput(listState) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         var accumulatedZoom = 1f

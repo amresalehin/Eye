@@ -184,14 +184,17 @@ class EnteFaceDetector(
         val padY = (INPUT_SIZE - newH) / 2.0f
 
         val letterboxed = Bitmap.createBitmap(INPUT_SIZE, INPUT_SIZE, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(letterboxed)
-        canvas.drawColor(Color.BLACK)
-
-        val scaled = Bitmap.createScaledBitmap(bitmap, newW, newH, true)
-        canvas.drawBitmap(scaled, padX, padY, Paint(Paint.FILTER_BITMAP_FLAG))
-        if (scaled !== bitmap) scaled.recycle()
-
         try {
+            val canvas = Canvas(letterboxed)
+            canvas.drawColor(Color.BLACK)
+
+            val scaled = Bitmap.createScaledBitmap(bitmap, newW, newH, true)
+            try {
+                canvas.drawBitmap(scaled, padX, padY, Paint(Paint.FILTER_BITMAP_FLAG))
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
+            }
+
             val inputBuffer = preprocessToRgbNormalized(letterboxed)
             val tensor = OnnxTensor.createTensor(
                 OrtEnvironment.getEnvironment(),

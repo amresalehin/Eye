@@ -25,7 +25,10 @@ import coil.Coil
 import coil.request.SuccessResult
 import com.amresalehin.emregallery.data.MediaClassifier
 import com.amresalehin.emregallery.data.MediaItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -142,8 +145,10 @@ private suspend fun decodeAnimatedDrawable(context: Context, uri: String): Drawa
     val appContext = context.applicationContext
     val imageLoader = Coil.imageLoader(appContext)
 
+    currentCoroutineContext().ensureActive()
+
     // Tier 1: Platform ImageDecoder (API 28+) or Coil GifDecoder (API < 28) with frame-delay protection.
-    val primaryResult = runCatching {
+    val primaryResult = try {
         imageLoader.execute(
             ThumbnailUtils.buildAnimatedDecodeRequest(
                 context = appContext,
@@ -151,17 +156,23 @@ private suspend fun decodeAnimatedDrawable(context: Context, uri: String): Drawa
                 preferSoftwareGifDecoder = false
             )
         )
-    }.getOrNull() as? SuccessResult
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
+    } as? SuccessResult
     val primaryDrawable = primaryResult?.drawable
     if (primaryDrawable != null && isAnimatableDrawable(primaryDrawable)) {
         configureRepeatCount(primaryDrawable)
         return primaryDrawable
     }
 
+    currentCoroutineContext().ensureActive()
+
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         // Tier 2: Software Movie-based GifDecoder fallback for GIFs that Android's ImageDecoder rejects
         // or decodes as a static first frame.
-        val softwareResult = runCatching {
+        val softwareResult = try {
             imageLoader.execute(
                 ThumbnailUtils.buildAnimatedDecodeRequest(
                     context = appContext,
@@ -169,14 +180,20 @@ private suspend fun decodeAnimatedDrawable(context: Context, uri: String): Drawa
                     preferSoftwareGifDecoder = true
                 )
             )
-        }.getOrNull() as? SuccessResult
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        } as? SuccessResult
         val softwareDrawable = softwareResult?.drawable
         if (softwareDrawable != null && isAnimatableDrawable(softwareDrawable)) {
             return softwareDrawable
         }
 
+        currentCoroutineContext().ensureActive()
+
         // Tier 3: Direct ImageDecoder fallback for edge-case content:// or file:// sources.
-        val directDrawable = runCatching {
+        val directDrawable = try {
             val parsedUri = Uri.parse(uri)
             val source = when (parsedUri.scheme) {
                 "file" -> parsedUri.path?.let { path ->
@@ -198,7 +215,11 @@ private suspend fun decodeAnimatedDrawable(context: Context, uri: String): Drawa
                     decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_DEFAULT
                 }
             }
-        }.getOrNull()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
         if (directDrawable != null && isAnimatableDrawable(directDrawable)) {
             configureRepeatCount(directDrawable)
             return directDrawable

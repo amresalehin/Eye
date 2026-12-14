@@ -225,46 +225,46 @@ object ClipOnnxEngine {
         val seqLen = inputIds.size.toLong()
 
         return withTextSession(context, profile) { session ->
-            val inputIdsTensor = OnnxTensor.createTensor(
+            OnnxTensor.createTensor(
                 env,
                 LongBuffer.wrap(inputIds),
                 longArrayOf(1L, seqLen)
-            )
-            val attentionMaskTensor = if ("attention_mask" in session.inputNames) {
-                OnnxTensor.createTensor(
-                    env,
-                    LongBuffer.wrap(attentionMask),
-                    longArrayOf(1L, seqLen)
-                )
-            } else {
-                null
-            }
-
-            try {
-                val inputs = HashMap<String, OnnxTensor>(2)
-                val idsInputName = when {
-                    "input_ids" in session.inputNames -> "input_ids"
-                    else -> session.inputNames.first()
-                }
-                inputs[idsInputName] = inputIdsTensor
-                if (attentionMaskTensor != null) {
-                    inputs["attention_mask"] = attentionMaskTensor
+            ).use { inputIdsTensor ->
+                val attentionMaskTensor = if ("attention_mask" in session.inputNames) {
+                    OnnxTensor.createTensor(
+                        env,
+                        LongBuffer.wrap(attentionMask),
+                        longArrayOf(1L, seqLen)
+                    )
+                } else {
+                    null
                 }
 
-                session.run(inputs).use { results ->
-                    val outName = when {
-                        "text_embeds" in session.outputNames -> "text_embeds"
-                        "pooler_output" in session.outputNames -> "pooler_output"
-                        else -> session.outputNames.first()
+                try {
+                    val inputs = HashMap<String, OnnxTensor>(2)
+                    val idsInputName = when {
+                        "input_ids" in session.inputNames -> "input_ids"
+                        else -> session.inputNames.first()
                     }
-                    val raw = extractEmbeddingVector(results.get(outName).get().value, outName)
-                    val l2 = SemanticVectorMath.l2Normalize(raw)
-                    textEmbeddingCache.put(cacheKey, l2)
-                    l2
+                    inputs[idsInputName] = inputIdsTensor
+                    if (attentionMaskTensor != null) {
+                        inputs["attention_mask"] = attentionMaskTensor
+                    }
+
+                    session.run(inputs).use { results ->
+                        val outName = when {
+                            "text_embeds" in session.outputNames -> "text_embeds"
+                            "pooler_output" in session.outputNames -> "pooler_output"
+                            else -> session.outputNames.first()
+                        }
+                        val raw = extractEmbeddingVector(results.get(outName).get().value, outName)
+                        val l2 = SemanticVectorMath.l2Normalize(raw)
+                        textEmbeddingCache.put(cacheKey, l2)
+                        l2
+                    }
+                } finally {
+                    attentionMaskTensor?.close()
                 }
-            } finally {
-                inputIdsTensor.close()
-                attentionMaskTensor?.close()
             }
         }
     }
@@ -302,8 +302,11 @@ object ClipOnnxEngine {
         }
         val shouldRecyclePrepared = prepared !== bitmap
 
-        val floatInput = preprocessImage(prepared, profile.imageMean, profile.imageStd)
-        if (shouldRecyclePrepared) prepared.recycle()
+        val floatInput = try {
+            preprocessImage(prepared, profile.imageMean, profile.imageStd)
+        } finally {
+            if (shouldRecyclePrepared) prepared.recycle()
+        }
 
         val env = OrtEnvironment.getEnvironment()
         val size = targetSize.toLong()

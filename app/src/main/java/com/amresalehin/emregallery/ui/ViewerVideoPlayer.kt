@@ -87,6 +87,8 @@ import org.videolan.libvlc.util.VLCVideoLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * State holder for video playback in the media viewer.
@@ -362,14 +364,46 @@ class ViewerVideoState(
         }
     }
 
+    private fun detachViewsSynchronouslyOnMain(player: VlcMediaPlayer) {
+        val isMainThread = runCatching { Looper.myLooper() == Looper.getMainLooper() }.getOrDefault(false)
+        if (isMainThread) {
+            runCatching { player.detachViews() }
+            if (libVlcPlayer == null || libVlcPlayer === player) {
+                libVlcViewsAttached = false
+                libVlcViewsOwner = null
+            }
+            return
+        }
+        val latch = CountDownLatch(1)
+        val posted = runCatching {
+            mainHandler.post {
+                try {
+                    runCatching { player.detachViews() }
+                    if (libVlcPlayer == null || libVlcPlayer === player) {
+                        libVlcViewsAttached = false
+                        libVlcViewsOwner = null
+                    }
+                } finally {
+                    latch.countDown()
+                }
+            }
+        }.getOrDefault(false)
+        if (posted) {
+            runCatching { latch.await(300L, TimeUnit.MILLISECONDS) }
+        }
+    }
+
     private fun releaseNativeResources(
         player: VlcMediaPlayer?,
         descriptor: AssetFileDescriptor?,
         tempFile: File? = null
     ) {
         // The shared LibVLC core remains alive for the next video.
-        runCatching { player?.stop() }
-        runCatching { player?.release() }
+        if (player != null) {
+            detachViewsSynchronouslyOnMain(player)
+            runCatching { player.stop() }
+            runCatching { player.release() }
+        }
         runCatching { descriptor?.close() }
         if (tempFile != null) {
             runCatching { tempFile.delete() }
@@ -673,7 +707,9 @@ class ViewerVideoState(
     fun refreshProgress() {
         if (isUsingLibVlc) return
         val exo = player ?: return
-        positionMs = exo.currentPosition.coerceAtLeast(0L)
+        if (!isUserScrubbing) {
+            positionMs = exo.currentPosition.coerceAtLeast(0L)
+        }
         durationMs = exo.duration.takeIf { it > 0L } ?: durationMs
         isPlaying = exo.isPlaying
     }
@@ -1423,15 +1459,16 @@ class ViewerVideoState(
     }
 
     private fun releaseLibVlcBlocking() {
-        val player = libVlcPlayer
-        val descriptor = localAssetDescriptor
-        val tempFile = decryptedVaultTempFile
-        localAssetDescriptor = null
-        decryptedVaultTempFile = null
-        postToMain {
-            if (libVlcPlayer === player) {
-                libVlcPlayer = null
-            }
+        var player: VlcMediaPlayer? = null
+        var descriptor: AssetFileDescriptor? = null
+        var tempFile: File? = null
+        synchronized(playbackHandlerLock) {
+            player = libVlcPlayer
+            descriptor = localAssetDescriptor
+            tempFile = decryptedVaultTempFile
+            libVlcPlayer = null
+            localAssetDescriptor = null
+            decryptedVaultTempFile = null
         }
         releaseNativeResources(player, descriptor, tempFile)
     }
@@ -1575,6 +1612,7 @@ fun rememberViewerVideoState(
     mimeType: String? = null,
     sessionPlayIntent: Boolean = true,
     initialDurationMs: Long = 0L,
+    trackProgress: Boolean = false,
     onPlayIntentChange: (Boolean) -> Unit = {}
 ): ViewerVideoState {
     val context = LocalContext.current
@@ -1698,8 +1736,8 @@ fun rememberViewerVideoState(
         }
     }
 
-    LaunchedEffect(state, showControls) {
-        if (!showControls) return@LaunchedEffect
+    LaunchedEffect(state, showControls, trackProgress) {
+        if (!showControls && !trackProgress) return@LaunchedEffect
         while (state.isPlayable && isActive) {
             state.refreshProgress()
             delay(250L)
@@ -2020,6 +2058,9 @@ fun VideoPlayerSurface(
                         view.resizeMode = resizeMode
                         view.setShutterBackgroundColor(playerBackground)
                         view.setBackgroundColor(playerBackground)
+                    },
+                    onRelease = { playerView ->
+                        playerView.player = null
                     }
                 )
             }

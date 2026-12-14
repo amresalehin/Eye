@@ -73,7 +73,8 @@ object MetadataWriteEngine {
         patch: MetadataEditPatch,
         batchId: String = MetadataUndoStore.getInstance(context).newBatchId(),
         batchSummary: String = summarizePatch(patch),
-        recordUndo: Boolean = true
+        recordUndo: Boolean = true,
+        skipSidecarWrite: Boolean = false
     ): MetadataWriteOutcome {
         if (!patch.hasAnyChange) {
             val current = UnifiedMetadataExtractor.extract(context, item, includeAllTags = false)
@@ -145,11 +146,11 @@ object MetadataWriteEngine {
             else -> current.altitudeMeters
         }
 
-        // Record pre-edit snapshot for undo before mutating disk
-        if (recordUndo) {
+        // Capture pre-edit snapshot before mutating disk; record it only after a write succeeds
+        val pendingUndoSnapshot = if (recordUndo) {
             val existingSidecarFile = SidecarSyncManager.findExistingSidecarFile(item)
             val prevSidecarXml = existingSidecarFile?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
-            val snap = MetadataUndoSnapshot(
+            MetadataUndoSnapshot(
                 batchId = batchId,
                 batchSummary = batchSummary,
                 createdAtMillis = System.currentTimeMillis(),
@@ -175,8 +176,7 @@ object MetadataWriteEngine {
                 previousSidecarXml = prevSidecarXml,
                 writeMode = effectiveMode
             )
-            MetadataUndoStore.getInstance(context).recordSnapshots(listOf(snap))
-        }
+        } else null
 
         var wroteEmbedded = false
         var wroteSidecar = false
@@ -214,8 +214,8 @@ object MetadataWriteEngine {
         val needsXmpSidecarForFields = newRating != current.rating || newLabel != current.label ||
             newKeywords != current.keywords || newCity != current.city ||
             newState != current.state || newCountry != current.country ||
-            patch.clearRating
-        if (willWriteSidecar || needsXmpSidecarForFields || !wroteEmbedded) {
+            (patch.clearRating && current.rating != null)
+        if (!skipSidecarWrite && (willWriteSidecar || needsXmpSidecarForFields || !wroteEmbedded)) {
             val dateIso = newDateMillis?.let { UnifiedMetadataExtractor.formatIsoUtc(it) }.orEmpty()
             val xmpXml = XmpCodec.serializeXmp(
                 title = newTitle,
@@ -242,6 +242,10 @@ object MetadataWriteEngine {
                     sidecarRes.exceptionOrNull()?.message ?: "Could not write metadata or .xmp sidecar"
                 )
             }
+        }
+
+        if (pendingUndoSnapshot != null && (wroteEmbedded || wroteSidecar)) {
+            MetadataUndoStore.getInstance(context).recordSnapshots(listOf(pendingUndoSnapshot))
         }
 
         // 3. Sync MediaStore DATE_TAKEN & file mtime when capture date changed
@@ -350,7 +354,7 @@ object MetadataWriteEngine {
                 writeMode = if (snap.hadSidecarXmp) snap.writeMode else MetadataWriteMode.EMBEDDED_ONLY,
                 allowC2paOverride = true
             )
-            val outcome = applyEdit(context, item, restorePatch, recordUndo = false)
+            val outcome = applyEdit(context, item, restorePatch, recordUndo = false, skipSidecarWrite = true)
             if (outcome is MetadataWriteOutcome.Success) {
                 revertedCount++
             }

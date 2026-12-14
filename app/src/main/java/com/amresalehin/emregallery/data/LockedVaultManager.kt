@@ -40,8 +40,6 @@ class LockedVaultManager(private val context: Context) {
     // main thread, while directory creation belongs in the existing IO write paths.
     private val vaultDir: File = File(context.filesDir, "locked_vault")
     private val metaFile: File = File(vaultDir, "vault_metadata.json")
-    private val vaultMutex = Mutex()
-    private val metaIoLock = Any()
 
     private data class VaultRecord(
         val item: MediaItem,
@@ -51,6 +49,8 @@ class LockedVaultManager(private val context: Context) {
 
     companion object {
         private const val TAG = "LockedVaultManager"
+        private val vaultMutex = Mutex()
+        private val metaIoLock = Any()
         private const val COPY_BUFFER_BYTES = 64 * 1024
         private const val THUMB_MAX_DIM = 420
         private const val THUMB_JPEG_QUALITY = 82
@@ -88,7 +88,9 @@ class LockedVaultManager(private val context: Context) {
             .map { it.item }
             .sortedByDescending { if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }
 
-    private fun readVaultRecords(): List<VaultRecord> = synchronized(metaIoLock) {
+    private fun readVaultRecordsStrict(): List<VaultRecord> = readVaultRecords(strict = true)
+
+    private fun readVaultRecords(strict: Boolean = false): List<VaultRecord> = synchronized(metaIoLock) {
         if (!metaFile.exists()) return@synchronized emptyList()
         try {
             // openDecryptedStream transparently handles both encrypted EMREV1 metadata and legacy plaintext JSON.
@@ -132,6 +134,7 @@ class LockedVaultManager(private val context: Context) {
             list
         } catch (e: Exception) {
             Log.e(TAG, "Failed to read vault metadata", e)
+            if (strict) throw e
             emptyList()
         }
     }
@@ -237,7 +240,7 @@ class LockedVaultManager(private val context: Context) {
     suspend fun lockItemsDetailed(items: List<MediaItem>): VaultLockResult = withContext(Dispatchers.IO) {
         vaultMutex.withLock {
             if (!ensureVaultDirectory()) return@withLock VaultLockResult(emptyList())
-            val currentVaultRecords = readVaultRecords().toMutableList()
+            val currentVaultRecords = readVaultRecordsStrict().toMutableList()
             val lockedList = mutableListOf<MediaItem>()
             val pendingDeleteSourceUris = mutableListOf<String>()
             val showNotif = items.size >= 3
@@ -283,12 +286,25 @@ class LockedVaultManager(private val context: Context) {
                             relativePath = "Locked",
                             sizeBytes = item.sizeBytes.takeIf { it > 0L } ?: opaqueFile.length()
                         )
+                        val supersededRecords = currentVaultRecords.filter {
+                            it.item.id == item.id || it.item.uri == lockedItem.uri
+                        }
                         currentVaultRecords.removeAll { it.item.id == item.id || it.item.uri == lockedItem.uri }
                         currentVaultRecords.add(VaultRecord(lockedItem, originalRelPath, item.uri))
 
-                        // Persist metadata BEFORE deleting the original so process death never orphans files.
+                        // Persist metadata BEFORE deleting the original or superseded files so process death never orphans files.
                         saveVaultRecords(currentVaultRecords)
                         savedToMetadata = true
+                        for (superseded in supersededRecords) {
+                            val supersededPath = Uri.parse(superseded.item.uri).path
+                            if (!supersededPath.isNullOrBlank()) {
+                                val supersededFile = File(supersededPath)
+                                if (supersededFile.absolutePath != opaqueFile.absolutePath) {
+                                    runCatching { supersededFile.delete() }
+                                    deleteThumbnailsFor(supersededFile)
+                                }
+                            }
+                        }
                         lockedList.add(lockedItem)
 
                         // Remove original from device mainline storage; if Scoped Storage requires
@@ -355,7 +371,7 @@ class LockedVaultManager(private val context: Context) {
 
     suspend fun unlockItemsDetailed(items: List<MediaItem>): VaultUnlockResult = withContext(Dispatchers.IO) {
         vaultMutex.withLock {
-            val currentVaultRecords = readVaultRecords().toMutableList()
+            val currentVaultRecords = readVaultRecordsStrict().toMutableList()
             val restoredUris = mutableListOf<String>()
             val originalSourceUris = mutableSetOf<String>()
             val restoredVaultUris = mutableSetOf<String>()
@@ -479,7 +495,7 @@ class LockedVaultManager(private val context: Context) {
      */
     suspend fun deletePermanently(items: List<MediaItem>) = withContext(Dispatchers.IO) {
         vaultMutex.withLock {
-            val currentVaultRecords = readVaultRecords().toMutableList()
+            val currentVaultRecords = readVaultRecordsStrict().toMutableList()
             for (item in items) {
                 try {
                     val file = File(Uri.parse(item.uri).path ?: "")

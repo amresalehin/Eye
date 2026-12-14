@@ -76,7 +76,12 @@ object BackupRestoreUiController {
 
     fun cancelActiveOperation(context: Context) {
         val appCtx = context.applicationContext
-        operationJob?.cancel()
+        val activeJob = operationJob
+        if (activeJob != null && activeJob.isActive) {
+            activeJob.cancel()
+            AppNotifications.safeCancel(appCtx, AppNotifications.BACKUP_NOTIFICATION_ID)
+            return
+        }
         operationJob = null
         _uiState.update {
             it.copy(
@@ -286,7 +291,14 @@ object BackupRestoreUiController {
                 }
             } catch (ce: CancellationException) {
                 AppNotifications.safeCancel(appCtx, AppNotifications.BACKUP_NOTIFICATION_ID)
-                _uiState.update { it.copy(activeOperation = null, progress = null) }
+                _uiState.update {
+                    it.copy(
+                        activeOperation = null,
+                        progress = null,
+                        statusMessage = null,
+                        errorMessage = "Cancelled"
+                    )
+                }
                 throw ce
             } catch (t: Throwable) {
                 val err = t.message ?: "Failed to export backup."
@@ -297,6 +309,10 @@ object BackupRestoreUiController {
                         progress = null,
                         errorMessage = err
                     )
+                }
+            } finally {
+                if (operationJob?.isActive != true) {
+                    operationJob = null
                 }
             }
         }
@@ -376,7 +392,14 @@ object BackupRestoreUiController {
                     )
                 }
             } catch (ce: CancellationException) {
-                _uiState.update { it.copy(activeOperation = null, progress = null) }
+                _uiState.update {
+                    it.copy(
+                        activeOperation = null,
+                        progress = null,
+                        statusMessage = null,
+                        errorMessage = "Cancelled"
+                    )
+                }
                 throw ce
             } catch (t: Throwable) {
                 // Close any open passphrase prompt so the user immediately sees the error banner.
@@ -391,6 +414,10 @@ object BackupRestoreUiController {
                         pendingPreview = null,
                         errorMessage = t.message ?: "Could not read backup file."
                     )
+                }
+            } finally {
+                if (operationJob?.isActive != true) {
+                    operationJob = null
                 }
             }
         }
@@ -500,7 +527,14 @@ object BackupRestoreUiController {
                 runCatching { onRestoreComplete() }
             } catch (ce: CancellationException) {
                 AppNotifications.safeCancel(appCtx, AppNotifications.BACKUP_NOTIFICATION_ID)
-                _uiState.update { it.copy(activeOperation = null, progress = null) }
+                _uiState.update {
+                    it.copy(
+                        activeOperation = null,
+                        progress = null,
+                        statusMessage = null,
+                        errorMessage = "Cancelled"
+                    )
+                }
                 throw ce
             } catch (t: Throwable) {
                 val err = t.message ?: "Restore failed."
@@ -511,6 +545,10 @@ object BackupRestoreUiController {
                         progress = null,
                         errorMessage = err
                     )
+                }
+            } finally {
+                if (operationJob?.isActive != true) {
+                    operationJob = null
                 }
             }
         }

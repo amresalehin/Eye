@@ -261,6 +261,7 @@ fun LockedFolderScreen(
             searchQuery = ""
             isSearchFocused = false
             selectedUris = emptySet()
+            showAddPhotosSheet = false
             focusManager.clearFocus()
             keyboardController?.hide()
         }
@@ -641,6 +642,7 @@ fun LockedFolderScreen(
                         sections = scrollbarSections,
                         previewSections = scrollbarPreviewSections
                     )
+                    }
                     val scrollScope = rememberCoroutineScope()
                     val useStaggered = !listViewSelected && normalizeHomeGridStyle(gridStyle) == "mosaic"
                     val showBackToTop by remember(useStaggered, gridState, staggeredGridState) {
@@ -663,7 +665,6 @@ fun LockedFolderScreen(
                             }
                         }
                     )
-                    }
                 }
             }
 
@@ -671,7 +672,7 @@ fun LockedFolderScreen(
         }
 
     // Modal Sheet for adding photos from gallery to locked folder
-    if (showAddPhotosSheet) {
+    if (isUnlocked && showAddPhotosSheet) {
         AddPhotosToLockedSheet(
             availableMedia = availableGalleryMedia,
             onDismiss = { showAddPhotosSheet = false },

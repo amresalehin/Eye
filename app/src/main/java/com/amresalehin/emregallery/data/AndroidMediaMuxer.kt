@@ -31,7 +31,7 @@ object AndroidMediaMuxer {
         val a = audioMime?.lowercase(Locale.ROOT).orEmpty()
         val isWebmVideo = v.contains("vp9") || v.contains("vp8") || v.contains("x-vnd.on2")
         val isWebmAudio = a.contains("opus") || a.contains("vorbis")
-        return if (isWebmVideo || isWebmAudio) {
+        return if (isWebmVideo && isWebmAudio) {
             MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
         } else {
             MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
@@ -115,6 +115,7 @@ object AndroidMediaMuxer {
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         var tempMuxFile: File? = null
+        var succeeded = false
 
         return try {
             videoExtractor.setDataSource(videoFile.absolutePath)
@@ -271,6 +272,7 @@ object AndroidMediaMuxer {
                     true
                 }
                 if (moved && outputFile.exists() && outputFile.length() > 0L) {
+                    succeeded = true
                     if (videoFile.absolutePath != outputFile.absolutePath) videoFile.delete()
                     if (audioFile.absolutePath != outputFile.absolutePath) audioFile.delete()
                     return true
@@ -279,14 +281,14 @@ object AndroidMediaMuxer {
             false
         } catch (e: Throwable) {
             Log.e(TAG, "Failed to mux video and audio tracks", e)
-            runCatching { tempMuxFile?.let { if (it.exists()) it.delete() } }
             false
         } finally {
             runCatching { videoExtractor.release() }
             runCatching { audioExtractor.release() }
-            runCatching {
-                if (muxerStarted) muxer?.stop()
-                muxer?.release()
+            runCatching { if (muxerStarted) muxer?.stop() }
+            runCatching { muxer?.release() }
+            if (!succeeded) {
+                runCatching { tempMuxFile?.let { if (it.exists()) it.delete() } }
             }
         }
     }

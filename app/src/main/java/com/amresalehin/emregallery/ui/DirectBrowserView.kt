@@ -275,6 +275,8 @@ fun DirectBrowserView(
     val browserDarkenWebsites = browserSettings.darkenWebsites
     val latestAdBlockingEnabled by rememberUpdatedState(browserAdBlockingEnabled)
     val latestSaveHistoryEnabled by rememberUpdatedState(browserSaveHistory)
+    val latestJavaScriptEnabled by rememberUpdatedState(browserJavaScriptEnabled)
+    val latestDefaultSearchEngine by rememberUpdatedState(defaultSearchEngine)
     val coroutineScope = rememberCoroutineScope()
 
     val startUrl = remember(initialUrl, defaultSearchEngine, browserHomepageUrl) {
@@ -690,11 +692,11 @@ fun DirectBrowserView(
         focusManager.clearFocus()
     }
 
-    LaunchedEffect(initialUrl, navigationRequestId, defaultSearchEngine) {
+    LaunchedEffect(initialUrl, navigationRequestId) {
         val requested = initialUrl.trim()
         if (requested.isBlank()) return@LaunchedEffect
 
-        val formatted = MediaClassifier.formatQueryOrUrl(requested, defaultSearchEngine)
+        val formatted = MediaClassifier.formatQueryOrUrl(requested, latestDefaultSearchEngine)
         if (navigationRequestId != lastHandledNavigationRequestId) {
             lastHandledNavigationRequestId = navigationRequestId
             // An incoming URL is a distinct browsing session, not a replacement for the
@@ -1466,7 +1468,7 @@ fun DirectBrowserView(
                             webViewClient = object : WebViewClient() {
                                 override fun onScaleChanged(view: WebView?, oldScale: Float, newScale: Float) {
                                     super.onScaleChanged(view, oldScale, newScale)
-                                    if (!browserJavaScriptEnabled) {
+                                    if (!latestJavaScriptEnabled) {
                                         val density = view?.resources?.displayMetrics?.density?.takeIf { it > 0f } ?: 1f
                                         pageZoomPercent = Math.round((newScale / density) * 100f)
                                             .coerceIn(BROWSER_MIN_ZOOM_PERCENT, BROWSER_MAX_ZOOM_PERCENT)
@@ -1574,7 +1576,7 @@ fun DirectBrowserView(
                                 }
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(blobCaptureToken), null)
-                                    if (isDesktopMode && browserJavaScriptEnabled) {
+                                    if (isDesktopMode && latestJavaScriptEnabled) {
                                         view?.evaluateJavascript(buildDesktopViewportScript(true), null)
                                     }
                                     if (!isLoading) isLoading = true
@@ -1666,10 +1668,10 @@ fun DirectBrowserView(
                                             // Install dynamic media hooks before the live observer and DOM scan.
                                             view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(blobCaptureToken), null)
                                             view?.evaluateJavascript(MediaCaptureEngine.getMutationObserverScript(), null)
-                                            if (isDesktopMode && browserJavaScriptEnabled) {
+                                            if (isDesktopMode && latestJavaScriptEnabled) {
                                                 view?.evaluateJavascript(buildDesktopViewportScript(true), null)
                                             }
-                                            if (pageZoomPercent != 100 && browserJavaScriptEnabled) {
+                                            if (pageZoomPercent != 100 && latestJavaScriptEnabled) {
                                                 view?.evaluateJavascript(buildPageZoomScript(pageZoomPercent), null)
                                             }
                                             if (it != lastScannedDomUrl) {

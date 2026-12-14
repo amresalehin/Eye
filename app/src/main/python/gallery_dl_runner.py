@@ -8,8 +8,22 @@ import re
 import shutil
 import threading
 from functools import lru_cache
+from urllib.parse import urlparse
 
 _gdl_lock = threading.Lock()
+
+
+def _clear_gdl_sensitive_config():
+    if not GALLERY_DL_AVAILABLE:
+        return
+    for key in ("headers", "cookies"):
+        try:
+            if hasattr(gdl_config, "unset"):
+                gdl_config.unset(("extractor",), key)
+            else:
+                gdl_config.set(("extractor",), key, None)
+        except Exception:
+            pass
 
 
 def _parse_cookie_dict(cookies_str):
@@ -440,215 +454,219 @@ def extract_gallery_dl(url, options_json="{}"):
 
     try:
         with _gdl_lock:
-            gdl_config.set(("extractor",), "user-agent", user_agent)
-            gdl_config.set(("output",), "mode", "null")
-            if cookies:
-                gdl_config.set(("extractor",), "headers", {"Cookie": cookies})
-                cookie_dict = _parse_cookie_dict(cookies)
-                if cookie_dict:
-                    gdl_config.set(("extractor",), "cookies", cookie_dict)
+            gdl_config.clear()
+            try:
+                gdl_config.set(("extractor",), "user-agent", user_agent)
+                gdl_config.set(("output",), "mode", "null")
+                if cookies:
+                    gdl_config.set(("extractor",), "headers", {"Cookie": cookies})
+                    cookie_dict = _parse_cookie_dict(cookies)
+                    if cookie_dict:
+                        gdl_config.set(("extractor",), "cookies", cookie_dict)
 
-            ext = gdl_extractor.find(clean_url)
-            if ext:
-                data_job = gdl_job.DataJob(ext, file=None, resolve=True)
-                data_job.run()
+                ext = gdl_extractor.find(clean_url)
+                if ext:
+                    data_job = gdl_job.DataJob(ext, file=None, resolve=True)
+                    data_job.run()
 
-                for post in getattr(data_job, "data_post", []):
-                    if isinstance(post, dict):
-                        candidate_title = post.get("title") or post.get("gallery_title") or post.get("album_title") or post.get("post_title") or post.get("name")
-                        if candidate_title and not page_title:
-                            page_title = str(candidate_title)
+                    for post in getattr(data_job, "data_post", []):
+                        if isinstance(post, dict):
+                            candidate_title = post.get("title") or post.get("gallery_title") or post.get("album_title") or post.get("post_title") or post.get("name")
+                            if candidate_title and not page_title:
+                                page_title = str(candidate_title)
 
-                for entry in getattr(data_job, "data", []):
-                    if not isinstance(entry, (list, tuple)) or len(entry) < 2:
-                        continue
+                    for entry in getattr(data_job, "data", []):
+                        if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+                            continue
 
-                    item_url = None
-                    kwdict = {}
+                        item_url = None
+                        kwdict = {}
 
-                    if len(entry) >= 3 and isinstance(entry[1], str) and (entry[1].startswith("http://") or entry[1].startswith("https://")):
-                        item_url = entry[1]
-                        if isinstance(entry[2], dict):
-                            kwdict = entry[2]
-                    elif isinstance(entry[1], dict):
-                        kwdict = entry[1]
-                        item_url = kwdict.get("url") or kwdict.get("file_url")
+                        if len(entry) >= 3 and isinstance(entry[1], str) and (entry[1].startswith("http://") or entry[1].startswith("https://")):
+                            item_url = entry[1]
+                            if isinstance(entry[2], dict):
+                                kwdict = entry[2]
+                        elif isinstance(entry[1], dict):
+                            kwdict = entry[1]
+                            item_url = kwdict.get("url") or kwdict.get("file_url")
 
-                    if not item_url or item_url in seen_urls:
-                        continue
+                        if not item_url or item_url in seen_urls:
+                            continue
 
-                    seen_urls.add(item_url)
+                        seen_urls.add(item_url)
 
-                    fn = kwdict.get("filename") or kwdict.get("name") or kwdict.get("title") or ""
-                    ext_suffix = str(kwdict.get("extension") or "").lstrip(".")
-                    if fn and ext_suffix and not str(fn).lower().endswith("." + ext_suffix.lower()):
-                        item_title = f"{fn}.{ext_suffix}"
-                    elif fn:
-                        item_title = str(fn)
-                    else:
-                        clean_path = item_url.split("?")[0].split("#")[0]
-                        path_name = os.path.basename(clean_path)
-                        identity = (
-                            kwdict.get("id") or kwdict.get("post_id") or
-                            kwdict.get("num") or kwdict.get("filename")
-                        )
-                        if path_name and path_name.lower() not in {"video", "media", "download", "file", "index"}:
-                            item_title = path_name
-                        elif identity:
-                            item_title = f"video_{identity}.{ext_suffix}" if ext_suffix else f"video_{identity}"
+                        fn = kwdict.get("filename") or kwdict.get("name") or kwdict.get("title") or ""
+                        ext_suffix = str(kwdict.get("extension") or "").lstrip(".")
+                        if fn and ext_suffix and not str(fn).lower().endswith("." + ext_suffix.lower()):
+                            item_title = f"{fn}.{ext_suffix}"
+                        elif fn:
+                            item_title = str(fn)
                         else:
-                            item_title = f"video_{len(items) + 1}.{ext_suffix or 'mp4'}"
+                            clean_path = item_url.split("?")[0].split("#")[0]
+                            path_name = os.path.basename(clean_path)
+                            identity = (
+                                kwdict.get("id") or kwdict.get("post_id") or
+                                kwdict.get("num") or kwdict.get("filename")
+                            )
+                            if path_name and path_name.lower() not in {"video", "media", "download", "file", "index"}:
+                                item_title = path_name
+                            elif identity:
+                                item_title = f"video_{identity}.{ext_suffix}" if ext_suffix else f"video_{identity}"
+                            else:
+                                item_title = f"video_{len(items) + 1}.{ext_suffix or 'mp4'}"
 
-                    if not page_title:
-                        page_title = kwdict.get("gallery_title") or kwdict.get("album_title") or kwdict.get("title") or kwdict.get("author") or ""
+                        if not page_title:
+                            page_title = kwdict.get("gallery_title") or kwdict.get("album_title") or kwdict.get("title") or kwdict.get("author") or ""
 
-                    lower_url = item_url.lower()
-                    lower_ext = ext_suffix.lower().lstrip(".") if ext_suffix else ""
-                    clean_path = lower_url.split("?")[0].split("#")[0]
-                    path_ext = os.path.splitext(clean_path)[1].lstrip(".").lower()
-                    video_extensions = {"mp4", "m4v", "webm", "mkv", "mov", "avi", "flv", "3gp", "ts"}
-                    image_extensions = {"jpg", "jpeg", "png", "webp", "gif", "avif", "bmp"}
-                    is_reddit_video = "v.redd.it/" in lower_url
-                    mime_hint = str(kwdict.get("mime_type") or kwdict.get("mimetype") or kwdict.get("content_type") or "").lower()
-                    metadata_video_hint = (
-                        kwdict.get("is_video") is True
-                        or kwdict.get("video") is True
-                        or mime_hint.startswith("video/")
-                    )
-                    reddit_metadata_video_hint = (
-                        ("reddit" in lower_url or "reddit" in ext.__class__.__name__.lower())
-                        and (_parse_duration_millis(kwdict.get("duration")) is not None or metadata_video_hint)
-                    )
-                    is_video = (
-                        lower_ext in video_extensions
-                        or path_ext in video_extensions
-                        or any(f".{video_ext}?" in lower_url for video_ext in video_extensions)
-                        or is_reddit_video
-                        or metadata_video_hint
-                        or reddit_metadata_video_hint
-                    )
-                    is_stream = lower_ext in ["m3u8", "mpd"] or lower_url.endswith(".m3u8") or ".m3u8?" in lower_url or lower_url.endswith(".mpd")
-                    audio_extensions = {"mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "wma", "aiff", "aif", "alac", "amr", "mid", "midi"}
-                    document_extensions = {"pdf", "doc", "docx", "odt", "rtf", "txt", "md", "csv", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub", "mobi", "azw", "azw3", "json", "xml", "yaml", "yml"}
-                    archive_extensions = {"zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tgz", "iso"}
-                    subtitle_extensions = {"srt", "vtt", "ass", "ssa", "ttml", "dfxp", "sub"}
-                    playlist_extensions = {"m3u", "pls"}
-                    font_extensions = {"ttf", "otf", "woff", "woff2"}
-                    model_3d_extensions = {"obj", "fbx", "stl", "gltf", "glb", "usdz", "dae", "3ds", "blend", "ply"}
-                    resolved_ext = lower_ext or path_ext
-                    is_audio = lower_ext in audio_extensions or path_ext in audio_extensions
-
-                    if is_stream:
-                        category = "STREAMS"
-                        format_label = "HLS/DASH"
-                        mime_type = "application/x-mpegURL"
-                    elif is_video:
-                        # Reddit's video extractor can report the preview's .gif extension
-                        # even though v.redd.it delivers an MP4/DASH video. Never propagate
-                        # an image extension into a video item or its suggested filename.
-                        video_ext = lower_ext if lower_ext in video_extensions else (
-                            path_ext if path_ext in video_extensions else "mp4"
+                        lower_url = item_url.lower()
+                        lower_ext = ext_suffix.lower().lstrip(".") if ext_suffix else ""
+                        clean_path = lower_url.split("?")[0].split("#")[0]
+                        path_ext = os.path.splitext(clean_path)[1].lstrip(".").lower()
+                        video_extensions = {"mp4", "m4v", "webm", "mkv", "mov", "avi", "flv", "3gp", "ts"}
+                        image_extensions = {"jpg", "jpeg", "png", "webp", "gif", "avif", "bmp"}
+                        is_reddit_video = "v.redd.it/" in lower_url
+                        mime_hint = str(kwdict.get("mime_type") or kwdict.get("mimetype") or kwdict.get("content_type") or "").lower()
+                        metadata_video_hint = (
+                            kwdict.get("is_video") is True
+                            or kwdict.get("video") is True
+                            or mime_hint.startswith("video/")
                         )
-                        title_root, title_ext = os.path.splitext(item_title)
-                        if title_ext.lstrip(".").lower() in image_extensions:
-                            item_title = f"{title_root}.{video_ext}"
-                        category = "VIDEOS"
-                        format_label = video_ext.upper()
-                        mime_type = f"video/{video_ext}"
-                    elif is_audio:
-                        category = "AUDIO"
-                        format_label = resolved_ext.upper() if resolved_ext else "MP3"
-                        mime_type = f"audio/{resolved_ext or 'mpeg'}"
-                    elif resolved_ext in document_extensions:
-                        category = "DOCUMENTS"
-                        format_label = resolved_ext.upper()
-                        mime_type = "application/pdf" if resolved_ext == "pdf" else "application/octet-stream"
-                    elif resolved_ext in archive_extensions:
-                        category = "ARCHIVES"
-                        format_label = resolved_ext.upper()
-                        mime_type = "application/zip" if resolved_ext == "zip" else "application/octet-stream"
-                    elif resolved_ext in subtitle_extensions:
-                        category = "SUBTITLES"
-                        format_label = resolved_ext.upper()
-                        mime_type = "text/vtt" if resolved_ext == "vtt" else "application/x-subrip"
-                    elif resolved_ext in playlist_extensions:
-                        category = "PLAYLISTS"
-                        format_label = resolved_ext.upper()
-                        mime_type = "application/x-playlist"
-                    elif resolved_ext in font_extensions:
-                        category = "FONTS"
-                        format_label = resolved_ext.upper()
-                        mime_type = f"font/{resolved_ext}"
-                    elif resolved_ext in model_3d_extensions:
-                        category = "MODELS_3D"
-                        format_label = resolved_ext.upper()
-                        mime_type = "model/gltf-binary" if resolved_ext == "glb" else "application/octet-stream"
-                    elif not resolved_ext or resolved_ext in image_extensions:
-                        category = "IMAGES"
-                        format_label = resolved_ext.upper() if resolved_ext else "IMAGE"
-                        image_ext = lower_ext if lower_ext in image_extensions else path_ext
-                        mime_type = f"image/{image_ext}" if image_ext in image_extensions else "image/jpeg"
-                    else:
-                        category = "OTHER"
-                        format_label = resolved_ext.upper()
-                        mime_type = "application/octet-stream"
+                        reddit_metadata_video_hint = (
+                            ("reddit" in lower_url or "reddit" in ext.__class__.__name__.lower())
+                            and (_parse_duration_millis(kwdict.get("duration")) is not None or metadata_video_hint)
+                        )
+                        is_video = (
+                            lower_ext in video_extensions
+                            or path_ext in video_extensions
+                            or any(f".{video_ext}?" in lower_url for video_ext in video_extensions)
+                            or is_reddit_video
+                            or metadata_video_hint
+                            or reddit_metadata_video_hint
+                        )
+                        is_stream = lower_ext in ["m3u8", "mpd"] or lower_url.endswith(".m3u8") or ".m3u8?" in lower_url or lower_url.endswith(".mpd")
+                        audio_extensions = {"mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "wma", "aiff", "aif", "alac", "amr", "mid", "midi"}
+                        document_extensions = {"pdf", "doc", "docx", "odt", "rtf", "txt", "md", "csv", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub", "mobi", "azw", "azw3", "json", "xml", "yaml", "yml"}
+                        archive_extensions = {"zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tgz", "iso"}
+                        subtitle_extensions = {"srt", "vtt", "ass", "ssa", "ttml", "dfxp", "sub"}
+                        playlist_extensions = {"m3u", "pls"}
+                        font_extensions = {"ttf", "otf", "woff", "woff2"}
+                        model_3d_extensions = {"obj", "fbx", "stl", "gltf", "glb", "usdz", "dae", "3ds", "blend", "ply"}
+                        resolved_ext = lower_ext or path_ext
+                        is_audio = lower_ext in audio_extensions or path_ext in audio_extensions
 
-                    width = kwdict.get("width")
-                    height = kwdict.get("height")
-                    resolution_hint = f"{width}x{height}" if width and height else None
-                    size_bytes = kwdict.get("filesize") or kwdict.get("size")
-                    try:
-                        size_bytes = int(size_bytes) if size_bytes else None
-                    except Exception:
-                        size_bytes = None
+                        if is_stream:
+                            category = "STREAMS"
+                            format_label = "HLS/DASH"
+                            mime_type = "application/x-mpegURL"
+                        elif is_video:
+                            # Reddit's video extractor can report the preview's .gif extension
+                            # even though v.redd.it delivers an MP4/DASH video. Never propagate
+                            # an image extension into a video item or its suggested filename.
+                            video_ext = lower_ext if lower_ext in video_extensions else (
+                                path_ext if path_ext in video_extensions else "mp4"
+                            )
+                            title_root, title_ext = os.path.splitext(item_title)
+                            if title_ext.lstrip(".").lower() in image_extensions:
+                                item_title = f"{title_root}.{video_ext}"
+                            category = "VIDEOS"
+                            format_label = video_ext.upper()
+                            mime_type = f"video/{video_ext}"
+                        elif is_audio:
+                            category = "AUDIO"
+                            format_label = resolved_ext.upper() if resolved_ext else "MP3"
+                            mime_type = f"audio/{resolved_ext or 'mpeg'}"
+                        elif resolved_ext in document_extensions:
+                            category = "DOCUMENTS"
+                            format_label = resolved_ext.upper()
+                            mime_type = "application/pdf" if resolved_ext == "pdf" else "application/octet-stream"
+                        elif resolved_ext in archive_extensions:
+                            category = "ARCHIVES"
+                            format_label = resolved_ext.upper()
+                            mime_type = "application/zip" if resolved_ext == "zip" else "application/octet-stream"
+                        elif resolved_ext in subtitle_extensions:
+                            category = "SUBTITLES"
+                            format_label = resolved_ext.upper()
+                            mime_type = "text/vtt" if resolved_ext == "vtt" else "application/x-subrip"
+                        elif resolved_ext in playlist_extensions:
+                            category = "PLAYLISTS"
+                            format_label = resolved_ext.upper()
+                            mime_type = "application/x-playlist"
+                        elif resolved_ext in font_extensions:
+                            category = "FONTS"
+                            format_label = resolved_ext.upper()
+                            mime_type = f"font/{resolved_ext}"
+                        elif resolved_ext in model_3d_extensions:
+                            category = "MODELS_3D"
+                            format_label = resolved_ext.upper()
+                            mime_type = "model/gltf-binary" if resolved_ext == "glb" else "application/octet-stream"
+                        elif not resolved_ext or resolved_ext in image_extensions:
+                            category = "IMAGES"
+                            format_label = resolved_ext.upper() if resolved_ext else "IMAGE"
+                            image_ext = lower_ext if lower_ext in image_extensions else path_ext
+                            mime_type = f"image/{image_ext}" if image_ext in image_extensions else "image/jpeg"
+                        else:
+                            category = "OTHER"
+                            format_label = resolved_ext.upper()
+                            mime_type = "application/octet-stream"
 
-                    thumb = _extract_thumbnail_url(kwdict) or (item_url if category == "IMAGES" else None)
-                    duration_ms = _parse_duration_millis(kwdict.get("duration"))
-                    if duration_ms is None and kwdict.get("duration_ms") is not None:
+                        width = kwdict.get("width")
+                        height = kwdict.get("height")
+                        resolution_hint = f"{width}x{height}" if width and height else None
+                        size_bytes = kwdict.get("filesize") or kwdict.get("size")
                         try:
-                            d_ms = int(kwdict.get("duration_ms"))
-                            if d_ms > 0:
-                                duration_ms = d_ms
+                            size_bytes = int(size_bytes) if size_bytes else None
                         except Exception:
-                            pass
+                            size_bytes = None
 
-                    # Route Reddit DASH videos extracted by gallery-dl through yt-dlp so audio is muxed
-                    item_source = "yt-dlp" if ("v.redd.it/" in lower_url and is_video) else "gallery-dl"
+                        thumb = _extract_thumbnail_url(kwdict) or (item_url if category == "IMAGES" else None)
+                        duration_ms = _parse_duration_millis(kwdict.get("duration"))
+                        if duration_ms is None and kwdict.get("duration_ms") is not None:
+                            try:
+                                d_ms = int(kwdict.get("duration_ms"))
+                                if d_ms > 0:
+                                    duration_ms = d_ms
+                            except Exception:
+                                pass
 
-                    # Preserve useful native extractor metadata without serializing
-                    # arbitrary Python objects returned by individual extractors.
-                    item_metadata = {
-                        "extractor": ext.__class__.__name__,
-                        "category": getattr(ext, "category", "") or "",
-                        "subcategory": getattr(ext, "subcategory", "") or "",
-                    }
-                    for metadata_key in (
-                        "id", "post_id", "num", "filename", "extension",
-                        "title", "description", "date", "timestamp", "author",
-                        "width", "height", "filesize", "duration"
-                    ):
-                        metadata_value = kwdict.get(metadata_key)
-                        if isinstance(metadata_value, (str, int, float, bool)):
-                            item_metadata[metadata_key] = metadata_value
+                        # Route Reddit DASH videos extracted by gallery-dl through yt-dlp so audio is muxed
+                        item_source = "yt-dlp" if ("v.redd.it/" in lower_url and is_video) else "gallery-dl"
 
-                    url_hash = hashlib.sha256(item_url.encode('utf-8')).hexdigest()[:12]
-                    items.append({
-                        "id": f"gdl_{len(items)}_{url_hash}",
-                        "url": item_url,
-                        "title": item_title,
-                        "category": category,
-                        "format": format_label,
-                        "mimeType": mime_type,
-                        "isVideo": is_video or is_stream,
-                        "isAudio": is_audio,
-                        "isStream": is_stream,
-                        "thumbnailUrl": thumb,
-                        "resolutionHint": resolution_hint,
-                        "sizeBytes": size_bytes,
-                        "durationMillis": duration_ms,
-                        "source": item_source,
-                        "metadata": item_metadata
-                    })
+                        # Preserve useful native extractor metadata without serializing
+                        # arbitrary Python objects returned by individual extractors.
+                        item_metadata = {
+                            "extractor": ext.__class__.__name__,
+                            "category": getattr(ext, "category", "") or "",
+                            "subcategory": getattr(ext, "subcategory", "") or "",
+                        }
+                        for metadata_key in (
+                            "id", "post_id", "num", "filename", "extension",
+                            "title", "description", "date", "timestamp", "author",
+                            "width", "height", "filesize", "duration"
+                        ):
+                            metadata_value = kwdict.get(metadata_key)
+                            if isinstance(metadata_value, (str, int, float, bool)):
+                                item_metadata[metadata_key] = metadata_value
+
+                        url_hash = hashlib.sha256(item_url.encode('utf-8')).hexdigest()[:12]
+                        items.append({
+                            "id": f"gdl_{len(items)}_{url_hash}",
+                            "url": item_url,
+                            "title": item_title,
+                            "category": category,
+                            "format": format_label,
+                            "mimeType": mime_type,
+                            "isVideo": is_video or is_stream,
+                            "isAudio": is_audio,
+                            "isStream": is_stream,
+                            "thumbnailUrl": thumb,
+                            "resolutionHint": resolution_hint,
+                            "sizeBytes": size_bytes,
+                            "durationMillis": duration_ms,
+                            "source": item_source,
+                            "metadata": item_metadata
+                        })
+            finally:
+                _clear_gdl_sensitive_config()
     except Exception as e:
         return json.dumps({
             "success": False,
@@ -1211,27 +1229,33 @@ def fetch_page_html(url, options_json="{}"):
 
     # 2. Fallback to gallery-dl extractor session
     if GALLERY_DL_AVAILABLE:
+        owned_session = None
         try:
             gdl_session = None
             with _gdl_lock:
-                gdl_config.set(("extractor",), "user-agent", user_agent)
-                gdl_config.set(("extractor",), "headers", dict(http_headers))
-                gdl_config.set(("output",), "mode", "null")
-                if cookies:
-                    cookie_dict = _parse_cookie_dict(cookies)
-                    if cookie_dict:
-                        gdl_config.set(("extractor",), "cookies", cookie_dict)
-                ext = gdl_extractor.find(clean_url)
-                if ext is not None:
-                    try:
-                        ext.initialize()
-                    except Exception:
-                        pass
-                    gdl_session = getattr(ext, "session", None)
+                gdl_config.clear()
+                try:
+                    gdl_config.set(("extractor",), "user-agent", user_agent)
+                    gdl_config.set(("extractor",), "headers", dict(http_headers))
+                    gdl_config.set(("output",), "mode", "null")
+                    if cookies:
+                        cookie_dict = _parse_cookie_dict(cookies)
+                        if cookie_dict:
+                            gdl_config.set(("extractor",), "cookies", cookie_dict)
+                    ext = gdl_extractor.find(clean_url)
+                    if ext is not None:
+                        try:
+                            ext.initialize()
+                        except Exception:
+                            pass
+                        gdl_session = getattr(ext, "session", None)
+                finally:
+                    _clear_gdl_sensitive_config()
 
             if gdl_session is None:
                 import requests
-                gdl_session = requests.Session()
+                owned_session = requests.Session()
+                gdl_session = owned_session
                 gdl_session.headers.update(http_headers)
                 if cookies:
                     gdl_session.cookies.update(_parse_cookie_dict(cookies))
@@ -1296,6 +1320,12 @@ def fetch_page_html(url, options_json="{}"):
             if extracted_code != -1:
                 last_code = extracted_code
             last_err = err_str
+        finally:
+            if owned_session is not None:
+                try:
+                    owned_session.close()
+                except Exception:
+                    pass
 
     return json.dumps({
         "success": False,
@@ -1319,9 +1349,26 @@ def _validate_media_file_payload(file_path):
         return False, "Downloaded file was empty"
     try:
         with open(file_path, "rb") as f:
-            prefix = f.read(1024).lower()
+            raw_prefix = f.read(1024)
     except Exception as e:
         return False, f"Failed to read downloaded file: {e}"
+
+    if (
+        raw_prefix.startswith(b"\xff\xd8\xff")
+        or raw_prefix.startswith(b"\x89PNG\r\n\x1a\n")
+        or raw_prefix.startswith((b"GIF87a", b"GIF89a"))
+        or (len(raw_prefix) >= 12 and raw_prefix[:4] == b"RIFF" and raw_prefix[8:12] == b"WEBP")
+        or (len(raw_prefix) >= 8 and raw_prefix[4:8] == b"ftyp")
+        or raw_prefix.startswith(b"\x1a\x45\xdf\xa3")
+        or raw_prefix.startswith(b"BM")
+        or raw_prefix.startswith((b"II*\x00", b"MM\x00*"))
+        or raw_prefix.startswith(b"fLaC")
+        or raw_prefix.startswith(b"OggS")
+        or raw_prefix.startswith((b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"))
+    ):
+        return True, None
+
+    prefix = raw_prefix.lower()
 
     if (
         b"<!doctype html" in prefix
@@ -1385,6 +1432,7 @@ def _stream_with_gallery_dl_session(session, media_url, target_path, http_header
     if existing_bytes > 0:
         req_headers["Range"] = f"bytes={existing_bytes}-"
 
+    resp = None
     try:
         resp = session.get(media_url, headers=req_headers, stream=True, timeout=35)
         if resp.status_code == 416 and existing_bytes > 0:
@@ -1396,6 +1444,7 @@ def _stream_with_gallery_dl_session(session, media_url, target_path, http_header
                 except Exception:
                     total_len = None
             resp.close()
+            resp = None
             if total_len and total_len > 0 and existing_bytes == total_len and os.path.exists(part_path):
                 valid, v_err = _validate_media_file_payload(part_path)
                 if valid:
@@ -1492,6 +1541,12 @@ def _stream_with_gallery_dl_session(session, media_url, target_path, http_header
     except Exception as e:
         err_str = f"{e.__class__.__name__}: {e}"
         return False, _extract_http_status_from_error(err_str), err_str, None
+    finally:
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:
+                pass
 
 
 def _download_with_gallery_dl(media_url, target_path, http_headers, cookies=None, progress_callback=None):
@@ -1510,59 +1565,65 @@ def _download_with_gallery_dl(media_url, target_path, http_headers, cookies=None
 
     try:
         with _gdl_lock:
-            gdl_config.set(("extractor",), "user-agent", ua)
-            gdl_config.set(("extractor",), "headers", dict(http_headers))
-            gdl_config.set(("output",), "mode", "null")
-            if cookies:
-                cookie_dict = _parse_cookie_dict(cookies)
-                if cookie_dict:
-                    gdl_config.set(("extractor",), "cookies", cookie_dict)
+            gdl_config.clear()
+            try:
+                gdl_config.set(("extractor",), "user-agent", ua)
+                gdl_config.set(("extractor",), "headers", dict(http_headers))
+                gdl_config.set(("output",), "mode", "null")
+                if cookies:
+                    cookie_dict = _parse_cookie_dict(cookies)
+                    if cookie_dict:
+                        gdl_config.set(("extractor",), "cookies", cookie_dict)
 
-            ext = gdl_extractor.find(media_url)
-            if ext is not None:
-                has_extractor = True
-                gdl_session = getattr(ext, "session", None)
-                cat = getattr(ext, "category", "")
-                if cat == "directlink":
-                    # Direct media link matched by gallery-dl DirectlinkExtractor: resolve immediately with ext.session
-                    try:
-                        ext.initialize()
-                    except Exception:
-                        pass
-                    gdl_session = getattr(ext, "session", None) or gdl_session
-                    candidates.append((media_url, {}))
-                else:
-                    # Site extractor: resolve canonical media URL + site-specific referer/headers via DataJob
-                    try:
-                        data_job = gdl_job.DataJob(ext, file=None, resolve=True)
-                        data_job.run()
+                ext = gdl_extractor.find(media_url)
+                if ext is not None:
+                    has_extractor = True
+                    gdl_session = getattr(ext, "session", None)
+                    cat = getattr(ext, "category", "")
+                    if cat == "directlink":
+                        # Direct media link matched by gallery-dl DirectlinkExtractor: resolve immediately with ext.session
+                        try:
+                            ext.initialize()
+                        except Exception:
+                            pass
                         gdl_session = getattr(ext, "session", None) or gdl_session
-                        for entry in getattr(data_job, "data", []):
-                            if not isinstance(entry, (list, tuple)) or len(entry) < 2:
-                                continue
-                            resolved_u = None
-                            kwdict = {}
-                            if len(entry) >= 3 and isinstance(entry[1], str) and (entry[1].startswith("http://") or entry[1].startswith("https://")):
-                                resolved_u = entry[1]
-                                if isinstance(entry[2], dict):
-                                    kwdict = entry[2]
-                            elif isinstance(entry[1], dict):
-                                kwdict = entry[1]
-                                resolved_u = kwdict.get("url") or kwdict.get("file_url")
-                            if resolved_u:
-                                item_hdrs = kwdict.get("_http_headers") if isinstance(kwdict.get("_http_headers"), dict) else {}
-                                candidates.append((resolved_u, item_hdrs))
-                    except Exception:
-                        pass
-            if not candidates:
-                candidates.append((media_url, {}))
+                        candidates.append((media_url, {}))
+                    else:
+                        # Site extractor: resolve canonical media URL + site-specific referer/headers via DataJob
+                        try:
+                            data_job = gdl_job.DataJob(ext, file=None, resolve=True)
+                            data_job.run()
+                            gdl_session = getattr(ext, "session", None) or gdl_session
+                            for entry in getattr(data_job, "data", []):
+                                if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+                                    continue
+                                resolved_u = None
+                                kwdict = {}
+                                if len(entry) >= 3 and isinstance(entry[1], str) and (entry[1].startswith("http://") or entry[1].startswith("https://")):
+                                    resolved_u = entry[1]
+                                    if isinstance(entry[2], dict):
+                                        kwdict = entry[2]
+                                elif isinstance(entry[1], dict):
+                                    kwdict = entry[1]
+                                    resolved_u = kwdict.get("url") or kwdict.get("file_url")
+                                if resolved_u:
+                                    item_hdrs = kwdict.get("_http_headers") if isinstance(kwdict.get("_http_headers"), dict) else {}
+                                    candidates.append((resolved_u, item_hdrs))
+                        except Exception:
+                            pass
+                if not candidates:
+                    candidates.append((media_url, {}))
+            finally:
+                _clear_gdl_sensitive_config()
     except Exception as e:
         return False, _extract_http_status_from_error(str(e)), f"gallery-dl init failed: {e}", None
 
+    owned_session = None
     if gdl_session is None:
         # Use gallery-dl's HTTP requests session configured with our headers/cookies
         import requests
-        gdl_session = requests.Session()
+        owned_session = requests.Session()
+        gdl_session = owned_session
         gdl_session.headers.update(http_headers)
         if cookies:
             gdl_session.cookies.update(_parse_cookie_dict(cookies))
@@ -1571,20 +1632,27 @@ def _download_with_gallery_dl(media_url, target_path, http_headers, cookies=None
     last_err = "gallery-dl download failed"
     last_retry = None
 
-    for cand_url, extra_item_hdrs in candidates:
-        merged_hdrs = dict(http_headers)
-        if extra_item_hdrs:
-            merged_hdrs.update({str(k): str(v) for k, v in extra_item_hdrs.items()})
-        ok, code, err, retry_after = _stream_with_gallery_dl_session(
-            gdl_session,
-            cand_url,
-            target_path,
-            merged_hdrs,
-            progress_callback=progress_callback,
-        )
-        if ok:
-            return True, 200, None, None
-        last_code, last_err, last_retry = code, (err or last_err), retry_after
+    try:
+        for cand_url, extra_item_hdrs in candidates:
+            merged_hdrs = dict(http_headers)
+            if extra_item_hdrs:
+                merged_hdrs.update({str(k): str(v) for k, v in extra_item_hdrs.items()})
+            ok, code, err, retry_after = _stream_with_gallery_dl_session(
+                gdl_session,
+                cand_url,
+                target_path,
+                merged_hdrs,
+                progress_callback=progress_callback,
+            )
+            if ok:
+                return True, 200, None, None
+            last_code, last_err, last_retry = code, (err or last_err), retry_after
+    finally:
+        if owned_session is not None:
+            try:
+                owned_session.close()
+            except Exception:
+                pass
 
     # Fallback inside gallery-dl: DownloadJob into an isolated staging directory for special extractors (e.g., ugoira)
     if has_extractor:
@@ -1594,21 +1662,25 @@ def _download_with_gallery_dl(media_url, target_path, http_headers, cookies=None
                 shutil.rmtree(staging_dir, ignore_errors=True)
             os.makedirs(staging_dir, exist_ok=True)
             with _gdl_lock:
-                gdl_config.set(("extractor",), "base-directory", staging_dir)
-                gdl_config.set(("extractor",), "directory", [])
-                gdl_config.set(("extractor",), "skip", False)
-                gdl_config.set(("extractor",), "user-agent", ua)
-                gdl_config.set(("extractor",), "headers", dict(http_headers))
-                gdl_config.set(("downloader",), "retries", 3)
-                gdl_config.set(("downloader",), "timeout", 30.0)
-                gdl_config.set(("downloader",), "part", True)
-                gdl_config.set(("output",), "mode", "null")
-                if cookies:
-                    cookie_dict = _parse_cookie_dict(cookies)
-                    if cookie_dict:
-                        gdl_config.set(("extractor",), "cookies", cookie_dict)
-                dl_job = gdl_job.DownloadJob(media_url)
-                dl_job.run()
+                gdl_config.clear()
+                try:
+                    gdl_config.set(("extractor",), "base-directory", staging_dir)
+                    gdl_config.set(("extractor",), "directory", [])
+                    gdl_config.set(("extractor",), "skip", False)
+                    gdl_config.set(("extractor",), "user-agent", ua)
+                    gdl_config.set(("extractor",), "headers", dict(http_headers))
+                    gdl_config.set(("downloader",), "retries", 3)
+                    gdl_config.set(("downloader",), "timeout", 30.0)
+                    gdl_config.set(("downloader",), "part", True)
+                    gdl_config.set(("output",), "mode", "null")
+                    if cookies:
+                        cookie_dict = _parse_cookie_dict(cookies)
+                        if cookie_dict:
+                            gdl_config.set(("extractor",), "cookies", cookie_dict)
+                    dl_job = gdl_job.DownloadJob(media_url)
+                    dl_job.run()
+                finally:
+                    _clear_gdl_sensitive_config()
 
             downloaded_files = []
             for root_dir, _, files in os.walk(staging_dir):
@@ -1702,7 +1774,7 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
     try:
         if audio_only:
             a_opts = {
-                "outtmpl": target_path,
+                "outtmpl": target_path.replace("%", "%%"),
                 "quiet": True,
                 "no_warnings": True,
                 "continuedl": True,
@@ -1741,7 +1813,7 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
 
                 v_fallback = "bestvideo[ext=webm]/bestvideo" if is_webm else "bestvideo[ext=mp4]/bestvideo"
                 v_opts = {
-                    "outtmpl": video_part_path,
+                    "outtmpl": video_part_path.replace("%", "%%"),
                     "quiet": True,
                     "no_warnings": True,
                     "continuedl": True,
@@ -1756,7 +1828,7 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
 
                 a_fallback = "bestaudio[acodec^=opus]/bestaudio[ext=webm]/bestaudio" if is_webm else "bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio"
                 a_opts = {
-                    "outtmpl": audio_part_path,
+                    "outtmpl": audio_part_path.replace("%", "%%"),
                     "quiet": True,
                     "no_warnings": True,
                     "continuedl": True,
@@ -1788,13 +1860,13 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
         has_any_audio = any(f.get("acodec") not in (None, "none") for f in formats)
         if mode == "muxed" and primary_fmt and primary_fmt.get("format_id"):
             fmt_spec = f"{primary_fmt['format_id']}/b[vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"
-        elif has_any_audio or not formats:
-            fmt_spec = "b[vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]/best"
+        elif has_any_audio:
+            fmt_spec = "b[vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"
         else:
             fmt_spec = "b[vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]/best"
 
         ydl_opts = {
-            "outtmpl": target_path,
+            "outtmpl": target_path.replace("%", "%%"),
             "quiet": True,
             "no_warnings": True,
             "continuedl": True,
@@ -1861,12 +1933,13 @@ def download_media_file_detailed(media_url, target_path, referer=None, user_agen
     lower_url = media_url.lower()
     clean_path = lower_url.split("?")[0].split("#")[0]
     is_stream = is_stream_hint or (".m3u8" in lower_url) or (".mpd" in lower_url)
-    is_social_host = any(h in lower_url for h in SOCIAL_VIDEO_HOSTS)
+    host = (urlparse(media_url).hostname or "").lower()
+    is_social_host = any(host == h or host.endswith("." + h) for h in SOCIAL_VIDEO_HOSTS)
     is_image_ext = any(clean_path.endswith(ext) for ext in [".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp", ".svg", ".ico"])
     is_av_ext = any(clean_path.endswith(ext) for ext in [".mp4", ".m4v", ".webm", ".mkv", ".mov", ".avi", ".flv", ".3gp", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".flac"])
     prefer_ytdlp = (
         is_stream
-        or is_social_host
+        or (is_social_host and not is_image_ext)
         or audio_only
         or ("yt-dlp" in source_engine.lower())
         or ((is_video_hint or is_audio_hint or is_av_ext) and not is_image_ext)

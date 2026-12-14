@@ -217,6 +217,8 @@ fun ViewerScreen(
     }
     val isPlayableMedia = item.isVideo || isAudioItem
 
+    val isStoryMode = storyTitle != null || storyGroups.isNotEmpty()
+
     // Video & Audio playback management with intent continuity
     val videoState = rememberViewerVideoState(
         uri = item.uri,
@@ -226,6 +228,7 @@ fun ViewerScreen(
         mimeType = item.mimeType,
         sessionPlayIntent = sessionPlayIntent,
         initialDurationMs = item.durationMillis,
+        trackProgress = isStoryMode,
         onPlayIntentChange = { sessionPlayIntent = it }
     )
 
@@ -569,9 +572,11 @@ fun ViewerScreen(
     }
 
     // Story mode state
-    val isStoryMode = storyTitle != null || storyGroups.isNotEmpty()
     var activeStoryIndex by remember(storyGroups, initialStoryIndex) {
         mutableIntStateOf(initialStoryIndex.coerceIn(0, (storyGroups.size - 1).coerceAtLeast(0)))
+    }
+    var pendingStoryStartPage by remember(storyGroups, initialStoryIndex) {
+        mutableIntStateOf(0)
     }
 
     val currentStory = remember(storyGroups, activeStoryIndex, storyTitle, items) {
@@ -628,13 +633,15 @@ fun ViewerScreen(
     LaunchedEffect(activeStoryIndex) {
         if (isStoryMode) {
             storyProgress = 0f
-            if (pagerState.currentPage != 0) {
-                pagerState.scrollToPage(0)
+            val targetPage = pendingStoryStartPage.coerceIn(0, (currentStoryItems.size - 1).coerceAtLeast(0))
+            pendingStoryStartPage = 0
+            if (pagerState.currentPage != targetPage) {
+                pagerState.scrollToPage(targetPage)
             }
-            val first = currentStoryItems.firstOrNull()
-            if (first != null && first.uri != item.uri) {
-                onOpenNeighbor(first)
-                ThumbnailBoundsTracker.activeViewerUri = first.uri
+            val targetItem = currentStoryItems.getOrNull(targetPage)
+            if (targetItem != null && targetItem.uri != item.uri) {
+                onOpenNeighbor(targetItem)
+                ThumbnailBoundsTracker.activeViewerUri = targetItem.uri
             }
         }
     }
@@ -675,6 +682,7 @@ fun ViewerScreen(
             } else {
                 // Reached last photo of current story. Check if more stories exist in sequence
                 if (isStoryMode && activeStoryIndex < storyGroups.size - 1) {
+                    pendingStoryStartPage = 0
                     activeStoryIndex++
                 } else {
                     // All memories have finished playing
@@ -700,11 +708,9 @@ fun ViewerScreen(
                 if (isStoryMode && activeStoryIndex > 0) {
                     val prevStoryIndex = activeStoryIndex - 1
                     val prevStoryItems = storyGroups[prevStoryIndex].items
+                    pendingStoryStartPage = (prevStoryItems.size - 1).coerceAtLeast(0)
                     activeStoryIndex = prevStoryIndex
                     storyProgress = 0f
-                    coroutineScope.launch {
-                        pagerState.scrollToPage((prevStoryItems.size - 1).coerceAtLeast(0))
-                    }
                 }
             }
         }
@@ -859,11 +865,6 @@ fun ViewerScreen(
                     animationSpec = ReturnSpringSpec
                 )
             }
-        }
-
-        // Standard Back when details sheet is NOT showing
-        BackHandler(enabled = !isInPipMode && !videoState.isFullscreen && !showDetails && !isClosing) {
-            initiateClose()
         }
 
         val targetBounds = ThumbnailBoundsTracker.getBounds(item.uri)
@@ -1656,14 +1657,25 @@ private fun ZoomableMediaItem(
     ) {
         val containerWidth = constraints.maxWidth.toFloat()
         val containerHeight = constraints.maxHeight.toFloat()
+        val latestVideoState = rememberUpdatedState(videoState)
+        val latestContainerWidth = rememberUpdatedState(containerWidth)
+        val latestContainerHeight = rememberUpdatedState(containerHeight)
+        val latestIsStoryMode = rememberUpdatedState(isStoryMode)
+        val latestTouchSlop = rememberUpdatedState(touchSlop)
+        val latestMinFlingVelocity = rememberUpdatedState(minFlingVelocity)
+        val latestOnToggleControls = rememberUpdatedState(onToggleControls)
+        val latestOnLongPress = rememberUpdatedState(onLongPress)
+        val latestOnSwipeUp = rememberUpdatedState(onSwipeUp)
+        val latestOnSwipeDownDelta = rememberUpdatedState(onSwipeDownDelta)
+        val latestOnSwipeDownRelease = rememberUpdatedState(onSwipeDownRelease)
+        val latestOnStoryTapLeft = rememberUpdatedState(onStoryTapLeft)
+        val latestOnStoryTapRight = rememberUpdatedState(onStoryTapRight)
+        val latestOnStoryHoldingChanged = rememberUpdatedState(onStoryHoldingChanged)
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(item.uri, isVideo) {
-                    val width = containerWidth
-                    val height = containerHeight
-
                     var lastTapTime = 0L
                     var lastTapPos = Offset.Zero
                     var lastTapSeekDirection = 0
@@ -1687,18 +1699,19 @@ private fun ZoomableMediaItem(
                             var speedBoostStarted = false
 
                             val longPressJob = launch {
-                                delay(if (isStoryMode) 180L else 500L)
+                                delay(if (latestIsStoryMode.value) 180L else 500L)
                                 if (!isDragging && !isPinching && !consumedByChild && scale <= 1.02f) {
-                                    if (isStoryMode) {
-                                        onStoryHoldingChanged(true)
-                                    } else if (isVideo && videoState != null) {
+                                    val activeVideoState = latestVideoState.value
+                                    if (latestIsStoryMode.value) {
+                                        latestOnStoryHoldingChanged.value(true)
+                                    } else if (isVideo && activeVideoState != null) {
                                         // Hold anywhere on the video for temporary 2× playback speed.
                                         longPressTriggered = true
                                         speedBoostStarted = true
-                                        videoState.setPlaybackSpeed(2f)
+                                        activeVideoState.setPlaybackSpeed(2f)
                                     } else {
                                         longPressTriggered = true
-                                        onLongPress()
+                                        latestOnLongPress.value()
                                     }
                                 }
                             }
@@ -1707,6 +1720,9 @@ private fun ZoomableMediaItem(
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val pointerCount = event.changes.size
+                                val width = latestContainerWidth.value
+                                val height = latestContainerHeight.value
+                                val activeTouchSlop = latestTouchSlop.value
 
                                 if (pointerCount >= 2 && !isVideo) {
                                     isPinching = true
@@ -1749,9 +1765,9 @@ private fun ZoomableMediaItem(
                                     totalMovementX += abs(posChange.x)
                                     totalMovementY += abs(posChange.y)
 
-                                    if (totalMovementX > touchSlop || totalMovementY > touchSlop) {
+                                    if (totalMovementX > activeTouchSlop || totalMovementY > activeTouchSlop) {
                                         longPressJob.cancel()
-                                        if (isStoryMode) onStoryHoldingChanged(false)
+                                        if (latestIsStoryMode.value) latestOnStoryHoldingChanged.value(false)
                                     }
 
                                     if (scale > 1.02f && !isVideo) {
@@ -1770,7 +1786,7 @@ private fun ZoomableMediaItem(
                                         // Lock into vertical sheet manipulation only when |dy| > |dx|.
                                         if (!isVerticalSwipe && !isHorizontalBrowse) {
                                             val dist = kotlin.math.hypot(totalMovementX, totalMovementY)
-                                            if (dist > touchSlop) {
+                                            if (dist > activeTouchSlop) {
                                                 if (totalMovementX >= totalMovementY) {
                                                     isHorizontalBrowse = true
                                                 } else {
@@ -1782,7 +1798,9 @@ private fun ZoomableMediaItem(
 
                                         if (isVerticalSwipe) {
                                             change.consume()
-                                            onSwipeDownDelta(posChange.y)
+                                            if (swipeDirection > 0) {
+                                                latestOnSwipeDownDelta.value(posChange.y)
+                                            }
                                         }
                                     }
                                 } else {
@@ -1793,40 +1811,45 @@ private fun ZoomableMediaItem(
                                 longPressJob.cancel()
                                 if (speedBoostStarted) {
                                     // Always restore normal speed on release, cancellation, or gesture disposal.
-                                    videoState?.setPlaybackSpeed(1f)
+                                    latestVideoState.value?.setPlaybackSpeed(1f)
                                 }
-                                if (isStoryMode) onStoryHoldingChanged(false)
+                                if (latestIsStoryMode.value) latestOnStoryHoldingChanged.value(false)
                             }
 
+                            val width = latestContainerWidth.value
+                            val height = latestContainerHeight.value
+                            val activeTouchSlop = latestTouchSlop.value
+                            val activeMinFlingVelocity = latestMinFlingVelocity.value
                             val velocityY = velocityTracker.calculateVelocity().y
                             if (isVerticalSwipe) {
                                 if (swipeDirection < 0) {
-                                    if (velocityY < -minFlingVelocity || totalMovementY > touchSlop * 2f) {
-                                        onSwipeUp()
+                                    if (velocityY < -activeMinFlingVelocity || totalMovementY > activeTouchSlop * 2f) {
+                                        latestOnSwipeUp.value()
                                     }
                                 } else {
-                                    onSwipeDownRelease(velocityY)
+                                    latestOnSwipeDownRelease.value(velocityY)
                                 }
-                            } else if (!isPinching && !consumedByChild && !longPressTriggered && totalMovementX < touchSlop && totalMovementY < touchSlop) {
-                                if (isStoryMode) {
+                            } else if (!isPinching && !consumedByChild && !longPressTriggered && totalMovementX < activeTouchSlop && totalMovementY < activeTouchSlop) {
+                                if (latestIsStoryMode.value) {
                                     if (down.position.x < width * 0.30f) {
-                                        onStoryTapLeft()
+                                        latestOnStoryTapLeft.value()
                                     } else {
-                                        onStoryTapRight()
+                                        latestOnStoryTapRight.value()
                                     }
                                 } else {
                                     val now = down.uptimeMillis
-                                    if (isVideo && videoState != null) {
+                                    val activeVideoState = latestVideoState.value
+                                    if (isVideo && activeVideoState != null) {
                                         val tapSeekDirection = videoTapSeekDirection(
                                             positionX = down.position.x,
-                                            containerWidth = width.toFloat()
+                                            containerWidth = width
                                         )
 
                                         // After the initial double-tap, each additional tap on
                                         // that same side immediately adds another 10 seconds.
                                         val accumulatedSeekMs = seekTapSequence.addTap(tapSeekDirection, now)
                                         if (accumulatedSeekMs != null) {
-                                            videoState.seekBy(
+                                            activeVideoState.seekBy(
                                                 deltaMs = tapSeekDirection * 10_000L,
                                                 feedbackAmountMs = accumulatedSeekMs
                                             )
@@ -1836,18 +1859,18 @@ private fun ZoomableMediaItem(
                                             val isDoubleTap = lastTapTime > 0L &&
                                                 now - lastTapTime < 280L &&
                                                 lastTapSeekDirection == tapSeekDirection &&
-                                                (down.position - lastTapPos).getDistance() < touchSlop * 3f
+                                                (down.position - lastTapPos).getDistance() < activeTouchSlop * 3f
                                             if (isDoubleTap) {
                                                 lastTapTime = 0L
                                                 lastTapSeekDirection = 0
                                                 if (tapSeekDirection != 0) {
                                                     val initialSeekMs = seekTapSequence.start(tapSeekDirection, now)
-                                                    videoState.seekBy(
+                                                    activeVideoState.seekBy(
                                                         deltaMs = tapSeekDirection * 10_000L,
                                                         feedbackAmountMs = initialSeekMs
                                                     )
                                                 } else {
-                                                    videoState.togglePlayPause()
+                                                    activeVideoState.togglePlayPause()
                                                 }
                                             } else {
                                                 lastTapTime = now
@@ -1858,7 +1881,7 @@ private fun ZoomableMediaItem(
                                                     if (lastTapTime == now) {
                                                         lastTapTime = 0L
                                                         lastTapSeekDirection = 0
-                                                        onToggleControls()
+                                                        latestOnToggleControls.value()
                                                     }
                                                 }
                                             }
@@ -1866,7 +1889,7 @@ private fun ZoomableMediaItem(
                                     } else {
                                         val isDoubleTap = lastTapTime > 0L &&
                                             now - lastTapTime < 280L &&
-                                            (down.position - lastTapPos).getDistance() < touchSlop * 3f
+                                            (down.position - lastTapPos).getDistance() < activeTouchSlop * 3f
                                         if (isDoubleTap) {
                                             lastTapTime = 0L
                                             lastTapSeekDirection = 0
@@ -1908,7 +1931,7 @@ private fun ZoomableMediaItem(
                                                 delay(280L)
                                                 if (lastTapTime == now) {
                                                     lastTapTime = 0L
-                                                    onToggleControls()
+                                                    latestOnToggleControls.value()
                                                 }
                                             }
                                         }

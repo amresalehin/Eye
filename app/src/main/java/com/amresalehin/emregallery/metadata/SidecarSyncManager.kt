@@ -165,9 +165,14 @@ object SidecarSyncManager {
 
         if (includeUserNote) {
             runCatching {
-                val note = MediaNoteStore.getInstance(context).getNote(item.uri)
+                val note = MediaNoteStore.getInstance(context).getNote(item.uri)?.trim()
                 if (!note.isNullOrBlank()) {
-                    description = if (description.isBlank()) note else "$description\n\n$note"
+                    val trimmedDesc = description.trim()
+                    if (trimmedDesc.isEmpty()) {
+                        description = note
+                    } else if (trimmedDesc != note && !trimmedDesc.contains(note)) {
+                        description = "$description\n\n$note"
+                    }
                 }
             }
         }

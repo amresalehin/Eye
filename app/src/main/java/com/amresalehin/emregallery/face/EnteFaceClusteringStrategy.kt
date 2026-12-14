@@ -466,9 +466,21 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
             db.beginTransactionNonExclusive()
             try {
                 db.delete("clusters", "engine_id=? AND model_version=?", arrayOf(engineId, modelVersion))
+                db.execSQL(
+                    "UPDATE faces SET cluster_id=NULL, person_id=NULL WHERE engine_id=? AND model_version=?",
+                    arrayOf(engineId, modelVersion)
+                )
 
+                val updatePersonStmt = db.compileStatement(
+                    """UPDATE people SET
+                           name=?, cover_media_uri=?, cover_face_id=?, cover_face_index=?, is_hidden=?,
+                           is_pinned=?, is_me=?, is_pet=?, entity_type=?, pet_species=?, auto_detected_pet=?,
+                           pet_confidence=?, show_less=?, allow_recognition=?, allow_memories=?, allow_search=?,
+                           relationship=?, aliases=?, birthday=?, engine_id=?, created_at=?, updated_at=?
+                       WHERE id=?""".trimIndent()
+                )
                 val insertPersonStmt = db.compileStatement(
-                    """INSERT OR REPLACE INTO people (
+                    """INSERT OR IGNORE INTO people (
                            id, name, cover_media_uri, cover_face_id, cover_face_index, is_hidden,
                            is_pinned, is_me, is_pet, entity_type, pet_species, auto_detected_pet,
                            pet_confidence, show_less, allow_recognition, allow_memories, allow_search,
@@ -498,31 +510,57 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
                         val isHidden = preserved?.isHidden ?: if (hiddenPeople.contains(c.personId)) 1 else 0
                         val coverMedia = userCoverMedia[c.personId] ?: preserved?.coverMediaUri ?: (c.faces.maxByOrNull { it.quality }?.mediaUri ?: c.faces.first().mediaUri)
 
-                        insertPersonStmt.clearBindings()
-                        insertPersonStmt.bindString(1, c.personId)
-                        insertPersonStmt.bindString(2, preservedName)
-                        insertPersonStmt.bindString(3, coverMedia)
-                        if (preserved?.coverFaceId != null) insertPersonStmt.bindString(4, preserved.coverFaceId) else insertPersonStmt.bindNull(4)
-                        if (preserved?.coverFaceIndex != null) insertPersonStmt.bindLong(5, preserved.coverFaceIndex.toLong()) else insertPersonStmt.bindNull(5)
-                        insertPersonStmt.bindLong(6, isHidden.toLong())
-                        insertPersonStmt.bindLong(7, (preserved?.isPinned ?: 0).toLong())
-                        insertPersonStmt.bindLong(8, (preserved?.isMe ?: 0).toLong())
-                        insertPersonStmt.bindLong(9, (preserved?.isPet ?: 0).toLong())
-                        insertPersonStmt.bindString(10, preserved?.entityType ?: "human")
-                        insertPersonStmt.bindString(11, preserved?.petSpecies ?: "")
-                        insertPersonStmt.bindLong(12, (preserved?.autoDetectedPet ?: 0).toLong())
-                        insertPersonStmt.bindDouble(13, (preserved?.petConfidence ?: 0f).toDouble())
-                        insertPersonStmt.bindLong(14, (preserved?.showLess ?: 0).toLong())
-                        insertPersonStmt.bindLong(15, (preserved?.allowRecognition ?: 1).toLong())
-                        insertPersonStmt.bindLong(16, (preserved?.allowMemories ?: 1).toLong())
-                        insertPersonStmt.bindLong(17, (preserved?.allowSearch ?: 1).toLong())
-                        insertPersonStmt.bindString(18, preserved?.relationship ?: "")
-                        insertPersonStmt.bindString(19, preserved?.aliases ?: "")
-                        insertPersonStmt.bindString(20, preserved?.birthday ?: "")
-                        insertPersonStmt.bindString(21, engineId)
-                        insertPersonStmt.bindLong(22, preserved?.createdAt ?: now)
-                        insertPersonStmt.bindLong(23, now)
-                        insertPersonStmt.executeInsert()
+                        updatePersonStmt.clearBindings()
+                        updatePersonStmt.bindString(1, preservedName)
+                        updatePersonStmt.bindString(2, coverMedia)
+                        if (preserved?.coverFaceId != null) updatePersonStmt.bindString(3, preserved.coverFaceId) else updatePersonStmt.bindNull(3)
+                        if (preserved?.coverFaceIndex != null) updatePersonStmt.bindLong(4, preserved.coverFaceIndex.toLong()) else updatePersonStmt.bindNull(4)
+                        updatePersonStmt.bindLong(5, isHidden.toLong())
+                        updatePersonStmt.bindLong(6, (preserved?.isPinned ?: 0).toLong())
+                        updatePersonStmt.bindLong(7, (preserved?.isMe ?: 0).toLong())
+                        updatePersonStmt.bindLong(8, (preserved?.isPet ?: 0).toLong())
+                        updatePersonStmt.bindString(9, preserved?.entityType ?: "human")
+                        updatePersonStmt.bindString(10, preserved?.petSpecies ?: "")
+                        updatePersonStmt.bindLong(11, (preserved?.autoDetectedPet ?: 0).toLong())
+                        updatePersonStmt.bindDouble(12, (preserved?.petConfidence ?: 0f).toDouble())
+                        updatePersonStmt.bindLong(13, (preserved?.showLess ?: 0).toLong())
+                        updatePersonStmt.bindLong(14, (preserved?.allowRecognition ?: 1).toLong())
+                        updatePersonStmt.bindLong(15, (preserved?.allowMemories ?: 1).toLong())
+                        updatePersonStmt.bindLong(16, (preserved?.allowSearch ?: 1).toLong())
+                        updatePersonStmt.bindString(17, preserved?.relationship ?: "")
+                        updatePersonStmt.bindString(18, preserved?.aliases ?: "")
+                        updatePersonStmt.bindString(19, preserved?.birthday ?: "")
+                        updatePersonStmt.bindString(20, engineId)
+                        updatePersonStmt.bindLong(21, preserved?.createdAt ?: now)
+                        updatePersonStmt.bindLong(22, now)
+                        updatePersonStmt.bindString(23, c.personId)
+                        if (updatePersonStmt.executeUpdateDelete() == 0) {
+                            insertPersonStmt.clearBindings()
+                            insertPersonStmt.bindString(1, c.personId)
+                            insertPersonStmt.bindString(2, preservedName)
+                            insertPersonStmt.bindString(3, coverMedia)
+                            if (preserved?.coverFaceId != null) insertPersonStmt.bindString(4, preserved.coverFaceId) else insertPersonStmt.bindNull(4)
+                            if (preserved?.coverFaceIndex != null) insertPersonStmt.bindLong(5, preserved.coverFaceIndex.toLong()) else insertPersonStmt.bindNull(5)
+                            insertPersonStmt.bindLong(6, isHidden.toLong())
+                            insertPersonStmt.bindLong(7, (preserved?.isPinned ?: 0).toLong())
+                            insertPersonStmt.bindLong(8, (preserved?.isMe ?: 0).toLong())
+                            insertPersonStmt.bindLong(9, (preserved?.isPet ?: 0).toLong())
+                            insertPersonStmt.bindString(10, preserved?.entityType ?: "human")
+                            insertPersonStmt.bindString(11, preserved?.petSpecies ?: "")
+                            insertPersonStmt.bindLong(12, (preserved?.autoDetectedPet ?: 0).toLong())
+                            insertPersonStmt.bindDouble(13, (preserved?.petConfidence ?: 0f).toDouble())
+                            insertPersonStmt.bindLong(14, (preserved?.showLess ?: 0).toLong())
+                            insertPersonStmt.bindLong(15, (preserved?.allowRecognition ?: 1).toLong())
+                            insertPersonStmt.bindLong(16, (preserved?.allowMemories ?: 1).toLong())
+                            insertPersonStmt.bindLong(17, (preserved?.allowSearch ?: 1).toLong())
+                            insertPersonStmt.bindString(18, preserved?.relationship ?: "")
+                            insertPersonStmt.bindString(19, preserved?.aliases ?: "")
+                            insertPersonStmt.bindString(20, preserved?.birthday ?: "")
+                            insertPersonStmt.bindString(21, engineId)
+                            insertPersonStmt.bindLong(22, preserved?.createdAt ?: now)
+                            insertPersonStmt.bindLong(23, now)
+                            insertPersonStmt.executeInsert()
+                        }
 
                         insertClusterStmt.clearBindings()
                         insertClusterStmt.bindString(1, c.clusterId)
@@ -583,6 +621,7 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
 
                     db.setTransactionSuccessful()
                 } finally {
+                    updatePersonStmt.close()
                     insertPersonStmt.close()
                     insertClusterStmt.close()
                     updateFaceStmt.close()

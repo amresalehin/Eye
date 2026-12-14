@@ -98,7 +98,7 @@ object C2paInspector {
             val chunkLen = readInt32BE(bytes, offset)
             val type = String(bytes, offset + 4, 4, StandardCharsets.ISO_8859_1)
             val dataStart = offset + 8
-            if (chunkLen < 0 || dataStart + chunkLen + 4 > bytes.size) break
+            if (chunkLen < 0 || chunkLen > bytes.size - dataStart - 4) break
             if (type == "caBX") {
                 return bytes.copyOfRange(dataStart, dataStart + chunkLen)
             }
@@ -117,7 +117,7 @@ object C2paInspector {
                 ((bytes[offset + 6].toInt() and 0xFF) shl 16) or
                 ((bytes[offset + 7].toInt() and 0xFF) shl 24)
             val dataStart = offset + 8
-            if (size < 0 || dataStart + size > bytes.size) break
+            if (size < 0 || size > bytes.size - dataStart) break
             if (fourCc == "C2PA") {
                 return bytes.copyOfRange(dataStart, dataStart + size)
             }
@@ -138,7 +138,7 @@ object C2paInspector {
             } else if (boxSize == 0L) {
                 boxSize = (bytes.size - offset).toLong()
             }
-            if (boxSize < headerLen || offset + boxSize > bytes.size) break
+            if (boxSize < headerLen || boxSize > (bytes.size - offset).toLong()) break
             if (type == "uuid" && boxSize >= headerLen + 16) {
                 val uuidStart = offset + headerLen
                 if (matchesBytes(bytes, uuidStart, C2PA_UUID)) {

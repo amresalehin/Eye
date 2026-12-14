@@ -45,6 +45,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
@@ -178,7 +179,19 @@ class IndexingForegroundService : Service() {
             if (pending.isNotEmpty()) {
                 val initialNotification = buildAggregateNotificationOrNull()
                     ?: buildNotification("Indexing", "Resuming…", 0, 0, paused = false)
-                startForegroundCompat(initialNotification)
+                try {
+                    startForegroundCompat(initialNotification)
+                } catch (e: Exception) {
+                    val isFgsStartBlocked = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        e is android.app.ForegroundServiceStartNotAllowedException) ||
+                        e is SecurityException ||
+                        e is IllegalStateException
+                    if (!isFgsStartBlocked) throw e
+                    android.util.Log.w("IndexingService", "Cannot start foreground on START_STICKY restart; deferring resume", e)
+                    IndexingResumeWorker.enqueue(applicationContext, pending)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 serviceScope.launch {
                     resumePendingTimeoutTasksIfAny(applicationContext)
                 }
@@ -320,7 +333,7 @@ class IndexingForegroundService : Service() {
                         force = intent?.getBooleanExtra(EXTRA_FORCE, false) == true
                     )
                 }
-                if (taskKey in RESUMABLE_TASKS) {
+                if (taskKey in RESUMABLE_TASKS && finalError == null) {
                     markTaskUnfinished(applicationContext, taskKey, false)
                 }
                 updateState(task = taskKey, running = false, paused = false, error = finalError)
@@ -455,7 +468,11 @@ class IndexingForegroundService : Service() {
         // Unconstrained operation: do not artificially clamp cooldown to at least 30ms.
         // Uses the configured throttle cooldown (0ms for unconstrained/turbo).
         val cooldown = FaceRecognitionSettings.cpuThrottleCooldownMillis(this)
-        if (isDeepRead) activeNativeVlmUsers.incrementAndGet()
+        if (isDeepRead) {
+            com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                activeNativeVlmUsers.incrementAndGet()
+            }
+        }
         try {
             for (item in pending) {
                 awaitResume(TASK_OCR)
@@ -529,10 +546,14 @@ class IndexingForegroundService : Service() {
                 kotlinx.coroutines.yield()
             }
         } finally {
-            if (isDeepRead && activeNativeVlmUsers.decrementAndGet() <= 0) {
-                activeNativeVlmUsers.set(0)
-                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
-                    runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+            if (isDeepRead) {
+                withContext(NonCancellable) {
+                    com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                        if (activeNativeVlmUsers.decrementAndGet() <= 0) {
+                            activeNativeVlmUsers.set(0)
+                            runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+                        }
+                    }
                 }
             }
         }
@@ -1035,7 +1056,11 @@ class IndexingForegroundService : Service() {
         var failedCount = 0
         var lastError: String? = null
         val isOnDeviceAiVlm = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
-        if (isOnDeviceAiVlm) activeNativeVlmUsers.incrementAndGet()
+        if (isOnDeviceAiVlm) {
+            com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                activeNativeVlmUsers.incrementAndGet()
+            }
+        }
         try {
             if (rescanAll) {
                 withContext(Dispatchers.IO) { aiStore.clearForUris(photos.map { it.uri }) }
@@ -1161,10 +1186,14 @@ class IndexingForegroundService : Service() {
                 kotlinx.coroutines.yield()
             }
         } finally {
-            if (isOnDeviceAiVlm && activeNativeVlmUsers.decrementAndGet() <= 0) {
-                activeNativeVlmUsers.set(0)
-                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
-                    runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+            if (isOnDeviceAiVlm) {
+                withContext(NonCancellable) {
+                    com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                        if (activeNativeVlmUsers.decrementAndGet() <= 0) {
+                            activeNativeVlmUsers.set(0)
+                            runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+                        }
+                    }
                 }
             }
             // Shared process-wide AiMetadataStore stays open
@@ -1878,36 +1907,43 @@ class IndexingForegroundService : Service() {
         private const val KEY_PENDING_RESUME_TASKS = "pending_timeout_resume_tasks"
         private const val KEY_UNFINISHED_TASKS = "unfinished_active_tasks"
         private val RESUMABLE_TASKS = setOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_AI, TASK_SEMANTIC)
+        private val taskPrefsLock = Any()
 
         fun markTaskUnfinished(context: Context, task: String, unfinished: Boolean) {
             if (task !in RESUMABLE_TASKS) return
-            val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
-            val cur = sp.getStringSet(KEY_UNFINISHED_TASKS, emptySet()).orEmpty()
-            val next = if (unfinished) cur + task else cur - task
-            if (next != cur) sp.edit().putStringSet(KEY_UNFINISHED_TASKS, next).apply()
-        }
-
-        fun removePendingResumeTask(context: Context, task: String) {
-            val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
-            val cur = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet()).orEmpty()
-            if (task in cur) {
-                sp.edit().putStringSet(KEY_PENDING_RESUME_TASKS, cur - task).apply()
+            synchronized(taskPrefsLock) {
+                val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                val cur = sp.getStringSet(KEY_UNFINISHED_TASKS, emptySet()).orEmpty()
+                val next = if (unfinished) cur + task else cur - task
+                if (next != cur) sp.edit().putStringSet(KEY_UNFINISHED_TASKS, next).apply()
             }
         }
 
-        fun getUnfinishedAndPendingTasks(context: Context): List<String> {
+        fun removePendingResumeTask(context: Context, task: String) {
+            synchronized(taskPrefsLock) {
+                val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                val cur = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet()).orEmpty()
+                if (task in cur) {
+                    sp.edit().putStringSet(KEY_PENDING_RESUME_TASKS, cur - task).apply()
+                }
+            }
+        }
+
+        fun getUnfinishedAndPendingTasks(context: Context): List<String> = synchronized(taskPrefsLock) {
             val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
             val pending = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet()).orEmpty()
             val unfinished = sp.getStringSet(KEY_UNFINISHED_TASKS, emptySet()).orEmpty()
-            return (pending + unfinished).filter { it in RESUMABLE_TASKS }.distinct()
+            (pending + unfinished).filter { it in RESUMABLE_TASKS }.distinct()
         }
 
         fun savePendingResumeTasks(context: Context, tasks: List<String>) {
             val valid = tasks.filter { it in RESUMABLE_TASKS }.toSet()
             if (valid.isEmpty()) return
-            val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
-            val merged = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet()).orEmpty() + valid
-            sp.edit().putStringSet(KEY_PENDING_RESUME_TASKS, merged).apply()
+            synchronized(taskPrefsLock) {
+                val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                val merged = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet()).orEmpty() + valid
+                sp.edit().putStringSet(KEY_PENDING_RESUME_TASKS, merged).apply()
+            }
         }
 
         private const val KEY_AUTO_TASKS = "auto_catchup_tasks"
@@ -1917,20 +1953,25 @@ class IndexingForegroundService : Service() {
         /** Remembers which indexers the user turned on so new photos / killed runs are picked up later. */
         fun markAutoTask(context: Context, task: String, enabled: Boolean) {
             if (task !in RESUMABLE_TASKS) return
-            val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
-            val cur = sp.getStringSet(KEY_AUTO_TASKS, emptySet()).orEmpty()
-            val next = if (enabled) cur + task else cur - task
-            if (next != cur) sp.edit().putStringSet(KEY_AUTO_TASKS, next).apply()
+            synchronized(taskPrefsLock) {
+                val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                val cur = sp.getStringSet(KEY_AUTO_TASKS, emptySet()).orEmpty()
+                val next = if (enabled) cur + task else cur - task
+                if (next != cur) sp.edit().putStringSet(KEY_AUTO_TASKS, next).apply()
+            }
         }
 
         private suspend fun autoTasksDue(appCtx: Context): List<String> {
-            val sp = appCtx.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
-            val now = System.currentTimeMillis()
-            val due = sp.getStringSet(KEY_AUTO_TASKS, emptySet()).orEmpty()
-                .filter { it in RESUMABLE_TASKS }
-                .filter { now - sp.getLong(KEY_LAST_AUTO_PREFIX + it, 0L) >= AUTO_CATCHUP_MIN_INTERVAL_MS }
-            if (due.isNotEmpty()) {
-                sp.edit().apply { due.forEach { putLong(KEY_LAST_AUTO_PREFIX + it, now) } }.apply()
+            val due = synchronized(taskPrefsLock) {
+                val sp = appCtx.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                val now = System.currentTimeMillis()
+                val dueTasks = sp.getStringSet(KEY_AUTO_TASKS, emptySet()).orEmpty()
+                    .filter { it in RESUMABLE_TASKS }
+                    .filter { now - sp.getLong(KEY_LAST_AUTO_PREFIX + it, 0L) >= AUTO_CATCHUP_MIN_INTERVAL_MS }
+                if (dueTasks.isNotEmpty()) {
+                    sp.edit().apply { dueTasks.forEach { putLong(KEY_LAST_AUTO_PREFIX + it, now) } }.apply()
+                }
+                dueTasks
             }
             return due.filter { canAutoRun(appCtx, it) }
         }
@@ -1948,14 +1989,17 @@ class IndexingForegroundService : Service() {
 
         suspend fun resumePendingTimeoutTasksIfAny(context: Context) {
             val appCtx = context.applicationContext
-            val sp = appCtx.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
-            val timedOut = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet())
-                ?.filter { it in RESUMABLE_TASKS }
-                .orEmpty()
-            val unfinished = sp.getStringSet(KEY_UNFINISHED_TASKS, emptySet())
-                ?.filter { it in RESUMABLE_TASKS }
-                .orEmpty()
-            if (timedOut.isNotEmpty()) sp.edit().remove(KEY_PENDING_RESUME_TASKS).apply()
+            val (timedOut, unfinished) = synchronized(taskPrefsLock) {
+                val sp = appCtx.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                val t = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet())
+                    ?.filter { it in RESUMABLE_TASKS }
+                    .orEmpty()
+                val u = sp.getStringSet(KEY_UNFINISHED_TASKS, emptySet())
+                    ?.filter { it in RESUMABLE_TASKS }
+                    .orEmpty()
+                if (t.isNotEmpty()) sp.edit().remove(KEY_PENDING_RESUME_TASKS).apply()
+                t to u
+            }
             // Immediately resume timed-out or unexpectedly killed unfinished runs (bypassing cooldown),
             // and also catch up indexers the user enabled earlier for new photos.
             val immediate = (timedOut + unfinished).distinct().filter { canAutoRun(appCtx, it) }

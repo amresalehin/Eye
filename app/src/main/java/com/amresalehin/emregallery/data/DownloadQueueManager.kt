@@ -10,6 +10,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONObject
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -73,17 +74,42 @@ object DownloadQueueManager {
         }
     }
 
+    private val ESSENTIAL_HEADER_NAMES = setOf("cookie", "authorization", "referer", "user-agent", "origin")
+    private const val MAX_COOKIE_HEADER_LENGTH = 6144
+    private const val MAX_OTHER_HEADER_LENGTH = 4096
+    private const val MAX_TOTAL_HEADERS_JSON_LENGTH = 8192
+
     private fun serializeHeaders(headers: Map<String, String>): String? {
         if (headers.isEmpty()) return null
         return runCatching {
-            val json = JSONObject()
+            val kept = LinkedHashMap<String, String>()
             headers.forEach { (k, v) ->
-                // Guard against exceeding the 10KB WorkManager Data limit by capping individual header values
-                if (v.length <= 2048) {
-                    json.put(k, v)
+                val cap = if (k.equals("Cookie", ignoreCase = true)) MAX_COOKIE_HEADER_LENGTH else MAX_OTHER_HEADER_LENGTH
+                if (v.length <= cap) {
+                    kept[k] = v
                 }
             }
-            json.toString().takeIf { it.length <= 4096 }
+            if (kept.isEmpty()) return@runCatching null
+
+            fun toJsonString(map: Map<String, String>): String {
+                val json = JSONObject()
+                map.forEach { (k, v) -> json.put(k, v) }
+                return json.toString()
+            }
+
+            var serialized = toJsonString(kept)
+            while (serialized.length > MAX_TOTAL_HEADERS_JSON_LENGTH && kept.isNotEmpty()) {
+                val dropKey = kept.entries
+                    .filter { it.key.lowercase(Locale.ROOT) !in ESSENTIAL_HEADER_NAMES }
+                    .maxByOrNull { it.key.length + it.value.length }
+                    ?.key
+                    ?: kept.entries.maxByOrNull { it.key.length + it.value.length }?.key
+                    ?: break
+                kept.remove(dropKey)
+                if (kept.isEmpty()) return@runCatching null
+                serialized = toJsonString(kept)
+            }
+            serialized.takeIf { kept.isNotEmpty() && it.length <= MAX_TOTAL_HEADERS_JSON_LENGTH }
         }.getOrNull()
     }
 
@@ -282,7 +308,6 @@ object DownloadQueueManager {
         val matchedUniqueNames = activeWorkIdsByUniqueName.entries
             .filter { it.value == workId }
             .map { it.key }
-        var removedAny = false
         for (uniqueName in matchedUniqueNames) {
             activeWorkIdsByUniqueName.remove(uniqueName, workId)
             val matchingItemIds = uniqueNameByItemId.entries
@@ -291,7 +316,6 @@ object DownloadQueueManager {
             for (itemId in matchingItemIds) {
                 uniqueNameByItemId.remove(itemId, uniqueName)
                 if (activeItemIds.remove(itemId)) {
-                    removedAny = true
                     val remaining = activeDownloadCount.decrementAndGet()
                     if (remaining <= 0) {
                         activeDownloadCount.set(0)
@@ -299,9 +323,6 @@ object DownloadQueueManager {
                     }
                 }
             }
-        }
-        if (!removedAny && matchedUniqueNames.isEmpty()) {
-            markDownloadCompleted()
         }
     }
 

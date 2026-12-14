@@ -52,12 +52,12 @@ object VaultCrypto {
     @Volatile
     private var cachedFallbackKey: SecretKey? = null
 
-    private fun getOrCreateSecretKey(): SecretKey {
+    private fun getOrCreateSecretKey(): SecretKey = synchronized(this) {
         var keystoreError: Throwable? = null
         try {
             val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
             val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-            if (existing != null) return existing
+            if (existing != null) return@synchronized existing
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
@@ -70,17 +70,17 @@ object VaultCrypto {
                     .setKeySize(256)
                     .build()
                 generator.init(spec)
-                return generator.generateKey()
+                return@synchronized generator.generateKey()
             }
         } catch (t: Throwable) {
             keystoreError = t
         }
 
         if (allowInMemoryFallbackForTests) {
-            return cachedFallbackKey ?: synchronized(this) {
-                cachedFallbackKey ?: KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-                    .also { cachedFallbackKey = it }
-            }
+            return@synchronized cachedFallbackKey ?: KeyGenerator.getInstance("AES")
+                .apply { init(256) }
+                .generateKey()
+                .also { cachedFallbackKey = it }
         }
 
         throw IllegalStateException(
@@ -128,7 +128,8 @@ object VaultCrypto {
         }
         require(iv.size == GCM_IV_BYTES) { "Unexpected GCM IV length: ${iv.size}" }
 
-        val tmpFile = File(destFile.parentFile, "${destFile.name}.enc.tmp")
+        val tmpPrefix = "${destFile.name}.".let { if (it.length >= 3) it else "${it}___" }
+        val tmpFile = File.createTempFile(tmpPrefix, ".enc.tmp", destFile.parentFile)
         try {
             BufferedOutputStream(FileOutputStream(tmpFile), BUFFER_BYTES).use { rawOut ->
                 rawOut.write(MAGIC_HEADER)

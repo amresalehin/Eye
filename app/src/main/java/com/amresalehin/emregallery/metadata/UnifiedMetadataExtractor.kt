@@ -317,8 +317,10 @@ object UnifiedMetadataExtractor {
 
         // GPS provenance & conflicts
         val sidecarGps = parseXmpGpsFromRaw(sidecarXmp.rawProperties)
+        val embeddedXmpGps = parseXmpGpsFromRaw(embeddedXmp.rawProperties)
         val gpsCandidates = listOfNotNull(
             sidecarGps?.let { MetadataSource.XMP_SIDECAR to it },
+            embeddedXmpGps?.let { MetadataSource.EMBEDDED_XMP to it },
             if (exifLat != null && exifLon != null) MetadataSource.EXIF_ORIGINAL to Triple(exifLat!!, exifLon!!, exifAlt) else null,
             if (videoMeta?.iso6709Latitude != null && videoMeta.iso6709Longitude != null) {
                 MetadataSource.CONTAINER_ATOM to Triple(
@@ -596,7 +598,8 @@ object UnifiedMetadataExtractor {
         for (name in candidates) {
             val file = File(directDir, name)
             if (file.isFile && file.canRead() && file.length() in 2L..(512 * 1024L)) {
-                return parseTakeoutJson(file.readText(Charsets.UTF_8), file.absolutePath)
+                val jsonText = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: continue
+                return parseTakeoutJson(jsonText, file.absolutePath)
             }
         }
         return null
@@ -719,7 +722,28 @@ object UnifiedMetadataExtractor {
         val lat = parseXmpDms(latRaw) ?: return null
         val lon = parseXmpDms(lonRaw) ?: return null
         if (!isValidCoordinate(lat, lon)) return null
-        return Triple(lat, lon, null)
+        val altRaw = raw["exif:GPSAltitude"] ?: raw["GPSAltitude"]
+        val altRef = raw["exif:GPSAltitudeRef"] ?: raw["GPSAltitudeRef"]
+        val alt = parseXmpAltitude(altRaw, altRef)
+        return Triple(lat, lon, alt)
+    }
+
+    private fun parseXmpAltitude(rawAlt: String?, rawRef: String?): Double? {
+        val trimmed = rawAlt?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val magnitude = if ('/' in trimmed) {
+            val parts = trimmed.split('/')
+            if (parts.size == 2) {
+                val num = parts[0].trim().toDoubleOrNull()
+                val den = parts[1].trim().toDoubleOrNull()
+                if (num != null && den != null && den != 0.0) num / den else null
+            } else {
+                null
+            }
+        } else {
+            trimmed.toDoubleOrNull()
+        } ?: return null
+        if (!magnitude.isFinite()) return null
+        return if (rawRef?.trim() == "1") -abs(magnitude) else magnitude
     }
 
     internal fun parseXmpDms(raw: String): Double? {

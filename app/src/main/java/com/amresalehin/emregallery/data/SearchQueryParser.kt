@@ -487,21 +487,36 @@ object SearchQueryParser {
         return false
     }
 
+    private fun isQuoteStart(input: String, index: Int, ch: Char): Boolean {
+        if (ch == '"') return true
+        if (ch != '\'') return false
+        if (index == 0) return true
+        val prev = input[index - 1]
+        return prev.isWhitespace() ||
+            prev == ':' ||
+            prev == ',' ||
+            prev == '|' ||
+            prev == '(' ||
+            prev == '!' ||
+            prev == '-'
+    }
+
     private fun splitTopLevelCommas(input: String): List<String> {
         val result = mutableListOf<String>()
         val current = StringBuilder()
         var quoteChar: Char? = null
-        for (ch in input) {
+        for (i in input.indices) {
+            val ch = input[i]
             if (quoteChar != null) {
                 if (ch == quoteChar) quoteChar = null
                 current.append(ch)
             } else {
-                when (ch) {
-                    '"', '\'' -> {
+                when {
+                    isQuoteStart(input, i, ch) -> {
                         quoteChar = ch
                         current.append(ch)
                     }
-                    ',' -> {
+                    ch == ',' -> {
                         result.add(current.toString())
                         current.clear()
                     }
@@ -644,7 +659,7 @@ object SearchQueryParser {
             if (quote != null) {
                 if (ch == quote) quote = null
             } else {
-                if (ch == '"' || ch == '\'') {
+                if (isQuoteStart(input, i, ch)) {
                     quote = ch
                 } else if (ch == target) {
                     last = i

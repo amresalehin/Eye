@@ -759,6 +759,10 @@ object GalleryDlEngine {
             )
         }
 
+        var mp4VideoPart: File? = null
+        var mp4AudioPart: File? = null
+        var webmVideoPart: File? = null
+        var webmAudioPart: File? = null
         try {
             val dir = OkHttpDownloader.getTargetStorageDir(context, subfolder)
             val sanitizedName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
@@ -817,14 +821,29 @@ object GalleryDlEngine {
             } else null
             val engineUsed = resultJson?.optString("engine")?.takeIf { it.isNotBlank() && it != "null" }
 
-            val mp4VideoPart = File("${targetFile.absolutePath}.video_part.mp4")
-            val mp4AudioPart = File("${targetFile.absolutePath}.audio_part.m4a")
-            val webmVideoPart = File("${targetFile.absolutePath}.video_part.webm")
-            val webmAudioPart = File("${targetFile.absolutePath}.audio_part.webm")
-            if (mp4VideoPart.exists() && mp4AudioPart.exists()) {
-                AndroidMediaMuxer.muxVideoAndAudio(mp4VideoPart, mp4AudioPart, targetFile)
-            } else if (webmVideoPart.exists() && webmAudioPart.exists()) {
-                AndroidMediaMuxer.muxVideoAndAudio(webmVideoPart, webmAudioPart, targetFile)
+            val mp4V = File("${targetFile.absolutePath}.video_part.mp4").also { mp4VideoPart = it }
+            val mp4A = File("${targetFile.absolutePath}.audio_part.m4a").also { mp4AudioPart = it }
+            val webmV = File("${targetFile.absolutePath}.video_part.webm").also { webmVideoPart = it }
+            val webmA = File("${targetFile.absolutePath}.audio_part.webm").also { webmAudioPart = it }
+            var muxFailed = false
+            if (mp4V.exists() && mp4A.exists()) {
+                if (!AndroidMediaMuxer.muxVideoAndAudio(mp4V, mp4A, targetFile)) {
+                    muxFailed = true
+                }
+            } else if (webmV.exists() && webmA.exists()) {
+                if (!AndroidMediaMuxer.muxVideoAndAudio(webmV, webmA, targetFile)) {
+                    muxFailed = true
+                }
+            }
+            if (muxFailed) {
+                return@withContext GalleryDlDownloadResult(
+                    file = null,
+                    isSuccessful = false,
+                    statusCode = statusCode,
+                    errorMessage = errorMsg ?: "Failed to mux downloaded video and audio streams",
+                    retryAfterSeconds = retryAfter,
+                    engineUsed = engineUsed
+                )
             }
 
             if (success && targetFile.exists() && targetFile.length() > 0L) {
@@ -853,6 +872,7 @@ object GalleryDlEngine {
                 engineUsed = engineUsed
             )
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             Log.e(TAG, "downloadMediaDetailed failed", e)
             GalleryDlDownloadResult(
                 file = null,
@@ -860,6 +880,10 @@ object GalleryDlEngine {
                 statusCode = -1,
                 errorMessage = e.localizedMessage ?: "Download error"
             )
+        } finally {
+            listOfNotNull(mp4VideoPart, mp4AudioPart, webmVideoPart, webmAudioPart).forEach { part ->
+                runCatching { if (part.exists()) part.delete() }
+            }
         }
     }
 

@@ -444,6 +444,8 @@ object NaturalLanguageQueryParser {
         }
 
         // ---- 7. Entity Resolution against Real Library People, Places, Albums, Folders, Tags ----
+        val ubStart = """(?<![\p{L}\p{N}_])"""
+        val ubEnd = """(?![\p{L}\p{N}_])"""
         val hasMultipleWords = original.split(Regex("\\s+")).size > 1
         if (knownEntities.peopleNames.isNotEmpty()) {
             val sortedPeople = knownEntities.peopleNames
@@ -454,7 +456,7 @@ object NaturalLanguageQueryParser {
             for (person in sortedPeople) {
                 val escaped = Regex.escape(person)
                 // Negated person: "without Mom" / "not Mom"
-                val negRegex = Regex("""\b(?:without|not|no|excluding)\s+$escaped\b""", RegexOption.IGNORE_CASE)
+                val negRegex = Regex("""\b(?:without|not|no|excluding)\s+$escaped$ubEnd""", RegexOption.IGNORE_CASE)
                 val negMatch = negRegex.find(working)
                 if (negMatch != null) {
                     val pos = negRegex.find(original)?.range?.first ?: negMatch.range.first
@@ -463,8 +465,8 @@ object NaturalLanguageQueryParser {
                     continue
                 }
                 // Prepositional or multi-word person mention: "of Mom", "with Mom", or "Mom beach"
-                val prepRegex = Regex("""\b(?:of|with|featuring|by)\s+$escaped\b""", RegexOption.IGNORE_CASE)
-                val bareRegex = Regex("""\b$escaped\b""", RegexOption.IGNORE_CASE)
+                val prepRegex = Regex("""\b(?:of|with|featuring|by)\s+$escaped$ubEnd""", RegexOption.IGNORE_CASE)
+                val bareRegex = Regex("""$ubStart$escaped$ubEnd""", RegexOption.IGNORE_CASE)
                 val prepMatch = prepRegex.find(working)
                 val bareMatch = if (prepMatch == null && hasMultipleWords) bareRegex.find(working) else null
                 when {
@@ -492,8 +494,8 @@ object NaturalLanguageQueryParser {
                 .sortedByDescending { it.length }
             for (place in sortedPlaces) {
                 val escaped = Regex.escape(place)
-                val prepRegex = Regex("""\b(?:in|at|from|near)\s+$escaped\b""", RegexOption.IGNORE_CASE)
-                val bareRegex = Regex("""\b$escaped\b""", RegexOption.IGNORE_CASE)
+                val prepRegex = Regex("""\b(?:in|at|from|near)\s+$escaped$ubEnd""", RegexOption.IGNORE_CASE)
+                val bareRegex = Regex("""$ubStart$escaped$ubEnd""", RegexOption.IGNORE_CASE)
                 when {
                     prepRegex.containsMatchIn(working) -> {
                         working = prepRegex.replace(working, " ").replace(Regex("\\s+"), " ").trim()
@@ -514,7 +516,7 @@ object NaturalLanguageQueryParser {
                 .sortedByDescending { it.length }
             for (album in sortedAlbums) {
                 val escaped = Regex.escape(album)
-                val prepRegex = Regex("""\b(?:in|from)\s+(?:album\s+)?$escaped(?:\s+album)?\b""", RegexOption.IGNORE_CASE)
+                val prepRegex = Regex("""\b(?:in|from)\s+(?:album\s+)?$escaped(?:\s+album)?$ubEnd""", RegexOption.IGNORE_CASE)
                 if (prepRegex.containsMatchIn(working)) {
                     working = prepRegex.replace(working, " ").replace(Regex("\\s+"), " ").trim()
                     clauses.add(clause(SearchOperatorKey.ALBUM, album))
@@ -529,7 +531,7 @@ object NaturalLanguageQueryParser {
                 .sortedByDescending { it.length }
             for (folder in sortedFolders) {
                 val escaped = Regex.escape(folder)
-                val prepRegex = Regex("""\b(?:in|from)\s+(?:folder\s+)?$escaped(?:\s+folder)?\b""", RegexOption.IGNORE_CASE)
+                val prepRegex = Regex("""\b(?:in|from)\s+(?:folder\s+)?$escaped(?:\s+folder)?$ubEnd""", RegexOption.IGNORE_CASE)
                 if (prepRegex.containsMatchIn(working)) {
                     working = prepRegex.replace(working, " ").replace(Regex("\\s+"), " ").trim()
                     clauses.add(clause(SearchOperatorKey.FOLDER, folder))
@@ -544,7 +546,7 @@ object NaturalLanguageQueryParser {
                 .sortedByDescending { it.length }
             for (tag in sortedTags) {
                 val escaped = Regex.escape(tag)
-                val prepRegex = Regex("""\b(?:tagged|with\s+tag)\s+$escaped\b""", RegexOption.IGNORE_CASE)
+                val prepRegex = Regex("""\b(?:tagged|with\s+tag)\s+$escaped$ubEnd""", RegexOption.IGNORE_CASE)
                 if (prepRegex.containsMatchIn(working)) {
                     working = prepRegex.replace(working, " ").replace(Regex("\\s+"), " ").trim()
                     clauses.add(clause(SearchOperatorKey.TAG, tag))

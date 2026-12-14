@@ -2242,7 +2242,7 @@ class SearchEngine(private val context: Context) {
                 clause.key == SearchOperatorKey.AIMODEL ||
                 (clause.key == SearchOperatorKey.HAS && clause.alternatives.any {
                     val v = it.lowercase(Locale.ROOT)
-                    v == "ai" || v == "analyzed" || v == "analysed" || v == "title"
+                    v == "ai" || v == "analyzed" || v == "analysed" || v == "title" || v == "tag" || v == "tags"
                 })
         }
         val allAiAnalyses: Map<String, AiMediaAnalysis> = if (needsAllAi) {

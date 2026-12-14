@@ -316,8 +316,11 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         }
         val currentChanCache = channelCache
         if (currentChanCache != null && currentChanCache.modelId == modelId) {
-            meanPoolChunks(cachedVectors)?.let { mean ->
-                currentChanCache.channels[KnowledgeFieldType.SEARCH_DOC]?.put(doc.mediaUri, mean)
+            val meanSearchDoc = meanPoolChunks(cachedVectors)
+            if (meanSearchDoc != null) {
+                currentChanCache.channels[KnowledgeFieldType.SEARCH_DOC]?.put(doc.mediaUri, meanSearchDoc)
+            } else {
+                currentChanCache.channels[KnowledgeFieldType.SEARCH_DOC]?.remove(doc.mediaUri)
             }
             if (normCaption != null) {
                 currentChanCache.channels[KnowledgeFieldType.CAPTION]?.put(doc.mediaUri, normCaption)

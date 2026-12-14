@@ -72,7 +72,7 @@ object IptcIimParser {
                 ((bytes[pos + 2].toInt() and 0xFF) shl 8) or
                 (bytes[pos + 3].toInt() and 0xFF)
             pos += 4
-            if (dataSize < 0 || pos + dataSize > end) break
+            if (dataSize < 0 || dataSize > end - pos) break
             if (resourceId == 0x0404) {
                 return parseRawIptcRecords(bytes, pos, pos + dataSize)
             }
@@ -130,7 +130,7 @@ object IptcIimParser {
                 dataLen = (lenHigh shl 8) or lenLow
             }
 
-            if (dataLen < 0 || pos + dataLen > end) break
+            if (dataLen < 0 || dataLen > end - pos) break
 
             // Record 1, Dataset 90 = Coded Character Set (ESC % G => UTF-8)
             if (record == 1 && dataset == 90 && dataLen >= 3) {

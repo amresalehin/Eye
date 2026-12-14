@@ -170,6 +170,8 @@ class BrowserMediaExtractor(private val context: Context) {
                 var pendingGracePeriodRunnable: Runnable? = null
                 var blobWaitFallbackRunnable: Runnable? = null
                 var isWaitingForBlobCaptures = false
+                var pendingCompletionReason: String? = null
+                val blobCaptureToken = java.util.UUID.randomUUID().toString()
 
                 /**
                  * A manifest request may arrive before the video element has received
@@ -261,17 +263,26 @@ class BrowserMediaExtractor(private val context: Context) {
                 fun safeComplete(reason: String? = null) {
                     if (isExtractionCompleted || !isCurrentRun() || isWaitingForBlobCaptures) return
                     isWaitingForBlobCaptures = true
+                    pendingCompletionReason = reason
 
                     // Blob data is transferred asynchronously in bounded chunks. Give active
                     // captures time to finish before destroying the renderer and its object URLs.
+                    val quotedToken = org.json.JSONObject.quote(blobCaptureToken)
                     val waitForBlobsScript = """
-                        (async function() {
+                        (function() {
+                            var p = Promise.resolve();
                             try {
                                 if (window.__emreWaitForBlobCaptures) {
-                                    await window.__emreWaitForBlobCaptures(30000);
+                                    p = Promise.resolve(window.__emreWaitForBlobCaptures(30000));
                                 }
                             } catch(e) {}
-                            return true;
+                            p.catch(function() {}).finally(function() {
+                                try {
+                                    if (window.EmreBridge && window.EmreBridge.onBlobCapturesDrained) {
+                                        window.EmreBridge.onBlobCapturesDrained($quotedToken);
+                                    }
+                                } catch(e) {}
+                            });
                         })();
                     """.trimIndent()
 
@@ -279,9 +290,7 @@ class BrowserMediaExtractor(private val context: Context) {
                     blobWaitFallbackRunnable = fallback
                     mainHandler.postDelayed(fallback, 35000L)
 
-                    wv.evaluateJavascript(waitForBlobsScript) {
-                        deliverCompletion(reason)
-                    }
+                    wv.evaluateJavascript(waitForBlobsScript, null)
                 }
 
                 fun processDomScanResult(
@@ -441,7 +450,6 @@ class BrowserMediaExtractor(private val context: Context) {
                     }
                 }
 
-                val blobCaptureToken = java.util.UUID.randomUUID().toString()
                 wv.addJavascriptInterface(
                     EmreMediaBridge(
                         onMediaFound = { rawUrl, mimeHint ->
@@ -464,7 +472,14 @@ class BrowserMediaExtractor(private val context: Context) {
                             // merge immediately so provider cleanup cannot race a queued callback.
                             if (isCurrentRun()) dispatchCapturedBlobItem(item)
                         },
-                        expectedToken = blobCaptureToken
+                        expectedToken = blobCaptureToken,
+                        onBlobCapturesDrainedCallback = {
+                            mainHandler.post {
+                                if (isCurrentRun() && isWaitingForBlobCaptures) {
+                                    deliverCompletion(pendingCompletionReason)
+                                }
+                            }
+                        }
                     ),
                     "EmreBridge"
                 )
@@ -672,7 +687,7 @@ class BrowserMediaExtractor(private val context: Context) {
                                     "Browser renderer stopped. Retrying live extraction…"
                                 }
                             )
-                            safeComplete("Browser renderer process crashed")
+                            deliverCompletion("Browser renderer process crashed")
                         }
                         return true
                     }
@@ -761,8 +776,16 @@ class BrowserMediaExtractor(private val context: Context) {
                                 })();
                             """.trimIndent()) { probeJson ->
                                 if (!isCurrentRun() || isExtractionCompleted) return@evaluateJavascript
-                                val isWaf = runCatching { org.json.JSONObject(probeJson).optBoolean("isWaf", false) }.getOrDefault(false)
-                                val probeTitle = runCatching { org.json.JSONObject(probeJson).optString("title", "") }.getOrDefault("")
+                                val probeObj = runCatching {
+                                    val raw = probeJson?.trim().orEmpty()
+                                    if (raw.isEmpty() || raw == "null") null
+                                    else {
+                                        val unescaped = (org.json.JSONTokener(raw).nextValue() as? String) ?: raw
+                                        org.json.JSONObject(unescaped)
+                                    }
+                                }.getOrNull()
+                                val isWaf = probeObj?.optBoolean("isWaf", false) ?: false
+                                val probeTitle = probeObj?.optString("title", "").orEmpty()
 
                                 if (isWaf || probeTitle.contains("moment", true) || probeTitle.contains("challenge", true)) {
                                     if (detectedProtectionReason == null) {
@@ -832,7 +855,8 @@ class BrowserMediaExtractor(private val context: Context) {
         private val onMediaFound: (String, String?) -> Unit,
         private val blobCaptureStore: BrowserBlobCaptureStore? = null,
         private val onBlobCaptured: ((ScrapedMediaItem) -> Unit)? = null,
-        private val expectedToken: String? = null
+        private val expectedToken: String? = null,
+        private val onBlobCapturesDrainedCallback: (() -> Unit)? = null
     ) {
         private fun isAllowedCandidateUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false
@@ -900,6 +924,13 @@ class BrowserMediaExtractor(private val context: Context) {
         @android.webkit.JavascriptInterface
         fun abortBlobCapture(captureId: String?) {
             blobCaptureStore?.abortCapture(captureId)
+        }
+
+        @Keep
+        @android.webkit.JavascriptInterface
+        fun onBlobCapturesDrained(token: String?) {
+            if (expectedToken != null && token != expectedToken) return
+            onBlobCapturesDrainedCallback?.invoke()
         }
     }
 

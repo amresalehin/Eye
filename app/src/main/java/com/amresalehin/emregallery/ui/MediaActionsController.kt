@@ -355,7 +355,10 @@ class MediaActionsController(
                             vaultDeleteSourceLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
                             true
                         }.getOrDefault(false)
-                        if (requestLaunched) return@launch
+                        if (requestLaunched) {
+                            onNavigateBack()
+                            return@launch
+                        }
                     }
                     withContext(Dispatchers.IO) { lockedVaultManager.deletePermanently(lockedList) }
                     onSetPendingVaultSourceDelete(null)
@@ -369,6 +372,7 @@ class MediaActionsController(
                 onRefreshVault()
                 prefs.setHidden(item.uri, true)
                 onRefreshMedia()
+                onNavigateBack()
                 val res = snackbarHostState.showSnackbar(
                     message = "Moved to Locked folder",
                     actionLabel = "Undo",
@@ -386,6 +390,7 @@ class MediaActionsController(
                 if (unlockResult.restoredUris.isNotEmpty()) {
                     prefs.setHiddenBatch(unlockResult.originalSourceUris + item.uri, false)
                     onRefreshMedia()
+                    onNavigateBack()
                     snackbarHostState.showSnackbar("Restored to gallery", duration = SnackbarDuration.Short)
                 } else {
                     onRefreshMedia()
@@ -393,7 +398,6 @@ class MediaActionsController(
                 }
             }
         }
-        onNavigateBack()
     }
 
     fun unlockLockedItem(item: MediaItem) {

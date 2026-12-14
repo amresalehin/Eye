@@ -185,7 +185,7 @@ class MediaRepository(
             add(MediaStore.MediaColumns.WIDTH)
             add(MediaStore.MediaColumns.HEIGHT)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(MediaStore.MediaColumns.ORIENTATION)
-            add(MediaStore.MediaColumns.RELATIVE_PATH)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(MediaStore.MediaColumns.RELATIVE_PATH)
             add(MediaStore.MediaColumns.DATE_TAKEN)
             add(MediaStore.Files.FileColumns.MEDIA_TYPE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

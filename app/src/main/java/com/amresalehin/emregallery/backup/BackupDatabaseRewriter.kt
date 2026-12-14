@@ -155,6 +155,7 @@ internal object BackupDatabaseRewriter {
         mergedOutputFile: File
     ) {
         liveDbFile.copyTo(mergedOutputFile, overwrite = true)
+        var fallbackToStagedCopy = false
         SQLiteDatabase.openDatabase(
             mergedOutputFile.absolutePath,
             null,
@@ -162,8 +163,8 @@ internal object BackupDatabaseRewriter {
         ).use { targetDb ->
             runCatching { targetDb.rawQuery("PRAGMA journal_mode=DELETE", null).use { it.moveToFirst() } }
             if (!tableExists(targetDb, "ai_media_analysis")) {
-                stagedBackupDbFile.copyTo(mergedOutputFile, overwrite = true)
-                return
+                fallbackToStagedCopy = true
+                return@use
             }
             SQLiteDatabase.openDatabase(
                 stagedBackupDbFile.absolutePath,
@@ -234,7 +235,145 @@ internal object BackupDatabaseRewriter {
                 }
             }
         }
+        if (fallbackToStagedCopy) {
+            stagedBackupDbFile.copyTo(mergedOutputFile, overwrite = true)
+        }
     }
+
+    /**
+     * Merges rows from [stagedBackupDbFile] into a copy of [liveDbFile] using table-level
+     * `INSERT OR IGNORE`, preserving existing local rows across non-AI intelligence databases
+     * (faces, OCR, embeddings, metadata, map locations) while safely skipping internal/virtual
+     * FTS shadow tables and rebuilding FTS indices afterwards.
+     */
+    internal fun mergeGenericDatabase(
+        liveDbFile: File,
+        stagedBackupDbFile: File,
+        mergedOutputFile: File,
+        dbName: String
+    ) {
+        liveDbFile.copyTo(mergedOutputFile, overwrite = true)
+        SQLiteDatabase.openDatabase(
+            mergedOutputFile.absolutePath,
+            null,
+            SQLiteDatabase.OPEN_READWRITE
+        ).use { targetDb ->
+            runCatching { targetDb.rawQuery("PRAGMA journal_mode=DELETE", null).use { it.moveToFirst() } }
+            targetDb.execSQL("ATTACH DATABASE ? AS backup_src", arrayOf<Any>(stagedBackupDbFile.absolutePath))
+            try {
+                val targetTables = readSchemaTables(targetDb, "main")
+                val sourceTables = readSchemaTables(targetDb, "backup_src")
+                val virtualTables = LinkedHashSet<String>()
+                for ((name, sql) in targetTables) {
+                    if (isVirtualTableDdl(sql)) virtualTables.add(name)
+                }
+                for ((name, sql) in sourceTables) {
+                    if (isVirtualTableDdl(sql)) virtualTables.add(name)
+                }
+
+                targetDb.execSQL("PRAGMA foreign_keys = OFF")
+                targetDb.beginTransaction()
+                try {
+                    for ((tableName, sourceSql) in sourceTables) {
+                        if (shouldSkipMergeTable(tableName, virtualTables)) continue
+                        val quotedTable = quoteIdentifier(tableName)
+                        if (!targetTables.containsKey(tableName)) {
+                            if (!sourceSql.isNullOrBlank()) {
+                                targetDb.execSQL(sourceSql)
+                            } else {
+                                continue
+                            }
+                        }
+                        val targetCols = readTableColumns(targetDb, "main", tableName)
+                        val sourceCols = readTableColumns(targetDb, "backup_src", tableName).toSet()
+                        val sharedCols = targetCols.filter { it in sourceCols }
+                        if (sharedCols.isEmpty()) continue
+                        val colList = sharedCols.joinToString(", ") { quoteIdentifier(it) }
+                        targetDb.execSQL(
+                            "INSERT OR IGNORE INTO main.$quotedTable ($colList) SELECT $colList FROM backup_src.$quotedTable"
+                        )
+                    }
+
+                    if (dbName == "ocr_search.db") {
+                        rebuildOcrSearchFts(targetDb)
+                    } else if (dbName == "emre_ai_metadata.db") {
+                        rebuildAiSearchFts(targetDb)
+                    } else if (
+                        dbName == "emre_metadata.db" &&
+                        targetTables.containsKey("unified_metadata_fts") &&
+                        sourceTables.containsKey("unified_metadata_fts")
+                    ) {
+                        val ftsCols = readTableColumns(targetDb, "main", "unified_metadata_fts")
+                        val srcFtsCols = readTableColumns(targetDb, "backup_src", "unified_metadata_fts").toSet()
+                        val sharedFtsCols = ftsCols.filter { it in srcFtsCols }
+                        if (sharedFtsCols.isNotEmpty() && "media_uri" in sharedFtsCols) {
+                            val colList = sharedFtsCols.joinToString(", ") { quoteIdentifier(it) }
+                            runCatching {
+                                targetDb.execSQL(
+                                    """
+                                    INSERT INTO main."unified_metadata_fts" ($colList)
+                                    SELECT $colList FROM backup_src."unified_metadata_fts"
+                                    WHERE media_uri NOT IN (SELECT media_uri FROM main."unified_metadata_fts")
+                                    """.trimIndent()
+                                )
+                            }
+                        }
+                    }
+
+                    targetDb.setTransactionSuccessful()
+                } finally {
+                    targetDb.endTransaction()
+                    runCatching { targetDb.execSQL("PRAGMA foreign_keys = ON") }
+                }
+            } finally {
+                runCatching { targetDb.execSQL("DETACH DATABASE backup_src") }
+            }
+        }
+    }
+
+    private fun readSchemaTables(db: SQLiteDatabase, schema: String): LinkedHashMap<String, String?> {
+        val result = LinkedHashMap<String, String?>()
+        db.rawQuery(
+            "SELECT name, sql FROM $schema.sqlite_master WHERE type = 'table'",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(0) ?: continue
+                val sql = if (cursor.isNull(1)) null else cursor.getString(1)
+                result[name] = sql
+            }
+        }
+        return result
+    }
+
+    private fun readTableColumns(db: SQLiteDatabase, schema: String, tableName: String): List<String> {
+        val cols = ArrayList<String>()
+        val quoted = quoteIdentifier(tableName)
+        db.rawQuery("PRAGMA $schema.table_info($quoted)", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val colName = cursor.getString(1)
+                if (!colName.isNullOrBlank()) cols.add(colName)
+            }
+        }
+        return cols
+    }
+
+    private fun isVirtualTableDdl(sql: String?): Boolean =
+        sql?.trimStart()?.startsWith("CREATE VIRTUAL TABLE", ignoreCase = true) == true
+
+    private fun shouldSkipMergeTable(tableName: String, virtualTables: Set<String>): Boolean {
+        val lower = tableName.lowercase(Locale.ROOT)
+        if (lower.startsWith("sqlite_") || lower == "android_metadata" || lower == "room_master_table") {
+            return true
+        }
+        if (tableName in virtualTables) return true
+        return virtualTables.any { vTable ->
+            tableName.startsWith("${vTable}_", ignoreCase = true)
+        }
+    }
+
+    private fun quoteIdentifier(identifier: String): String =
+        "\"${identifier.replace("\"", "\"\"")}\""
 
     /**
      * Validates that a staged file is a readable, non-corrupt SQLite database.

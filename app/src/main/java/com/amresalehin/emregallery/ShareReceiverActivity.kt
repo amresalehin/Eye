@@ -125,12 +125,25 @@ class ShareReceiverActivity : ComponentActivity() {
         if (intent == null || intent.action != Intent.ACTION_SEND) return null
         val mime = intent.type?.lowercase() ?: return null
         if (!mime.startsWith("image/") && !mime.startsWith("video/")) return null
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
         } else {
             @Suppress("DEPRECATION")
             intent.getParcelableExtra(Intent.EXTRA_STREAM)
-        } ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        } ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri ?: return null
+
+        if (!uri.scheme.equals("content", ignoreCase = true)) return null
+        val authority = uri.authority?.lowercase()
+        val pkgLower = packageName.lowercase()
+        if (authority != null && (
+                authority == "$pkgLower.fileprovider" ||
+                authority == pkgLower ||
+                authority.startsWith("$pkgLower.")
+            )
+        ) {
+            return null
+        }
+        return uri
     }
 
     private fun importSharedMedia(sourceUri: Uri, intentMimeType: String?) {

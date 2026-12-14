@@ -412,6 +412,9 @@ class CustomAiClient(
     ): Result<AiSearchMatchResult> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
+            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.normalizedBaseUrl)) {
+                "AI Semantic Search requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
+            }
             validateCredentials(config)
             if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
                 error("Strict local-only mode is enabled.")
@@ -503,6 +506,9 @@ class CustomAiClient(
     ): Result<AiNaturalQueryTranslation> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
+            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.normalizedBaseUrl)) {
+                "Natural-language query translation requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
+            }
             validateCredentials(config)
             if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
                 error("Strict local-only mode is enabled.")
@@ -510,10 +516,10 @@ class CustomAiClient(
             val trimmed = query.trim()
             require(trimmed.isNotEmpty()) { "Enter a search query." }
 
-            val cacheKey = "${config.modelId.trim()}|${trimmed.lowercase(Locale.ROOT)}"
-            queryTranslationCache.get(cacheKey)?.let { return@suspendRunCatching it }
-
             val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMillis))
+            val entitiesHash = hashKnownEntities(knownEntities)
+            val cacheKey = "${config.modelId.trim()}|$todayStr|$entitiesHash|${trimmed.lowercase(Locale.ROOT)}"
+            queryTranslationCache.get(cacheKey)?.let { return@suspendRunCatching it }
             val prompt = buildNaturalQueryTranslationPrompt(trimmed, todayStr, knownEntities)
             val raw = executePrompt(
                 adapter = selectAdapter(config.normalizedBaseUrl),
@@ -528,6 +534,25 @@ class CustomAiClient(
             }
             parsed
         }
+    }
+
+    private fun hashKnownEntities(entities: NaturalLanguageKnownEntities): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        fun feed(tag: String, items: List<String>, limit: Int) {
+            digest.update(tag.toByteArray(Charsets.UTF_8))
+            digest.update(0.toByte())
+            for (item in items.take(limit)) {
+                digest.update(item.toByteArray(Charsets.UTF_8))
+                digest.update(31.toByte())
+            }
+            digest.update(30.toByte())
+        }
+        feed("people", entities.peopleNames, 40)
+        feed("places", entities.placeNames, 40)
+        feed("albums", entities.albumNames, 30)
+        feed("folders", entities.folderNames, 30)
+        feed("tags", entities.tagNames, 40)
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     internal fun buildNaturalQueryTranslationPrompt(
@@ -596,6 +621,9 @@ class CustomAiClient(
     ): Result<AiKnowledgeAnswerResult> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
+            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.normalizedBaseUrl)) {
+                "Media Knowledge Q&A requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
+            }
             validateCredentials(config)
             if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
                 error("Strict local-only mode is enabled.")
@@ -1046,7 +1074,7 @@ class CustomAiClient(
 
                 val request = Request.Builder()
                     .url(url)
-                    .header("x-goog-api-key", config.apiKey)
+                    .header("x-goog-api-key", config.apiKey.trim())
                     .header("Content-Type", "application/json")
                     .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                     .build()
@@ -1146,7 +1174,7 @@ class CustomAiClient(
 
             val request = Request.Builder()
                 .url(url)
-                .header("x-api-key", config.apiKey)
+                .header("x-api-key", config.apiKey.trim())
                 .header("anthropic-version", "2023-06-01")
                 .header("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
@@ -1467,11 +1495,11 @@ class CustomAiClient(
             ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
             ExifInterface.ORIENTATION_TRANSPOSE -> {
                 matrix.postRotate(90f)
-                matrix.preScale(-1f, 1f)
+                matrix.postScale(-1f, 1f)
             }
             ExifInterface.ORIENTATION_TRANSVERSE -> {
                 matrix.postRotate(270f)
-                matrix.preScale(-1f, 1f)
+                matrix.postScale(-1f, 1f)
             }
             else -> return bitmap
         }

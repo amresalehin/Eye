@@ -21,6 +21,22 @@ class LocalVlmVisionAnalyzerTest {
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/lfm2_5_vl_450m_q4_0", "")
         )
         assertEquals(
+            DeepReadModel.SMOLVLM2_256M,
+            LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/smolvlm2_256m_video_instruct_q8_0", "")
+        )
+        assertEquals(
+            DeepReadModel.SMOLVLM2_500M,
+            LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/smolvlm2_500m_video_instruct_q8_0", "")
+        )
+        assertEquals(
+            DeepReadModel.QWEN3_5_0_8B,
+            LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/qwen3_5_0_8b_q4_k_m", "")
+        )
+        assertEquals(
+            DeepReadModel.INTERNVL3_5_1B,
+            LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/internvl3_5_1b_q4_k_m", "")
+        )
+        assertEquals(
             DeepReadModel.QWEN3_VL_2B,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/qwen3_vl_2b_instruct_q4_k_m", "")
         )
@@ -28,11 +44,24 @@ class LocalVlmVisionAnalyzerTest {
             DeepReadModel.SMOLVLM2_2_2B,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/smolvlm2_2_2b_instruct_q4_k_m", "")
         )
-        assertTrue(DeepReadModel.GENERAL_VISION_PRIORITY.containsAll(listOf(
+
+        val expectedGeneralVision = listOf(
             DeepReadModel.LFM2_5_VL_450M,
+            DeepReadModel.SMOLVLM2_256M,
+            DeepReadModel.SMOLVLM2_500M,
+            DeepReadModel.QWEN3_5_0_8B,
+            DeepReadModel.INTERNVL3_5_1B,
             DeepReadModel.QWEN3_VL_2B,
             DeepReadModel.SMOLVLM2_2_2B
-        )))
+        )
+        assertTrue(DeepReadModel.GENERAL_VISION_PRIORITY.containsAll(expectedGeneralVision))
+        expectedGeneralVision.forEach { model ->
+            assertTrue("${model.name} should support general vision", model.supportsGeneralVision)
+            assertFalse("${model.name} should not be in OCR_ONLY_MODELS", model in DeepReadModel.OCR_ONLY_MODELS)
+            assertTrue("${model.name} base URL must be HTTPS", model.defaultBaseUrl.startsWith("https://"))
+            assertTrue("${model.name} gguf must end with .gguf", model.ggufFileName.endsWith(".gguf"))
+            assertTrue("${model.name} mmproj must end with .gguf", model.mmprojFileName.endsWith(".gguf"))
+        }
     }
 
     @Test

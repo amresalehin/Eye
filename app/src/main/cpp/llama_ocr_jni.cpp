@@ -402,6 +402,19 @@ bool should_add_special(const llama_model * model, const std::string & formatted
     return formatted_prompt.rfind(bos_piece, 0) != 0;
 }
 
+std::string append_no_think_suffix_if_needed(const char * tmpl, std::string formatted) {
+    if (tmpl == nullptr) {
+        return formatted;
+    }
+    if (std::strstr(tmpl, "<think>\n\n</think>") != nullptr ||
+        std::strstr(tmpl, "<think>\\n\\n</think>") != nullptr) {
+        if (formatted.find("<think>") == std::string::npos) {
+            formatted.append("<think>\n\n</think>\n\n");
+        }
+    }
+    return formatted;
+}
+
 std::string apply_model_template(const llama_model * model, const std::string & user_prompt) {
     const char * marker = mtmd_default_marker();
     const std::string user_content = (!user_prompt.empty() && user_prompt.front() != '\n')
@@ -435,17 +448,20 @@ std::string apply_model_template(const llama_model * model, const std::string & 
             );
         }
         if (res > 0) {
-            return std::string(buf.data(), static_cast<size_t>(res));
+            return append_no_think_suffix_if_needed(tmpl, std::string(buf.data(), static_cast<size_t>(res)));
         }
 
-        // Fallback for Jinja templates with custom macros (such as GLM-OCR or PaddleOCR-VL).
+        // Fallback for Jinja templates with custom macros (such as GLM-OCR, PaddleOCR-VL, or Qwen3.5).
         if (std::strstr(tmpl, "[gMASK]<sop>") != nullptr) {
             return "[gMASK]<sop><|user|>\n" + user_content + "<|assistant|>\n";
         }
         if (std::strstr(tmpl, "<|begin_of_sentence|>") != nullptr) {
             return "<|begin_of_sentence|>User: " + user_content + "\nAssistant:\n";
         }
-        return "<|im_start|>user\n" + user_content + "<|im_end|>\n<|im_start|>assistant\n";
+        return append_no_think_suffix_if_needed(
+            tmpl,
+            "<|im_start|>user\n" + user_content + "<|im_end|>\n<|im_start|>assistant\n"
+        );
     }
 
     return "User: " + user_content + "\nAssistant:\n";
@@ -513,7 +529,10 @@ std::string build_formatted_prompt(const llama_model * model, const std::string 
     if (tmpl != nullptr && std::strstr(tmpl, "<|begin_of_sentence|>") != nullptr) {
         return "<|begin_of_sentence|>User: " + marker + "\n" + user_prompt + "\nAssistant:\n";
     }
-    return "<|im_start|>user\n" + marker + "\n" + user_prompt + "<|im_end|>\n<|im_start|>assistant\n";
+    return append_no_think_suffix_if_needed(
+        tmpl,
+        "<|im_start|>user\n" + marker + "\n" + user_prompt + "<|im_end|>\n<|im_start|>assistant\n"
+    );
 }
 
 std::string run_inference_locked(
@@ -711,7 +730,7 @@ std::string apply_text_chat_template(const llama_model * model, const std::strin
             );
         }
         if (res > 0) {
-            return std::string(buf.data(), static_cast<size_t>(res));
+            return append_no_think_suffix_if_needed(tmpl, std::string(buf.data(), static_cast<size_t>(res)));
         }
         if (std::strstr(tmpl, "[gMASK]<sop>") != nullptr) {
             return "[gMASK]<sop><|user|>\n" + user_prompt + "<|assistant|>\n";
@@ -719,7 +738,10 @@ std::string apply_text_chat_template(const llama_model * model, const std::strin
         if (std::strstr(tmpl, "<|begin_of_sentence|>") != nullptr) {
             return "<|begin_of_sentence|>User: " + user_prompt + "\nAssistant:\n";
         }
-        return "<|im_start|>user\n" + user_prompt + "<|im_end|>\n<|im_start|>assistant\n";
+        return append_no_think_suffix_if_needed(
+            tmpl,
+            "<|im_start|>user\n" + user_prompt + "<|im_end|>\n<|im_start|>assistant\n"
+        );
     }
     return "User: " + user_prompt + "\nAssistant:\n";
 }

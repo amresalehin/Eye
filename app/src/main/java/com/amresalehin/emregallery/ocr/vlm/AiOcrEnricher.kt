@@ -21,7 +21,7 @@ data class AiOcrEnrichment(
 /**
  * AI OCR text-enrichment engine.
  *
- * Runs general-purpose on-device LLMs (LFM2.5-VL 450M, Qwen3-VL 2B, SmolVLM2 2.2B) in fast
+ * Runs general-purpose on-device VLMs (LFM2.5-VL 450M, SmolVLM2 256M/500M/2.2B, Qwen3.5 0.8B, InternVL3.5 1B, Qwen3-VL 2B) in fast
  * text-only mode over already-parsed OCR text (from Tier-1 ML Kit / PP-OCRv5 / Tesseract or
  * Tier-2 Deep Read) using a GBNF grammar to guarantee a fixed JSON response schema.
  *
@@ -89,7 +89,7 @@ object AiOcrEnricher {
         backend: DeepReadBackend = LlamaCppBridge
     ): AiOcrEnrichment {
         require(model.supportsGeneralVision) {
-            "${model.shortName} is an OCR-only model. Download LFM2.5-VL 450M, Qwen3-VL 2B, or SmolVLM2 2.2B for AI OCR enrichment."
+            "${model.shortName} is an OCR-only model. Download a general-vision local VLM (e.g. LFM2.5-VL 450M, SmolVLM2 500M, or Qwen3.5 0.8B) for AI OCR enrichment."
         }
         val gguf = DeepReadModelManager.ggufFile(context, model)
         require(DeepReadModelManager.isValidGgufFile(gguf)) {

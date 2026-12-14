@@ -1,12 +1,32 @@
 package com.amresalehin.emregallery.ui
 
+import com.amresalehin.emregallery.data.CustomMapPlace
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.PlaceLocationResolver
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+/**
+ * Unified place card model for the Map Places section, covering both
+ * user-created custom places (center + radius) and automatically reverse-geocoded places.
+ */
+data class MapPlaceItem(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val latitude: Double,
+    val longitude: Double,
+    val mediaItems: List<Pair<MediaItem, GeoPoint>>,
+    val isCustom: Boolean,
+    val customPlace: CustomMapPlace? = null
+) {
+    val count: Int get() = mediaItems.size
+    val coverMedia: MediaItem? get() = mediaItems.firstOrNull()?.first
+}
 
 /**
  * State representing the Photo Map screen.
@@ -21,14 +41,54 @@ data class PhotoMapUiState(
     val visibleBounds: BoundingBox? = null,
     val mediaTypeFilter: String = "all",
     val selectedYear: Int? = null,
-    val customPlaces: List<com.amresalehin.emregallery.data.CustomMapPlace> = emptyList(),
-    val selectedCustomPlaceId: String? = null
+    val customPlaces: List<CustomMapPlace> = emptyList(),
+    val geocodedPlaces: List<MapPlaceItem> = emptyList(),
+    val isResolvingPlaces: Boolean = false,
+    val focusedCustomPlaceId: String? = null
 ) {
-    val selectedCustomPlace: com.amresalehin.emregallery.data.CustomMapPlace?
-        get() = selectedCustomPlaceId?.let { id -> customPlaces.firstOrNull { it.id == id } }
+    val focusedCustomPlace: CustomMapPlace?
+        get() = focusedCustomPlaceId?.let { id -> customPlaces.firstOrNull { it.id == id } }
 
     val hasActiveFilters: Boolean
-        get() = mediaTypeFilter != "all" || selectedYear != null || selectedCustomPlaceId != null
+        get() = mediaTypeFilter != "all" || selectedYear != null
+
+    val customPlaceItems: List<MapPlaceItem> by lazy {
+        customPlaces.map { place ->
+            val matching = locatedMedia
+                .filter { (_, pt) -> place.contains(pt.latitude, pt.longitude) }
+                .sortedByDescending { (item, _) ->
+                    if (item.dateTakenMillis > 0L) item.dateTakenMillis else (item.dateAddedSeconds * 1000L)
+                }
+            val radiusLabel = if (place.radiusMeters >= 1000.0) {
+                String.format(Locale.US, "%.1f km", place.radiusMeters / 1000.0)
+            } else {
+                "${place.radiusMeters.toInt()} m"
+            }
+            val areaName = PlaceLocationResolver.getCachedPlaceForPoint(place.latitude, place.longitude)
+            val subtitle = if (!areaName.isNullOrBlank() && !areaName.equals(place.name, ignoreCase = true)) {
+                "$areaName · $radiusLabel"
+            } else {
+                "$radiusLabel radius"
+            }
+            MapPlaceItem(
+                id = "custom_${place.id}",
+                name = place.name,
+                subtitle = subtitle,
+                latitude = place.latitude,
+                longitude = place.longitude,
+                mediaItems = matching,
+                isCustom = true,
+                customPlace = place
+            )
+        }.sortedWith(
+            compareByDescending<MapPlaceItem> { it.count }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
+        )
+    }
+
+    val allPlaces: List<MapPlaceItem> by lazy {
+        customPlaceItems + geocodedPlaces
+    }
 
     val availableYears: List<Int> by lazy {
         if (locatedMedia.isEmpty()) return@lazy emptyList()
@@ -46,12 +106,8 @@ data class PhotoMapUiState(
 
     val filteredLocatedMedia: List<Pair<MediaItem, GeoPoint>> by lazy {
         if (!hasActiveFilters) return@lazy locatedMedia
-        val activePlace = selectedCustomPlace
         val cal = Calendar.getInstance()
-        locatedMedia.filter { (item, point) ->
-            if (activePlace != null && !activePlace.contains(point.latitude, point.longitude)) {
-                return@filter false
-            }
+        locatedMedia.filter { (item, _) ->
             val typeOk = when (mediaTypeFilter) {
                 "photos" -> !item.isVideo
                 "videos" -> item.isVideo

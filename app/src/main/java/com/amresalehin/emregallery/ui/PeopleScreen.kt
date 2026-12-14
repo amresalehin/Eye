@@ -471,13 +471,21 @@ fun PeopleScreen(
         isLoadingLocations = true
         try {
             val resolved = withContext(Dispatchers.IO) {
+                PlaceLocationResolver.hydrateFromDisk(context.applicationContext)
+                val customPlaceStore = com.amresalehin.emregallery.data.CustomPlaceStore.getInstance(context.applicationContext)
                 val map = LinkedHashMap<String, String>(initialPlaces)
                 val cachedGps = runCatching { locationCache.loadAll() }.getOrDefault(emptyMap())
                 var uncachedLookups = 0
                 val maxUncachedLookups = 25
                 for (uri in candidateUris) {
-                    if (uri in map) continue
                     val point = cachedGps[uri]?.point ?: continue
+                    // Prefer user-defined custom places so they behave identically to reverse-geocoded places.
+                    val customMatch = customPlaceStore.findMatchingPlace(point.latitude, point.longitude)?.name
+                    if (!customMatch.isNullOrBlank()) {
+                        map[uri] = customMatch
+                        continue
+                    }
+                    if (uri in map) continue
                     val isBucketCached = PlaceLocationResolver.hasCachedBucket(
                         point.latitude,
                         point.longitude

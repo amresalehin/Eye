@@ -756,6 +756,8 @@ object KnowledgeGraphEngine {
         val ocrCachedUris = runCatching { OcrResultStore.get(appCtx).cachedMediaUris() }.getOrDefault(emptySet())
         val existingHashes = if (rescanAll) emptyMap() else store.getIngestedHashes()
         val existingModes = if (rescanAll) emptyMap() else store.getExtractionModes()
+        PlaceLocationResolver.hydrateFromDisk(appCtx)
+        val cachedGpsLocations = runCatching { com.amresalehin.emregallery.data.PhotoMapLocationCache.getInstance(appCtx).loadAll() }.getOrDefault(emptyMap())
         val failedUriSet = if (retryFailedOnly) store.getFailedItems().mapTo(HashSet()) { it.first } else emptySet()
 
         val itemsToProcess = if (retryFailedOnly) {
@@ -790,7 +792,7 @@ object KnowledgeGraphEngine {
             }
             val ocrText = MultimodalKnowledgeExtractor.formatLayoutPreservedOcr(ocrResults).ifBlank { null }
             val ocrBoxes = ocrResults.filter { it.status == OcrResultStatus.SUCCESS }.flatMap { it.boxes }
-            val place = PlaceLocationResolver.getCachedPlace(item.uri)
+            val place = PlaceLocationResolver.getCachedEffectivePlace(appCtx, item.uri, cachedGpsLocations)
             val people = buildList {
                 addAll(namedPeopleByUri[item.uri].orEmpty())
                 addAll(customPeopleMap[item.uri].orEmpty())
@@ -927,7 +929,7 @@ object KnowledgeGraphEngine {
         val episodes = consolidateEpisodes(
             store = store,
             media = targetMedia,
-            placeLookup = { PlaceLocationResolver.getCachedPlace(it) },
+            placeLookup = { PlaceLocationResolver.getCachedEffectivePlace(appCtx, it, cachedGpsLocations) },
             peopleLookup = { uri ->
                 (namedPeopleByUri[uri].orEmpty() + customPeopleMap[uri].orEmpty()).distinct()
             },

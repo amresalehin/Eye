@@ -131,6 +131,11 @@ fun reverseGeocodeLocation(context: Context, latitude: Double, longitude: Double
 }
 
 fun getPlaceDisplayName(context: Context, latitude: Double, longitude: Double): String? {
+    com.amresalehin.emregallery.data.CustomPlaceStore.getInstance(context)
+        .findMatchingPlace(latitude, longitude)
+        ?.name
+        ?.takeIf { it.isNotBlank() }
+        ?.let { return it }
     if (!Geocoder.isPresent()) return null
     return runCatching {
         @Suppress("DEPRECATION")
@@ -198,9 +203,19 @@ fun readMediaMetadata(context: Context, item: MediaItem): Map<String, String> {
         values["longitude"] = unified.longitude.toString()
         val placeFromMeta = listOf(unified.city, unified.state, unified.country)
             .filter { it.isNotBlank() }.distinct().joinToString(", ")
-        values["location"] = reverseGeocodeLocation(context, unified.latitude, unified.longitude)
+        val customPlaceName = com.amresalehin.emregallery.data.CustomPlaceStore.getInstance(context)
+            .findMatchingPlace(unified.latitude, unified.longitude)
+            ?.name
+            ?.takeIf { it.isNotBlank() }
+        val geocoded = reverseGeocodeLocation(context, unified.latitude, unified.longitude)
             ?: placeFromMeta.takeIf { it.isNotBlank() }
-            ?: ""
+        values["location"] = when {
+            customPlaceName != null && !geocoded.isNullOrBlank() &&
+                !geocoded.startsWith(customPlaceName, ignoreCase = true) -> "$customPlaceName · $geocoded"
+            customPlaceName != null -> customPlaceName
+            !geocoded.isNullOrBlank() -> geocoded
+            else -> ""
+        }
         if (values["location"].isNullOrBlank()) values.remove("location")
     } else {
         val placeFromMeta = listOf(unified.city, unified.state, unified.country)

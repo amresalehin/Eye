@@ -207,17 +207,61 @@ object PlaceLocationResolver {
     private const val NEGATIVE_CACHE_SENTINEL = ""
     private val uriToPlaceCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val coordBucketToPlaceCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val coordBucketToSubtitleCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val placeToUrisCache =
         java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
+    @Volatile
+    private var hydratedFromDisk = false
 
-    internal fun coordinateBucket(lat: Double, lon: Double): String {
+    fun coordinateBucket(lat: Double, lon: Double): String {
         val latBucket = kotlin.math.round(lat * 100.0).toInt()
         val lonBucket = kotlin.math.round(lon * 100.0).toInt()
         return "$latBucket,$lonBucket"
     }
 
-    internal fun hasCachedBucket(lat: Double, lon: Double): Boolean =
+    fun hasCachedBucket(lat: Double, lon: Double): Boolean =
         coordBucketToPlaceCache.containsKey(coordinateBucket(lat, lon))
+
+    fun getCachedPlaceForPoint(lat: Double, lon: Double): String? {
+        val cached = coordBucketToPlaceCache[coordinateBucket(lat, lon)] ?: return null
+        return cached.takeIf { it != NEGATIVE_CACHE_SENTINEL && it.isNotBlank() }
+    }
+
+    fun getCachedSubtitle(lat: Double, lon: Double): String? {
+        val sub = coordBucketToSubtitleCache[coordinateBucket(lat, lon)] ?: return null
+        return sub.takeIf { it.isNotBlank() }
+    }
+
+    fun bindCachedUriToPlace(uri: String, place: String) {
+        cachePlace(uri, place)
+    }
+
+    fun hydrateFromDisk(context: Context) {
+        if (hydratedFromDisk) return
+        synchronized(this) {
+            if (hydratedFromDisk) return
+            val buckets = runCatching {
+                PhotoMapLocationCache.getInstance(context.applicationContext).loadAllGeocodeBuckets()
+            }.getOrDefault(emptyMap())
+            for ((bucket, entry) in buckets) {
+                coordBucketToPlaceCache.putIfAbsent(bucket, entry.placeName)
+                if (entry.subtitle.isNotBlank()) {
+                    coordBucketToSubtitleCache.putIfAbsent(bucket, entry.subtitle)
+                }
+            }
+            hydratedFromDisk = true
+        }
+    }
+
+    fun clearInMemoryCache() {
+        synchronized(this) {
+            uriToPlaceCache.clear()
+            coordBucketToPlaceCache.clear()
+            coordBucketToSubtitleCache.clear()
+            placeToUrisCache.clear()
+            hydratedFromDisk = false
+        }
+    }
 
     private fun cachePlace(uri: String, place: String) {
         val normalized = place.trim()
@@ -233,6 +277,7 @@ object PlaceLocationResolver {
 
     suspend fun resolvePlace(context: Context, uri: String, lat: Double, lon: Double): String? {
         uriToPlaceCache[uri]?.let { return it }
+        hydrateFromDisk(context)
         val bucket = coordinateBucket(lat, lon)
         coordBucketToPlaceCache[bucket]?.let { cached ->
             if (cached == NEGATIVE_CACHE_SENTINEL) return null
@@ -243,6 +288,7 @@ object PlaceLocationResolver {
             try {
                 if (Geocoder.isPresent()) {
                     val geocoder = Geocoder(context, Locale.getDefault())
+                    @Suppress("DEPRECATION")
                     val addresses = geocoder.getFromLocation(lat, lon, 1)
                     val addr = addresses?.firstOrNull()
                     if (addr != null) {
@@ -253,13 +299,24 @@ object PlaceLocationResolver {
                             ?: addr.countryName
                         if (!placeName.isNullOrBlank()) {
                             val trimmed = placeName.trim()
+                            val subtitle = listOfNotNull(
+                                addr.adminArea?.trim()?.takeIf { it.isNotBlank() && !it.equals(trimmed, ignoreCase = true) },
+                                addr.countryName?.trim()?.takeIf { it.isNotBlank() && !it.equals(trimmed, ignoreCase = true) }
+                            ).distinct().joinToString(", ")
                             coordBucketToPlaceCache[bucket] = trimmed
+                            if (subtitle.isNotBlank()) {
+                                coordBucketToSubtitleCache[bucket] = subtitle
+                            }
                             cachePlace(uri, trimmed)
+                            PhotoMapLocationCache.getInstance(context.applicationContext)
+                                .saveGeocodeBucket(bucket, trimmed, subtitle)
                             return@withContext trimmed
                         }
                     }
                 }
                 coordBucketToPlaceCache.putIfAbsent(bucket, NEGATIVE_CACHE_SENTINEL)
+                PhotoMapLocationCache.getInstance(context.applicationContext)
+                    .saveGeocodeBucket(bucket, NEGATIVE_CACHE_SENTINEL, "")
                 null
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -272,7 +329,43 @@ object PlaceLocationResolver {
 
     fun getCachedPlace(uri: String): String? = uriToPlaceCache[uri]
 
+    /**
+     * Resolves the best display place name for a media item, treating user-defined
+     * custom places as first-class peers (preferred over reverse-geocoded city names).
+     */
+    fun getCachedEffectivePlace(
+        context: Context,
+        uri: String,
+        cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>? = null
+    ): String? {
+        val point = cachedLocations?.get(uri)?.point
+        if (point != null) {
+            CustomPlaceStore.getInstance(context).findMatchingPlace(point.latitude, point.longitude)
+                ?.name?.let { return it }
+            getCachedPlace(uri)?.let { return it }
+            return getCachedPlaceForPoint(point.latitude, point.longitude)?.also {
+                cachePlace(uri, it)
+            }
+        }
+        return getCachedPlace(uri)
+    }
+
     fun getAllCachedPlaceNames(): Set<String> = placeToUrisCache.keys.toSet()
+
+    /**
+     * Returns all known place names across both reverse-geocoded places and user-defined custom places.
+     */
+    fun getAllKnownPlaceNames(context: Context): Set<String> {
+        val out = LinkedHashSet<String>()
+        CustomPlaceStore.getInstance(context).getPlaces().forEach { cp ->
+            if (cp.name.isNotBlank()) out.add(cp.name)
+        }
+        out.addAll(placeToUrisCache.keys)
+        for (place in coordBucketToPlaceCache.values) {
+            if (place.isNotBlank()) out.add(place)
+        }
+        return out
+    }
 
     fun searchCachedPlaces(query: String): Map<String, List<String>> {
         val q = query.trim()
@@ -521,14 +614,30 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        // 2. Real Places from PhotoMapLocationCache & folder locations
+        // 2. Real Places from CustomPlaceStore AND PhotoMapLocationCache (reverse-geocoded)
+        PlaceLocationResolver.hydrateFromDisk(context)
         val cachedLocations = runCatching { locationCache.loadAll() }.getOrDefault(emptyMap())
         val locatedMedia = nonTrashMedia.filter { item -> cachedLocations[item.uri]?.point != null }
         val placeItems = mutableListOf<DiscoveryEntityItem>()
+        val seenPlaceKeys = HashSet<String>()
 
-        // Check reverse-geocoded places using coordinate-bucket caching and a per-pass lookup cap
+        // 2a. User-defined custom places behave identically to reverse-geocoded places in Search Discovery.
+        val customPlaces = CustomPlaceStore.getInstance(context).getPlaces()
+        val customPlaceGroups = customPlaces.mapNotNull { cp ->
+            val matching = locatedMedia.filter { item ->
+                val pt = cachedLocations[item.uri]?.point ?: return@filter false
+                cp.contains(pt.latitude, pt.longitude)
+            }
+            if (matching.isEmpty()) null else cp.name to matching
+        }
+
+        // 2b. Check reverse-geocoded places using coordinate-bucket caching and a per-pass lookup cap
         // so opening Search never stalls on hundreds of sequential Geocoder IPC calls.
-        val placeGroups = mutableMapOf<String, MutableList<MediaItem>>()
+        val placeGroups = LinkedHashMap<String, MutableList<MediaItem>>()
+        for ((name, items) in customPlaceGroups) {
+            placeGroups.getOrPut(name) { mutableListOf() }.addAll(items)
+            seenPlaceKeys.add(name.lowercase(Locale.ROOT))
+        }
         var newGeocodeLookups = 0
         for (item in locatedMedia) {
             val point = cachedLocations[item.uri]?.point ?: continue
@@ -543,17 +652,17 @@ class SearchEngine(private val context: Context) {
             } else {
                 null
             }
-            if (!placeName.isNullOrBlank()) {
+            if (!placeName.isNullOrBlank() && placeName.lowercase(Locale.ROOT) !in seenPlaceKeys) {
                 placeGroups.getOrPut(placeName) { mutableListOf() }.add(item)
             }
         }
 
-        for ((placeName, items) in placeGroups.entries.sortedByDescending { it.value.size }.take(6)) {
+        for ((placeName, items) in placeGroups.entries.sortedByDescending { it.value.size }.take(10)) {
             placeItems.add(
                 DiscoveryEntityItem(
                     id = "place_$placeName",
                     title = placeName,
-                    subtitle = if (items.size == 1) "1 photo" else "${items.size} photos",
+                    subtitle = if (items.size == 1) "1 item" else "${items.size} items",
                     thumbnailUri = items.firstOrNull()?.uri,
                     queryAction = placeName,
                     filterAction = SearchFilterState(selectedPlace = placeName)
@@ -913,11 +1022,40 @@ class SearchEngine(private val context: Context) {
                 }
         }
 
-        // 3. Matching Places from the existing place-name cache, not by scanning all media.
-        val matchingPlaces = PlaceLocationResolver.searchCachedPlaces(effectiveQuery)
+        // 3. Matching Places across BOTH user-defined Custom Places and reverse-geocoded places.
+        PlaceLocationResolver.hydrateFromDisk(context)
         var placeSuggestionCount = 0
+        val suggestedPlaceKeys = HashSet<String>()
+        val matchedCustomPlaces = CustomPlaceStore.getInstance(context).searchByName(effectiveQuery)
+        if (matchedCustomPlaces.isNotEmpty()) {
+            val allLocs = runCatchingNonCancellation { locationCache.loadAll() }.getOrDefault(emptyMap())
+            for (cp in matchedCustomPlaces) {
+                if (placeSuggestionCount >= 3) break
+                val key = cp.name.lowercase(Locale.ROOT)
+                if (!suggestedPlaceKeys.add(key)) continue
+                val items = allLocs.entries.mapNotNull { (uri, cached) ->
+                    val pt = cached.point ?: return@mapNotNull null
+                    if (cp.contains(pt.latitude, pt.longitude)) mediaLookup[uri] else null
+                }
+                if (items.isEmpty()) continue
+                suggestions.add(
+                    SearchSuggestion(
+                        id = "place_${cp.name}",
+                        type = SuggestionType.PLACE,
+                        title = cp.name,
+                        subtitle = "${items.size} ${if (items.size == 1) "item" else "items"} · Location",
+                        thumbnailUri = items.firstOrNull()?.uri,
+                        targetQuery = cp.name,
+                        targetFilter = SearchFilterState(selectedPlace = cp.name)
+                    )
+                )
+                placeSuggestionCount++
+            }
+        }
+        val matchingPlaces = PlaceLocationResolver.searchCachedPlaces(effectiveQuery)
         for ((placeName, uris) in matchingPlaces.entries) {
-            if (placeSuggestionCount >= 2) break
+            if (placeSuggestionCount >= 3) break
+            if (!suggestedPlaceKeys.add(placeName.lowercase(Locale.ROOT))) continue
             val items = uris.mapNotNull(mediaLookup::get)
             if (items.isEmpty()) continue
             suggestions.add(
@@ -925,7 +1063,7 @@ class SearchEngine(private val context: Context) {
                     id = "place_$placeName",
                     type = SuggestionType.PLACE,
                     title = placeName,
-                    subtitle = "${items.size} photos · Location",
+                    subtitle = "${items.size} ${if (items.size == 1) "item" else "items"} · Location",
                     thumbnailUri = items.firstOrNull()?.uri,
                     targetQuery = placeName,
                     targetFilter = SearchFilterState(selectedPlace = placeName)
@@ -1138,7 +1276,7 @@ class SearchEngine(private val context: Context) {
             }
             NaturalLanguageKnownEntities(
                 peopleNames = knownPeople,
-                placeNames = PlaceLocationResolver.getAllCachedPlaceNames(),
+                placeNames = PlaceLocationResolver.getAllKnownPlaceNames(context),
                 albumNames = customAlbums.mapTo(HashSet()) { it.name },
                 folderNames = media.asSequence()
                     .map { it.relativePath.trim().trim('/').substringAfterLast('/') }
@@ -1355,6 +1493,7 @@ class SearchEngine(private val context: Context) {
         val cachedPlaceMatchUris: Set<String> = if (freeText.isBlank()) {
             emptySet()
         } else {
+            PlaceLocationResolver.hydrateFromDisk(context)
             val out = HashSet<String>()
             PlaceLocationResolver.searchCachedPlaces(freeText).values.forEach { out.addAll(it) }
             out
@@ -1746,7 +1885,7 @@ class SearchEngine(private val context: Context) {
                     val retrievedDocs = topCandidates.map { item ->
                         val baseText = storedDocs[item.uri] ?: MediaKnowledgeDocumentBuilder.build(
                             item = item,
-                            placeName = PlaceLocationResolver.getCachedPlace(item.uri),
+                            placeName = PlaceLocationResolver.getCachedEffectivePlace(context, item.uri),
                             peopleNames = customPeopleMap[item.uri].orEmpty(),
                             albumNames = customAlbums.filter { item.uri in it.mediaUris }.map { it.name },
                             customTags = customTagsMap[item.uri].orEmpty(),
@@ -1802,7 +1941,20 @@ class SearchEngine(private val context: Context) {
         }
 
         // Extract dynamic entity chips strictly present in the CURRENT result set!
-        val dynamicChips = extractDynamicChips(rankedFinalList, customAlbums, customTagsMap, customPeopleMap)
+        val dynamicChipLocations = if (CustomPlaceStore.getInstance(context).getPlaces().isNotEmpty() && rankedFinalList.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                runCatchingNonCancellation { locationCache.loadAll() }.getOrDefault(emptyMap())
+            }
+        } else {
+            emptyMap()
+        }
+        val dynamicChips = extractDynamicChips(
+            results = rankedFinalList,
+            customAlbums = customAlbums,
+            customTagsMap = customTagsMap,
+            customPeopleMap = customPeopleMap,
+            cachedLocations = dynamicChipLocations
+        )
 
         val summaryText = buildString {
             val structured = parsedQuery.formatSummary()
@@ -2005,7 +2157,8 @@ class SearchEngine(private val context: Context) {
         results: List<MediaItem>,
         customAlbums: List<CustomAlbum>,
         customTagsMap: Map<String, Set<String>>,
-        customPeopleMap: Map<String, Set<String>>
+        customPeopleMap: Map<String, Set<String>>,
+        cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation> = emptyMap()
     ): List<DynamicEntityChip> {
         val chips = mutableListOf<DynamicEntityChip>()
         if (results.isEmpty()) return chips
@@ -2034,11 +2187,20 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        // Real Places occurring in result set
-        val placeCounts = mutableMapOf<String, Int>()
+        // Real Places (custom + reverse-geocoded) occurring in result set
+        val placeCounts = LinkedHashMap<String, Int>()
+        val customPlaces = CustomPlaceStore.getInstance(context).getPlaces()
         for (item in results) {
+            val pt = cachedLocations[item.uri]?.point
+            if (pt != null && customPlaces.isNotEmpty()) {
+                for (cp in customPlaces) {
+                    if (cp.contains(pt.latitude, pt.longitude)) {
+                        placeCounts[cp.name] = (placeCounts[cp.name] ?: 0) + 1
+                    }
+                }
+            }
             val place = PlaceLocationResolver.getCachedPlace(item.uri)
-            if (!place.isNullOrBlank()) {
+            if (!place.isNullOrBlank() && placeCounts.keys.none { it.equals(place, ignoreCase = true) }) {
                 placeCounts[place] = (placeCounts[place] ?: 0) + 1
             }
         }
@@ -2289,11 +2451,12 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        // Pre-resolve CustomMapPlaces when `place:` is used.
-        val customPlaceLocationsForClause: Map<String, PhotoMapLocationCache.CachedLocation> = if (
-            clauses.any { it.key == SearchOperatorKey.PLACE } &&
-            CustomPlaceStore.getInstance(context).getPlaces().isNotEmpty()
-        ) {
+        // Pre-resolve CustomMapPlaces when `place:`, `has:place`, or exclusions are used.
+        val needsCustomPlaceLocations = CustomPlaceStore.getInstance(context).getPlaces().isNotEmpty() && (
+            clauses.any { it.key == SearchOperatorKey.PLACE || it.key == SearchOperatorKey.HAS } ||
+                excludedTerms.isNotEmpty()
+        )
+        val customPlaceLocationsForClause: Map<String, PhotoMapLocationCache.CachedLocation> = if (needsCustomPlaceLocations) {
             cachedLocations.ifEmpty {
                 withContext(Dispatchers.IO) {
                     runCatchingNonCancellation { locationCache.loadAll() }.getOrDefault(emptyMap())
@@ -2483,9 +2646,13 @@ class SearchEngine(private val context: Context) {
                 val matchesTags = customTagsMap[item.uri]?.any { FuzzySearchMatcher.matches(it, excluded) } == true
                 val matchesPeople = customPeopleMap[item.uri]?.any { FuzzySearchMatcher.matches(it, excluded) } == true
                 val matchesAlbum = customAlbums.any { item.uri in it.mediaUris && FuzzySearchMatcher.matches(it.name, excluded) }
-                val matchesPlace = PlaceLocationResolver.getCachedPlace(item.uri)?.let {
+                val matchesPlace = (PlaceLocationResolver.getCachedPlace(item.uri)?.let {
                     FuzzySearchMatcher.matches(it, excluded)
-                } == true
+                } == true) || (customPlaceLocationsForClause[item.uri]?.point?.let { pt ->
+                    allCustomPlaces.any { cp ->
+                        FuzzySearchMatcher.matches(cp.name, excluded) && cp.contains(pt.latitude, pt.longitude)
+                    }
+                } == true)
                 val matchesOcr = ocrQueryHitMap[excluded]?.contains(item.uri) == true
                 val matchesAi = aiQueryHitMap[excluded]?.contains(item.uri) == true
                 if (matchesNameOrPath || matchesTags || matchesPeople || matchesAlbum || matchesPlace || matchesOcr || matchesAi) {
@@ -2765,7 +2932,12 @@ class SearchEngine(private val context: Context) {
                 "gps", "location", "loc" -> {
                     if (!hasLocationPermission) true else cachedLocations[item.uri]?.point != null
                 }
-                "place" -> !PlaceLocationResolver.getCachedPlace(item.uri).isNullOrBlank()
+                "place" -> {
+                    !PlaceLocationResolver.getCachedPlace(item.uri).isNullOrBlank() ||
+                        (customPlaceLocations[item.uri]?.point?.let { pt ->
+                            allCustomPlaces.any { cp -> cp.contains(pt.latitude, pt.longitude) }
+                        } == true)
+                }
                 "text", "ocr" -> item.uri in ocrCachedUris
                 "face", "faces", "person", "people" -> {
                     item.uri in mediaUrisWithFaces || customPeopleMap[item.uri]?.isNotEmpty() == true
@@ -3356,6 +3528,25 @@ class SearchEngine(private val context: Context) {
                                 title = "$keyPrefix$name",
                                 subtitle = "Person",
                                 targetQuery = makeQuery(name)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.PLACE -> {
+                PlaceLocationResolver.hydrateFromDisk(context)
+                val knownPlaces = PlaceLocationResolver.getAllKnownPlaceNames(context)
+                knownPlaces
+                    .filter { partialLower.isEmpty() || FuzzySearchMatcher.matches(it, partial) }
+                    .take(6)
+                    .forEach { placeName ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_place_$placeName",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$placeName",
+                                subtitle = "Place",
+                                targetQuery = makeQuery(placeName)
                             )
                         )
                     }

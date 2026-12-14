@@ -1602,6 +1602,9 @@ class IndexingForegroundService : Service() {
             return false
         }
 
+        com.amresalehin.emregallery.data.PlaceLocationResolver.hydrateFromDisk(applicationContext)
+        val cachedLocationsForKnowledge = runCatching { com.amresalehin.emregallery.data.PhotoMapLocationCache.getInstance(applicationContext).loadAll() }.getOrDefault(emptyMap())
+
         try {
             for (item in allMedia) {
                 currentCoroutineContext().ensureActive()
@@ -1632,7 +1635,7 @@ class IndexingForegroundService : Service() {
                     }
                     val doc = MediaKnowledgeDocumentBuilder.build(
                         item = item,
-                        placeName = com.amresalehin.emregallery.data.PlaceLocationResolver.getCachedPlace(item.uri),
+                        placeName = com.amresalehin.emregallery.data.PlaceLocationResolver.getCachedEffectivePlace(applicationContext, item.uri, cachedLocationsForKnowledge),
                         peopleNames = people,
                         faceCount = faceCounts[item.uri] ?: 0,
                         albumNames = albumsByUri[item.uri].orEmpty(),

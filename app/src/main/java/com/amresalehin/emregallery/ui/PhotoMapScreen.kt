@@ -170,6 +170,22 @@ fun computeMediaBoundingBox(points: List<GeoPoint>): BoundingBox? {
 /**
  * Fits the given bounding box on the map with standard edge padding and predictable zoom limits.
  */
+/**
+ * Computes a geographic bounding box framing a custom place's center and radius with visual margin.
+ */
+fun computeCustomPlaceBoundingBox(place: com.amresalehin.emregallery.data.CustomMapPlace): BoundingBox {
+    val radiusWithMargin = (place.radiusMeters * 1.35).coerceAtLeast(250.0)
+    val latDelta = radiusWithMargin / 111_320.0
+    val cosLat = kotlin.math.cos(Math.toRadians(place.latitude)).coerceAtLeast(0.1)
+    val lonDelta = radiusWithMargin / (111_320.0 * cosLat)
+    return BoundingBox(
+        (place.latitude + latDelta).coerceAtMost(WORLD_VIEW_LAT_NORTH),
+        (place.longitude + lonDelta).coerceAtMost(WORLD_VIEW_LON_EAST),
+        (place.latitude - latDelta).coerceAtLeast(WORLD_VIEW_LAT_SOUTH),
+        (place.longitude - lonDelta).coerceAtLeast(WORLD_VIEW_LON_WEST)
+    )
+}
+
 fun fitBounds(
     map: MapView,
     bounds: BoundingBox,
@@ -256,24 +272,23 @@ fun PhotoMapScreen(
     var pendingPlaceCenter by remember { mutableStateOf<GeoPoint?>(null) }
     var activePlacePolygon by remember { mutableStateOf<org.osmdroid.views.overlay.Polygon?>(null) }
 
-    // Draw radius circle overlay on osmdroid MapView for the selected custom place
-    LaunchedEffect(mapRef, uiState.selectedCustomPlace) {
+    // Draw a subtle radius circle overlay when navigating to a custom place (visual only; never filters photos).
+    LaunchedEffect(mapRef, uiState.focusedCustomPlace) {
         val map = mapRef ?: return@LaunchedEffect
         activePlacePolygon?.let { map.overlays.remove(it) }
         activePlacePolygon = null
-        val place = uiState.selectedCustomPlace
+        val place = uiState.focusedCustomPlace
         if (place != null) {
             val center = GeoPoint(place.latitude, place.longitude)
             val polygon = org.osmdroid.views.overlay.Polygon(map).apply {
                 points = org.osmdroid.views.overlay.Polygon.pointsAsCircle(center, place.radiusMeters)
-                fillPaint.color = android.graphics.Color.argb(46, 33, 150, 243)
-                outlinePaint.color = android.graphics.Color.argb(210, 33, 150, 243)
-                outlinePaint.strokeWidth = 4f
+                fillPaint.color = android.graphics.Color.argb(38, 33, 150, 243)
+                outlinePaint.color = android.graphics.Color.argb(200, 33, 150, 243)
+                outlinePaint.strokeWidth = 3.5f
                 title = place.name
             }
             map.overlays.add(polygon)
             activePlacePolygon = polygon
-            map.controller.animateTo(center, 14.5, 450L)
             map.invalidate()
         } else {
             map.invalidate()
@@ -329,6 +344,7 @@ fun PhotoMapScreen(
     }
 
     val onFitAllPhotos: () -> Unit = {
+        viewModel.focusCustomPlace(null)
         mapRef?.let { map ->
             fitPointsToMap(map, uiState.filteredLocatedMedia.map { it.second }, animated = true)
         }
@@ -355,9 +371,6 @@ fun PhotoMapScreen(
         showCreatePlaceDialog = true
     }
 
-    val selectedPlaceName = remember(uiState.customPlaces, uiState.selectedCustomPlaceId) {
-        uiState.customPlaces.firstOrNull { it.id == uiState.selectedCustomPlaceId }?.name
-    }
 
     val density = LocalDensity.current
     var collapsedDrawerHeightPx by remember { mutableIntStateOf(0) }
@@ -440,23 +453,28 @@ fun PhotoMapScreen(
 
                     if (selectedTab == PhotoMapTab.PLACES) {
                         PhotoMapPlacesTabContent(
-                            customPlaces = uiState.customPlaces,
-                            selectedCustomPlaceId = uiState.selectedCustomPlaceId,
-                            locatedMedia = uiState.locatedMedia,
+                            customPlaceItems = uiState.customPlaceItems,
+                            geocodedPlaces = uiState.geocodedPlaces,
+                            isResolvingPlaces = uiState.isResolvingPlaces,
+                            focusedCustomPlaceId = uiState.focusedCustomPlaceId,
                             onAddPlace = openAddPlaceDialog,
                             onSelectPlace = { place ->
-                                if (uiState.selectedCustomPlaceId != place.id) {
-                                    viewModel.selectCustomPlace(place.id)
-                                }
                                 selectedTab = PhotoMapTab.EXPLORE
-                                mapRef?.let { map ->
-                                    val matchingPoints = uiState.locatedMedia
-                                        .filter { (_, pt) -> place.contains(pt.latitude, pt.longitude) }
-                                        .map { it.second }
-                                    if (matchingPoints.isNotEmpty()) {
-                                        fitPointsToMap(map, matchingPoints, animated = true)
-                                    } else {
-                                        focusSinglePhoto(map, GeoPoint(place.latitude, place.longitude), animated = true)
+                                val custom = place.customPlace
+                                if (place.isCustom && custom != null) {
+                                    viewModel.focusCustomPlace(custom.id)
+                                    mapRef?.let { map ->
+                                        fitBounds(map, computeCustomPlaceBoundingBox(custom), animated = true)
+                                    }
+                                } else {
+                                    viewModel.focusCustomPlace(null)
+                                    mapRef?.let { map ->
+                                        val points = place.mediaItems.map { it.second }
+                                        if (points.isNotEmpty()) {
+                                            fitPointsToMap(map, points, animated = true)
+                                        } else {
+                                            focusSinglePhoto(map, GeoPoint(place.latitude, place.longitude), animated = true)
+                                        }
                                     }
                                 }
                             },
@@ -489,8 +507,6 @@ fun PhotoMapScreen(
                     onSelectMediaType = { viewModel.setMediaTypeFilter(it) },
                     onSelectYear = { viewModel.setYearFilter(it) },
                     onClearFilters = { viewModel.clearFilters() },
-                    selectedPlaceName = selectedPlaceName,
-                    onClearSelectedPlace = { viewModel.selectCustomPlace(null) },
                     onPhotoClick = { photo, _ -> onOpen(photo) },
                     isExpanded = isDrawerExpanded,
                     onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
@@ -566,12 +582,15 @@ fun PhotoMapScreen(
                                     )
                                 )
                             } else {
-                                viewModel.addCustomPlace(
+                                val created = viewModel.addCustomPlace(
                                     name = placeName.trim(),
                                     latitude = targetCenter.latitude,
                                     longitude = targetCenter.longitude,
                                     radiusMeters = radiusMeters.toDouble()
                                 )
+                                mapRef?.let { map ->
+                                    fitBounds(map, computeCustomPlaceBoundingBox(created), animated = true)
+                                }
                             }
                             showCreatePlaceDialog = false
                         }

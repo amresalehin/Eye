@@ -1,10 +1,14 @@
 package com.amresalehin.emregallery.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.amresalehin.emregallery.data.CustomMapPlace
+import com.amresalehin.emregallery.data.CustomPlaceStore
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PhotoMapLocationCache
+import com.amresalehin.emregallery.data.PlaceLocationResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,14 +19,14 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
-import android.content.Context
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * ViewModel managing the photo GPS indexing, location cache, and UI state for the Photo Map screen.
+ * ViewModel managing the photo GPS indexing, location cache, reverse-geocoded places,
+ * and UI state for the Photo Map screen.
  */
 data class MapBackgroundIndexSnapshot(
     val cachedLocations: Map<String, GeoPoint> = emptyMap(),
@@ -83,6 +87,7 @@ object PhotoMapBackgroundIndexer {
                 val locationCache = PhotoMapLocationCache.getInstance(appContext)
                 if (forceRescan) {
                     locationCache.clearAll()
+                    PlaceLocationResolver.clearInMemoryCache()
                 }
                 val cached = locationCache.loadAll()
                 val locatedMap = HashMap<String, GeoPoint>(cached.size)
@@ -146,9 +151,10 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
     private val locationCache get() = PhotoMapLocationCache.getInstance(appContext)
     private val placeNameCache = ConcurrentHashMap<String, String>()
     private var observeJob: Job? = null
+    private var geocodePlacesJob: Job? = null
     private var currentMedia: List<MediaItem> = emptyList()
 
-    private val customPlaceStore = com.amresalehin.emregallery.data.CustomPlaceStore.getInstance(appContext)
+    private val customPlaceStore = CustomPlaceStore.getInstance(appContext)
     private val _uiState = MutableStateFlow(PhotoMapUiState(customPlaces = customPlaceStore.getPlaces()))
     val uiState: StateFlow<PhotoMapUiState> = _uiState.asStateFlow()
 
@@ -156,18 +162,19 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             customPlaceStore.places.collect { places ->
                 _uiState.update { state ->
-                    val stillValid = state.selectedCustomPlaceId?.takeIf { id -> places.any { it.id == id } }
-                    state.copy(customPlaces = places, selectedCustomPlaceId = stillValid)
+                    val stillValid = state.focusedCustomPlaceId?.takeIf { id -> places.any { it.id == id } }
+                    state.copy(customPlaces = places, focusedCustomPlaceId = stillValid)
                 }
             }
         }
         viewModelScope.launch {
             com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreCompleted.collect {
                 placeNameCache.clear()
+                PlaceLocationResolver.clearInMemoryCache()
                 if (currentMedia.isNotEmpty()) {
                     loadAndScanMedia(currentMedia, forceRescan = false)
                 } else {
-                    _uiState.update { it.copy(locatedMedia = emptyList()) }
+                    _uiState.update { it.copy(locatedMedia = emptyList(), geocodedPlaces = emptyList()) }
                 }
             }
         }
@@ -186,13 +193,13 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
-     * Resolves a human-readable place name for a selected map coordinate.
-     *
-     * The platform Geocoder call is synchronous on older Android APIs, so keep it
-     * off the main thread. Use the application context because this operation does
-     * not depend on a screen or Activity lifecycle.
+     * Resolves a human-readable place name for a selected map coordinate,
+     * preferring matching user-defined custom places first.
      */
     suspend fun getPlaceName(point: GeoPoint): String? = withContext(Dispatchers.IO) {
+        customPlaceStore.findMatchingPlace(point.latitude, point.longitude)?.name?.let {
+            return@withContext it
+        }
         val cacheKey = String.format(Locale.US, "%.4f,%.4f", point.latitude, point.longitude)
         placeNameCache[cacheKey]?.let { return@withContext it }
 
@@ -225,14 +232,123 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
                         loading = snap.isIndexing
                     )
                 }
+                refreshGeocodedPlaces(located)
             }
         }
+    }
+
+    /**
+     * Builds reverse-geocoded place groups from [located] using coordinate-bucket caching
+     * backed by SQLite so previously resolved places appear immediately and new locations
+     * stream in progressively without blocking the UI.
+     */
+    private fun refreshGeocodedPlaces(located: List<Pair<MediaItem, GeoPoint>>) {
+        geocodePlacesJob?.cancel()
+        if (located.isEmpty()) {
+            _uiState.update { it.copy(geocodedPlaces = emptyList(), isResolvingPlaces = false) }
+            return
+        }
+        geocodePlacesJob = viewModelScope.launch(Dispatchers.IO) {
+            PlaceLocationResolver.hydrateFromDisk(appContext)
+
+            // Deduplicate by ~1.1 km coordinate bucket so 500 photos at the same spot = 1 Geocoder call.
+            val bucketRepresentatives = LinkedHashMap<String, Pair<MediaItem, GeoPoint>>()
+            for (pair in located) {
+                val bucket = PlaceLocationResolver.coordinateBucket(pair.second.latitude, pair.second.longitude)
+                bucketRepresentatives.putIfAbsent(bucket, pair)
+            }
+
+            // Emit immediately from already-cached buckets so the Places tab is instant.
+            val initialPlaces = buildGeocodedPlaceItems(located)
+            val uncachedBuckets = bucketRepresentatives.values.filterNot { (_, pt) ->
+                PlaceLocationResolver.hasCachedBucket(pt.latitude, pt.longitude)
+            }
+            _uiState.update {
+                it.copy(
+                    geocodedPlaces = initialPlaces,
+                    isResolvingPlaces = uncachedBuckets.isNotEmpty()
+                )
+            }
+            if (uncachedBuckets.isEmpty()) return@launch
+
+            var resolvedCount = 0
+            for ((item, point) in uncachedBuckets) {
+                if (!isActive) return@launch
+                PlaceLocationResolver.resolvePlace(
+                    context = appContext,
+                    uri = item.uri,
+                    lat = point.latitude,
+                    lon = point.longitude
+                )
+                resolvedCount++
+                if (resolvedCount % 5 == 0 || resolvedCount == uncachedBuckets.size) {
+                    val updatedPlaces = buildGeocodedPlaceItems(located)
+                    val stillResolving = resolvedCount < uncachedBuckets.size
+                    _uiState.update {
+                        it.copy(
+                            geocodedPlaces = updatedPlaces,
+                            isResolvingPlaces = stillResolving
+                        )
+                    }
+                    yield()
+                }
+            }
+        }
+    }
+
+    private fun buildGeocodedPlaceItems(
+        located: List<Pair<MediaItem, GeoPoint>>
+    ): List<MapPlaceItem> {
+        val grouped = LinkedHashMap<String, MutableList<Pair<MediaItem, GeoPoint>>>()
+        val subtitleByPlace = HashMap<String, String>()
+        for (pair in located) {
+            val (item, point) = pair
+            val placeName = PlaceLocationResolver.getCachedPlace(item.uri)
+                ?: PlaceLocationResolver.getCachedPlaceForPoint(point.latitude, point.longitude)
+                    ?.also { PlaceLocationResolver.bindCachedUriToPlace(item.uri, it) }
+            if (!placeName.isNullOrBlank()) {
+                grouped.getOrPut(placeName) { mutableListOf() }.add(pair)
+                if (placeName !in subtitleByPlace) {
+                    val sub = PlaceLocationResolver.getCachedSubtitle(point.latitude, point.longitude)
+                    if (!sub.isNullOrBlank()) {
+                        subtitleByPlace[placeName] = sub
+                    }
+                }
+            }
+        }
+        return grouped.entries.map { (placeName, pairs) ->
+            val sortedPairs = pairs.sortedByDescending { (item, _) ->
+                if (item.dateTakenMillis > 0L) item.dateTakenMillis else (item.dateAddedSeconds * 1000L)
+            }
+            var sumLat = 0.0
+            var sumLon = 0.0
+            for ((_, pt) in sortedPairs) {
+                sumLat += pt.latitude
+                sumLon += pt.longitude
+            }
+            val count = sortedPairs.size.coerceAtLeast(1)
+            MapPlaceItem(
+                id = "geo_${placeName.lowercase(Locale.ROOT)}",
+                name = placeName,
+                subtitle = subtitleByPlace[placeName].orEmpty(),
+                latitude = sumLat / count,
+                longitude = sumLon / count,
+                mediaItems = sortedPairs,
+                isCustom = false,
+                customPlace = null
+            )
+        }.sortedWith(
+            compareByDescending<MapPlaceItem> { it.count }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
+        )
     }
 
     /** Kept for compatibility; background map indexing now continues when leaving the Map screen. */
     fun cancelIndexing() {
         observeJob?.cancel()
         observeJob = null
+        geocodePlacesJob?.cancel()
+        geocodePlacesJob = null
     }
 
     fun rescanMedia(media: List<MediaItem>) {
@@ -259,19 +375,20 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(selectedYear = if (it.selectedYear == year) null else year) }
     }
 
-    fun selectCustomPlace(placeId: String?) {
-        _uiState.update {
-            it.copy(selectedCustomPlaceId = if (it.selectedCustomPlaceId == placeId) null else placeId)
-        }
+    /**
+     * Highlights a custom place's radius ring on the map without filtering out any other media.
+     */
+    fun focusCustomPlace(placeId: String?) {
+        _uiState.update { it.copy(focusedCustomPlaceId = placeId) }
     }
 
-    fun addCustomPlace(name: String, latitude: Double, longitude: Double, radiusMeters: Double): com.amresalehin.emregallery.data.CustomMapPlace {
+    fun addCustomPlace(name: String, latitude: Double, longitude: Double, radiusMeters: Double): CustomMapPlace {
         val created = customPlaceStore.addPlace(name, latitude, longitude, radiusMeters)
-        _uiState.update { it.copy(selectedCustomPlaceId = created.id) }
+        _uiState.update { it.copy(focusedCustomPlaceId = created.id) }
         return created
     }
 
-    fun updateCustomPlace(place: com.amresalehin.emregallery.data.CustomMapPlace) {
+    fun updateCustomPlace(place: CustomMapPlace) {
         customPlaceStore.updatePlace(place)
     }
 
@@ -280,6 +397,6 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearFilters() {
-        _uiState.update { it.copy(mediaTypeFilter = "all", selectedYear = null, selectedCustomPlaceId = null) }
+        _uiState.update { it.copy(mediaTypeFilter = "all", selectedYear = null) }
     }
 }

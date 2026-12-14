@@ -20,9 +20,10 @@ import java.io.File
  * Persistent SQLite cache for image and video GPS metadata, including media with no GPS coordinates.
  */
 class PhotoMapLocationCache(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "photo_map_locations.db", null, 3) {
+    SQLiteOpenHelper(context.applicationContext, "photo_map_locations.db", null, 4) {
 
     data class CachedLocation(val point: GeoPoint?)
+    data class CachedGeocodePlace(val placeName: String, val subtitle: String = "")
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -37,10 +38,15 @@ class PhotoMapLocationCache(context: Context) :
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS photo_locations (uri TEXT PRIMARY KEY NOT NULL, latitude REAL, longitude REAL)"
         )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS geocode_cache (bucket_key TEXT PRIMARY KEY NOT NULL, place_name TEXT NOT NULL, subtitle TEXT NOT NULL DEFAULT '')"
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS photo_locations")
+        if (oldVersion < 3) {
+            db.execSQL("DROP TABLE IF EXISTS photo_locations")
+        }
         onCreate(db)
     }
 
@@ -49,9 +55,46 @@ class PhotoMapLocationCache(context: Context) :
         runCatching {
             val db = writableDatabase
             db.delete("photo_locations", null, null)
+            db.delete("geocode_cache", null, null)
             db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
             db.execSQL("VACUUM")
             db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+        }
+    }
+
+    fun loadAllGeocodeBuckets(): Map<String, CachedGeocodePlace> {
+        val result = HashMap<String, CachedGeocodePlace>()
+        runCatching {
+            readableDatabase.query(
+                "geocode_cache",
+                arrayOf("bucket_key", "place_name", "subtitle"),
+                null, null, null, null, null
+            ).use { cursor ->
+                val keyCol = cursor.getColumnIndexOrThrow("bucket_key")
+                val nameCol = cursor.getColumnIndexOrThrow("place_name")
+                val subCol = cursor.getColumnIndexOrThrow("subtitle")
+                while (cursor.moveToNext()) {
+                    val key = cursor.getString(keyCol)
+                    val name = cursor.getString(nameCol)
+                    val sub = cursor.getString(subCol) ?: ""
+                    result[key] = CachedGeocodePlace(placeName = name, subtitle = sub)
+                }
+            }
+        }
+        return result
+    }
+
+    @Synchronized
+    fun saveGeocodeBucket(bucketKey: String, placeName: String, subtitle: String = "") {
+        runCatching {
+            val values = ContentValues().apply {
+                put("bucket_key", bucketKey)
+                put("place_name", placeName)
+                put("subtitle", subtitle)
+            }
+            writableDatabase.insertWithOnConflict(
+                "geocode_cache", null, values, SQLiteDatabase.CONFLICT_REPLACE
+            )
         }
     }
 

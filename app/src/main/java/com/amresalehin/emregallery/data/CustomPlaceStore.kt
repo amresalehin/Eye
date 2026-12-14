@@ -75,10 +75,25 @@ class CustomPlaceStore private constructor(context: Context) {
             .filter { it.contains(latitude, longitude) }
             .minByOrNull { it.radiusMeters }
 
+    fun findAllMatchingPlaces(latitude: Double, longitude: Double): List<CustomMapPlace> =
+        _places.value
+            .filter { it.contains(latitude, longitude) }
+            .sortedBy { it.radiusMeters }
+
     fun searchByName(query: String): List<CustomMapPlace> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
-        return _places.value.filter { it.name.contains(q, ignoreCase = true) }
+        return _places.value
+            .mapNotNull { place ->
+                val score = FuzzySearchMatcher.score(place.name, q)
+                if (score > 0 || place.name.contains(q, ignoreCase = true)) {
+                    place to maxOf(score, 1)
+                } else {
+                    null
+                }
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
     }
 
     private fun loadFromPrefs(): List<CustomMapPlace> {

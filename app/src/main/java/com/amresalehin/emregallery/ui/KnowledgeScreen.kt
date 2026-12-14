@@ -456,10 +456,9 @@ private fun MediaSimilarityConstellation(
         val drawerCornerRadius = androidx.compose.ui.unit.lerp(20.dp, 0.dp, expansionFraction)
 
         Box(Modifier.fillMaxSize()) {
-            if (!graphExpanded) {
-                Card(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
+            Card(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .height(graphCardHeight)
                         .padding(horizontal = graphOuterPadding, vertical = if (graphExpanded) 0.dp else 6.dp),
@@ -725,7 +724,6 @@ private fun MediaSimilarityConstellation(
                         }
                     }
                 }
-            }
 
             if (!graphExpanded) {
                 Card(

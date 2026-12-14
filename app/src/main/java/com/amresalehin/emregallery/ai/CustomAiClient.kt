@@ -720,7 +720,7 @@ class CustomAiClient(
 
     /**
      * Runs joint multimodal knowledge extraction (image + layout-preserved OCR + metadata)
-     * returning raw structured JSON for [com.amresalehin.emregallery.knowledge.MultimodalKnowledgeExtractor].
+     * returning raw structured JSON.
      */
     suspend fun extractMultimodalKnowledge(
         context: Context,

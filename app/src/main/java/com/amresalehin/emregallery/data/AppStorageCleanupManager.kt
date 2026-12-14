@@ -359,12 +359,10 @@ object AppStorageCleanupManager {
     internal fun isModelGroupActive(group: ModelStorageGroup): Boolean = when (group) {
         ModelStorageGroup.SEMANTIC_SEARCH ->
             IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_SEMANTIC) ||
-                IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_SEMANTIC_MODEL) ||
-                IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_KNOWLEDGE)
+                IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_SEMANTIC_MODEL)
         ModelStorageGroup.DEEP_READ_VLM ->
             IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_OCR) ||
-                IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_AI) ||
-                IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_KNOWLEDGE)
+                IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_AI)
         ModelStorageGroup.PP_OCR_V5,
         ModelStorageGroup.TESSERACT_OCR ->
             IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_OCR)

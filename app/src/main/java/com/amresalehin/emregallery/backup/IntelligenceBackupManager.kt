@@ -11,7 +11,6 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PhotoMapLocationCache
 import com.amresalehin.emregallery.data.preferences.MediaCollectionsPreferencesManager
 import com.amresalehin.emregallery.face.FaceClusterStore
-import com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
 import com.amresalehin.emregallery.ocr.OcrResultStore
 import com.amresalehin.emregallery.ocr.OcrSearchIndex
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
@@ -438,7 +437,6 @@ object IntelligenceBackupManager {
                     runCatching { com.amresalehin.emregallery.face.FaceStoreEvents.notifyAllUpdated() }
                     runCatching { com.amresalehin.emregallery.semantic.SemanticStoreEvents.notifyUpdated() }
                     runCatching { com.amresalehin.emregallery.semantic.MediaKnowledgeEvents.notifyUpdated() }
-                    runCatching { com.amresalehin.emregallery.knowledge.KnowledgeGraphEvents.notifyUpdated() }
                     runCatching { BackupRestoreEvents.notifyRestoreCompleted(effectiveCategories) }
                     restoredCollections
                 }
@@ -585,7 +583,7 @@ object IntelligenceBackupManager {
         runCatching { AiMetadataStore.resetInstanceForRestore() }
         runCatching { SemanticEmbeddingStore.resetInstanceForRestore() }
         runCatching { MediaKnowledgeStore.resetInstanceForRestore() }
-        runCatching { KnowledgeGraphStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emregallery.semantic.EmbeddingGraphCacheStore.resetInstanceForRestore() }
         runCatching { ExifMetadataCache.resetInstanceForRestore() }
         runCatching { PhotoMapLocationCache.resetInstanceForRestore() }
         runCatching { com.amresalehin.emregallery.metadata.UnifiedMetadataStore.resetInstanceForRestore() }

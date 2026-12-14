@@ -2,14 +2,26 @@ package com.amresalehin.emregallery.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -18,42 +30,46 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.knowledge.AssociativeRecallEngine
-import com.amresalehin.emregallery.knowledge.KnowledgeGraphEvents
-import com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
-import com.amresalehin.emregallery.knowledge.MediaConnectedKnowledge
+import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
+import com.amresalehin.emregallery.semantic.SemanticSearchHit
+import com.amresalehin.emregallery.semantic.SemanticStoreEvents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Clean "Similar" section for ViewerDetailsDrawer showing only related media thumbnails.
- * Positioned at the bottom of the Overview tab directly above Metadata.
+ * Clean "Similar" section for ViewerDetailsDrawer powered directly by visual
+ * image embeddings ([SemanticEmbeddingStore.findSimilarToMedia]).
  */
 @Composable
 fun ConnectedKnowledgeSection(
     mediaUri: String,
-    onOpenTag: ((String) -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onOpenTag: ((String) -> Unit)? = null,
     onOpenRelatedMedia: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var graphTick by remember { mutableIntStateOf(0) }
+    var updateTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
-        KnowledgeGraphEvents.updates.collect { graphTick++ }
+        SemanticStoreEvents.updates.collect { updateTick++ }
     }
 
-    val connected by produceState<MediaConnectedKnowledge?>(initialValue = null, mediaUri, graphTick) {
+    val similarHits by produceState<List<SemanticSearchHit>>(initialValue = emptyList(), mediaUri, updateTick) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                val store = KnowledgeGraphStore.getInstance(context.applicationContext)
-                AssociativeRecallEngine(store, context.applicationContext)
-                    .recallConnectedToMedia(mediaUri, maxRelatedMedia = 12)
-            }.getOrNull()
+                val appCtx = context.applicationContext
+                val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+                SemanticEmbeddingStore.getInstance(appCtx).findSimilarToMedia(
+                    mediaUri = mediaUri,
+                    minSimilarity = 0.50f,
+                    limit = 12,
+                    modelId = profile.visionModelId
+                )
+            }.getOrDefault(emptyList())
         }
     }
 
-    val relatedMedia = connected?.relatedMedia.orEmpty()
-    if (relatedMedia.isEmpty()) return
+    if (similarHits.isEmpty()) return
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -71,7 +87,7 @@ fun ConnectedKnowledgeSection(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "${relatedMedia.size}",
+                text = "${similarHits.size}",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -81,7 +97,7 @@ fun ConnectedKnowledgeSection(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
-            items(relatedMedia, key = { it.node.id }) { hit ->
+            items(similarHits, key = { it.mediaUri }) { hit ->
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -93,12 +109,14 @@ fun ConnectedKnowledgeSection(
                         .size(88.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .clickable(enabled = onOpenRelatedMedia != null) {
-                            onOpenRelatedMedia?.invoke(hit.node.canonicalKey)
+                            onOpenRelatedMedia?.invoke(hit.mediaUri)
                         }
                 ) {
                     AsyncImage(
-                        model = hit.node.canonicalKey,
-                        contentDescription = hit.node.label,
+                        model = remember(hit.mediaUri, context) {
+                            ThumbnailUtils.buildThumbnailRequest(context, hit.mediaUri)
+                        },
+                        contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )

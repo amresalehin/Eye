@@ -36,7 +36,6 @@ import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.semantic.ClipOnnxEngine
 import com.amresalehin.emregallery.semantic.MediaKnowledgeDocumentBuilder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
-import com.amresalehin.emregallery.knowledge.KnowledgeGraphEngine
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
@@ -238,7 +237,7 @@ class IndexingForegroundService : Service() {
         if (action == ACTION_STATUS) {
             val activeKeys = taskJobs.filterValues { it.isActive }.keys
             if (activeKeys.isEmpty()) {
-                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI, TASK_SEMANTIC, TASK_SEMANTIC_MODEL, TASK_KNOWLEDGE).forEach { t ->
+                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI, TASK_SEMANTIC, TASK_SEMANTIC_MODEL).forEach { t ->
                     updateState(task = t, running = false, paused = false, error = null)
                 }
                 stopServiceIfIdle()
@@ -257,7 +256,6 @@ class IndexingForegroundService : Service() {
             ACTION_START_AI -> TASK_AI
             ACTION_START_SEMANTIC -> TASK_SEMANTIC
             ACTION_DOWNLOAD_SEMANTIC_MODEL -> TASK_SEMANTIC_MODEL
-            ACTION_START_KNOWLEDGE -> TASK_KNOWLEDGE
             else -> return START_NOT_STICKY
         }
         val title = taskDisplayName(taskKey)
@@ -321,12 +319,6 @@ class IndexingForegroundService : Service() {
                     ACTION_DOWNLOAD_SEMANTIC_MODEL -> downloadSemanticModel(
                         force = intent?.getBooleanExtra(EXTRA_FORCE, false) == true
                     )
-                    ACTION_START_KNOWLEDGE -> {
-                        finalError = runKnowledge(
-                            rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
-                            retryFailedOnly = intent?.getBooleanExtra(EXTRA_RETRY_FAILED_ONLY, false) == true
-                        )
-                    }
                 }
                 if (taskKey in RESUMABLE_TASKS) {
                     markTaskUnfinished(applicationContext, taskKey, false)
@@ -375,7 +367,6 @@ class IndexingForegroundService : Service() {
         TASK_AI -> "AI Vision"
         TASK_SEMANTIC -> "Semantic"
         TASK_SEMANTIC_MODEL -> "CLIP Model"
-        TASK_KNOWLEDGE -> "Knowledge"
         else -> "Indexing"
     }
 
@@ -1263,143 +1254,6 @@ class IndexingForegroundService : Service() {
         return b.build()
     }
 
-    private suspend fun runKnowledge(
-        rescanAll: Boolean,
-        retryFailedOnly: Boolean
-    ): String? {
-        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
-        updateState(task = TASK_KNOWLEDGE, running = true, paused = pauseSignalFor(TASK_KNOWLEDGE).value, stage = "Preparing", error = null)
-        val visibleMedia = loadAllVisibleMedia()
-        if (visibleMedia.isEmpty()) {
-            updateState(task = TASK_KNOWLEDGE, running = false, processed = 0, total = 0, error = null)
-            return null
-        }
-        val scopedMedia = com.amresalehin.emregallery.knowledge.KnowledgeIndexingSettings
-            .filterMediaForKnowledgeIndexing(applicationContext, visibleMedia) { it.relativePath }
-        val total = scopedMedia.size
-        if (total == 0) {
-            updateState(task = TASK_KNOWLEDGE, running = false, processed = 0, total = 0, error = null)
-            return null
-        }
-
-        val config = runCatching {
-            com.amresalehin.emregallery.knowledge.KnowledgeIndexingSettings.resolveKnowledgeAiConfig(applicationContext)
-        }.getOrNull()
-        val canRunMultimodal = config != null && config.enabled && config.isConfigured
-        val isOnDeviceVlm = canRunMultimodal &&
-            com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config!!.baseUrl)
-        val eligibleMedia = if (isOnDeviceVlm) scopedMedia.filterNot { it.isVideo } else scopedMedia
-        val eligibleTotal = eligibleMedia.size
-        if (eligibleTotal == 0) {
-            updateState(task = TASK_KNOWLEDGE, running = false, processed = 0, total = 0, error = null)
-            return null
-        }
-
-        if (isOnDeviceVlm) activeNativeVlmUsers.incrementAndGet()
-        return try {
-            val report = KnowledgeGraphEngine.syncAndConsolidate(
-                context = applicationContext,
-                media = visibleMedia,
-                useMultimodalAi = canRunMultimodal,
-                folderScoped = true,
-                rescanAll = rescanAll,
-                retryFailedOnly = retryFailedOnly,
-                aiConfigOverride = config,
-                awaitIfPaused = {
-                    val signal = pauseSignalFor(TASK_KNOWLEDGE)
-                    if (signal.value) {
-                        updateState(task = TASK_KNOWLEDGE, running = true, paused = true)
-                        refreshAggregateNotification(force = true)
-                        signal.first { !it }
-                        updateState(task = TASK_KNOWLEDGE, running = true, paused = false)
-                        refreshAggregateNotification(force = true)
-                    }
-                    com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
-                    currentCoroutineContext().ensureActive()
-                },
-                onItemProgress = { processed, itemTotal, failed, currentName ->
-                    updateState(
-                        task = TASK_KNOWLEDGE,
-                        running = true,
-                        paused = pauseSignalFor(TASK_KNOWLEDGE).value,
-                        processed = processed,
-                        total = itemTotal,
-                        failed = failed,
-                        currentItemName = currentName
-                    )
-                    val failPart = if (failed > 0) " · $failed failed" else ""
-                    postProgress(
-                        TASK_KNOWLEDGE,
-                        "Knowledge",
-                        "$processed / $itemTotal$failPart",
-                        processed,
-                        itemTotal
-                    )
-                },
-                onProgress = { stage, done, itemTotal ->
-                    val shortStage = when {
-                        stage.startsWith("Gathering", ignoreCase = true) -> "Preparing"
-                        stage.startsWith("Extracting", ignoreCase = true) -> "Extracting"
-                        stage.startsWith("Consolidating", ignoreCase = true) -> "Chapters"
-                        stage.startsWith("Linking", ignoreCase = true) -> "Linking"
-                        stage.startsWith("Distilling", ignoreCase = true) -> "Insights"
-                        else -> stage.removeSuffix("…").trim()
-                    }
-                    updateState(
-                        task = TASK_KNOWLEDGE,
-                        running = true,
-                        paused = pauseSignalFor(TASK_KNOWLEDGE).value,
-                        stage = shortStage
-                    )
-                    val notifText = if (itemTotal > 0) "$shortStage · $done / $itemTotal" else shortStage
-                    postProgress(
-                        TASK_KNOWLEDGE,
-                        "Knowledge",
-                        notifText,
-                        if (itemTotal > 0) done else -1,
-                        itemTotal,
-                        force = true
-                    )
-                }
-            )
-            val kgStore = com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
-                .getInstance(applicationContext)
-            val actualExtracted = if (canRunMultimodal) {
-                kgStore.getMultimodalExtractedCount(eligibleMedia.map { it.uri })
-            } else {
-                val ingestedKeys = kgStore.getIngestedHashes().keys
-                eligibleMedia.count { it.uri in ingestedKeys }
-            }.coerceIn(0, eligibleTotal)
-            updateState(
-                task = TASK_KNOWLEDGE,
-                running = true,
-                paused = false,
-                processed = actualExtracted,
-                total = eligibleTotal,
-                failed = report.failedMediaCount,
-                stage = "",
-                currentItemName = ""
-            )
-            if (report.failedMediaCount > 0) {
-                val detail = report.lastError?.takeIf { it.isNotBlank() }
-                if (detail != null) {
-                    "${report.failedMediaCount} failed: $detail"
-                } else {
-                    "${report.failedMediaCount} items failed extraction"
-                }
-            } else {
-                null
-            }
-        } finally {
-            if (isOnDeviceVlm && activeNativeVlmUsers.decrementAndGet() <= 0) {
-                activeNativeVlmUsers.set(0)
-                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
-                    runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
-                }
-            }
-        }
-    }
-
     private suspend fun downloadSemanticModel(force: Boolean) {
         val profile = SemanticIndexingSettings.getSelectedProfile(applicationContext)
         updateState(
@@ -1888,7 +1742,6 @@ class IndexingForegroundService : Service() {
         const val TASK_MODEL = "model"
         const val TASK_SEMANTIC = "semantic"
         const val TASK_SEMANTIC_MODEL = "semantic_model"
-        const val TASK_KNOWLEDGE = "knowledge"
         private const val CHANNEL_ID = AppNotifications.CHANNEL_INDEXING
         private const val NOTIFICATION_ID = AppNotifications.INDEXING_NOTIFICATION_ID
         private const val NOTIFICATION_THROTTLE_MS = 450L
@@ -1902,7 +1755,6 @@ class IndexingForegroundService : Service() {
         private const val ACTION_START_AI = "com.amresalehin.emregallery.indexing.START_AI"
         private const val ACTION_START_SEMANTIC = "com.amresalehin.emregallery.indexing.START_SEMANTIC"
         private const val ACTION_DOWNLOAD_SEMANTIC_MODEL = "com.amresalehin.emregallery.indexing.DOWNLOAD_SEMANTIC_MODEL"
-        private const val ACTION_START_KNOWLEDGE = "com.amresalehin.emregallery.indexing.START_KNOWLEDGE"
         private const val ACTION_PAUSE = "com.amresalehin.emregallery.indexing.PAUSE"
         private const val ACTION_RESUME = "com.amresalehin.emregallery.indexing.RESUME"
         private const val ACTION_CANCEL = "com.amresalehin.emregallery.indexing.CANCEL"
@@ -2013,16 +1865,6 @@ class IndexingForegroundService : Service() {
                 putExtra(EXTRA_FORCE, force)
             }
 
-        fun startKnowledge(
-            context: Context,
-            rescanAll: Boolean = false,
-            retryFailedOnly: Boolean = false
-        ) =
-            command(context, ACTION_START_KNOWLEDGE) {
-                putExtra(EXTRA_RESCAN_ALL, rescanAll)
-                putExtra(EXTRA_RETRY_FAILED_ONLY, retryFailedOnly)
-            }
-
         fun pause(context: Context, task: String? = null) = command(context, ACTION_PAUSE) {
             if (task != null) putExtra(EXTRA_TASK, task)
         }
@@ -2035,7 +1877,7 @@ class IndexingForegroundService : Service() {
         private const val TIMEOUT_CANCEL_REASON = "Foreground service time limit reached"
         private const val KEY_PENDING_RESUME_TASKS = "pending_timeout_resume_tasks"
         private const val KEY_UNFINISHED_TASKS = "unfinished_active_tasks"
-        private val RESUMABLE_TASKS = setOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_AI, TASK_SEMANTIC, TASK_KNOWLEDGE)
+        private val RESUMABLE_TASKS = setOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_AI, TASK_SEMANTIC)
 
         fun markTaskUnfinished(context: Context, task: String, unfinished: Boolean) {
             if (task !in RESUMABLE_TASKS) return
@@ -2098,7 +1940,6 @@ class IndexingForegroundService : Service() {
             when (task) {
                 TASK_AI -> AiPreferencesManager(appCtx).currentConfig().isConfigured
                 TASK_SEMANTIC -> SemanticModelManager.isInstalled(appCtx)
-                TASK_KNOWLEDGE -> true
                 TASK_FACE -> FaceEngineRegistry.getFactory(FaceRecognitionSettings.getActiveEngine(appCtx))
                     ?.isInstalled(appCtx) == true
                 else -> true
@@ -2151,7 +1992,6 @@ class IndexingForegroundService : Service() {
                         TASK_LOCATION -> startLocation(appCtx, rescanAll = false)
                         TASK_AI -> startAi(appCtx, rescanAll = false)
                         TASK_SEMANTIC -> startSemantic(appCtx, rescanAll = false)
-                        TASK_KNOWLEDGE -> startKnowledge(appCtx, rescanAll = false)
                     }
                 } catch (cancelled: CancellationException) {
                     failed.add(task)

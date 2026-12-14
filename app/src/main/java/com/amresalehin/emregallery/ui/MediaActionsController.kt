@@ -27,7 +27,6 @@ import com.amresalehin.emregallery.ai.AiMetadataStore
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.ocr.OcrResultStore
 import com.amresalehin.emregallery.ocr.OcrSearchIndex
-import com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import kotlinx.coroutines.CoroutineScope
@@ -508,7 +507,6 @@ internal fun cleanupDeletedMediaIndexes(context: Context, uris: Collection<Strin
     }
     runCatching { SemanticEmbeddingStore.getInstance(context).deleteBatch(uris) }
     runCatching { MediaKnowledgeStore.getInstance(context).deleteBatch(uris) }
-    runCatching { KnowledgeGraphStore.getInstance(context).deleteMediaBatch(uris) }
     runCatching {
         val exifCache = com.amresalehin.emregallery.data.ExifMetadataCache(context)
         try {

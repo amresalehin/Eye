@@ -945,7 +945,7 @@ fun PhotoMapPlacesTabContent(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No places matching "$trimmedQuery"",
+                            text = "No places matching \"$trimmedQuery\"",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center

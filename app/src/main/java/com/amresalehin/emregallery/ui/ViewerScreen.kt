@@ -847,26 +847,57 @@ fun ViewerScreen(
             videoState.isFullscreen = false
         }
 
-        // Priority 2: Only when details sheet is NOT showing does Predictive Back exit the viewer
-        PredictiveBackHandler(enabled = !isInPipMode && !videoState.isFullscreen && !showDetails && !isClosing) { progressFlow: Flow<BackEventCompat> ->
+        // Priority 2: Dismiss active viewer overlays before exiting the viewer
+        BackHandler(
+            enabled = !isInPipMode && !videoState.isFullscreen && !isClosing &&
+                (showDetails || isTextSelectionActive || isFaceOverlayActive)
+        ) {
+            when {
+                showDetails -> onToggleDetails()
+                isTextSelectionActive -> isTextSelectionActive = false
+                isFaceOverlayActive -> isFaceOverlayActive = false
+            }
+        }
+
+        // Priority 3: Predictive Back exits the viewer.
+        // Keep `enabled` independent of `isClosing` so setting `isClosing = true` after the gesture
+        // commits does not disable this handler and cancel its coroutine before `onBack()` executes.
+        PredictiveBackHandler(
+            enabled = !isInPipMode && !videoState.isFullscreen &&
+                !showDetails && !isTextSelectionActive && !isFaceOverlayActive
+        ) { progressFlow: Flow<BackEventCompat> ->
+            if (isClosing) {
+                progressFlow.collect { }
+                return@PredictiveBackHandler
+            }
+            var gestureCommitted = false
             try {
                 ThumbnailBoundsTracker.activeViewerUri = item.uri
                 progressFlow.collect { backEvent ->
                     transitionProgress.snapTo((1f - backEvent.progress).coerceIn(0f, 1f))
                 }
+                gestureCommitted = true
                 isClosing = true
                 transitionProgress.animateTo(
                     targetValue = 0f,
                     animationSpec = ReturnSpringSpec
                 )
-                ThumbnailBoundsTracker.activeViewerUri = null
-                onBack()
             } catch (e: CancellationException) {
-                // Return transition was cancelled or interrupted
-                transitionProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = ReturnSpringSpec
-                )
+                if (!gestureCommitted) {
+                    // Restore on the composition scope because this handler's coroutine is cancelled.
+                    coroutineScope.launch {
+                        transitionProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = ReturnSpringSpec
+                        )
+                    }
+                    throw e
+                }
+            } finally {
+                if (gestureCommitted) {
+                    ThumbnailBoundsTracker.activeViewerUri = null
+                    onBack()
+                }
             }
         }
 

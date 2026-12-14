@@ -149,7 +149,12 @@ fun GalleryApp(
     }
 
     fun handleBackNavigation() {
-        scope.launch { viewerTransitionProgress.snapTo(0f) }
+        val leavingViewer = viewModel.navigation.current.let {
+            it.destination == Destination.VIEWER && !it.showDetails && !it.showSidePanel && it.homeSelectedUris.isEmpty()
+        }
+        if (leavingViewer) {
+            scope.launch { viewerTransitionProgress.snapTo(0f) }
+        }
         viewModel.performBackNavigation()
     }
 
@@ -157,7 +162,9 @@ fun GalleryApp(
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var predictiveBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
-    PredictiveBackHandler(enabled = navState.canGoBack && !navState.isAlbumBrowserVisible) { progress: Flow<BackEventCompat> ->
+    PredictiveBackHandler(
+        enabled = navState.canGoBack && !navState.isAlbumBrowserVisible && navState.destination != Destination.VIEWER
+    ) { progress: Flow<BackEventCompat> ->
         try {
             isPredictiveBackActive = true
             progress.collect { backEvent ->

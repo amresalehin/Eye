@@ -36,10 +36,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -65,7 +68,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterCenterFocus
-import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ScreenRotation
@@ -809,8 +812,6 @@ fun ConstellationScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(pageBackground)
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             AnimatedVisibility(
@@ -872,6 +873,7 @@ fun ConstellationScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                 )
             } else {
                 AnimatedVisibility(
@@ -1010,11 +1012,19 @@ fun ConstellationScreen(
                 if (!graphExpanded) {
                 EmbeddingMediaDrawerCard(
                     items = drawerItems,
-                    totalIndexed = uiState.nodes.size,
-                    clusterCount = uiState.clusters.size,
                     focusedItem = focusedUri?.let { mediaByUri[it] },
                     selectedClusterId = selectedClusterId,
-                    searchQuery = trimmedQuery,
+                    searchQuery = uiState.searchQuery,
+                    isSearching = uiState.isSearching,
+                    onQueryChange = { viewModel.updateSearchQuery(it, mediaByUri) },
+                    onClearQuery = {
+                        viewModel.updateSearchQuery("", mediaByUri)
+                        animateScale3D(1f)
+                    },
+                    onSearchSubmit = {
+                        keyboardController?.hide()
+                        focusManager.clearFocus()
+                    },
                     similarityByUri = similarityBadgeByUri,
                     isExpanded = drawerExpanded,
                     groupBy = drawerGroupBy,
@@ -1025,14 +1035,6 @@ fun ConstellationScreen(
                     onSetExpanded = { expand ->
                         drawerExpanded = expand
                         if (expand) graphExpanded = false
-                    },
-                    onToggleExpanded = {
-                        if (drawerExpanded) {
-                            drawerExpanded = false
-                        } else {
-                            drawerExpanded = true
-                            graphExpanded = false
-                        }
                     },
                     onClearFocus = {
                         focusedUri = null
@@ -1064,6 +1066,7 @@ private fun EmbeddingGraphTopBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Surface(
@@ -1824,6 +1827,7 @@ private fun EmbeddingGraphCanvasCard(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
+                        .then(if (isExpanded) Modifier.statusBarsPadding() else Modifier)
                         .padding(top = 4.dp, end = 4.dp)
                 ) {
                     IconButton(
@@ -1872,17 +1876,18 @@ private fun EmbeddingGraphCanvasCard(
 @Composable
 private fun EmbeddingMediaDrawerCard(
     items: List<MediaItem>,
-    totalIndexed: Int,
-    clusterCount: Int,
     focusedItem: MediaItem?,
     selectedClusterId: Int?,
     searchQuery: String,
+    isSearching: Boolean,
+    onQueryChange: (String) -> Unit,
+    onClearQuery: () -> Unit,
+    onSearchSubmit: () -> Unit,
     similarityByUri: Map<String, Float>,
     isExpanded: Boolean,
     groupBy: String,
     onGroupByChange: (String) -> Unit,
     onSetExpanded: (Boolean) -> Unit,
-    onToggleExpanded: () -> Unit,
     onClearFocus: () -> Unit,
     onOpenMedia: (MediaItem, List<MediaItem>) -> Unit,
     modifier: Modifier = Modifier
@@ -1890,6 +1895,8 @@ private fun EmbeddingMediaDrawerCard(
     val context = LocalContext.current
     val gridState = rememberLazyGridState()
     val scrollScope = rememberCoroutineScope()
+    val latestOnSetExpanded by rememberUpdatedState(onSetExpanded)
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var groupMenuExpanded by remember { mutableStateOf(false) }
 
     val groupedSections = remember(items, groupBy) {
@@ -1910,15 +1917,10 @@ private fun EmbeddingMediaDrawerCard(
         )
     }
 
-    LaunchedEffect(groupBy, focusedItem?.uri, selectedClusterId, searchQuery) {
+    LaunchedEffect(groupBy, focusedItem?.uri, selectedClusterId, searchQuery.trim()) {
         if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
             gridState.scrollToItem(0)
         }
-    }
-
-    val activeGroupLabel = remember(groupBy) {
-        if (groupBy == "none") "Group"
-        else CONSTELLATION_GROUP_BY_OPTIONS.firstOrNull { it.first == groupBy }?.second ?: "Group"
     }
 
     val drawerPadH by animateDpAsState(
@@ -1945,6 +1947,7 @@ private fun EmbeddingMediaDrawerCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .then(if (isExpanded) Modifier else Modifier.navigationBarsPadding())
             .padding(start = drawerPadH, end = drawerPadH, top = drawerPadTop, bottom = drawerPadBottom)
             .testTag("embedding_media_drawer_card"),
         shape = RoundedCornerShape(drawerCorner),
@@ -1952,8 +1955,12 @@ private fun EmbeddingMediaDrawerCard(
         border = if (isExpanded) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         elevation = CardDefaults.cardElevation(defaultElevation = if (isExpanded) 0.dp else 2.dp)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Compact drag handle bar (drag up/down or tap to expand/restore — replaces arrow icon)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (isExpanded) Modifier.statusBarsPadding() else Modifier)
+        ) {
+            // Drag handle bar (swipe up/down to expand or collapse)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -1967,17 +1974,14 @@ private fun EmbeddingMediaDrawerCard(
                             },
                             onDragEnd = {
                                 if (totalDragY < -24f) {
-                                    onSetExpanded(true)
+                                    latestOnSetExpanded(true)
                                 } else if (totalDragY > 24f) {
-                                    onSetExpanded(false)
+                                    latestOnSetExpanded(false)
                                 }
                             }
                         )
                     }
-                    .pointerInput(Unit) {
-                        detectTapGestures(onTap = { onToggleExpanded() })
-                    }
-                    .padding(top = 8.dp, bottom = 4.dp)
+                    .padding(top = 10.dp, bottom = if (isExpanded) 4.dp else 10.dp)
                     .testTag("embedding_drawer_expand_button")
             ) {
                 Box(
@@ -1989,114 +1993,182 @@ private fun EmbeddingMediaDrawerCard(
                 )
             }
 
-            // Compact header bar utilizing full width: focused item info or item count + Group-by selector
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 12.dp, top = 2.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (focusedItem != null) {
-                    Text(
-                        text = focusedItem.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+            if (isExpanded) {
+                // Expanded drawer top search bar with three-dot overflow menu for Group by options
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)
+                ) {
                     Surface(
-                        onClick = { onOpenMedia(focusedItem, orderedItems.ifEmpty { items }) },
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.inverseSurface
-                    ) {
-                        Text(
-                            text = "Open",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.inverseOnSurface,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onClearFocus,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Clear focus",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "${items.size} items",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Box {
-                    Surface(
-                        onClick = { groupMenuExpanded = true },
-                        shape = CircleShape,
-                        color = if (groupBy != "none") MaterialTheme.colorScheme.secondaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.testTag("embedding_drawer_group_by_button")
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 8.dp,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("embedding_drawer_search_bar")
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            IconButton(
+                                onClick = { onSetExpanded(false) },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Collapse drawer",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                             Icon(
-                                imageVector = Icons.Default.Layers,
-                                contentDescription = "Group by",
-                                tint = if (groupBy != "none") MaterialTheme.colorScheme.onSecondaryContainer
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
+                                imageVector = Icons.Default.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
-                            Text(
-                                text = activeGroupLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = if (groupBy != "none") MaterialTheme.colorScheme.onSecondaryContainer
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    DropdownMenu(
-                        expanded = groupMenuExpanded,
-                        onDismissRequest = { groupMenuExpanded = false }
-                    ) {
-                        CONSTELLATION_GROUP_BY_OPTIONS.forEach { (key, label) ->
-                            val selected = groupBy == key
-                            DropdownMenuItem(
-                                text = {
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (searchQuery.isEmpty()) {
                                     Text(
-                                        text = label,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                        text = "Search",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                },
-                                trailingIcon = if (selected) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = onQueryChange,
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (isSearching) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier
+                                        .padding(end = 6.dp)
+                                        .size(16.dp)
+                                )
+                            } else if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = onClearQuery,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Clear search",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { groupMenuExpanded = true },
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("embedding_drawer_group_by_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MoreVert,
+                                        contentDescription = "Group by options",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = groupMenuExpanded,
+                                    onDismissRequest = { groupMenuExpanded = false }
+                                ) {
+                                    CONSTELLATION_GROUP_BY_OPTIONS.forEach { (key, label) ->
+                                        val selected = groupBy == key
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = label,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                                )
+                                            },
+                                            trailingIcon = if (selected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            } else null,
+                                            onClick = {
+                                                groupMenuExpanded = false
+                                                onGroupByChange(key)
+                                            }
                                         )
                                     }
-                                } else null,
-                                onClick = {
-                                    groupMenuExpanded = false
-                                    onGroupByChange(key)
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (focusedItem != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 12.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = focusedItem.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            onClick = { onOpenMedia(focusedItem, orderedItems.ifEmpty { items }) },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.inverseSurface
+                        ) {
+                            Text(
+                                text = "Open",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onClearFocus,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear focus",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
@@ -2114,7 +2186,11 @@ private fun EmbeddingMediaDrawerCard(
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(4),
-                        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 14.dp),
+                        contentPadding = PaddingValues(
+                            start = 10.dp,
+                            end = 10.dp,
+                            bottom = if (isExpanded) 14.dp + navBarBottom else 14.dp
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.fillMaxSize()
@@ -2219,7 +2295,7 @@ private fun EmbeddingMediaDrawerCard(
                     }
                     CollectionBackToTopButton(
                         visible = showBackToTop,
-                        bottomPadding = 12.dp,
+                        bottomPadding = if (isExpanded) 12.dp + navBarBottom else 12.dp,
                         onClick = {
                             scrollScope.launch {
                                 gridState.animateScrollToItem(0)

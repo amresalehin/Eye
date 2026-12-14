@@ -3,7 +3,6 @@ package com.amresalehin.emregallery.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -30,9 +29,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -41,8 +40,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.knowledge.MediaSimilarityGraph
@@ -68,7 +67,7 @@ fun KnowledgeScreen(
     val mediaByUri = remember(media) { media.associateBy { it.uri } }
 
     var graph by remember { mutableStateOf<MediaSimilarityGraph?>(null) }
-    var isLoading by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableIntStateOf(0) }
     var vectorRevision by remember { mutableIntStateOf(0) }
@@ -175,13 +174,7 @@ fun KnowledgeScreen(
                             onOpenMedia = onOpenMedia
                         )
                     }
-                    isLoading -> EmptyKnowledgeState(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp),
-                        title = "Building your knowledge map",
-                        description = "Comparing the visual and text embeddings already indexed on this device.",
-                        isLoading = true,
-                        onRetry = { refreshKey++ }
-                    )
+                    isLoading -> Unit
                     error != null -> EmptyKnowledgeState(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp),
                         title = "Couldn't build the knowledge map",
@@ -329,7 +322,6 @@ private fun EmptyKnowledgeState(
     modifier: Modifier = Modifier,
     title: String,
     description: String,
-    isLoading: Boolean = false,
     onRetry: () -> Unit
 ) {
     Surface(
@@ -348,16 +340,12 @@ private fun EmptyKnowledgeState(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            if (isLoading) {
-                CircularProgressIndicator()
-            } else {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(36.dp)
-                )
-            }
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(36.dp)
+            )
             Spacer(Modifier.height(16.dp))
             Text(
                 title,
@@ -370,11 +358,9 @@ private fun EmptyKnowledgeState(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (!isLoading) {
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(onClick = onRetry) {
-                    Text("Try again")
-                }
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = onRetry) {
+                Text("Try again")
             }
         }
     }
@@ -399,16 +385,50 @@ private fun MediaSimilarityConstellation(
     val density = LocalDensity.current
     val dragThresholdPx = with(density) { 40.dp.toPx() }
 
-    var selectedClusterId by remember(graph) {
-        mutableIntStateOf(graph.clusters.maxByOrNull { it.size }?.id ?: -1)
-    }
+    var selectedClusterId by remember(graph) { mutableIntStateOf(-1) }
     var selectedUri by remember(graph) { mutableStateOf<String?>(null) }
     var scale by remember(graph) { mutableFloatStateOf(0.72f) }
     var pan by remember(graph) { mutableStateOf(Offset.Zero) }
+    var canvasSize by remember(graph) { mutableStateOf(IntSize.Zero) }
 
-    val selectedCluster = graph.clusters.firstOrNull { it.id == selectedClusterId }
-    val clusterMedia = remember(selectedCluster, mediaByUri, searchQuery) {
-        selectedCluster?.mediaUris.orEmpty()
+    // Keep the drawer synchronized with the clusters whose visual bounds intersect
+    // the actual graph viewport. Panning and zooming therefore reveal/hide media
+    // from every visible cluster instead of forcing a single selected cluster.
+    val visibleClusters = remember(graph, canvasSize, scale, pan) {
+        if (canvasSize.width <= 0 || canvasSize.height <= 0) {
+            graph.clusters
+        } else {
+            val width = canvasSize.width.toFloat()
+            val height = canvasSize.height.toFloat()
+            val graphRadius = min(width, height) * 0.43f * scale
+            val centerX = width / 2f + pan.x
+            val centerY = height / 2f + pan.y
+
+            graph.clusters.filter { cluster ->
+                val x = centerX + cluster.centerX * graphRadius
+                val y = centerY + cluster.centerY * graphRadius
+                val clusterRadius = (17f + sqrt(cluster.size.toFloat()) * 2.2f)
+                    .coerceIn(19f, 72f) * scale.coerceAtMost(1.8f)
+                x + clusterRadius >= 0f &&
+                    x - clusterRadius <= width &&
+                    y + clusterRadius >= 0f &&
+                    y - clusterRadius <= height
+            }
+        }
+    }
+    val visibleClusterIds = remember(visibleClusters) {
+        visibleClusters.mapTo(HashSet()) { it.id }
+    }
+    val visibleNodes = remember(graph.nodes, visibleClusterIds) {
+        graph.nodes.filter { it.clusterId in visibleClusterIds }
+    }
+    val visibleNodeIds = remember(visibleNodes) {
+        visibleNodes.mapTo(HashSet()) { it.mediaUri }
+    }
+    val viewportMedia = remember(visibleClusters, mediaByUri, searchQuery) {
+        visibleClusters.asSequence()
+            .flatMap { it.mediaUris.asSequence() }
+            .distinct()
             .mapNotNull { mediaByUri[it] }
             .filterNot { it.isTrashed }
             .filter {
@@ -416,6 +436,7 @@ private fun MediaSimilarityConstellation(
                     it.name.contains(searchQuery, ignoreCase = true) ||
                     it.relativePath.contains(searchQuery, ignoreCase = true)
             }
+            .toList()
     }
 
     val colors = MaterialTheme.colorScheme
@@ -473,6 +494,7 @@ private fun MediaSimilarityConstellation(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(8.dp)
+                                .onSizeChanged { canvasSize = it }
                                 .pointerInput(graph) {
                                     detectTransformGestures { _, panChange, zoomChange, _ ->
                                         scale = (scale * zoomChange).coerceIn(0.35f, 5f)
@@ -520,7 +542,7 @@ private fun MediaSimilarityConstellation(
                             fun point(x: Float, y: Float) =
                                 Offset(center.x + x * radius, center.y + y * radius)
 
-                            graph.clusters.forEach { cluster ->
+                            visibleClusters.forEach { cluster ->
                                 val clusterColor = clusterColors[cluster.id % clusterColors.size]
                                 val centerPoint = point(cluster.centerX, cluster.centerY)
                                 val selected = cluster.id == selectedClusterId
@@ -538,19 +560,6 @@ private fun MediaSimilarityConstellation(
                                         radius = (5f + sqrt(cluster.size.toFloat()).coerceAtMost(13f)),
                                         center = centerPoint
                                     )
-                                    drawContext.canvas.nativeCanvas.drawText(
-                                        cluster.size.toString(),
-                                        centerPoint.x + 10f,
-                                        centerPoint.y - 8f,
-                                        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                                            color = nodeOutlineArgb
-                                            textSize = 11.sp.toPx()
-                                            typeface = android.graphics.Typeface.create(
-                                                "sans-serif-medium",
-                                                android.graphics.Typeface.NORMAL
-                                            )
-                                        }
-                                    )
                                 }
                                 if (selected) {
                                     drawCircle(
@@ -562,15 +571,9 @@ private fun MediaSimilarityConstellation(
                                 }
                             }
 
-                            if (scale >= 0.72f) {
-                                val visibleNodes = if (scale < 1.15f && selectedClusterId >= 0) {
-                                    graph.nodes.filter { it.clusterId == selectedClusterId }
-                                } else {
-                                    graph.nodes
-                                }
-                                val visibleIds = visibleNodes.mapTo(HashSet()) { it.mediaUri }
+                            if (scale >= 0.95f) {
                                 graph.edges.forEach { edge ->
-                                    if (edge.sourceUri !in visibleIds || edge.targetUri !in visibleIds) return@forEach
+                                    if (edge.sourceUri !in visibleNodeIds || edge.targetUri !in visibleNodeIds) return@forEach
                                     val a = nodeByUri[edge.sourceUri] ?: return@forEach
                                     val b = nodeByUri[edge.targetUri] ?: return@forEach
                                     drawLine(
@@ -604,49 +607,16 @@ private fun MediaSimilarityConstellation(
                         }
 
                         Surface(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(12.dp),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                            )
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Layers,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    "${graph.indexedMediaCount} / ${graph.totalMediaCount} indexed · ${graph.clusters.size} clusters",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Surface(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(8.dp),
                             shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                             border = BorderStroke(
                                 1.dp,
                                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                             ),
-                            shadowElevation = 4.dp
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 12.dp, end = 12.dp)
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -696,28 +666,6 @@ private fun MediaSimilarityConstellation(
                             }
                         }
 
-                        Surface(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(12.dp),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                            )
-                        ) {
-                            Text(
-                                text = selectedCluster?.let {
-                                    "Cluster ${it.id + 1} · ${it.size} items"
-                                } ?: "Select a cluster to explore",
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
 
@@ -749,7 +697,7 @@ private fun MediaSimilarityConstellation(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(onClick = onToggleDrawerExpanded)
+                                .height(38.dp)
                                 .pointerInput(drawerExpanded) {
                                     var cumulativeDrag = 0f
                                     detectVerticalDragGestures(
@@ -767,8 +715,7 @@ private fun MediaSimilarityConstellation(
                                             cumulativeDrag += dragAmount
                                         }
                                     )
-                                }
-                                .padding(top = 8.dp, bottom = 2.dp),
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
@@ -778,38 +725,12 @@ private fun MediaSimilarityConstellation(
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f))
                             )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    selectedCluster?.let { "Cluster ${it.id + 1}" } ?: "Media",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    when {
-                                        selectedUri != null -> "Selected item · ${clusterMedia.size} items in this cluster"
-                                        selectedCluster != null -> "${clusterMedia.size} items · Select a thumbnail to preview"
-                                        else -> "Select a cluster on the map to explore its media"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
                             IconButton(
                                 onClick = onToggleDrawerExpanded,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .padding(end = 8.dp)
+                                    .size(36.dp)
                             ) {
                                 Icon(
                                     imageVector = if (drawerExpanded) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
@@ -832,7 +753,7 @@ private fun MediaSimilarityConstellation(
                                 shape = CircleShape,
                                 placeholder = {
                                     Text(
-                                        "Search this cluster",
+                                        "Search visible media",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -865,97 +786,35 @@ private fun MediaSimilarityConstellation(
                             )
                         }
 
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-
-                        if (selectedCluster != null) {
-                            if (clusterMedia.isEmpty()) {
-                                Box(
-                                    modifier = Modifier.weight(1f).fillMaxWidth().padding(20.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        if (searchQuery.isBlank()) "No available media in this cluster"
-                                        else "No media matching your search",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            } else {
-                                // Match Photo Map: the drawer is a scrollable media grid at every height.
-                                // Expanding the drawer reveals more rows instead of switching to a thumbnail strip.
-                                LazyVerticalGrid(
-                                    columns = GridCells.Adaptive(104.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth(),
-                                    contentPadding = PaddingValues(
-                                        start = 12.dp,
-                                        end = 12.dp,
-                                        top = 10.dp,
-                                        bottom = 4.dp
-                                    ),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    items(clusterMedia, key = { it.uri }) { item ->
-                                        MediaDrawerTile(
-                                            item = item,
-                                            selected = item.uri == selectedUri,
-                                            onClick = { selectedUri = item.uri }
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    if (searchQuery.isBlank()) "${clusterMedia.size} media" else "${clusterMedia.size} matches",
-                                    modifier = Modifier.weight(1f),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                TextButton(
-                                    onClick = {
-                                        val selected = clusterMedia.firstOrNull { it.uri == selectedUri }
-                                            ?: clusterMedia.firstOrNull()
-                                        if (selected != null) onOpenMedia(selected, clusterMedia)
-                                    },
-                                    enabled = clusterMedia.isNotEmpty(),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text("Open in gallery")
-                                }
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    "Your indexed media will appear here, grouped by embedding similarity.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(104.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentPadding = PaddingValues(
+                                start = 12.dp,
+                                end = 12.dp,
+                                top = 10.dp,
+                                bottom = 4.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(viewportMedia, key = { it.uri }) { item ->
+                                MediaDrawerTile(
+                                    item = item,
+                                    onClick = { onOpenMedia(item, viewportMedia) }
                                 )
                             }
                         }
                     }
                 }
             }
-        }
-    }
 }
 
 @Composable
 private fun MediaDrawerTile(
     item: MediaItem,
-    selected: Boolean,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(12.dp)
@@ -964,9 +823,8 @@ private fun MediaDrawerTile(
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(
-            if (selected) 2.dp else 1.dp,
-            if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -1001,25 +859,6 @@ private fun MediaDrawerTile(
                 }
             }
 
-            if (selected) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(22.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "Selected",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-            }
         }
     }
 }

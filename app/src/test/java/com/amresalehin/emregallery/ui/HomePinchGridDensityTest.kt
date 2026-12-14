@@ -72,8 +72,8 @@ class HomePinchGridDensityTest {
     fun resolveAnchoredLazyListIndexAccountsForBannerHeadersAndCollapsedGroups() {
         val g1Items = listOf(sampleItem(1), sampleItem(2), sampleItem(3))
         val g2Items = listOf(sampleItem(4), sampleItem(5))
-        val g1 = DayGroup(dayKey = "2026-12-14", dayLabel = "Today", items = g1Items)
-        val g2 = DayGroup(dayKey = "2026-12-13", dayLabel = "Yesterday", items = g2Items)
+        val g1 = DayGroup(dayKey = 1_797_206_400_000L, dayLabel = "Today", items = g1Items)
+        val g2 = DayGroup(dayKey = 1_797_120_000_000L, dayLabel = "Yesterday", items = g2Items)
         val groupedRows = listOf(
             g1 to listOf(listOf(g1Items[0], g1Items[1]), listOf(g1Items[2])),
             g2 to listOf(listOf(g2Items[0], g2Items[1]))

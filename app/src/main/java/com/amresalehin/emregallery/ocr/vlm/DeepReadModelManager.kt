@@ -85,10 +85,51 @@ object DeepReadModelManager {
         }.getOrDefault(false)
     }
 
-    fun isModelInstalled(context: Context, model: DeepReadModel): Boolean =
-        isValidGgufFile(ggufFile(context, model)) && isValidGgufFile(mmprojFile(context, model))
+    private const val MIN_ONNX_BYTES = 512L * 1024L // 512 KB sanity floor
+    private const val MIN_JSON_BYTES = 1024L        // 1 KB sanity floor
+
+    fun isValidOnnxFile(file: File): Boolean {
+        if (!file.isFile || file.length() < MIN_ONNX_BYTES) return false
+        return runCatching {
+            val header = ByteArray(16)
+            RandomAccessFile(file, "r").use { raf ->
+                if (raf.read(header) < 8) return false
+            }
+            val headStr = String(header, Charsets.US_ASCII).trimStart().lowercase()
+            !headStr.startsWith("<!doctype") && !headStr.startsWith("<html") && !headStr.startsWith("version https://git-lfs")
+        }.getOrDefault(false)
+    }
+
+    fun isValidJsonFile(file: File): Boolean {
+        if (!file.isFile || file.length() < MIN_JSON_BYTES) return false
+        return runCatching {
+            val header = ByteArray(16)
+            RandomAccessFile(file, "r").use { raf ->
+                if (raf.read(header) < 2) return false
+            }
+            String(header, Charsets.UTF_8).trimStart().startsWith("{")
+        }.getOrDefault(false)
+    }
+
+    fun isModelInstalled(context: Context, model: DeepReadModel): Boolean {
+        if (model.isOnnxFlorence2) {
+            val dir = getModelDir(context, model)
+            return Florence2OnnxEngine.REQUIRED_FILES.all { req ->
+                val f = File(dir, req.localFileName)
+                if (req.isJson) isValidJsonFile(f) else isValidOnnxFile(f)
+            }
+        }
+        return isValidGgufFile(ggufFile(context, model)) && isValidGgufFile(mmprojFile(context, model))
+    }
 
     fun getModelStorageBytes(context: Context, model: DeepReadModel): Long {
+        if (model.isOnnxFlorence2) {
+            val dir = getModelDir(context, model)
+            return Florence2OnnxEngine.REQUIRED_FILES.sumOf { req ->
+                val f = File(dir, req.localFileName)
+                if (f.isFile) f.length() else 0L
+            }
+        }
         val ggufBytes = ggufFile(context, model).let { if (it.isFile) it.length() else 0L }
         val mmprojBytes = mmprojFile(context, model).let { if (it.isFile) it.length() else 0L }
         return ggufBytes + mmprojBytes
@@ -141,18 +182,42 @@ object DeepReadModelManager {
             notifyModelProgress(0L, 0L, force = true)
         }
         try {
-            downloadFile(
-                urlString = "${model.defaultBaseUrl}/${model.mmprojFileName}",
-                destination = mmprojFile(appCtx, model),
-                stageLabel = "Downloading vision projector (${model.shortName})…",
-                onProgress = combinedProgress
-            )
-            downloadFile(
-                urlString = "${model.defaultBaseUrl}/${model.ggufFileName}",
-                destination = ggufFile(appCtx, model),
-                stageLabel = "Downloading ${model.title}…",
-                onProgress = combinedProgress
-            )
+            if (model.isOnnxFlorence2) {
+                val files = Florence2OnnxEngine.REQUIRED_FILES
+                files.forEachIndexed { idx, req ->
+                    val dest = File(dir, req.localFileName)
+                    val stage = "Downloading ${model.shortName} (${idx + 1}/${files.size})…"
+                    downloadValidatedFile(
+                        urlString = "${model.defaultBaseUrl}/${req.remoteRelativePath}",
+                        destination = dest,
+                        stageLabel = stage,
+                        validator = { f -> if (req.isJson) isValidJsonFile(f) else isValidOnnxFile(f) },
+                        invalidMessage = "Downloaded file '${dest.name}' is not a valid ${if (req.isJson) "JSON tokenizer" else "ONNX model"}.",
+                        onProgress = { fileDone, fileTotal, st ->
+                            val frac = if (fileTotal > 0L) (fileDone.toDouble() / fileTotal.toDouble()).coerceIn(0.0, 1.0) else 0.0
+                            val overallPct = (((idx.toDouble() + frac) / files.size.toDouble()) * 1000.0).toLong().coerceIn(0L, 1000L)
+                            combinedProgress(overallPct, 1000L, st)
+                        }
+                    )
+                }
+            } else {
+                downloadValidatedFile(
+                    urlString = "${model.defaultBaseUrl}/${model.mmprojFileName}",
+                    destination = mmprojFile(appCtx, model),
+                    stageLabel = "Downloading vision projector (${model.shortName})…",
+                    validator = ::isValidGgufFile,
+                    invalidMessage = "Downloaded file '${model.mmprojFileName}' is not a valid GGUF binary.",
+                    onProgress = combinedProgress
+                )
+                downloadValidatedFile(
+                    urlString = "${model.defaultBaseUrl}/${model.ggufFileName}",
+                    destination = ggufFile(appCtx, model),
+                    stageLabel = "Downloading ${model.title}…",
+                    validator = ::isValidGgufFile,
+                    invalidMessage = "Downloaded file '${model.ggufFileName}' is not a valid GGUF binary.",
+                    onProgress = combinedProgress
+                )
+            }
             com.amresalehin.emregallery.ocr.OcrSyncEvents.notifyModelInventoryChanged()
             if (needsDownload) {
                 AppNotifications.showTaskResultNotification(
@@ -183,7 +248,11 @@ object DeepReadModelManager {
     }
 
     fun deleteModel(context: Context, model: DeepReadModel): Boolean {
-        LlamaCppBridge.release()
+        if (model.isOnnxFlorence2) {
+            Florence2OnnxEngine.release()
+        } else {
+            LlamaCppBridge.release()
+        }
         return getModelDir(context, model).deleteRecursively().also {
             com.amresalehin.emregallery.ocr.OcrSyncEvents.notifyModelInventoryChanged()
         }
@@ -191,19 +260,21 @@ object DeepReadModelManager {
 
     private val downloadLock = Any()
 
-    private fun downloadFile(
+    private fun downloadValidatedFile(
         urlString: String,
         destination: File,
         stageLabel: String,
+        validator: (File) -> Boolean,
+        invalidMessage: String,
         onProgress: ((Long, Long, String) -> Unit)?
     ) {
         synchronized(downloadLock) {
-            if (isValidGgufFile(destination)) return
+            if (validator(destination)) return
             val candidates = ModelDownloadHttpClient.expandWithMirrorFallbacks(urlString)
             var lastError: Throwable? = null
             for (candidateUrl in candidates) {
                 val result = runCatching {
-                    downloadFileFromUrl(candidateUrl, destination, stageLabel, onProgress)
+                    downloadFileFromUrl(candidateUrl, destination, stageLabel, validator, invalidMessage, onProgress)
                 }
                 if (result.isSuccess) return
                 val err = result.exceptionOrNull()
@@ -218,6 +289,8 @@ object DeepReadModelManager {
         urlString: String,
         destination: File,
         stageLabel: String,
+        validator: (File) -> Boolean,
+        invalidMessage: String,
         onProgress: ((Long, Long, String) -> Unit)?
     ) {
         val partFile = File(destination.parentFile, "${destination.name}.part")
@@ -279,9 +352,9 @@ object DeepReadModelManager {
                 if (!shouldRetryFromZero) break
             }
 
-            if (!isValidGgufFile(partFile)) {
+            if (!validator(partFile)) {
                 partFile.delete()
-                error("Downloaded file '${destination.name}' is not a valid GGUF binary.")
+                error(invalidMessage)
             }
             if (destination.exists()) destination.delete()
             if (!partFile.renameTo(destination)) {

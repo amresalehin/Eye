@@ -21,6 +21,14 @@ class LocalVlmVisionAnalyzerTest {
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/lfm2_5_vl_450m_q4_0", "")
         )
         assertEquals(
+            DeepReadModel.FLORENCE2_BASE_FT,
+            LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/microsoft_florence2_base_ft_int8", "")
+        )
+        assertEquals(
+            DeepReadModel.FLORENCE2_LARGE_FT,
+            LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/microsoft_florence2_large_ft_int8", "")
+        )
+        assertEquals(
             DeepReadModel.SMOLVLM2_256M,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/smolvlm2_256m_video_instruct_q8_0", "")
         )
@@ -29,8 +37,20 @@ class LocalVlmVisionAnalyzerTest {
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/smolvlm2_500m_video_instruct_q8_0", "")
         )
         assertEquals(
+            DeepReadModel.QWEN3_0_6B_VISUAL,
+            LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/qwen3_0_6b_visual_q4_k_m", "")
+        )
+        assertEquals(
+            DeepReadModel.QWEN3_5_0_8B_Q4_0,
+            LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/qwen3_5_0_8b_q4_0", "")
+        )
+        assertEquals(
             DeepReadModel.QWEN3_5_0_8B,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/qwen3_5_0_8b_q4_k_m", "")
+        )
+        assertEquals(
+            DeepReadModel.QWEN3_5_0_8B_Q8_0,
+            LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/qwen3_5_0_8b_q8_0", "")
         )
         assertEquals(
             DeepReadModel.INTERNVL3_5_1B,
@@ -44,23 +64,37 @@ class LocalVlmVisionAnalyzerTest {
             DeepReadModel.SMOLVLM2_2_2B,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/smolvlm2_2_2b_instruct_q4_k_m", "")
         )
+        assertEquals(
+            DeepReadModel.PHI4_MULTIMODAL,
+            LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/microsoft_phi4_multimodal_q4_k_m", "")
+        )
 
         val expectedGeneralVision = listOf(
             DeepReadModel.LFM2_5_VL_450M,
+            DeepReadModel.FLORENCE2_BASE_FT,
             DeepReadModel.SMOLVLM2_256M,
             DeepReadModel.SMOLVLM2_500M,
+            DeepReadModel.QWEN3_0_6B_VISUAL,
+            DeepReadModel.QWEN3_5_0_8B_Q4_0,
             DeepReadModel.QWEN3_5_0_8B,
             DeepReadModel.INTERNVL3_5_1B,
+            DeepReadModel.FLORENCE2_LARGE_FT,
+            DeepReadModel.QWEN3_5_0_8B_Q8_0,
             DeepReadModel.QWEN3_VL_2B,
-            DeepReadModel.SMOLVLM2_2_2B
+            DeepReadModel.SMOLVLM2_2_2B,
+            DeepReadModel.PHI4_MULTIMODAL
         )
         assertTrue(DeepReadModel.GENERAL_VISION_PRIORITY.containsAll(expectedGeneralVision))
         expectedGeneralVision.forEach { model ->
             assertTrue("${model.name} should support general vision", model.supportsGeneralVision)
             assertFalse("${model.name} should not be in OCR_ONLY_MODELS", model in DeepReadModel.OCR_ONLY_MODELS)
             assertTrue("${model.name} base URL must be HTTPS", model.defaultBaseUrl.startsWith("https://"))
-            assertTrue("${model.name} gguf must end with .gguf", model.ggufFileName.endsWith(".gguf"))
-            assertTrue("${model.name} mmproj must end with .gguf", model.mmprojFileName.endsWith(".gguf"))
+            if (model.isOnnxFlorence2) {
+                assertTrue("${model.name} should use .onnx files", model.ggufFileName.endsWith(".onnx"))
+            } else {
+                assertTrue("${model.name} gguf must end with .gguf", model.ggufFileName.endsWith(".gguf"))
+                assertTrue("${model.name} mmproj must end with .gguf", model.mmprojFileName.endsWith(".gguf"))
+            }
         }
     }
 

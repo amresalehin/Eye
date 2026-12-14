@@ -82,6 +82,15 @@ object LocalVlmVisionAnalyzer {
         require(DeepReadModelManager.isModelInstalled(context, model)) {
             "${model.title} is not downloaded. Install it in AI & API Key Settings → Models."
         }
+        if (model.isOnnxFlorence2) {
+            val bitmap = decodeFastVisionBitmap(context, Uri.parse(mediaUri), QA_IMAGE_MAX_DIM)
+                ?: error("Could not decode image for Florence-2 vision analysis.")
+            return try {
+                Florence2OnnxEngine.analyzeImage(context, mediaUri, bitmap, model)
+            } finally {
+                bitmap.recycle()
+            }
+        }
         require(backend.isAvailable()) {
             "On-device llama.cpp runtime is not bundled in this APK."
         }
@@ -121,6 +130,15 @@ object LocalVlmVisionAnalyzer {
         require(DeepReadModelManager.isModelInstalled(context, model)) {
             "${model.title} is not downloaded."
         }
+        if (model.isOnnxFlorence2) {
+            val bitmap = decodeFastVisionBitmap(context, Uri.parse(mediaUri), QA_IMAGE_MAX_DIM)
+                ?: error("Could not decode image for Florence-2 visual Q&A.")
+            return try {
+                Florence2OnnxEngine.askAboutImage(context, bitmap, question, model)
+            } finally {
+                bitmap.recycle()
+            }
+        }
         require(backend.isAvailable()) {
             "On-device llama.cpp runtime is not bundled in this APK."
         }
@@ -159,6 +177,15 @@ object LocalVlmVisionAnalyzer {
         }
         require(DeepReadModelManager.isModelInstalled(context, model)) {
             "${model.title} is not downloaded. Install it in AI & API Key Settings → Models."
+        }
+        if (model.isOnnxFlorence2) {
+            val bitmap = decodeFastVisionBitmap(context, Uri.parse(mediaUri), QA_IMAGE_MAX_DIM)
+                ?: error("Could not decode image for Florence-2 multimodal extraction.")
+            return try {
+                Florence2OnnxEngine.describeForKnowledge(context, bitmap, model)
+            } finally {
+                bitmap.recycle()
+            }
         }
         require(backend.isAvailable()) {
             "On-device llama.cpp runtime is not bundled in this APK."

@@ -79,7 +79,8 @@ object AiOcrEnricher {
 
     fun installedModels(context: Context): List<DeepReadModel> =
         DeepReadModel.GENERAL_VISION_PRIORITY.filter { model ->
-            DeepReadModelManager.isValidGgufFile(DeepReadModelManager.ggufFile(context, model))
+            !model.isOnnxFlorence2 &&
+                DeepReadModelManager.isValidGgufFile(DeepReadModelManager.ggufFile(context, model))
         }
 
     fun enrichText(
@@ -88,8 +89,8 @@ object AiOcrEnricher {
         model: DeepReadModel = installedModels(context).firstOrNull() ?: DeepReadModel.LFM2_5_VL_450M,
         backend: DeepReadBackend = LlamaCppBridge
     ): AiOcrEnrichment {
-        require(model.supportsGeneralVision) {
-            "${model.shortName} is an OCR-only model. Download a general-vision local VLM (e.g. LFM2.5-VL 450M, SmolVLM2 500M, or Qwen3.5 0.8B) for AI OCR enrichment."
+        require(model.supportsGeneralVision && !model.isOnnxFlorence2) {
+            "${model.shortName} cannot run text-only AI OCR enrichment. Download a GGUF local VLM (e.g. LFM2.5-VL 450M, SmolVLM2 500M, Qwen3.5 0.8B, or Phi-4 Multimodal)."
         }
         val gguf = DeepReadModelManager.ggufFile(context, model)
         require(DeepReadModelManager.isValidGgufFile(gguf)) {

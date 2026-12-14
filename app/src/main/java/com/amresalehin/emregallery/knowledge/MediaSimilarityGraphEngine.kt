@@ -51,12 +51,14 @@ data class MediaSimilarityGraph(
 }
 
 object MediaSimilarityGraphEngine {
+    @Volatile private var cachedGraphKey: Int? = null
+    @Volatile private var cachedGraph: MediaSimilarityGraph? = null
     private const val HASH_BITS = 12
     private const val MAX_BUCKET_CANDIDATES = 56
     private const val MAX_CANDIDATES_PER_MEDIA = 112
-    private const val MAX_CANDIDATE_PAIRS = 2_000_000
+    private const val MAX_CANDIDATE_PAIRS = 650_000
     private const val MAX_NEIGHBORS = 9
-    private const val MIN_EDGE_SIMILARITY = 0.48f
+    private const val MIN_EDGE_SIMILARITY = 0.56f
     private const val MAX_RENDER_NODES = 2_400
 
     private const val MODALITY_VISUAL = 1
@@ -80,7 +82,8 @@ object MediaSimilarityGraphEngine {
 
     suspend fun buildGraph(
         context: Context,
-        media: List<MediaItem>
+        media: List<MediaItem>,
+        forceRefresh: Boolean = false
     ): MediaSimilarityGraph = withContext(Dispatchers.IO) {
         val eligibleMedia = media.asSequence()
             .filterNot { it.isTrashed }
@@ -100,7 +103,16 @@ object MediaSimilarityGraphEngine {
         }.intersect(eligibleMedia.mapTo(HashSet()) { it.uri })
 
         if (allIndexedUris.isEmpty()) {
-            return@withContext MediaSimilarityGraph(emptyList(), emptyList(), emptyList(), 0, eligibleMedia.size)
+            val empty = MediaSimilarityGraph(emptyList(), emptyList(), emptyList(), 0, eligibleMedia.size)
+            cachedGraphKey = (profile.visionModelId.hashCode() * 31) + profile.knowledgeModelId.hashCode()
+            cachedGraph = empty
+            return@withContext empty
+        }
+
+        val cacheKey = (((profile.visionModelId.hashCode() * 31) + profile.knowledgeModelId.hashCode()) * 31 +
+            eligibleMedia.map { it.uri }.hashCode()) * 31 + allIndexedUris.hashCode()
+        if (!forceRefresh && cachedGraphKey == cacheKey) {
+            cachedGraph?.let { return@withContext it.copy(totalMediaCount = eligibleMedia.size) }
         }
 
         val mediaUris = eligibleMedia.asSequence()
@@ -177,13 +189,21 @@ object MediaSimilarityGraphEngine {
             val cy = members.map { positions[it].second }.average().toFloat()
             MediaSimilarityCluster(id, cx, cy, members.map { mediaUris[it] })
         }
-        MediaSimilarityGraph(
+        val result = MediaSimilarityGraph(
             nodes = renderedNodes,
             edges = renderedEdges,
             clusters = clusterModels,
             indexedMediaCount = allIndexedUris.size,
             totalMediaCount = eligibleMedia.size
         )
+        cachedGraphKey = cacheKey
+        cachedGraph = result
+        result
+    }
+
+    fun clearCache() {
+        cachedGraphKey = null
+        cachedGraph = null
     }
 
     suspend fun findSimilarMedia(

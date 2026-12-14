@@ -19,7 +19,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.amresalehin.emregallery.knowledge.MediaSimilarityGraphEngine
+import com.amresalehin.emregallery.semantic.MediaKnowledgeEvents
+import com.amresalehin.emregallery.semantic.SemanticStoreEvents
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -32,7 +37,16 @@ fun ConnectedKnowledgeSection(
     val context = LocalContext.current
     var graphTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
-        com.amresalehin.emregallery.semantic.SemanticStoreEvents.updates.collect { graphTick++ }
+        var refreshJob: Job? = null
+        fun scheduleRefresh() {
+            refreshJob?.cancel()
+            refreshJob = launch {
+                delay(1_000L)
+                graphTick++
+            }
+        }
+        launch { SemanticStoreEvents.updates.collect { scheduleRefresh() } }
+        launch { MediaKnowledgeEvents.updates.collect { scheduleRefresh() } }
     }
     val related by produceState<List<Pair<String, Float>>>(initialValue = emptyList(), mediaUri, graphTick) {
         value = withContext(Dispatchers.IO) {

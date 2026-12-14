@@ -20,8 +20,6 @@ import com.amresalehin.emregallery.semantic.ClipOnnxEngine
 import com.amresalehin.emregallery.semantic.MediaKnowledgeDocumentBuilder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
 import com.amresalehin.emregallery.semantic.KnowledgeSearchHit
-import com.amresalehin.emregallery.knowledge.AssociativeRecallEngine
-import com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
@@ -403,7 +401,6 @@ class SearchEngine(private val context: Context) {
     private val exifCache get() = ExifMetadataCache.getInstance(appContext)
     private val semanticStore get() = SemanticEmbeddingStore.getInstance(appContext)
     private val knowledgeStore get() = MediaKnowledgeStore.getInstance(appContext)
-    private val associativeRecall get() = AssociativeRecallEngine(KnowledgeGraphStore.getInstance(appContext))
     private val aiPrefs = AiPreferencesManager(appContext)
     private val aiClient = CustomAiClient()
 
@@ -1906,21 +1903,12 @@ class SearchEngine(private val context: Context) {
                         }
                         item.uri to enrichedText
                     }
-                    val graphContext = withContext(Dispatchers.IO) {
-                        runCatchingNonCancellation {
-                            associativeRecall.buildGroundedGraphContext(
-                                query = q,
-                                candidateMediaUris = topCandidates.map { it.uri }
-                            )
-                        }.getOrDefault("")
-                    }
                     val kbAnswer = runCatchingNonCancellation {
                         aiClient.answerFromMediaKnowledge(
                             query = q,
                             retrievedDocuments = retrievedDocs,
                             config = aiConfig,
                             totalMatchingCount = rankedFinalList.size,
-                            graphContext = graphContext
                         ).getOrNull()
                     }.getOrNull()
                     if (kbAnswer != null) {

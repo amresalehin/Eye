@@ -26,13 +26,6 @@ import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.preferences.AiConfig
-import com.amresalehin.emregallery.knowledge.FactOverride
-import com.amresalehin.emregallery.knowledge.FactOverrideAction
-import com.amresalehin.emregallery.knowledge.KnowledgeGraphEvents
-import com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
-import com.amresalehin.emregallery.knowledge.KnowledgeMemoryDynamics
-import com.amresalehin.emregallery.knowledge.KnowledgeNodeType
-import com.amresalehin.emregallery.knowledge.KnowledgeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,7 +45,6 @@ fun AiViewerInsightsCard(
     val prefs = remember(context) { PreferencesRepository.getInstance(context.applicationContext) }
     val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val aiStore = remember(context, restoreVersion) { AiMetadataStore.getInstance(context.applicationContext) }
-    val kgStore = remember(context, restoreVersion) { KnowledgeGraphStore.getInstance(context.applicationContext) }
     val aiClient = CustomAiClient.shared
     val aiConfig by prefs.aiConfig.collectAsStateWithLifecycle(initialValue = AiConfig())
     val aiProviders by prefs.aiProviders.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -69,10 +61,6 @@ fun AiViewerInsightsCard(
         }
     }
     var providerMenuExpanded by remember { mutableStateOf(false) }
-    var userVerifiedNote by remember(item.uri) { mutableStateOf<String?>(null) }
-    var isMediaMutedInKg by remember(item.uri) { mutableStateOf(false) }
-    var isMediaPinnedInKg by remember(item.uri) { mutableStateOf(false) }
-    var showCorrectionDialog by remember(item.uri) { mutableStateOf(false) }
 
 
     LaunchedEffect(item.uri, restoreVersion) {
@@ -87,29 +75,6 @@ fun AiViewerInsightsCard(
         }
     }
 
-    LaunchedEffect(item.uri, restoreVersion) {
-        suspend fun loadUserOverrides() {
-            val snapshot = withContext(Dispatchers.IO) {
-                val muted = kgStore.isMediaMuted(item.uri)
-                val nodeId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, item.uri)
-                val node = kgStore.getNode(nodeId)
-                val verifiedClaim = kgStore.getGroundedClaimsForMedia(item.uri, limit = 8)
-                    .firstOrNull { it.claim.source == KnowledgeSource.USER_VERIFIED }
-                val note = verifiedClaim?.claim?.claimText
-                    ?: node?.takeIf { it.source == KnowledgeSource.USER_VERIFIED }?.summary?.takeIf { it.isNotBlank() }
-                Triple(muted, node?.isPinned == true, note)
-            }
-            isMediaMutedInKg = snapshot.first
-            isMediaPinnedInKg = snapshot.second
-            userVerifiedNote = snapshot.third
-        }
-        loadUserOverrides()
-        KnowledgeGraphEvents.updates.collect { updated ->
-            if (updated.isBlank() || updated == item.uri) {
-                loadUserOverrides()
-            }
-        }
-    }
 
     fun triggerAnalysis() {
         if (item.isVideo || isAnalyzing) return
@@ -203,48 +168,6 @@ fun AiViewerInsightsCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                IconButton(
-                    onClick = { showCorrectionDialog = true },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .testTag("viewer_ai_correct_pin_button")
-                ) {
-                    Icon(
-                        imageVector = if (isMediaPinnedInKg) Icons.Default.PushPin else Icons.Default.Edit,
-                        contentDescription = "Correct or Pin",
-                        tint = if (isMediaPinnedInKg) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            if (isMediaMutedInKg) {
-                                kgStore.unmuteMedia(item.uri)
-                            } else {
-                                kgStore.applyFactOverride(
-                                    FactOverride(
-                                        id = "ov_mute_media_${KnowledgeMemoryDynamics.sha256Hex(item.uri).take(12)}",
-                                        targetKind = "media",
-                                        targetId = item.uri,
-                                        action = FactOverrideAction.MUTE,
-                                        reason = "Ignored from knowledge graph"
-                                    )
-                                )
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .testTag("viewer_ai_mute_button")
-                ) {
-                    Icon(
-                        imageVector = if (isMediaMutedInKg) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                        contentDescription = if (isMediaMutedInKg) "Unmute" else "Mute",
-                        tint = if (isMediaMutedInKg) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
                 if (aiConfig.hasCredentials && currentAnalysis != null) {
                     IconButton(
                         onClick = ::triggerAnalysis,
@@ -432,37 +355,9 @@ fun AiViewerInsightsCard(
                 if (displayDescription.isNotBlank()) {
                     DetailCard {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showCorrectionDialog = true },
+                            modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (isMediaMutedInKg) {
-                                Text(
-                                    text = "Muted from knowledge graph",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            } else if (!userVerifiedNote.isNullOrBlank()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = "User verified",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = userVerifiedNote.orEmpty(),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
                             Text(
                                 text = displayDescription,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -521,119 +416,7 @@ fun AiViewerInsightsCard(
 
         // Always expose human-in-the-loop fact verification, pinning, and mute/unmute controls
         // even before AI Vision has run on this photo.
-        if (currentAnalysis == null && (isMediaMutedInKg || !userVerifiedNote.isNullOrBlank())) {
-            DetailCard {
-                if (isMediaMutedInKg) {
-                    Text(
-                        text = "Muted from knowledge graph",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = "User verified",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = userVerifiedNote.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-        }
 
     }
 
-    if (showCorrectionDialog) {
-        var factText by remember(item.uri, userVerifiedNote) {
-            mutableStateOf(userVerifiedNote ?: currentAnalysis?.description.orEmpty())
-        }
-        var topicLabel by remember(item.uri) { mutableStateOf("") }
-        var pinFact by remember(item.uri, isMediaPinnedInKg) { mutableStateOf(isMediaPinnedInKg) }
-        AlertDialog(
-            onDismissRequest = { showCorrectionDialog = false },
-            title = { Text("Verify or Correct Fact") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = factText,
-                        onValueChange = { factText = it },
-                        label = { Text("Verified context (e.g. Neurology ward whiteboard)") },
-                        minLines = 2,
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = topicLabel,
-                        onValueChange = { topicLabel = it },
-                        label = { Text("Optional topic / entity tag") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Checkbox(checked = pinFact, onCheckedChange = { pinFact = it })
-                        Text("Pin memory (protect from decay)", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val cleaned = factText.trim()
-                        if (cleaned.isNotEmpty()) {
-                            scope.launch(Dispatchers.IO) {
-                                kgStore.upsertUserVerifiedFactForMedia(
-                                    mediaUri = item.uri,
-                                    factText = cleaned,
-                                    conceptLabel = topicLabel.trim().takeIf { it.isNotBlank() },
-                                    pin = pinFact
-                                )
-                            }
-                        }
-                        showCorrectionDialog = false
-                    }
-                ) {
-                    Text("Save Verified")
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = {
-                            scope.launch(Dispatchers.IO) {
-                                kgStore.applyFactOverride(
-                                    FactOverride(
-                                        id = "ov_mute_media_${KnowledgeMemoryDynamics.sha256Hex(item.uri).take(12)}",
-                                        targetKind = "media",
-                                        targetId = item.uri,
-                                        action = FactOverrideAction.MUTE,
-                                        reason = "Ignore from knowledge graph"
-                                    )
-                                )
-                            }
-                            showCorrectionDialog = false
-                        }
-                    ) {
-                        Text("Mute Photo", color = MaterialTheme.colorScheme.error)
-                    }
-                    TextButton(onClick = { showCorrectionDialog = false }) {
-                        Text("Cancel")
-                    }
-                }
-            }
-        )
-    }
 }

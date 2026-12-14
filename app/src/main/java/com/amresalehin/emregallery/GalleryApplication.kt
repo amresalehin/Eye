@@ -136,9 +136,6 @@ class GalleryApplication : Application() {
                 )
             }
             runCatching {
-                com.amresalehin.emregallery.knowledge.MemoryConsolidationScheduler.schedule(
-                    context = this@GalleryApplication
-                )
             }
         }
 

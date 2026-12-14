@@ -46,9 +46,6 @@ internal object BackupDatabaseRewriter {
             UriColumnSpec("media_knowledge_docs", "media_uri", isPrimaryKeyColumn = true),
             UriColumnSpec("media_knowledge_chunks", "media_uri", isPrimaryKeyColumn = true)
         ),
-        "emre_knowledge_graph.db" to listOf(
-            UriColumnSpec("kg_ingested_media", "media_uri", isPrimaryKeyColumn = true)
-        ),
         "exif_metadata_cache.db" to listOf(
             UriColumnSpec("exif_metadata", "media_uri", isPrimaryKeyColumn = true)
         ),
@@ -131,10 +128,6 @@ internal object BackupDatabaseRewriter {
 
                     if (dbName == "ocr_search.db") {
                         rebuildOcrSearchFts(db)
-                    }
-
-                    if (dbName == "emre_knowledge_graph.db") {
-                        remapKnowledgeGraphDatabase(db, uriMap)
                     }
                 }
 
@@ -428,145 +421,6 @@ internal object BackupDatabaseRewriter {
         }.getOrDefault("")
     }
 
-    private fun remapKnowledgeGraphDatabase(
-        db: SQLiteDatabase,
-        uriMap: Map<String, String>
-    ) {
-        val nodeIdMap = HashMap<String, String>(uriMap.size)
-        for ((oldUri, newUri) in uriMap) {
-            nodeIdMap["media:$oldUri"] = "media:$newUri"
-        }
-
-        if (tableExists(db, "kg_nodes")) {
-            remapTableColumn(db, "kg_nodes", "id", nodeIdMap, isPrimaryKeyColumn = true)
-            remapTableColumn(db, "kg_nodes", "canonical_key", uriMap, isPrimaryKeyColumn = false)
-            db.rawQuery(
-                "SELECT id, metadata_json FROM kg_nodes WHERE type = 'media' AND metadata_json IS NOT NULL",
-                null
-            ).use { cursor ->
-                val updates = ArrayList<Pair<String, String>>()
-                while (cursor.moveToNext()) {
-                    val id = cursor.getString(0) ?: continue
-                    val meta = cursor.getString(1) ?: continue
-                    val newUri = id.removePrefix("media:")
-                    val updatedMeta = runCatching {
-                        val obj = org.json.JSONObject(meta)
-                        val oldMetaUri = obj.optString("uri", "")
-                        if (oldMetaUri.isNotEmpty() && oldMetaUri != newUri) {
-                            obj.put("uri", newUri)
-                            obj.toString()
-                        } else null
-                    }.getOrNull()
-                    if (updatedMeta != null) updates.add(id to updatedMeta)
-                }
-                for ((id, updatedMeta) in updates) {
-                    val cv = ContentValues().apply { put("metadata_json", updatedMeta) }
-                    db.update("kg_nodes", cv, "id = ?", arrayOf(id))
-                }
-            }
-        }
-
-        if (tableExists(db, "kg_edges")) {
-            remapTableColumn(db, "kg_edges", "source_id", nodeIdMap, isPrimaryKeyColumn = true)
-            remapTableColumn(db, "kg_edges", "target_id", nodeIdMap, isPrimaryKeyColumn = true)
-        }
-
-        if (tableExists(db, "kg_evolution_log")) {
-            remapTableColumn(db, "kg_evolution_log", "node_id", nodeIdMap, isPrimaryKeyColumn = false)
-        }
-
-        if (tableExists(db, "kg_evidence")) {
-            remapTableColumn(db, "kg_evidence", "media_uri", uriMap, isPrimaryKeyColumn = false)
-        }
-
-        if (tableExists(db, "kg_claims")) {
-            remapTableColumn(db, "kg_claims", "media_uri", uriMap, isPrimaryKeyColumn = false)
-            remapTableColumn(db, "kg_claims", "subject_node_id", nodeIdMap, isPrimaryKeyColumn = false)
-            remapTableColumn(db, "kg_claims", "object_node_id", nodeIdMap, isPrimaryKeyColumn = false)
-        }
-
-        if (tableExists(db, "kg_aliases")) {
-            remapTableColumn(db, "kg_aliases", "node_id", nodeIdMap, isPrimaryKeyColumn = false)
-        }
-
-        if (tableExists(db, "kg_extraction_failures")) {
-            remapTableColumn(db, "kg_extraction_failures", "media_uri", uriMap, isPrimaryKeyColumn = true)
-        }
-
-        if (tableExists(db, "kg_insights")) {
-            val updates = ArrayList<Triple<String, String, String>>()
-            db.rawQuery(
-                "SELECT id, related_node_ids_json, source_uris_json FROM kg_insights",
-                null
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val id = cursor.getString(0) ?: continue
-                    val relJson = cursor.getString(1) ?: "[]"
-                    val srcJson = cursor.getString(2) ?: "[]"
-                    var changed = false
-
-                    val newRel = runCatching {
-                        val arr = JSONArray(relJson)
-                        val out = JSONArray()
-                        for (i in 0 until arr.length()) {
-                            val v = arr.optString(i, "")
-                            val mapped = nodeIdMap[v] ?: v
-                            if (mapped != v) changed = true
-                            out.put(mapped)
-                        }
-                        out.toString()
-                    }.getOrDefault(relJson)
-
-                    val newSrc = runCatching {
-                        val arr = JSONArray(srcJson)
-                        val out = JSONArray()
-                        for (i in 0 until arr.length()) {
-                            val v = arr.optString(i, "")
-                            val mapped = uriMap[v] ?: v
-                            if (mapped != v) changed = true
-                            out.put(mapped)
-                        }
-                        out.toString()
-                    }.getOrDefault(srcJson)
-
-                    if (changed) updates.add(Triple(id, newRel, newSrc))
-                }
-            }
-            for ((id, newRel, newSrc) in updates) {
-                val cv = ContentValues().apply {
-                    put("related_node_ids_json", newRel)
-                    put("source_uris_json", newSrc)
-                }
-                db.update("kg_insights", cv, "id = ?", arrayOf(id))
-            }
-        }
-
-        if (tableExists(db, "kg_fact_overrides")) {
-            val overrideUpdates = ArrayList<Pair<String, String>>()
-            db.rawQuery(
-                "SELECT id, target_kind, target_id FROM kg_fact_overrides",
-                null
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val id = cursor.getString(0) ?: continue
-                    val kind = cursor.getString(1) ?: continue
-                    val targetId = cursor.getString(2) ?: continue
-                    val mapped = when (kind.lowercase()) {
-                        "media" -> uriMap[targetId]
-                        "node" -> nodeIdMap[targetId]
-                        else -> null
-                    }
-                    if (mapped != null && mapped != targetId) {
-                        overrideUpdates.add(id to mapped)
-                    }
-                }
-            }
-            for ((id, newTargetId) in overrideUpdates) {
-                val cv = ContentValues().apply { put("target_id", newTargetId) }
-                runCatching { db.update("kg_fact_overrides", cv, "id = ?", arrayOf(id)) }
-            }
-        }
-    }
 
     private fun tableExists(db: SQLiteDatabase, tableName: String): Boolean =
         db.rawQuery(

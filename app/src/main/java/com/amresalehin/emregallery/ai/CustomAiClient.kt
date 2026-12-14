@@ -667,41 +667,6 @@ class CustomAiClient(
      * Synthesizes high-level evolving personal insights from a compact digest of the user's
      * knowledge graph (top active concepts, episodes, people, places, and co-occurrence edges).
      */
-    suspend fun synthesizeEvolvingKnowledgeInsights(
-        graphDigest: String,
-        config: AiConfig
-    ): Result<List<Pair<String, String>>> = withContext(Dispatchers.IO) {
-        suspendRunCatching {
-            require(config.enabled) { "AI features are currently paused." }
-            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
-                "AI Insight Synthesis requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
-            }
-            validateCredentials(config)
-            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
-                error("Strict local-only mode is enabled.")
-            }
-            val prompt = """
-                You are an intelligent personal knowledge synthesizer analyzing a user's evolving personal memory graph.
-                Based strictly on the interconnected nodes and relationships below, distill 3 to 4 concise, insightful, human-like observations about recurring themes, evolving interests, life chapters, or meaningful connections. Never invent facts not present in the graph digest.
-                Return ONLY valid JSON with this exact schema:
-                {
-                  "insights": [
-                    { "title": "Short 3-6 word headline", "body": "1-2 grounded sentences explaining the connection or evolution." }
-                  ]
-                }
-                Knowledge graph digest:
-                ${graphDigest.take(3200)}
-            """.trimIndent()
-            val raw = executePrompt(
-                adapter = selectAdapter(config.normalizedBaseUrl),
-                prompt = prompt,
-                jpegBase64 = null,
-                config = config,
-                expectJson = true
-            )
-            parseSynthesizedInsightsJson(raw)
-        }
-    }
 
     internal fun parseSynthesizedInsightsJson(rawText: String): List<Pair<String, String>> {
         val obj = extractJsonObject(rawText)
@@ -722,90 +687,11 @@ class CustomAiClient(
      * Runs joint multimodal knowledge extraction (image + layout-preserved OCR + metadata)
      * returning raw structured JSON for [com.amresalehin.emregallery.knowledge.MultimodalKnowledgeExtractor].
      */
-    suspend fun extractMultimodalKnowledge(
-        context: Context,
-        mediaUri: String,
-        isVideo: Boolean,
-        prompt: String,
-        config: AiConfig
-    ): Result<String> = withContext(Dispatchers.IO) {
-        suspendRunCatching {
-            require(config.enabled) { "AI features are currently paused." }
-            if (com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
-                require(!isVideo) { "On-device VLM extraction supports image items only." }
-                return@suspendRunCatching com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.extractMultimodalKnowledge(
-                    context = context,
-                    mediaUri = mediaUri,
-                    prompt = prompt,
-                    config = config
-                )
-            }
-            validateCredentials(config)
-            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
-                error("Strict local-only mode is enabled.")
-            }
-            val jpegBase64 = if (isVideo) {
-                null
-            } else {
-                encodeImageToJpegBase64(context, mediaUri)
-                    ?: error("Could not decode image for multimodal knowledge extraction.")
-            }
-            val adapter = selectAdapter(config.normalizedBaseUrl)
-            executePrompt(
-                adapter = adapter,
-                prompt = prompt,
-                jpegBase64 = jpegBase64,
-                config = config,
-                expectJson = true
-            )
-        }
-    }
 
     /**
      * Evidence-grounded longitudinal insight synthesis over indexed claims and verbatim evidence snippets.
      * Requires the model to cite exact `evidence_indices` so every insight is programmatically verifiable.
      */
-    suspend fun synthesizeGroundedKnowledgeInsights(
-        evidenceBrief: String,
-        config: AiConfig
-    ): Result<List<SynthesizedEvidenceInsight>> = withContext(Dispatchers.IO) {
-        suspendRunCatching {
-            require(config.enabled) { "AI features are currently paused." }
-            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
-                "AI Insight Synthesis requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
-            }
-            validateCredentials(config)
-            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
-                error("Strict local-only mode is enabled.")
-            }
-            val prompt = """
-                You are an evidence-grounded personal knowledge synthesizer.
-                Analyze ONLY the indexed factual claims, verbatim evidence quotes [E0], [E1], ..., and graph connections below.
-                Distill 3 to 4 high-signal, non-obvious observations about recurring themes, factual patterns, study/work topics, or evolving connections.
-                Every insight MUST cite the exact integer evidence indices that support it. Never invent facts not present in the evidence.
-                Return ONLY valid JSON with this exact schema:
-                {
-                  "insights": [
-                    {
-                      "title": "Short 3-6 word headline",
-                      "body": "1-2 grounded sentences citing concrete facts from the evidence.",
-                      "evidence_indices": [0, 3]
-                    }
-                  ]
-                }
-                Grounded knowledge & evidence brief:
-                ${evidenceBrief.take(4500)}
-            """.trimIndent()
-            val raw = executePrompt(
-                adapter = selectAdapter(config.normalizedBaseUrl),
-                prompt = prompt,
-                jpegBase64 = null,
-                config = config,
-                expectJson = true
-            )
-            parseGroundedInsightsJson(raw)
-        }
-    }
 
     internal fun parseGroundedInsightsJson(rawText: String): List<SynthesizedEvidenceInsight> {
         val obj = extractJsonObject(rawText)

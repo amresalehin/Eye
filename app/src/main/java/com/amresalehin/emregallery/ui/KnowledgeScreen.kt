@@ -42,7 +42,12 @@ import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.knowledge.MediaSimilarityGraph
 import com.amresalehin.emregallery.knowledge.MediaSimilarityGraphEngine
+import com.amresalehin.emregallery.semantic.MediaKnowledgeEvents
+import com.amresalehin.emregallery.semantic.SemanticStoreEvents
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.hypot
 import kotlin.math.max
@@ -60,14 +65,27 @@ fun KnowledgeScreen(
     var isLoading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableIntStateOf(0) }
+    var vectorRevision by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(media, refreshKey) {
+    LaunchedEffect(Unit) {
+        var pendingRefresh: Job? = null
+        fun scheduleGraphRefresh() {
+            pendingRefresh?.cancel()
+            pendingRefresh = launch {
+                delay(1_200L)
+                vectorRevision++
+            }
+        }
+        launch { SemanticStoreEvents.updates.collect { scheduleGraphRefresh() } }
+        launch { MediaKnowledgeEvents.updates.collect { scheduleGraphRefresh() } }
+    }
+
+    LaunchedEffect(media, refreshKey, vectorRevision) {
         isLoading = true
         error = null
-        graph = null
         try {
             graph = withContext(Dispatchers.IO) {
-                MediaSimilarityGraphEngine.buildGraph(context.applicationContext, media)
+                MediaSimilarityGraphEngine.buildGraph(context.applicationContext, media, forceRefresh = vectorRevision > 0)
             }
         } catch (t: Throwable) {
             error = t.localizedMessage ?: "Unable to build the similarity map."
@@ -112,6 +130,12 @@ fun KnowledgeScreen(
         }
 
         when {
+            graph != null -> MediaSimilarityConstellation(
+                graph = graph!!,
+                mediaByUri = mediaByUri,
+                isRefreshing = isLoading,
+                onOpenMedia = onOpenMedia
+            )
             isLoading -> {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -136,11 +160,6 @@ fun KnowledgeScreen(
                     onRetry = { refreshKey++ }
                 )
             }
-            else -> MediaSimilarityConstellation(
-                graph = graph!!,
-                mediaByUri = mediaByUri,
-                onOpenMedia = onOpenMedia
-            )
         }
     }
 }
@@ -171,6 +190,7 @@ private fun EmptySimilarityState(
 private fun MediaSimilarityConstellation(
     graph: MediaSimilarityGraph,
     mediaByUri: Map<String, MediaItem>,
+    isRefreshing: Boolean = false,
     onOpenMedia: (MediaItem, List<MediaItem>) -> Unit
 ) {
     var selectedClusterId by remember(graph) { mutableIntStateOf(graph.clusters.maxByOrNull { it.size }?.id ?: -1) }
@@ -234,8 +254,8 @@ private fun MediaSimilarityConstellation(
             .pointerInput(graph, scale, pan) {
                 detectTapGestures { tap ->
                     fun project(x: Float, y: Float): Offset =
-                        Offset(size.width / 2f + x * size.minDimension * 0.43f * scale + pan.x,
-                               size.height / 2f + y * size.minDimension * 0.43f * scale + pan.y)
+                        Offset(size.width / 2f + x * minOf(size.width.toFloat(), size.height.toFloat()) * 0.43f * scale + pan.x,
+                               size.height / 2f + y * minOf(size.width.toFloat(), size.height.toFloat()) * 0.43f * scale + pan.y)
                     if (scale < 0.9f) {
                         graph.clusters.minByOrNull { cluster ->
                             val p = project(cluster.centerX, cluster.centerY)
@@ -258,7 +278,7 @@ private fun MediaSimilarityConstellation(
             }
     ) {
         val center = Offset(size.width / 2f + pan.x, size.height / 2f + pan.y)
-        val radius = size.minDimension * 0.43f * scale
+        val radius = minOf(size.width.toFloat(), size.height.toFloat()) * 0.43f * scale
         fun point(x: Float, y: Float) = Offset(center.x + x * radius, center.y + y * radius)
         val colors = listOf(
             Color(0xFF6C8EF5), Color(0xFF22A699), Color(0xFFB07BEA),

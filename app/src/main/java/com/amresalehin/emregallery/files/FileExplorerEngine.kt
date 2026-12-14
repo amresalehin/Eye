@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.files
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.media.MediaScannerConnection
@@ -211,25 +212,8 @@ object FileExplorerEngine {
     }
 
     fun resolveMimeType(extension: String): String {
-        val ext = extension.lowercase(Locale.ROOT)
-        if (ext.isBlank()) return "application/octet-stream"
-        if (ext == "apk") return "application/vnd.android.package-archive"
-        if (ext == "md" || ext == "markdown") return "text/markdown"
-        if (ext == "kt" || ext == "kts" || ext == "log") return "text/plain"
-        if (ext == "json") return "application/json"
-        if (ext == "zip") return "application/zip"
-        if (ext == "pdf") return "application/pdf"
-        val mapped = runCatching {
-            MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-        }.getOrNull()
-        if (!mapped.isNullOrBlank()) return mapped
-        return when {
-            ext in IMAGE_EXTENSIONS -> "image/$ext"
-            ext in VIDEO_EXTENSIONS -> "video/$ext"
-            ext in AUDIO_EXTENSIONS -> "audio/$ext"
-            ext in FileEntry.TEXT_EDITABLE_EXTENSIONS -> "text/plain"
-            else -> "application/octet-stream"
-        }
+        if (extension.isBlank()) return "application/octet-stream"
+        return FileExplorerHardening.resolveRichMimeType(extension)
     }
 
     fun sortEntries(entries: List<FileEntry>, sortOrder: FileSortOrder): List<FileEntry> {
@@ -263,8 +247,11 @@ object FileExplorerEngine {
         if (!root.exists() || !root.isDirectory) return emptyList()
 
         val results = mutableListOf<FileEntry>()
+        val visited = HashSet<String>()
         val stack = ArrayDeque<File>()
-        stack.addLast(root)
+        if (FileExplorerHardening.isSafeToTraverse(root, visited)) {
+            stack.addLast(root)
+        }
 
         while (stack.isNotEmpty() && results.size < maxResults) {
             coroutineContext.ensureActive()
@@ -276,7 +263,7 @@ object FileExplorerEngine {
                     results.add(toFileEntry(child, computeChildCount = false))
                     if (results.size >= maxResults) break
                 }
-                if (child.isDirectory && !shouldSkipSystemDir(child)) {
+                if (child.isDirectory && !shouldSkipSystemDir(child) && FileExplorerHardening.isSafeToTraverse(child, visited)) {
                     stack.addLast(child)
                 }
             }
@@ -297,8 +284,11 @@ object FileExplorerEngine {
         if (!root.exists() || !root.isDirectory) return emptyList()
         val now = System.currentTimeMillis()
         val results = mutableListOf<FileEntry>()
+        val visited = HashSet<String>()
         val stack = ArrayDeque<File>()
-        stack.addLast(root)
+        if (FileExplorerHardening.isSafeToTraverse(root, visited)) {
+            stack.addLast(root)
+        }
 
         while (stack.isNotEmpty() && results.size < maxResults) {
             coroutineContext.ensureActive()
@@ -307,7 +297,7 @@ object FileExplorerEngine {
             for (child in children) {
                 if (!showHidden && child.name.startsWith(".")) continue
                 if (child.isDirectory) {
-                    if (!shouldSkipSystemDir(child)) {
+                    if (!shouldSkipSystemDir(child) && FileExplorerHardening.isSafeToTraverse(child, visited)) {
                         stack.addLast(child)
                     }
                     continue
@@ -337,9 +327,9 @@ object FileExplorerEngine {
     }
 
     fun createFolder(parentPath: String, folderName: String): FileOperationResult {
-        val cleanName = sanitizeName(folderName)
-        if (cleanName.isBlank()) {
-            return FileOperationResult(0, 1, "Folder name cannot be empty")
+        val validated = FileExplorerHardening.validateFileName(folderName)
+        val cleanName = validated.getOrElse {
+            return FileOperationResult(0, 1, it.message ?: "Invalid folder name")
         }
         val target = File(parentPath, cleanName)
         if (target.exists()) {
@@ -353,9 +343,9 @@ object FileExplorerEngine {
     }
 
     fun createTextFile(parentPath: String, fileName: String, initialContent: String = ""): FileOperationResult {
-        val cleanName = sanitizeName(fileName)
-        if (cleanName.isBlank()) {
-            return FileOperationResult(0, 1, "File name cannot be empty")
+        val validated = FileExplorerHardening.validateFileName(fileName)
+        val cleanName = validated.getOrElse {
+            return FileOperationResult(0, 1, it.message ?: "Invalid file name")
         }
         val target = File(parentPath, cleanName)
         if (target.exists()) {
@@ -370,9 +360,9 @@ object FileExplorerEngine {
     }
 
     fun rename(sourcePath: String, newName: String): FileOperationResult {
-        val cleanName = sanitizeName(newName)
-        if (cleanName.isBlank()) {
-            return FileOperationResult(0, 1, "Name cannot be empty")
+        val validated = FileExplorerHardening.validateFileName(newName)
+        val cleanName = validated.getOrElse {
+            return FileOperationResult(0, 1, it.message ?: "Invalid name")
         }
         val source = File(sourcePath)
         if (!source.exists()) {
@@ -380,10 +370,22 @@ object FileExplorerEngine {
         }
         val parent = source.parentFile ?: return FileOperationResult(0, 1, "Cannot rename root directory")
         val target = File(parent, cleanName)
-        if (target.exists() && target.absolutePath != source.absolutePath) {
+        val isCaseOnlyRename = source.name.equals(cleanName, ignoreCase = true) && source.name != cleanName
+        if (!isCaseOnlyRename && target.exists() && target.absolutePath != source.absolutePath) {
             return FileOperationResult(0, 1, "\"$cleanName\" already exists")
         }
-        return if (source.renameTo(target)) {
+        val renamed = if (isCaseOnlyRename) {
+            val temp = resolveNonConflictingTarget(parent, ".eye_rename_tmp_${System.nanoTime()}")
+            if (source.renameTo(temp)) {
+                if (temp.renameTo(target)) true else {
+                    temp.renameTo(source)
+                    false
+                }
+            } else false
+        } else {
+            source.renameTo(target)
+        }
+        return if (renamed) {
             FileOperationResult(1, 0, "Renamed to \"$cleanName\"", listOf(source.absolutePath, target.absolutePath))
         } else {
             FileOperationResult(0, 1, "Failed to rename \"${source.name}\"")
@@ -475,12 +477,14 @@ object FileExplorerEngine {
         } else {
             rawTarget
         }
+        val excludedZipCanonical = runCatching { zipFile.canonicalPath }.getOrDefault(zipFile.absolutePath)
+        val visited = HashSet<String>()
         return runCatching {
             ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
                 for (srcPath in sourcePaths) {
                     val src = File(srcPath)
                     if (!src.exists()) continue
-                    addFileToZip(zos, src, src.name)
+                    addFileToZip(zos, src, src.name, excludedZipCanonical, visited)
                 }
             }
             FileOperationResult(1, 0, "Created ${zipFile.name}", listOf(zipFile.absolutePath))
@@ -490,14 +494,23 @@ object FileExplorerEngine {
         }
     }
 
-    private fun addFileToZip(zos: ZipOutputStream, file: File, entryName: String) {
+    private fun addFileToZip(
+        zos: ZipOutputStream,
+        file: File,
+        entryName: String,
+        excludedZipCanonical: String,
+        visited: MutableSet<String>
+    ) {
+        val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+        if (canonical == excludedZipCanonical) return
         if (file.isDirectory) {
+            if (!FileExplorerHardening.isSafeToTraverse(file, visited)) return
             val dirEntryName = if (entryName.endsWith("/")) entryName else "$entryName/"
             zos.putNextEntry(ZipEntry(dirEntryName))
             zos.closeEntry()
             val children = file.listFiles().orEmpty()
             for (child in children) {
-                addFileToZip(zos, child, "$dirEntryName${child.name}")
+                addFileToZip(zos, child, "$dirEntryName${child.name}", excludedZipCanonical, visited)
             }
         } else {
             zos.putNextEntry(ZipEntry(entryName))
@@ -562,15 +575,20 @@ object FileExplorerEngine {
         var folderCount = 0
 
         if (file.isDirectory) {
+            val visited = HashSet<String>()
             val stack = ArrayDeque<File>()
-            stack.addLast(file)
+            if (FileExplorerHardening.isSafeToTraverse(file, visited)) {
+                stack.addLast(file)
+            }
             while (stack.isNotEmpty()) {
                 val cur = stack.removeFirst()
                 val children = cur.listFiles() ?: continue
                 for (child in children) {
                     if (child.isDirectory) {
                         folderCount++
-                        stack.addLast(child)
+                        if (FileExplorerHardening.isSafeToTraverse(child, visited)) {
+                            stack.addLast(child)
+                        }
                     } else {
                         fileCount++
                         totalSize += runCatching { child.length() }.getOrDefault(0L)
@@ -652,11 +670,7 @@ object FileExplorerEngine {
     fun openWithSystemApp(context: Context, entry: FileEntry): Boolean {
         return runCatching {
             val file = File(entry.path)
-            val contentUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file
-            )
+            val contentUri = FileExplorerHardening.safeGetShareableUri(context, file) ?: return false
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(contentUri, entry.mimeType.ifBlank { "*/*" })
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -671,13 +685,13 @@ object FileExplorerEngine {
         val files = entries.filter { !it.isDirectory }.map { File(it.path) }.filter { it.exists() }
         if (files.isEmpty()) return false
         return runCatching {
-            val authority = "${context.packageName}.fileprovider"
             if (files.size == 1) {
-                val uri = FileProvider.getUriForFile(context, authority, files.first())
+                val uri = FileExplorerHardening.safeGetShareableUri(context, files.first()) ?: return false
                 val mime = entries.firstOrNull { !it.isDirectory }?.mimeType ?: "*/*"
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = mime
                     putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newRawUri(files.first().name, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.startActivity(
@@ -687,15 +701,22 @@ object FileExplorerEngine {
             } else {
                 val uris = ArrayList<Uri>(files.size)
                 files.forEach { file ->
-                    uris.add(FileProvider.getUriForFile(context, authority, file))
+                    FileExplorerHardening.safeGetShareableUri(context, file)?.let { uris.add(it) }
+                }
+                if (uris.isEmpty()) return false
+                val clip = ClipData.newRawUri("Shared files", uris.first()).apply {
+                    for (i in 1 until uris.size) {
+                        addItem(ClipData.Item(uris[i]))
+                    }
                 }
                 val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
                     type = "*/*"
                     putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                    clipData = clip
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.startActivity(
-                    Intent.createChooser(intent, "Share ${files.size} files")
+                    Intent.createChooser(intent, "Share ${uris.size} files")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }
@@ -725,13 +746,18 @@ object FileExplorerEngine {
         return candidate
     }
 
-    private fun copyRecursivelySafe(source: File, target: File): Boolean {
+    private fun copyRecursivelySafe(
+        source: File,
+        target: File,
+        visited: MutableSet<String> = HashSet()
+    ): Boolean {
         return runCatching {
             if (source.isDirectory) {
+                if (!FileExplorerHardening.isSafeToTraverse(source, visited)) return true
                 if (!target.exists() && !target.mkdirs()) return false
                 val children = source.listFiles().orEmpty()
                 for (child in children) {
-                    if (!copyRecursivelySafe(child, File(target, child.name))) return false
+                    if (!copyRecursivelySafe(child, File(target, child.name), visited)) return false
                 }
                 true
             } else {

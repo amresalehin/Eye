@@ -18,17 +18,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.knowledge.AssociativeRecallEngine
-import com.amresalehin.emregallery.knowledge.KnowledgeGraphEvents
-import com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
-import com.amresalehin.emregallery.knowledge.MediaConnectedKnowledge
+import com.amresalehin.emregallery.knowledge.MediaSimilarityGraphEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * Clean "Similar" section for ViewerDetailsDrawer showing only related media thumbnails.
- * Positioned at the bottom of the Overview tab directly above Metadata.
- */
 @Composable
 fun ConnectedKnowledgeSection(
     mediaUri: String,
@@ -39,69 +32,36 @@ fun ConnectedKnowledgeSection(
     val context = LocalContext.current
     var graphTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
-        KnowledgeGraphEvents.updates.collect { graphTick++ }
+        com.amresalehin.emregallery.semantic.SemanticStoreEvents.updates.collect { graphTick++ }
     }
-
-    val connected by produceState<MediaConnectedKnowledge?>(initialValue = null, mediaUri, graphTick) {
+    val related by produceState<List<Pair<String, Float>>>(initialValue = emptyList(), mediaUri, graphTick) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                val store = KnowledgeGraphStore.getInstance(context.applicationContext)
-                AssociativeRecallEngine(store, context.applicationContext)
-                    .recallConnectedToMedia(mediaUri, maxRelatedMedia = 12)
-            }.getOrNull()
+                MediaSimilarityGraphEngine.findSimilarMedia(context.applicationContext, mediaUri, limit = 12)
+            }.getOrDefault(emptyList())
         }
     }
-
-    val relatedMedia = connected?.relatedMedia.orEmpty()
-    if (relatedMedia.isEmpty()) return
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    if (related.isEmpty()) return
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "Similar",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "${relatedMedia.size}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text("Similar", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(related.size.toString(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(vertical = 2.dp)
-        ) {
-            items(relatedMedia, key = { it.node.id }) { hit ->
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(related, key = { it.first }) { (uri, _) ->
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                    ),
-                    modifier = Modifier
-                        .size(88.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(enabled = onOpenRelatedMedia != null) {
-                            onOpenRelatedMedia?.invoke(hit.node.canonicalKey)
-                        }
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.size(88.dp).clip(RoundedCornerShape(14.dp)).clickable(enabled = onOpenRelatedMedia != null) {
+                        onOpenRelatedMedia?.invoke(uri)
+                    }
                 ) {
-                    AsyncImage(
-                        model = hit.node.canonicalKey,
-                        contentDescription = hit.node.label,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    AsyncImage(model = uri, contentDescription = "Related media", contentScale = ContentScale.Crop)
                 }
             }
         }

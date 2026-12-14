@@ -2,10 +2,10 @@ package com.amresalehin.emregallery.ocr
 
 import android.content.Context
 import com.amresalehin.emregallery.AppNotifications
+import com.amresalehin.emregallery.data.ModelDownloadHttpClient
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 /**
  * Manages bundled and on-demand ONNX models and character dictionaries for PP-OCRv5 Mobile.
@@ -41,13 +41,7 @@ object PpOcrV5ModelManager {
     private val prepareLock = Any()
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .retryOnConnectionFailure(true)
-            .build()
+        ModelDownloadHttpClient.createClient(connectTimeoutSec = 20L, readTimeoutSec = 120L)
     }
 
     private val defaultDetCandidateUrls = listOf(
@@ -456,6 +450,20 @@ object PpOcrV5ModelManager {
     }
 
     private fun downloadUrlToFile(urlString: String, destination: File, minBytes: Long, expectOnnxBinary: Boolean) {
+        val candidates = ModelDownloadHttpClient.expandWithMirrorFallbacks(urlString)
+        var lastError: Throwable? = null
+        for (candidateUrl in candidates) {
+            destination.delete()
+            val attempt = runCatching {
+                downloadSingleUrlToFile(candidateUrl, destination, minBytes, expectOnnxBinary)
+            }
+            if (attempt.isSuccess) return
+            lastError = attempt.exceptionOrNull()
+        }
+        throw (lastError ?: IllegalStateException("Could not download $urlString"))
+    }
+
+    private fun downloadSingleUrlToFile(urlString: String, destination: File, minBytes: Long, expectOnnxBinary: Boolean) {
         val request = Request.Builder()
             .url(urlString)
             .header("User-Agent", "EmreGallery-Android/1.0")

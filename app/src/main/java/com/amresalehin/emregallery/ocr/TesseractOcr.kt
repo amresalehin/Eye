@@ -6,6 +6,8 @@ import android.graphics.Matrix
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.ModelDownloadHttpClient
+import okhttp3.Request
 import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
 import java.io.InputStream
@@ -604,24 +606,40 @@ object TesseractOcr {
                 }
             }
 
-            // 3. Download on-demand from the official GitHub repository for this specific model
+            // 3. Download on-demand from GitHub (with DoH DNS fallback + jsDelivr CDN mirror)
             if (!loaded) {
-                val urlString = "${model.repoUrl}/$code.traineddata"
-                val connection = java.net.URL(urlString).openConnection() as java.net.HttpURLConnection
-                connection.connectTimeout = 15000
-                connection.readTimeout = 60000
-                connection.instanceFollowRedirects = true
-                try {
-                    connection.connect()
-                    if (connection.responseCode == java.net.HttpURLConnection.HTTP_OK) {
-                        connection.inputStream.use { input ->
-                            temporary.outputStream().use { output -> input.copyTo(output) }
+                val primaryUrl = "${model.repoUrl}/$code.traineddata"
+                val client = ModelDownloadHttpClient.createClient(connectTimeoutSec = 15L, readTimeoutSec = 60L)
+                var lastError: Throwable? = null
+                var downloaded = false
+                for (candidateUrl in ModelDownloadHttpClient.expandWithMirrorFallbacks(primaryUrl)) {
+                    temporary.delete()
+                    val result = runCatching {
+                        val req = Request.Builder()
+                            .url(candidateUrl)
+                            .header("User-Agent", "EmreGallery-Android/1.0")
+                            .get()
+                            .build()
+                        client.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) error("HTTP ${resp.code} while fetching $candidateUrl")
+                            val body = resp.body ?: error("Empty response body while fetching $candidateUrl")
+                            body.byteStream().use { input ->
+                                temporary.outputStream().use { output -> input.copyTo(output) }
+                            }
                         }
-                    } else {
-                        error("HTTP ${connection.responseCode} while fetching $urlString")
+                        if (temporary.length() < 1024L) {
+                            error("Incomplete traineddata download from $candidateUrl (${temporary.length()} bytes)")
+                        }
                     }
-                } finally {
-                    connection.disconnect()
+                    if (result.isSuccess) {
+                        downloaded = true
+                        break
+                    } else {
+                        lastError = result.exceptionOrNull()
+                    }
+                }
+                if (!downloaded) {
+                    throw (lastError ?: IllegalStateException("Could not download $primaryUrl"))
                 }
             }
 

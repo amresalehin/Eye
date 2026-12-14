@@ -3,12 +3,12 @@ package com.amresalehin.emregallery.ocr.vlm
 import android.content.Context
 import android.os.SystemClock
 import com.amresalehin.emregallery.AppNotifications
+import com.amresalehin.emregallery.data.ModelDownloadHttpClient
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
-import java.util.concurrent.TimeUnit
 
 /**
  * Manages optional on-demand GGUF + multimodal projector downloads for Tier-2 "Deep Read" OCR.
@@ -26,13 +26,7 @@ object DeepReadModelManager {
     private val GGUF_MAGIC = byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'U'.code.toByte(), 'F'.code.toByte())
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
+        ModelDownloadHttpClient.createClient(connectTimeoutSec = 30L, readTimeoutSec = 120L, writeTimeoutSec = 30L)
     }
 
     fun getRootDir(context: Context): File =
@@ -204,6 +198,26 @@ object DeepReadModelManager {
         onProgress: ((Long, Long, String) -> Unit)?
     ) = synchronized(downloadLock) {
         if (isValidGgufFile(destination)) return
+        val candidates = ModelDownloadHttpClient.expandWithMirrorFallbacks(urlString)
+        var lastError: Throwable? = null
+        for (candidateUrl in candidates) {
+            val result = runCatching {
+                downloadFileFromUrl(candidateUrl, destination, stageLabel, onProgress)
+            }
+            if (result.isSuccess) return
+            val err = result.exceptionOrNull()
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            lastError = err
+        }
+        throw (lastError ?: IllegalStateException("Deep Read download failed for $urlString"))
+    }
+
+    private fun downloadFileFromUrl(
+        urlString: String,
+        destination: File,
+        stageLabel: String,
+        onProgress: ((Long, Long, String) -> Unit)?
+    ) {
         val partFile = File(destination.parentFile, "${destination.name}.part")
         try {
             var retriedRange = false

@@ -3,10 +3,6 @@ package com.amresalehin.emregallery.ui
 import android.content.Context
 import android.graphics.Paint
 import android.graphics.RectF
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -302,10 +298,6 @@ fun KnowledgeScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val hasGyroscope = remember(context) {
-        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        sm?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null
-    }
 
     var dynamicClusterColors by remember { mutableStateOf<Map<Int, Color>>(emptyMap()) }
     LaunchedEffect(uiState.clusters) {
@@ -322,7 +314,6 @@ fun KnowledgeScreen(
 
     val initialView = remember(context) { loadSavedConstellationView(context) }
     var is3DMode by remember { mutableStateOf(initialView.is3DMode) }
-    var gyroEnabled by remember { mutableStateOf(false) }
     var selectedClusterId by remember { mutableStateOf<Int?>(null) }
     var focusedUri by remember { mutableStateOf<String?>(null) }
     var scale by remember { mutableFloatStateOf(initialView.scale) }
@@ -371,12 +362,6 @@ fun KnowledgeScreen(
         scale = newScale
     }
 
-    LaunchedEffect(is3DMode) {
-        if (!is3DMode) {
-            gyroEnabled = false
-        }
-    }
-
     val latestCameraView by rememberUpdatedState(
         SavedConstellationView(
             is3DMode = is3DMode,
@@ -404,72 +389,7 @@ fun KnowledgeScreen(
         }
     }
 
-    val currentScaleForGyro by rememberUpdatedState(scale)
-    DisposableEffect(is3DMode, gyroEnabled, hasGyroscope, lifecycleOwner) {
-        if (!is3DMode || !gyroEnabled || !hasGyroscope) {
-            onDispose { }
-        } else {
-            val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-            val gyro = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-            var lastTimestampNs = 0L
 
-            val listener = object : SensorEventListener {
-                override fun onSensorChanged(event: SensorEvent) {
-                    val prev = lastTimestampNs
-                    lastTimestampNs = event.timestamp
-                    if (prev == 0L || yawAnim.isRunning || pitchAnim.isRunning) return
-
-                    val dt = ((event.timestamp - prev) * 1e-9f).coerceIn(0f, 0.05f)
-                    val wx = event.values[0]
-                    val wy = event.values[1]
-                    val pitchRate = if (abs(wx) > 0.015f) wx else 0f
-                    val yawRate = if (abs(wy) > 0.015f) wy else 0f
-                    if (pitchRate == 0f && yawRate == 0f) return
-
-                    val damp = 1f / currentScaleForGyro.coerceAtLeast(0.65f)
-                    scope.launch {
-                        if (yawRate != 0f) {
-                            yawAnim.snapTo(yawAnim.value - yawRate * dt * damp)
-                        }
-                        if (pitchRate != 0f) {
-                            pitchAnim.snapTo(
-                                (pitchAnim.value - pitchRate * dt * damp).coerceIn(-1.42f, 1.42f)
-                            )
-                        }
-                    }
-                }
-
-                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-            }
-
-            fun register() {
-                lastTimestampNs = 0L
-                if (gyro != null) {
-                    sensorManager.registerListener(listener, gyro, SensorManager.SENSOR_DELAY_GAME)
-                }
-            }
-
-            fun unregister() {
-                sensorManager?.unregisterListener(listener)
-                lastTimestampNs = 0L
-            }
-
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_RESUME -> register()
-                    Lifecycle.Event.ON_PAUSE -> unregister()
-                    else -> Unit
-                }
-            }
-            register()
-            lifecycleOwner.lifecycle.addObserver(observer)
-
-            onDispose {
-                lifecycleOwner.lifecycle.removeObserver(observer)
-                unregister()
-            }
-        }
-    }
 
     LaunchedEffect(focusedUri) {
         viewModel.loadSimilarNeighbors(focusedUri)
@@ -790,9 +710,6 @@ fun KnowledgeScreen(
                     dynamicClusterColors = dynamicClusterColors,
                     isLoading = uiState.isLoading || uiState.isComputingLayout,
                     is3DMode = is3DMode,
-                    hasGyroscope = hasGyroscope,
-                    gyroEnabled = gyroEnabled,
-                    onToggleGyro = { gyroEnabled = !gyroEnabled },
                     focusedUri = focusedUri,
                     focusedNeighborUris = focusedNeighborUriSet,
                     searchActive = searchActive,
@@ -1156,28 +1073,17 @@ private fun EmbeddingClusterPillsRow(
                 border = if (selected) null else cardBorder,
                 shadowElevation = 1.dp
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(start = 4.dp, end = 10.dp, top = 3.dp, bottom = 3.dp)
-                ) {
-                    AsyncImage(
-                        model = remember(cluster.coverUri, context) {
-                            ThumbnailUtils.buildThumbnailRequest(context, cluster.coverUri)
-                        },
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                    )
-                    Text(
-                        text = "${cluster.memberUris.size}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                AsyncImage(
+                    model = remember(cluster.coverUri, context) {
+                        ThumbnailUtils.buildThumbnailRequest(context, cluster.coverUri)
+                    },
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .padding(3.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                )
             }
         }
     }
@@ -1193,9 +1099,6 @@ private fun EmbeddingGraphCanvasCard(
     dynamicClusterColors: Map<Int, Color>,
     isLoading: Boolean,
     is3DMode: Boolean,
-    hasGyroscope: Boolean,
-    gyroEnabled: Boolean,
-    onToggleGyro: () -> Unit,
     focusedUri: String?,
     focusedNeighborUris: Set<String>,
     searchActive: Boolean,
@@ -2035,21 +1938,7 @@ private fun EmbeddingGraphCanvasCard(
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.inverseSurface,
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .offset(x = 3.dp, y = 3.dp)
-                                    ) {
-                                        Text(
-                                            text = "${cluster.memberUris.size}",
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.inverseOnSurface,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                        )
-                                    }
+
                                 }
                             }
                         }
@@ -2134,24 +2023,7 @@ private fun EmbeddingGraphCanvasCard(
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
-                                    val stackCount = hiddenStackCounts[node.uri] ?: 0
-                                    if (stackCount > 0 && diameterDpVal >= 22f) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.inverseSurface,
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .offset(x = 3.dp, y = 3.dp)
-                                        ) {
-                                            Text(
-                                                text = if (stackCount > 99) "+99" else "+$stackCount",
-                                                fontSize = 8.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.inverseOnSurface,
-                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
+
                                 }
                             }
                         }
@@ -2204,38 +2076,7 @@ private fun EmbeddingGraphCanvasCard(
                     }
                 }
 
-                // Top-Left: Optional Gyroscope Toggle Pill (3D mode on gyro-equipped devices)
-                if (is3DMode && hasGyroscope && !isCompact) {
-                    Surface(
-                        onClick = onToggleGyro,
-                        shape = CircleShape,
-                        color = if (gyroEnabled) {
-                            MaterialTheme.colorScheme.inverseSurface
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.88f)
-                        },
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        ),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(top = 10.dp, start = 10.dp)
-                            .testTag("embedding_graph_gyro_toggle")
-                    ) {
-                        Text(
-                            text = "Gyro",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (gyroEnabled) {
-                                MaterialTheme.colorScheme.inverseOnSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                }
+
 
 
             }
@@ -2312,13 +2153,7 @@ private fun EmbeddingMediaDrawerCard(
                         )
                     }
                 } else {
-                    Text(
-                        text = "${items.size}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Spacer(modifier = Modifier.weight(1f))
                 }
 
                 IconButton(

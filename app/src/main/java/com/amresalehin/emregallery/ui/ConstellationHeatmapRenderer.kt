@@ -1,7 +1,6 @@
 package com.amresalehin.emregallery.ui
 
 import android.graphics.Bitmap
-import android.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import kotlin.math.exp
 import kotlin.math.floor
@@ -75,14 +74,22 @@ internal object ConstellationHeatmapRenderer {
     private val LOG_MAX_SCALE = ln(MAX_SCALE)
 
     private val COLOR_STOPS = listOf(
-        0.0f to Color.rgb(116, 87, 217),   // violet
-        0.18f to Color.rgb(149, 96, 233),  // purple
-        0.40f to Color.rgb(214, 107, 234), // magenta-pink
-        0.62f to Color.rgb(245, 141, 203), // pink
-        0.80f to Color.rgb(250, 155, 169), // warm pink
-        0.92f to Color.rgb(249, 199, 106), // warm yellow
-        1.0f to Color.rgb(255, 231, 123)   // pale yellow core
+        0.0f to packRgb(116, 87, 217),   // violet
+        0.18f to packRgb(149, 96, 233),  // purple
+        0.40f to packRgb(214, 107, 234), // magenta-pink
+        0.62f to packRgb(245, 141, 203), // pink
+        0.80f to packRgb(250, 155, 169), // warm pink
+        0.92f to packRgb(249, 199, 106), // warm yellow
+        1.0f to packRgb(255, 231, 123)   // pale yellow core
     )
+
+    // Keep color construction independent of android.graphics.Color so the heatmap's
+    // deterministic math and palette can be exercised by local JVM unit tests.
+    private fun packRgb(red: Int, green: Int, blue: Int): Int =
+        packArgb(255, red, green, blue)
+
+    private fun packArgb(alpha: Int, red: Int, green: Int, blue: Int): Int =
+        (alpha shl 24) or (red shl 16) or (green shl 8) or blue
 
     /** Normalized logarithmic zoom progress in `[0f, 1f]` across `[MIN_SCALE, MAX_SCALE]`. */
     fun zoomFraction(scale: Float): Float {
@@ -223,7 +230,7 @@ internal object ConstellationHeatmapRenderer {
     }
 
     internal fun densityColor(density: Float): Int {
-        if (density <= MIN_VISIBLE_DENSITY) return Color.TRANSPARENT
+        if (density <= MIN_VISIBLE_DENSITY) return 0
         val intensity = (ln(1f + density) / LN_REFERENCE_DENSITY).coerceIn(0f, 1f)
         val upperIndex = COLOR_STOPS.indexOfFirst { it.first >= intensity }
         val lowerIndex = when {
@@ -249,8 +256,8 @@ internal object ConstellationHeatmapRenderer {
 
         val alphaFraction = ((intensity - ALPHA_START) / (ALPHA_FULL - ALPHA_START)).coerceIn(0f, 1f)
         val alpha = (alphaFraction * MAX_HEAT_ALPHA).roundToInt()
-        if (alpha <= 0) return Color.TRANSPARENT
-        return Color.argb(alpha, lerpCh(16), lerpCh(8), lerpCh(0))
+        if (alpha <= 0) return 0
+        return packArgb(alpha, lerpCh(16), lerpCh(8), lerpCh(0))
     }
 
     private fun gaussianBlur(

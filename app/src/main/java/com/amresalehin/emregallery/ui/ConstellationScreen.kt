@@ -10,11 +10,16 @@ import android.os.SystemClock
 import android.view.Surface
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -526,8 +531,12 @@ fun ConstellationScreen(
         viewModel.loadSimilarNeighbors(focusedUri)
     }
 
-    BackHandler(enabled = focusedUri != null || selectedClusterId != null || uiState.searchQuery.isNotEmpty()) {
+    BackHandler(
+        enabled = graphExpanded || drawerExpanded || focusedUri != null || selectedClusterId != null || uiState.searchQuery.isNotEmpty()
+    ) {
         when {
+            graphExpanded -> graphExpanded = false
+            drawerExpanded -> drawerExpanded = false
             focusedUri != null -> focusedUri = null
             selectedClusterId != null -> {
                 selectedClusterId = null
@@ -540,24 +549,7 @@ fun ConstellationScreen(
         }
     }
 
-    val graphPanelWeight by animateFloatAsState(
-        targetValue = when {
-            graphExpanded -> 4.2f
-            drawerExpanded -> 0.8f
-            else -> 1.35f
-        },
-        animationSpec = tween(durationMillis = 280),
-        label = "embeddingGraphWeight"
-    )
-    val drawerPanelWeight by animateFloatAsState(
-        targetValue = when {
-            drawerExpanded -> 4.2f
-            graphExpanded -> 0.8f
-            else -> 1.0f
-        },
-        animationSpec = tween(durationMillis = 280),
-        label = "embeddingDrawerWeight"
-    )
+    val isFullScreenPanel = graphExpanded || drawerExpanded
 
     val trimmedQuery = uiState.searchQuery.trim()
     val searchActive = trimmedQuery.isNotEmpty()
@@ -815,6 +807,11 @@ fun ConstellationScreen(
             .navigationBarsPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            AnimatedVisibility(
+                visible = !isFullScreenPanel,
+                enter = fadeIn(tween(200)) + expandVertically(tween(240)),
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(220))
+            ) {
             EmbeddingGraphTopBar(
                 query = uiState.searchQuery,
                 isSearching = uiState.isSearching,
@@ -855,6 +852,7 @@ fun ConstellationScreen(
                 },
                 onBack = onBack
             )
+            }
 
             if (uiState.nodes.isEmpty() && !uiState.isLoading && !uiState.isComputingLayout) {
                 EmbeddingEmptyState(
@@ -870,7 +868,11 @@ fun ConstellationScreen(
                         .fillMaxWidth()
                 )
             } else {
-                if (clusterPills.isNotEmpty()) {
+                AnimatedVisibility(
+                    visible = !isFullScreenPanel && clusterPills.isNotEmpty(),
+                    enter = fadeIn(tween(200)) + expandVertically(tween(240)),
+                    exit = fadeOut(tween(150)) + shrinkVertically(tween(220))
+                ) {
                     EmbeddingClusterPillsRow(
                         totalPhotos = uiState.nodes.size,
                         clusters = clusterPills,
@@ -884,6 +886,7 @@ fun ConstellationScreen(
                     )
                 }
 
+                if (!drawerExpanded) {
                 EmbeddingGraphCanvasCard(
                     nodes = visibleNodes,
                     edges = visibleEdges,
@@ -994,9 +997,11 @@ fun ConstellationScreen(
                             drawerExpanded = false
                         }
                     },
-                    modifier = Modifier.weight(graphPanelWeight)
+                    modifier = Modifier.weight(if (graphExpanded) 1f else 1.35f)
                 )
+                }
 
+                if (!graphExpanded) {
                 EmbeddingMediaDrawerCard(
                     items = drawerItems,
                     totalIndexed = uiState.nodes.size,
@@ -1030,8 +1035,9 @@ fun ConstellationScreen(
                         }
                     },
                     onOpenMedia = onOpenMedia,
-                    modifier = Modifier.weight(drawerPanelWeight)
+                    modifier = Modifier.weight(if (drawerExpanded) 1f else 1.0f)
                 )
+                }
             }
         }
     }
@@ -1441,20 +1447,36 @@ private fun EmbeddingGraphCanvasCard(
         }
     }
 
+    val cardHorizontalPadding by animateDpAsState(
+        targetValue = if (isExpanded) 0.dp else 16.dp,
+        animationSpec = tween(220),
+        label = "graphCardPadH"
+    )
+    val cardVerticalPadding by animateDpAsState(
+        targetValue = if (isExpanded) 0.dp else 6.dp,
+        animationSpec = tween(220),
+        label = "graphCardPadV"
+    )
+    val cardCornerRadius by animateDpAsState(
+        targetValue = if (isExpanded) 0.dp else 20.dp,
+        animationSpec = tween(220),
+        label = "graphCardCorner"
+    )
+
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = cardHorizontalPadding, vertical = cardVerticalPadding)
             .testTag("embedding_graph_card"),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(cardCornerRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        border = if (isExpanded) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isExpanded) 0.dp else 2.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(cardCornerRadius))
         ) {
             if (isLoading && nodes.isEmpty()) {
                 Box(
@@ -1891,15 +1913,36 @@ private fun EmbeddingMediaDrawerCard(
         else CONSTELLATION_GROUP_BY_OPTIONS.firstOrNull { it.first == groupBy }?.second ?: "Group"
     }
 
+    val drawerPadH by animateDpAsState(
+        targetValue = if (isExpanded) 0.dp else 16.dp,
+        animationSpec = tween(220),
+        label = "drawerCardPadH"
+    )
+    val drawerPadTop by animateDpAsState(
+        targetValue = if (isExpanded) 0.dp else 6.dp,
+        animationSpec = tween(220),
+        label = "drawerCardPadTop"
+    )
+    val drawerPadBottom by animateDpAsState(
+        targetValue = if (isExpanded) 0.dp else 12.dp,
+        animationSpec = tween(220),
+        label = "drawerCardPadBottom"
+    )
+    val drawerCorner by animateDpAsState(
+        targetValue = if (isExpanded) 0.dp else 20.dp,
+        animationSpec = tween(220),
+        label = "drawerCardCorner"
+    )
+
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp)
+            .padding(start = drawerPadH, end = drawerPadH, top = drawerPadTop, bottom = drawerPadBottom)
             .testTag("embedding_media_drawer_card"),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(drawerCorner),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        border = if (isExpanded) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isExpanded) 0.dp else 2.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Compact drag handle bar (drag up/down or tap to expand/restore — replaces arrow icon)

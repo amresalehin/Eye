@@ -103,6 +103,18 @@ fun GalleryDestinationHost(
         )
     }
 
+    // Retain FilesScreen off-screen once visited to preserve directory path, clipboard, and scroll state.
+    if (navState.hasOpenedFilesScreen || baseDestination == Destination.FILES) {
+        PersistentFilesHost(
+            filesVisible = baseDestination == Destination.FILES,
+            bottomContentPadding = bottomContentPadding,
+            viewModel = viewModel,
+            actions = actions,
+            onOpenInViewer = onOpenInViewer,
+            onBack = onBack
+        )
+    }
+
     // Retain face-index and People UI state after the first visit.
     if (navState.hasOpenedPeopleScreen) {
         PersistentPeopleHost(
@@ -151,7 +163,7 @@ fun GalleryDestinationHost(
         )
     }
 
-    if (baseDestination !in setOf(Destination.HOME, Destination.ALBUMS, Destination.VIEWER, Destination.PEOPLE)) {
+    if (baseDestination !in setOf(Destination.HOME, Destination.ALBUMS, Destination.FILES, Destination.VIEWER, Destination.PEOPLE)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -161,6 +173,7 @@ fun GalleryDestinationHost(
     when (baseDestination) {
         Destination.HOME,
         Destination.ALBUMS,
+        Destination.FILES,
         Destination.VIEWER,
         Destination.PEOPLE -> Unit
 
@@ -524,6 +537,37 @@ private fun PersistentAlbumsHost(
             onCreateAlbumClick = { parentPreset -> modalState.openCreateAlbum(parentPreset) },
             onDeleteAlbum = { id -> viewModel.deleteCustomAlbum(id) },
             onRenameAlbum = { id, newName -> viewModel.renameCustomAlbum(id, newName) }
+        )
+    }
+}
+
+@Composable
+private fun PersistentFilesHost(
+    filesVisible: Boolean,
+    bottomContentPadding: Dp,
+    viewModel: GalleryViewModel,
+    actions: MediaActionsController,
+    onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
+    onBack: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = if (filesVisible) 1f else 0f
+                translationX = if (filesVisible) 0f else size.width * 2f
+            }
+            .zIndex(if (filesVisible) 1f else -1f)
+    ) {
+        FilesScreen(
+            isVisible = filesVisible,
+            bottomContentPadding = bottomContentPadding,
+            onOpenMenu = { viewModel.navigation.setSidePanelVisible(true) },
+            onGlobalNavigationVisibilityChanged = { viewModel.navigation.setFilesGlobalNavigation(it) },
+            onOpenMediaInViewer = onOpenInViewer,
+            onNotifyMediaStoreChanged = { viewModel.refreshMedia() },
+            onShowMessage = { actions.showMessage(it) },
+            onBack = onBack
         )
     }
 }

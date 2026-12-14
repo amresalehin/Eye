@@ -214,4 +214,22 @@ class GalleryNavigationAndFilterTest {
         controller.performBackNavigation()
         assertEquals(Destination.ALBUMS, controller.current.destination)
     }
+
+    @Test
+    fun filesMainScreenNavigationAndGlobalBarToggle() {
+        val controller = GalleryNavigationController()
+        assertFalse(controller.current.hasOpenedFilesScreen)
+
+        controller.selectBottomNavDestination(Destination.FILES)
+        assertEquals(Destination.FILES, controller.current.destination)
+        assertTrue(controller.current.hasOpenedFilesScreen)
+        assertTrue(controller.current.showFilesGlobalNavigation)
+        assertTrue(controller.current.canGoBack)
+
+        controller.setFilesGlobalNavigation(false)
+        assertFalse(controller.current.showFilesGlobalNavigation)
+
+        controller.performBackNavigation()
+        assertEquals(Destination.HOME, controller.current.destination)
+    }
 }

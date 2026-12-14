@@ -58,6 +58,8 @@ class GalleryNavigationController {
         return s.copy(
             hasOpenedPeopleScreen = s.hasOpenedPeopleScreen || dest == Destination.PEOPLE,
             hasOpenedAlbumsScreen = s.hasOpenedAlbumsScreen || dest == Destination.ALBUMS,
+            hasOpenedFilesScreen = s.hasOpenedFilesScreen || dest == Destination.FILES,
+            showFilesGlobalNavigation = if (dest == Destination.FILES) true else s.showFilesGlobalNavigation,
             showInboxGlobalNavigation = if (dest == Destination.MEDIA_INBOX) true else s.showInboxGlobalNavigation,
             isLockedFolderUnlocked = if (dest != Destination.LOCKED_FOLDER && dest != Destination.VIEWER) false else s.isLockedFolderUnlocked,
             homeSelectedUris = emptySet(),
@@ -205,7 +207,8 @@ class GalleryNavigationController {
                     viewerStoryTitle = null
                 )
             }
-            lockedClearedState.destination == Destination.MEDIA_INBOX -> {
+            lockedClearedState.destination == Destination.MEDIA_INBOX ||
+                lockedClearedState.destination == Destination.FILES -> {
                 _state.value = lockedClearedState.copy(
                     destination = Destination.HOME,
                     mapFocusItem = null,
@@ -458,10 +461,15 @@ class GalleryNavigationController {
         _state.update { it.copy(showInboxGlobalNavigation = visible) }
     }
 
+    fun setFilesGlobalNavigation(visible: Boolean) {
+        _state.update { it.copy(showFilesGlobalNavigation = visible) }
+    }
+
     private companion object {
         val TOP_LEVEL_DESTINATIONS = setOf(
             Destination.HOME,
             Destination.ALBUMS,
+            Destination.FILES,
             Destination.SETTINGS
         )
 

@@ -40,6 +40,8 @@ data class GalleryNavigationState(
     val activePersonId: String? = null,
     val hasOpenedPeopleScreen: Boolean = false,
     val hasOpenedAlbumsScreen: Boolean = false,
+    val hasOpenedFilesScreen: Boolean = false,
+    val showFilesGlobalNavigation: Boolean = true,
     val inboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
     val inboxInitialStack: MediaInboxStack? = null,
     val showInboxGlobalNavigation: Boolean = true,

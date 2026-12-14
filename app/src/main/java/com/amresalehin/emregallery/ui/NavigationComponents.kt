@@ -153,6 +153,7 @@ fun FloatingNavigationBar(
             val items = listOf(
                 Destination.HOME to ("Home" to Icons.Default.Home),
                 Destination.ALBUMS to ("Albums" to Icons.Default.PhotoLibrary),
+                Destination.FILES to ("Files" to Icons.Default.Folder),
                 Destination.MEDIA_INBOX to ("Inbox" to Icons.Default.Inbox),
                 Destination.SETTINGS to ("Settings" to Icons.Default.Settings)
             )
@@ -163,7 +164,7 @@ fun FloatingNavigationBar(
                 val interactionSource = remember { MutableInteractionSource() }
                 val isPressed by interactionSource.collectIsPressedAsState()
                 val pillWidth by animateDpAsState(
-                    targetValue = if (selected) 58.dp else 40.dp,
+                    targetValue = if (selected) 52.dp else 36.dp,
                     animationSpec = snap(),
                     label = "nav_pill_width"
                 )
@@ -223,7 +224,10 @@ fun FloatingNavigationBar(
                             text = label,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -327,6 +331,7 @@ fun SideNavigationDrawer(
                         listOf(
                             Triple(Destination.HOME, "Home", Icons.Default.Home),
                             Triple(Destination.ALBUMS, "Albums", Icons.Default.PhotoLibrary),
+                            Triple(Destination.FILES, "Files", Icons.Default.Folder),
                             Triple(Destination.FAVOURITES, "Favourites", Icons.Default.Favorite)
                         ),
                         listOf(

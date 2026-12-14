@@ -156,11 +156,13 @@ fun BoxScope.GalleryChromeAndOverlays(
     val supportsMainNavigation = baseDestination in setOf(
         Destination.HOME,
         Destination.ALBUMS,
+        Destination.FILES,
         Destination.SETTINGS,
         Destination.MEDIA_INBOX
     )
     val shouldShowMainNavigation = supportsMainNavigation &&
-        (baseDestination != Destination.MEDIA_INBOX || navState.showInboxGlobalNavigation)
+        (baseDestination != Destination.MEDIA_INBOX || navState.showInboxGlobalNavigation) &&
+        (baseDestination != Destination.FILES || navState.showFilesGlobalNavigation)
     val showBottomBarContainer = ((shouldShowMainNavigation && navState.albumFilter == null) ||
         navState.homeSelectedUris.isNotEmpty()) && destination != Destination.VIEWER
 
@@ -175,7 +177,7 @@ fun BoxScope.GalleryChromeAndOverlays(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
                     .graphicsLayer {
                         val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
                         translationY = (size.height + 60.dp.toPx()) * cp

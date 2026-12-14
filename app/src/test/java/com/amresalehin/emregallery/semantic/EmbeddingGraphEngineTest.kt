@@ -140,24 +140,28 @@ class EmbeddingGraphEngineTest {
     }
 
     @Test
-    fun project3DBatch_matchesSingleProject3DAndPreservesDepthOrdering() {
-        val xs = floatArrayOf(0f, 0f)
-        val ys = floatArrayOf(0f, 0f)
-        val zs = floatArrayOf(0.8f, -0.8f)
-        val sx = FloatArray(2)
-        val sy = FloatArray(2)
-        val dp = FloatArray(2)
-        val sc = FloatArray(2)
+    fun project3DBatch_matchesSingleProject3DAndCullsBehindCamera() {
+        val xs = floatArrayOf(0f, 0f, 0f)
+        val ys = floatArrayOf(0f, 0f, 0f)
+        val zs = floatArrayOf(0.5f, 1.2f, -0.8f)
+        val sx = FloatArray(3)
+        val sy = FloatArray(3)
+        val dp = FloatArray(3)
+        val sc = FloatArray(3)
+        val vis = BooleanArray(3)
         EmbeddingGraphEngine.project3DBatch(
-            xs, ys, zs, count = 2,
+            xs, ys, zs, count = 3,
             yawRad = 0f, pitchRad = 0f,
             canvasWidth = 1000f, canvasHeight = 1000f, scale = 1f,
-            outScreenX = sx, outScreenY = sy, outDepth = dp, outScale = sc
+            outScreenX = sx, outScreenY = sy, outDepth = dp, outScale = sc,
+            outVisible = vis
         )
-        val singleFront = EmbeddingGraphEngine.project3D(0f, 0f, 0.8f, 0f, 0f, 1000f, 1000f, 1f)
-        assertEquals(singleFront.screenX, sx[0], 0.01f)
-        assertEquals(singleFront.depth, dp[0], 0.01f)
-        assertTrue(dp[0] > dp[1])
+        val singleNear = EmbeddingGraphEngine.project3D(0f, 0f, 0.5f, 0f, 0f, 1000f, 1000f, 1f)
+        assertTrue(singleNear.visible && vis[0] && vis[1])
+        assertTrue(!vis[2])
+        assertEquals(singleNear.screenX, sx[0], 0.01f)
+        assertEquals(singleNear.depth, dp[0], 0.01f)
+        assertTrue(dp[0] < dp[1])
         assertTrue(sc[0] > sc[1])
     }
 

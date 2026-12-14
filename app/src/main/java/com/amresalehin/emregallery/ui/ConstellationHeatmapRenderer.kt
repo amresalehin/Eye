@@ -23,7 +23,9 @@ import kotlin.math.roundToInt
 internal data class ConstellationHeatmapPoint(
     val x: Float,
     val y: Float,
-    val weight: Float
+    val weight: Float,
+    /** Dynamic 24-bit RGB (0x00RRGGBB) derived from the photo cluster; -1 falls back to legacy ramp. */
+    val colorRgb: Int = -1
 )
 
 internal data class ConstellationHeatmapKernel(
@@ -176,7 +178,13 @@ internal object ConstellationHeatmapRenderer {
         val gridHeight = (height + gridCell - 1) / gridCell
         if (gridWidth <= 0 || gridHeight <= 0) return null
 
-        val density = FloatArray(gridWidth * gridHeight)
+        val gridSize = gridWidth * gridHeight
+        val density = FloatArray(gridSize)
+        val hasDynamicColors = points.any { it.colorRgb >= 0 }
+        val rSum = if (hasDynamicColors) FloatArray(gridSize) else null
+        val gSum = if (hasDynamicColors) FloatArray(gridSize) else null
+        val bSum = if (hasDynamicColors) FloatArray(gridSize) else null
+
         if (points.isNotEmpty()) {
             val supportRadius = kernel.radiusPx * KERNEL_SUPPORT_MULTIPLIER
             val supportSquared = supportRadius * supportRadius
@@ -190,6 +198,11 @@ internal object ConstellationHeatmapRenderer {
                 val minY = max(0, floor((point.y - supportRadius) / gridCell).toInt())
                 val maxY = min(gridHeight - 1, floor((point.y + supportRadius) / gridCell).toInt())
                 val w = point.weight
+                val rgb = if (point.colorRgb >= 0) point.colorRgb else 0x7D8FA3
+                val ptR = ((rgb shr 16) and 0xFF).toFloat()
+                val ptG = ((rgb shr 8) and 0xFF).toFloat()
+                val ptB = (rgb and 0xFF).toFloat()
+
                 for (y in minY..maxY) {
                     val sampleY = y * gridCell + gridCell / 2f
                     val dy = sampleY - point.y
@@ -200,7 +213,14 @@ internal object ConstellationHeatmapRenderer {
                         val dx = sampleX - point.x
                         val distSq = dx * dx + dySq
                         if (distSq <= supportSquared) {
-                            density[rowOffset + x] += w * exp(-distSq * invTwoSigmaSq)
+                            val contrib = w * exp(-distSq * invTwoSigmaSq)
+                            val cell = rowOffset + x
+                            density[cell] += contrib
+                            if (rSum != null && gSum != null && bSum != null) {
+                                rSum[cell] += contrib * ptR
+                                gSum[cell] += contrib * ptG
+                                bSum[cell] += contrib * ptB
+                            }
                         }
                     }
                 }
@@ -219,14 +239,48 @@ internal object ConstellationHeatmapRenderer {
         ) ?: return null
 
         val pixels = IntArray(smoothed.size)
-        for (i in smoothed.indices) {
-            if (i % 1024 == 0 && isCancelled()) return null
-            pixels[i] = densityColor(smoothed[i])
+        if (rSum != null && gSum != null && bSum != null) {
+            val rSmooth = gaussianBlur(rSum, gridWidth, gridHeight, BLUR_RADIUS, kernel.blurSigma, isCancelled) ?: return null
+            val gSmooth = gaussianBlur(gSum, gridWidth, gridHeight, BLUR_RADIUS, kernel.blurSigma, isCancelled) ?: return null
+            val bSmooth = gaussianBlur(bSum, gridWidth, gridHeight, BLUR_RADIUS, kernel.blurSigma, isCancelled) ?: return null
+            for (i in smoothed.indices) {
+                if (i % 1024 == 0 && isCancelled()) return null
+                pixels[i] = dynamicDensityColor(smoothed[i], rSmooth[i], gSmooth[i], bSmooth[i])
+            }
+        } else {
+            for (i in smoothed.indices) {
+                if (i % 1024 == 0 && isCancelled()) return null
+                pixels[i] = densityColor(smoothed[i])
+            }
         }
         if (isCancelled()) return null
         val bitmap = Bitmap.createBitmap(gridWidth, gridHeight, Bitmap.Config.ARGB_8888)
         bitmap.setPixels(pixels, 0, gridWidth, 0, 0, gridWidth, gridHeight)
         return bitmap
+    }
+
+    internal fun dynamicDensityColor(
+        density: Float,
+        rWeighted: Float,
+        gWeighted: Float,
+        bWeighted: Float
+    ): Int {
+        if (density <= MIN_VISIBLE_DENSITY) return 0
+        val intensity = (ln(1f + density) / LN_REFERENCE_DENSITY).coerceIn(0f, 1f)
+        val alphaFraction = ((intensity - ALPHA_START) / (ALPHA_FULL - ALPHA_START)).coerceIn(0f, 1f)
+        val alpha = (alphaFraction * MAX_HEAT_ALPHA).roundToInt()
+        if (alpha <= 0) return 0
+
+        val invD = 1f / density
+        val baseR = (rWeighted * invD).coerceIn(0f, 255f)
+        val baseG = (gWeighted * invD).coerceIn(0f, 255f)
+        val baseB = (bWeighted * invD).coerceIn(0f, 255f)
+        // Gently brighten dense cluster cores toward soft luminous glow without shifting hue to pink/yellow
+        val coreLift = intensity * intensity * 0.24f
+        val r = (baseR + (255f - baseR) * coreLift).roundToInt().coerceIn(0, 255)
+        val g = (baseG + (255f - baseG) * coreLift).roundToInt().coerceIn(0, 255)
+        val b = (baseB + (255f - baseB) * coreLift).roundToInt().coerceIn(0, 255)
+        return packArgb(alpha, r, g, b)
     }
 
     internal fun densityColor(density: Float): Int {

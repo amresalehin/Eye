@@ -64,13 +64,20 @@ object ThumbnailUtils {
         useRgb565: Boolean = true,
         cacheKey: String? = null
     ): ImageRequest {
+        // Normalize ordinary grid/card/constellation sizes (160..420px) to a single unified
+        // THUMBNAIL_DIMENSION so screens requesting 200px, 240px, and 420px share the exact
+        // same Coil memory cache entry without size-mismatch rejections or refetches.
+        val largest = max(widthPx, heightPx)
+        val normalizedW = if (cacheKey == null && largest in 160..THUMBNAIL_DIMENSION) THUMBNAIL_DIMENSION else widthPx
+        val normalizedH = if (cacheKey == null && largest in 160..THUMBNAIL_DIMENSION) THUMBNAIL_DIMENSION else heightPx
         val requestCacheKey = cacheKey ?: mediaThumbnailKey(uri)
-        val builder = ImageRequest.Builder(context)
+        val builder = ImageRequest.Builder(context.applicationContext)
             .data(Uri.parse(uri))
-            .size(widthPx, heightPx)
+            .size(normalizedW, normalizedH)
             .precision(Precision.INEXACT)
             // Disable crossfade so decoded thumbnails snap in with zero GPU animation frames.
             .crossfade(false)
+            .placeholderMemoryCacheKey(requestCacheKey)
             .diskCacheKey(requestCacheKey)
             .diskCachePolicy(CachePolicy.ENABLED)
             .memoryCacheKey(requestCacheKey)

@@ -23,13 +23,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 
 /**
- * Aves-style thumbnail fetcher.
+ * Disk-backed thumbnail fetcher for MediaStore images and local videos.
  *
- * Ordinary MediaStore still images use ContentResolver.loadThumbnail directly on Android 10+.
- * Coil's memory cache owns the decoded visible bitmap; we avoid an extra per-image WebP read,
- * bitmap copy, and asynchronous compression pass. Video previews retain Eye's bounded prepared
- * cache because they require embedded-art/first-frame extraction rather than the system image
- * thumbnail service.
+ * Routes both still images and video previews through [PreparedThumbnailCache] (using
+ * asynchronous WebP persistence on first miss) so thumbnails survive Coil RAM eviction,
+ * Constellation 3D/2D viewport churn, and app restarts without repeatedly hitting
+ * ContentResolver.loadThumbnail IPC or full image re-decodes.
  */
 class MediaStoreThumbnailFetcher(
     private val context: Context,
@@ -51,22 +50,9 @@ class MediaStoreThumbnailFetcher(
                 return@withVisibleRequest null
             }
 
-            val isMediaStoreUri = uri.scheme == "content" &&
-                (uri.authority == "media" || uri.authority == MediaStore.AUTHORITY)
-            val isVideo = VideoThumbnailExtractor.looksLikeVideoUri(uri)
-
-            if (isMediaStoreUri && !isVideo && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                loadNativeStillThumbnail(widthPx, heightPx)?.let { bitmap ->
-                    return@withVisibleRequest DrawableResult(
-                        drawable = BitmapDrawable(context.resources, bitmap),
-                        isSampled = true,
-                        dataSource = DataSource.DISK
-                    )
-                }
-            }
-
-            // Fallback for video, older Android releases, and providers that reject the
-            // native still-image thumbnail request.
+            // Always check PreparedThumbnailCache first (persistent 420px WebP in filesDir).
+            // On a miss, loadOrCreate calls ContentResolver.loadThumbnail / VideoThumbnailExtractor,
+            // returns the bitmap immediately, and writes the WebP asynchronously in the background.
             val preferRgb565 = options.config == Bitmap.Config.RGB_565
             val allowHardware = !preferRgb565 &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
@@ -79,13 +65,29 @@ class MediaStoreThumbnailFetcher(
                 allowHardware = allowHardware,
                 preferRgb565 = preferRgb565,
                 writeAsync = true
-            ) ?: return@withVisibleRequest null
-
-            DrawableResult(
-                drawable = BitmapDrawable(context.resources, prepared.bitmap),
-                isSampled = true,
-                dataSource = DataSource.DISK
             )
+            if (prepared != null) {
+                return@withVisibleRequest DrawableResult(
+                    drawable = BitmapDrawable(context.resources, prepared.bitmap),
+                    isSampled = true,
+                    dataSource = DataSource.DISK
+                )
+            }
+
+            // Final fallback: direct MediaStore thumbnail on Android 10+ if disk cache creation fails.
+            val isMediaStoreUri = uri.scheme == "content" &&
+                (uri.authority == "media" || uri.authority == MediaStore.AUTHORITY)
+            val isVideo = VideoThumbnailExtractor.looksLikeVideoUri(uri)
+            if (isMediaStoreUri && !isVideo && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                loadNativeStillThumbnail(widthPx, heightPx)?.let { bitmap ->
+                    return@withVisibleRequest DrawableResult(
+                        drawable = BitmapDrawable(context.resources, bitmap),
+                        isSampled = true,
+                        dataSource = DataSource.DISK
+                    )
+                }
+            }
+            null
         }
 
     private suspend fun loadNativeStillThumbnail(widthPx: Int, heightPx: Int): Bitmap? {

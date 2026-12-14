@@ -46,8 +46,10 @@ data class EmbeddingGraphSnapshot(
 data class ProjectedPoint3D(
     val screenX: Float,
     val screenY: Float,
+    /** Positive camera-space forward distance (smaller = closer; <= INTERIOR_NEAR_PLANE = behind camera). */
     val depth: Float,
-    val perspectiveScale: Float
+    val perspectiveScale: Float,
+    val visible: Boolean = true
 )
 
 /**
@@ -383,6 +385,7 @@ object EmbeddingGraphEngine {
             edgeSim = edgeSim,
             iterations = iterations
         )
+        separateNearDuplicates3D(coordsX, coordsY, coordsZ)
         normalizeCoords(coordsX, coordsY, coordsZ)
 
         val rawLabels = clusterLabelPropagation(n, edgeSrc, edgeDst, edgeSim)
@@ -542,23 +545,46 @@ object EmbeddingGraphEngine {
             val inv = 1f / members.size.toFloat()
             mx *= inv; my *= inv; mz *= inv
 
-            var maxLocalR = 1e-4f
-            for (idx in members) {
+            val localRadii = FloatArray(members.size)
+            for (mIdx in members.indices) {
+                val idx = members[mIdx]
                 val dx = pcaX[idx] - mx
                 val dy = pcaY[idx] - my
                 val dz = pcaZ[idx] - mz
-                val r = sqrt(dx * dx + dy * dy + dz * dz)
-                if (r > maxLocalR) maxLocalR = r
+                localRadii[mIdx] = sqrt(dx * dx + dy * dy + dz * dz)
             }
+            val p90LocalR = percentileFloat(localRadii, 0.90f).coerceAtLeast(1e-4f)
             // Scale island radius gently with sqrt(cluster size) so large clusters breathe
-            val sizeBoost = (0.70f + 0.30f * sqrt(members.size.toFloat() / (n.toFloat() / k.toFloat()).coerceAtLeast(1f)))
-                .coerceIn(0.65f, 1.45f)
+            val sizeBoost = (0.72f + 0.34f * sqrt(members.size.toFloat() / (n.toFloat() / k.toFloat()).coerceAtLeast(1f)))
+                .coerceIn(0.68f, 1.65f)
             val radius = baseIslandRadius * sizeBoost
-            val scaleLocal = radius / maxLocalR
-            for (idx in members) {
-                coordsX[idx] = cX[c] + (pcaX[idx] - mx) * scaleLocal
-                coordsY[idx] = cY[c] + (pcaY[idx] - my) * scaleLocal
-                coordsZ[idx] = cZ[c] + (pcaZ[idx] - mz) * scaleLocal
+            val scaleLocal = (radius * 0.85f) / p90LocalR
+            val goldenAngle = 2.3999632f
+            for (mIdx in members.indices) {
+                val idx = members[mIdx]
+                var dx = (pcaX[idx] - mx) * scaleLocal
+                var dy = (pcaY[idx] - my) * scaleLocal
+                var dz = (pcaZ[idx] - mz) * scaleLocal
+                val r = sqrt(dx * dx + dy * dy + dz * dz)
+                if (r < radius * 0.08f && members.size > 2) {
+                    // Fan out near-identical burst shots on a gentle golden-angle phyllotaxis spiral
+                    val frac = (mIdx + 1).toFloat() / members.size.toFloat()
+                    val spiralR = radius * (0.14f + 0.42f * sqrt(frac))
+                    val theta = mIdx * goldenAngle
+                    val phi = (frac - 0.5f) * 1.4f
+                    dx = cos(theta) * cos(phi) * spiralR
+                    dy = sin(theta) * cos(phi) * spiralR
+                    dz = sin(phi) * spiralR
+                } else if (r > radius * 0.85f) {
+                    // Soft-compress cluster outliers so one odd photo never squishes the cluster core
+                    val excess = r - radius * 0.85f
+                    val targetR = radius * 0.85f + radius * 0.30f * (excess / (excess + radius * 0.45f))
+                    val s = targetR / r
+                    dx *= s; dy *= s; dz *= s
+                }
+                coordsX[idx] = cX[c] + dx
+                coordsY[idx] = cY[c] + dy
+                coordsZ[idx] = cZ[c] + dz
             }
         }
         normalizeCoords(coordsX, coordsY, coordsZ)
@@ -627,8 +653,44 @@ object EmbeddingGraphEngine {
         return EmbeddingGraphSnapshot(modelId, nodes, edges, clusters, signature)
     }
 
+    const val INTERIOR_NEAR_PLANE = 0.14f
+    const val INTERIOR_MIN_RADIUS = 0.42f
+    const val INTERIOR_MAX_RADIUS = 1.35f
+    const val INTERIOR_FOCAL_FACTOR = 0.68f
+
     /**
-     * Perspective projection of a single normalized 3D coordinate `[-1, 1]` onto a 2D canvas.
+     * Remaps normalized [-1, 1]^3 node coordinates into a hollow spherical shell
+     * [INTERIOR_MIN_RADIUS..INTERIOR_MAX_RADIUS] around the origin so the user stands
+     * inside the constellation globe while preserving exact semantic direction and depth order.
+     */
+    fun mapToInteriorShell(
+        x: Float,
+        y: Float,
+        z: Float,
+        index: Int,
+        outX: FloatArray,
+        outY: FloatArray,
+        outZ: FloatArray
+    ) {
+        val r = sqrt(x * x + y * y + z * z)
+        if (r < 1e-4f) {
+            val angle = index * 2.3999632f // golden angle
+            outX[index] = cos(angle) * INTERIOR_MIN_RADIUS
+            outY[index] = 0f
+            outZ[index] = sin(angle) * INTERIOR_MIN_RADIUS
+            return
+        }
+        val normR = (r / 1.7320508f).coerceIn(0f, 1f)
+        val targetR = INTERIOR_MIN_RADIUS + normR * (INTERIOR_MAX_RADIUS - INTERIOR_MIN_RADIUS)
+        val s = targetR / r
+        outX[index] = x * s
+        outY[index] = y * s
+        outZ[index] = z * s
+    }
+
+    /**
+     * 360° interior pinhole projection from the center of the constellation globe (0, 0, 0),
+     * looking along +Z at yawRad = 0, pitchRad = 0.
      */
     fun project3D(
         x: Float,
@@ -647,29 +709,39 @@ object EmbeddingGraphEngine {
         val cosP = cos(pitchRad)
         val sinP = sin(pitchRad)
 
-        val rx = x * cosY + z * sinY
-        val rz1 = -x * sinY + z * cosY
+        val rx = x * cosY - z * sinY
+        val rz1 = x * sinY + z * cosY
         val ry = y * cosP - rz1 * sinP
-        val rz = y * sinP + rz1 * cosP
+        val camZ = y * sinP + rz1 * cosP
 
-        val cameraDist = 3.2f
-        val depthClamped = (cameraDist - rz).coerceAtLeast(0.65f)
-        val persp = cameraDist / depthClamped
-        val baseSpan = min(canvasWidth, canvasHeight) * 0.36f * scale
+        if (camZ <= INTERIOR_NEAR_PLANE) {
+            return ProjectedPoint3D(
+                screenX = Float.NaN,
+                screenY = Float.NaN,
+                depth = camZ,
+                perspectiveScale = 0f,
+                visible = false
+            )
+        }
 
-        val sx = canvasWidth * 0.5f + rx * baseSpan * persp + panX
-        val sy = canvasHeight * 0.5f + ry * baseSpan * persp + panY
+        val focal = min(canvasWidth, canvasHeight) * INTERIOR_FOCAL_FACTOR * scale
+        val invZ = 1f / camZ
+        val sx = canvasWidth * 0.5f + rx * focal * invZ + panX
+        val sy = canvasHeight * 0.5f + ry * focal * invZ + panY
+        val pScale = (0.82f * invZ * (0.72f + 0.28f * scale.coerceIn(0.65f, 3.0f)))
+            .coerceIn(0.28f, 2.75f)
         return ProjectedPoint3D(
             screenX = sx,
             screenY = sy,
-            depth = rz,
-            perspectiveScale = persp.coerceIn(0.45f, 1.85f)
+            depth = camZ,
+            perspectiveScale = pScale,
+            visible = true
         )
     }
 
     /**
-     * Zero-allocation batch 3D perspective projection into caller-owned primitive arrays
-     * for 60fps 3D orbiting without GC churn.
+     * Zero-allocation batch 360° interior perspective projection into caller-owned primitive arrays
+     * for 60fps looking around inside the constellation globe without GC churn.
      */
     fun project3DBatch(
         xs: FloatArray,
@@ -684,33 +756,46 @@ object EmbeddingGraphEngine {
         outScreenX: FloatArray,
         outScreenY: FloatArray,
         outDepth: FloatArray,
-        outScale: FloatArray
+        outScale: FloatArray,
+        outVisible: BooleanArray? = null,
+        outCamX: FloatArray? = null,
+        outCamY: FloatArray? = null
     ) {
         val cosY = cos(yawRad)
         val sinY = sin(yawRad)
         val cosP = cos(pitchRad)
         val sinP = sin(pitchRad)
-        val cameraDist = 3.2f
         val halfW = canvasWidth * 0.5f
         val halfH = canvasHeight * 0.5f
-        val baseSpan = min(canvasWidth, canvasHeight) * 0.36f * scale
+        val focal = min(canvasWidth, canvasHeight) * INTERIOR_FOCAL_FACTOR * scale
+        val zoomBoost = 0.72f + 0.28f * scale.coerceIn(0.65f, 3.0f)
 
         var i = 0
         while (i < count) {
             val x = xs[i]
             val y = ys[i]
             val z = zs[i]
-            val rx = x * cosY + z * sinY
-            val rz1 = -x * sinY + z * cosY
+            val rx = x * cosY - z * sinY
+            val rz1 = x * sinY + z * cosY
             val ry = y * cosP - rz1 * sinP
-            val rz = y * sinP + rz1 * cosP
-            val depthClamped = (cameraDist - rz).coerceAtLeast(0.65f)
-            val persp = cameraDist / depthClamped
-            val factor = baseSpan * persp
-            outScreenX[i] = halfW + rx * factor
-            outScreenY[i] = halfH + ry * factor
-            outDepth[i] = rz
-            outScale[i] = persp.coerceIn(0.45f, 1.85f)
+            val camZ = y * sinP + rz1 * cosP
+
+            outDepth[i] = camZ
+            outCamX?.set(i, rx)
+            outCamY?.set(i, ry)
+
+            if (camZ <= INTERIOR_NEAR_PLANE) {
+                outVisible?.set(i, false)
+                outScreenX[i] = Float.NaN
+                outScreenY[i] = Float.NaN
+                outScale[i] = 0f
+            } else {
+                val invZ = 1f / camZ
+                outVisible?.set(i, true)
+                outScreenX[i] = halfW + rx * focal * invZ
+                outScreenY[i] = halfH + ry * focal * invZ
+                outScale[i] = (0.82f * invZ * zoomBoost).coerceIn(0.28f, 2.75f)
+            }
             i++
         }
     }
@@ -1123,34 +1208,118 @@ object EmbeddingGraphEngine {
         return (bx shl 40) or (by shl 20) or bz
     }
 
+    /**
+     * Fast 2-pass spatial-grid separation for near-duplicate / burst photos that collapsed onto
+     * nearly identical coordinates during force layout, fanning them into a clean organic cloud.
+     */
+    private fun separateNearDuplicates3D(x: FloatArray, y: FloatArray, z: FloatArray) {
+        val n = x.size
+        if (n < 3) return
+        val minSpacing = (0.52f / sqrt(n.toFloat().coerceAtLeast(8f))).coerceIn(0.020f, 0.070f)
+        val minSpacingSq = minSpacing * minSpacing
+        val invCell = 1f / minSpacing.coerceAtLeast(0.02f)
+        val grid = HashMap<Long, MutableList<Int>>(n * 2)
+
+        repeat(2) {
+            grid.clear()
+            for (i in 0 until n) {
+                val key = packCell3D(
+                    floor(x[i] * invCell).toInt(),
+                    floor(y[i] * invCell).toInt(),
+                    floor(z[i] * invCell).toInt()
+                )
+                grid.getOrPut(key) { ArrayList(4) }.add(i)
+            }
+            for (i in 0 until n) {
+                val cx = floor(x[i] * invCell).toInt()
+                val cy = floor(y[i] * invCell).toInt()
+                val cz = floor(z[i] * invCell).toInt()
+                for (ox in -1..1) {
+                    for (oy in -1..1) {
+                        for (oz in -1..1) {
+                            val bucket = grid[packCell3D(cx + ox, cy + oy, cz + oz)] ?: continue
+                            for (j in bucket) {
+                                if (j <= i) continue
+                                var dx = x[i] - x[j]
+                                var dy = y[i] - y[j]
+                                var dz = z[i] - z[j]
+                                val dSq = dx * dx + dy * dy + dz * dz
+                                if (dSq >= minSpacingSq) continue
+                                if (dSq < 1e-8f) {
+                                    val angle = (i * 2.3999632f) + j * 0.7f
+                                    dx = cos(angle) * 0.005f
+                                    dy = sin(angle) * 0.005f
+                                    dz = if ((i + j) % 2 == 0) 0.003f else -0.003f
+                                }
+                                val d = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-5f)
+                                val push = (minSpacing - d) * 0.42f
+                                val px = (dx / d) * push
+                                val py = (dy / d) * push
+                                val pz = (dz / d) * push
+                                x[i] += px; y[i] += py; z[i] += pz
+                                x[j] -= px; y[j] -= py; z[j] -= pz
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun percentileFloat(values: FloatArray, q: Float): Float {
+        if (values.isEmpty()) return 0f
+        val sample = if (values.size <= 4096) {
+            values.copyOf()
+        } else {
+            val step = values.size.toDouble() / 4096.0
+            FloatArray(4096) { idx -> values[(idx * step).toInt().coerceIn(0, values.lastIndex)] }
+        }
+        sample.sort()
+        val pos = ((sample.size - 1) * q.coerceIn(0f, 1f)).toInt().coerceIn(0, sample.lastIndex)
+        return sample[pos]
+    }
+
+    /**
+     * Median-centered 92nd-percentile normalization with smooth radial soft-compression for
+     * extreme outliers. Ensures the user sits fairly in the middle of the cloud in 360° mode
+     * and prevents a few outlier photos from squishing 95% of the library into a tight clump.
+     */
     private fun normalizeCoords(x: FloatArray, y: FloatArray, z: FloatArray) {
         val n = x.size
         if (n == 0) return
-        var minX = Float.POSITIVE_INFINITY; var maxX = Float.NEGATIVE_INFINITY
-        var minY = Float.POSITIVE_INFINITY; var maxY = Float.NEGATIVE_INFINITY
-        var minZ = Float.POSITIVE_INFINITY; var maxZ = Float.NEGATIVE_INFINITY
         for (i in 0 until n) {
             if (!x[i].isFinite()) x[i] = 0f
             if (!y[i].isFinite()) y[i] = 0f
             if (!z[i].isFinite()) z[i] = 0f
-            if (x[i] < minX) minX = x[i]; if (x[i] > maxX) maxX = x[i]
-            if (y[i] < minY) minY = y[i]; if (y[i] > maxY) maxY = y[i]
-            if (z[i] < minZ) minZ = z[i]; if (z[i] > maxZ) maxZ = z[i]
         }
-        val midX = (minX + maxX) * 0.5f
-        val midY = (minY + maxY) * 0.5f
-        val midZ = (minZ + maxZ) * 0.5f
-        val halfSpan = maxOf(
-            (maxX - minX) * 0.5f,
-            (maxY - minY) * 0.5f,
-            (maxZ - minZ) * 0.5f,
-            1e-5f
-        )
-        val inv = 1f / halfSpan
+        val medX = if (n <= 4) x.average().toFloat() else percentileFloat(x, 0.50f)
+        val medY = if (n <= 4) y.average().toFloat() else percentileFloat(y, 0.50f)
+        val medZ = if (n <= 4) z.average().toFloat() else percentileFloat(z, 0.50f)
+
+        val radii = FloatArray(n) { i ->
+            val dx = x[i] - medX
+            val dy = y[i] - medY
+            val dz = z[i] - medZ
+            sqrt(dx * dx + dy * dy + dz * dz)
+        }
+        val p92Radius = percentileFloat(radii, 0.92f).coerceAtLeast(1e-5f)
+        val coreLimit = 0.86f
+        val baseScale = coreLimit / p92Radius
+
         for (i in 0 until n) {
-            x[i] = ((x[i] - midX) * inv).coerceIn(-1f, 1f)
-            y[i] = ((y[i] - midY) * inv).coerceIn(-1f, 1f)
-            z[i] = ((z[i] - midZ) * inv).coerceIn(-1f, 1f)
+            var nx = (x[i] - medX) * baseScale
+            var ny = (y[i] - medY) * baseScale
+            var nz = (z[i] - medZ) * baseScale
+            val rn = sqrt(nx * nx + ny * ny + nz * nz)
+            if (rn > coreLimit) {
+                val excess = rn - coreLimit
+                val compressed = coreLimit + 0.13f * (excess / (excess + 0.45f))
+                val s = compressed / rn
+                nx *= s; ny *= s; nz *= s
+            }
+            x[i] = nx.coerceIn(-1f, 1f)
+            y[i] = ny.coerceIn(-1f, 1f)
+            z[i] = nz.coerceIn(-1f, 1f)
         }
     }
 

@@ -1,10 +1,21 @@
 package com.amresalehin.emregallery.ui
 
+import android.content.Context
 import android.graphics.Paint
 import android.graphics.RectF
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -67,6 +78,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,6 +90,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -94,6 +107,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -106,16 +122,23 @@ import com.amresalehin.emregallery.semantic.EmbeddingSpatialGrid2D
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
-import kotlin.math.max
 import kotlin.math.ln
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
-private const val EMBEDDING_MIN_SCALE = ConstellationHeatmapRenderer.MIN_SCALE
-private const val EMBEDDING_MAX_SCALE = 8.0f
+private const val EMBEDDING_MIN_SCALE = 0.35f
+private const val EMBEDDING_MAX_SCALE = 28.0f
+private const val INTERIOR_3D_MIN_SCALE = 0.48f
+private const val INTERIOR_3D_MAX_SCALE = 12.0f
 private const val EMBEDDING_ZOOM_STEP = 1.35f
 private const val MAX_RENDERED_THUMBNAIL_NODES = 110
 private const val MAX_RENDERED_CLUSTER_BUBBLES = 40
@@ -157,10 +180,67 @@ private class Projection3DBuffers(capacity: Int) {
     val xs = FloatArray(capacity)
     val ys = FloatArray(capacity)
     val zs = FloatArray(capacity)
+    val camX = FloatArray(capacity)
+    val camY = FloatArray(capacity)
     val screenX = FloatArray(capacity)
     val screenY = FloatArray(capacity)
     val depth = FloatArray(capacity)
     val scale = FloatArray(capacity)
+    val visible = BooleanArray(capacity)
+}
+
+/**
+ * Shared screen-space collision culler for both 2D and 3D thumbnail layers.
+ * Keeps up to [maxCount] non-overlapping thumbnails in priority order and tracks
+ * hidden sibling counts per visible thumbnail for compact "+N" stack badges.
+ */
+private inline fun <T> declutterScreenThumbnails(
+    candidates: List<T>,
+    maxCount: Int,
+    spacingFactor: Float,
+    focusedUri: String?,
+    uriOf: (T) -> String,
+    screenXOf: (T) -> Float,
+    screenYOf: (T) -> Float,
+    radiusPxOf: (T) -> Float
+): Pair<List<T>, Map<String, Int>> {
+    val accepted = ArrayList<T>(min(candidates.size, maxCount))
+    val accX = FloatArray(maxCount)
+    val accY = FloatArray(maxCount)
+    val accR = FloatArray(maxCount)
+    val accUris = Array(maxCount) { "" }
+    val hiddenCounts = HashMap<String, Int>(32)
+
+    for (item in candidates) {
+        val uri = uriOf(item)
+        val sx = screenXOf(item)
+        val sy = screenYOf(item)
+        val rPx = radiusPxOf(item)
+        var occludedBy = -1
+        if (uri != focusedUri) {
+            for (a in 0 until accepted.size) {
+                val dx = sx - accX[a]
+                val dy = sy - accY[a]
+                val minDist = (rPx + accR[a]) * spacingFactor
+                if (dx * dx + dy * dy < minDist * minDist) {
+                    occludedBy = a
+                    break
+                }
+            }
+        }
+        if (occludedBy >= 0) {
+            val host = accUris[occludedBy]
+            hiddenCounts[host] = (hiddenCounts[host] ?: 0) + 1
+        } else if (accepted.size < maxCount) {
+            val slot = accepted.size
+            accepted.add(item)
+            accX[slot] = sx
+            accY[slot] = sy
+            accR[slot] = rPx
+            accUris[slot] = uri
+        }
+    }
+    return accepted to hiddenCounts
 }
 
 /**
@@ -191,16 +271,157 @@ fun KnowledgeScreen(
         viewModel.syncVisibleMedia(media)
     }
 
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val hasGyroscope = remember(context) {
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        sm?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null
+    }
+
+    var dynamicClusterColors by remember { mutableStateOf<Map<Int, Color>>(emptyMap()) }
+    LaunchedEffect(uiState.clusters) {
+        if (uiState.clusters.isEmpty()) {
+            dynamicClusterColors = emptyMap()
+        } else {
+            dynamicClusterColors = ClusterColorExtractor.extractClusterColors(
+                context = context,
+                clusters = uiState.clusters,
+                fallbackForCluster = ::clusterAccentColor
+            )
+        }
+    }
+
     var is3DMode by remember { mutableStateOf(false) }
+    var gyroEnabled by remember { mutableStateOf(false) }
+    var show3DHint by remember { mutableStateOf(false) }
     var selectedClusterId by remember { mutableStateOf<Int?>(null) }
     var focusedUri by remember { mutableStateOf<String?>(null) }
     var scale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
-    var yawRad by remember { mutableFloatStateOf(0.42f) }
-    var pitchRad by remember { mutableFloatStateOf(-0.28f) }
+    val yawAnim = remember { Animatable(0f) }
+    val pitchAnim = remember { Animatable(0f) }
+    val yawRad = yawAnim.value
+    val pitchRad = pitchAnim.value
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var graphExpanded by remember { mutableStateOf(false) }
     var drawerExpanded by remember { mutableStateOf(false) }
+
+    fun animateCamera3D(targetYaw: Float, targetPitch: Float, durationMs: Int = 360) {
+        val currentYaw = yawAnim.value
+        val shortestDelta = atan2(sin(targetYaw - currentYaw), cos(targetYaw - currentYaw))
+        val clampedPitch = targetPitch.coerceIn(-1.42f, 1.42f)
+        scope.launch {
+            launch {
+                yawAnim.animateTo(
+                    currentYaw + shortestDelta,
+                    animationSpec = tween(durationMs, easing = FastOutSlowInEasing)
+                )
+            }
+            launch {
+                pitchAnim.animateTo(
+                    clampedPitch,
+                    animationSpec = tween(durationMs, easing = FastOutSlowInEasing)
+                )
+            }
+        }
+    }
+
+    fun slewToNode3D(node: EmbeddingGraphNode) {
+        val sx = FloatArray(1); val sy = FloatArray(1); val sz = FloatArray(1)
+        EmbeddingGraphEngine.mapToInteriorShell(node.x, node.y, node.z, 0, sx, sy, sz)
+        animateCamera3D(atan2(sx[0], sz[0]), atan2(sy[0], hypot(sx[0], sz[0])))
+    }
+
+    fun stepZoom(factor: Float) {
+        val minS = if (is3DMode) INTERIOR_3D_MIN_SCALE else EMBEDDING_MIN_SCALE
+        val maxS = if (is3DMode) INTERIOR_3D_MAX_SCALE else EMBEDDING_MAX_SCALE
+        val oldScale = scale
+        val newScale = (oldScale * factor).coerceIn(minS, maxS)
+        if (!is3DMode) {
+            val ratio = newScale / oldScale
+            panOffset = clampEmbeddingPan(Offset(panOffset.x * ratio, panOffset.y * ratio), newScale, canvasSize)
+        }
+        scale = newScale
+    }
+
+    LaunchedEffect(is3DMode) {
+        if (is3DMode) {
+            show3DHint = true
+            delay(4200L)
+            show3DHint = false
+        } else {
+            show3DHint = false
+            gyroEnabled = false
+        }
+    }
+
+    val currentScaleForGyro by rememberUpdatedState(scale)
+    DisposableEffect(is3DMode, gyroEnabled, hasGyroscope, lifecycleOwner) {
+        if (!is3DMode || !gyroEnabled || !hasGyroscope) {
+            onDispose { }
+        } else {
+            val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            val gyro = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+            var lastTimestampNs = 0L
+
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    val prev = lastTimestampNs
+                    lastTimestampNs = event.timestamp
+                    if (prev == 0L || yawAnim.isRunning || pitchAnim.isRunning) return
+
+                    val dt = ((event.timestamp - prev) * 1e-9f).coerceIn(0f, 0.05f)
+                    val wx = event.values[0]
+                    val wy = event.values[1]
+                    val pitchRate = if (abs(wx) > 0.015f) wx else 0f
+                    val yawRate = if (abs(wy) > 0.015f) wy else 0f
+                    if (pitchRate == 0f && yawRate == 0f) return
+
+                    val damp = 1f / currentScaleForGyro.coerceIn(0.65f, INTERIOR_3D_MAX_SCALE)
+                    scope.launch {
+                        if (yawRate != 0f) {
+                            yawAnim.snapTo(yawAnim.value - yawRate * dt * damp)
+                        }
+                        if (pitchRate != 0f) {
+                            pitchAnim.snapTo(
+                                (pitchAnim.value - pitchRate * dt * damp).coerceIn(-1.42f, 1.42f)
+                            )
+                        }
+                    }
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            }
+
+            fun register() {
+                lastTimestampNs = 0L
+                if (gyro != null) {
+                    sensorManager.registerListener(listener, gyro, SensorManager.SENSOR_DELAY_GAME)
+                }
+            }
+
+            fun unregister() {
+                sensorManager?.unregisterListener(listener)
+                lastTimestampNs = 0L
+            }
+
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> register()
+                    Lifecycle.Event.ON_PAUSE -> unregister()
+                    else -> Unit
+                }
+            }
+            register()
+            lifecycleOwner.lifecycle.addObserver(observer)
+
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                unregister()
+            }
+        }
+    }
 
     LaunchedEffect(focusedUri) {
         viewModel.loadSimilarNeighbors(focusedUri)
@@ -281,10 +502,16 @@ fun KnowledgeScreen(
 
     fun fitToNormalizedUris(targetUris: Set<String>?, minScale: Float = 1.0f) {
         if (is3DMode) {
-            scale = 1.05f
+            scale = 1f
             panOffset = Offset.Zero
-            yawRad = 0.42f
-            pitchRad = -0.28f
+            val firstTarget = targetUris?.firstOrNull()?.let { uri ->
+                visibleIndexByUri[uri]?.let { visibleNodes[it] }
+            }
+            if (firstTarget != null) {
+                slewToNode3D(firstTarget)
+            } else {
+                animateCamera3D(0f, 0f)
+            }
             return
         }
         val w = canvasSize.width.toFloat()
@@ -458,6 +685,12 @@ fun KnowledgeScreen(
                     is3DMode = !is3DMode
                     scale = 1f
                     panOffset = Offset.Zero
+                    if (is3DMode) {
+                        scope.launch {
+                            yawAnim.snapTo(0f)
+                            pitchAnim.snapTo(0f)
+                        }
+                    }
                 },
                 onFitToContainer = {
                     focusedUri = null
@@ -506,8 +739,13 @@ fun KnowledgeScreen(
                     spatialGrid = spatialGrid,
                     edges = visibleEdges,
                     clusters = if (selectedClusterId == null) uiState.clusters else uiState.clusters.filter { it.id == selectedClusterId },
+                    dynamicClusterColors = dynamicClusterColors,
                     isLoading = uiState.isLoading || uiState.isComputingLayout,
                     is3DMode = is3DMode,
+                    hasGyroscope = hasGyroscope,
+                    gyroEnabled = gyroEnabled,
+                    show3DHint = show3DHint,
+                    onToggleGyro = { gyroEnabled = !gyroEnabled },
                     focusedUri = focusedUri,
                     focusedNeighborUris = focusedNeighborUriSet,
                     searchActive = searchActive,
@@ -540,20 +778,57 @@ fun KnowledgeScreen(
                         scale = newScale
                     },
                     onOrbit3D = { dragX, dragY ->
-                        val sensitivity = 0.0085f / scale.coerceIn(0.8f, 2.2f)
-                        yawRad += dragX * sensitivity
-                        pitchRad = (pitchRad + dragY * sensitivity).coerceIn(-1.42f, 1.42f)
+                        if (show3DHint) show3DHint = false
+                        val sensitivity = 0.0048f / scale.coerceIn(INTERIOR_3D_MIN_SCALE, INTERIOR_3D_MAX_SCALE)
+                        scope.launch {
+                            yawAnim.snapTo(yawAnim.value - dragX * sensitivity)
+                            pitchAnim.snapTo((pitchAnim.value - dragY * sensitivity).coerceIn(-1.42f, 1.42f))
+                        }
                     },
                     onZoom3D = { zoom ->
-                        scale = (scale * zoom).coerceIn(EMBEDDING_MIN_SCALE, EMBEDDING_MAX_SCALE)
+                        if (show3DHint) show3DHint = false
+                        scale = (scale * zoom).coerceIn(INTERIOR_3D_MIN_SCALE, INTERIOR_3D_MAX_SCALE)
+                    },
+                    onTwoFingerTap = {
+                        if (show3DHint) show3DHint = false
+                        stepZoom(1f / EMBEDDING_ZOOM_STEP)
+                    },
+                    onTwoFingerDoubleTap = {
+                        if (show3DHint) show3DHint = false
+                        if (is3DMode) {
+                            animateCamera3D(yawAnim.value + PI.toFloat(), 0f, durationMs = 460)
+                        } else {
+                            fitToNormalizedUris(null, minScale = 1f)
+                        }
+                    },
+                    onThreeFingerTap = {
+                        if (show3DHint) show3DHint = false
+                        focusedUri = null
+                        selectedClusterId = null
+                        scale = 1f
+                        if (is3DMode) {
+                            animateCamera3D(0f, 0f, durationMs = 380)
+                        } else {
+                            panOffset = Offset.Zero
+                        }
                     },
                     onDoubleTap = { tap ->
+                        if (show3DHint) show3DHint = false
                         if (is3DMode) {
                             if (scale > 1.35f) {
                                 scale = 1f
-                                yawRad = 0.42f
-                                pitchRad = -0.28f
                             } else {
+                                val focal = min(canvasSize.width.toFloat(), canvasSize.height.toFloat()) *
+                                    EmbeddingGraphEngine.INTERIOR_FOCAL_FACTOR * scale
+                                if (focal > 1f) {
+                                    val dx = tap.x - canvasSize.width * 0.5f
+                                    val dy = tap.y - canvasSize.height * 0.5f
+                                    animateCamera3D(
+                                        yawAnim.value + atan2(dx, focal),
+                                        pitchAnim.value + atan2(dy, focal),
+                                        durationMs = 280
+                                    )
+                                }
                                 scale = 2.2f
                             }
                         } else {
@@ -580,33 +855,10 @@ fun KnowledgeScreen(
                             }
                         }
                     },
-                    onZoomIn = {
-                        val oldScale = scale
-                        val newScale = (oldScale * EMBEDDING_ZOOM_STEP).coerceIn(EMBEDDING_MIN_SCALE, EMBEDDING_MAX_SCALE)
-                        if (!is3DMode) {
-                            val ratio = newScale / oldScale
-                            panOffset = clampEmbeddingPan(
-                                Offset(panOffset.x * ratio, panOffset.y * ratio),
-                                newScale,
-                                canvasSize
-                            )
-                        }
-                        scale = newScale
-                    },
-                    onZoomOut = {
-                        val oldScale = scale
-                        val newScale = (oldScale / EMBEDDING_ZOOM_STEP).coerceIn(EMBEDDING_MIN_SCALE, EMBEDDING_MAX_SCALE)
-                        if (!is3DMode) {
-                            val ratio = newScale / oldScale
-                            panOffset = clampEmbeddingPan(
-                                Offset(panOffset.x * ratio, panOffset.y * ratio),
-                                newScale,
-                                canvasSize
-                            )
-                        }
-                        scale = newScale
-                    },
+                    onZoomIn = { stepZoom(EMBEDDING_ZOOM_STEP) },
+                    onZoomOut = { stepZoom(1f / EMBEDDING_ZOOM_STEP) },
                     onTapPhoto = { uri ->
+                        if (show3DHint) show3DHint = false
                         if (focusedUri == uri) {
                             val item = mediaByUri[uri]
                             if (item != null) {
@@ -614,7 +866,9 @@ fun KnowledgeScreen(
                             }
                         } else {
                             focusedUri = uri
-                            if (!is3DMode) {
+                            if (is3DMode) {
+                                visibleIndexByUri[uri]?.let { slewToNode3D(visibleNodes[it]) }
+                            } else {
                                 val target = LinkedHashSet<String>().apply {
                                     add(uri)
                                     for (edge in visibleEdges) {
@@ -891,8 +1145,13 @@ private fun EmbeddingGraphCanvasCard(
     spatialGrid: EmbeddingSpatialGrid2D,
     edges: List<EmbeddingGraphEdge>,
     clusters: List<EmbeddingCluster>,
+    dynamicClusterColors: Map<Int, Color>,
     isLoading: Boolean,
     is3DMode: Boolean,
+    hasGyroscope: Boolean,
+    gyroEnabled: Boolean,
+    show3DHint: Boolean,
+    onToggleGyro: () -> Unit,
     focusedUri: String?,
     focusedNeighborUris: Set<String>,
     searchActive: Boolean,
@@ -909,6 +1168,9 @@ private fun EmbeddingGraphCanvasCard(
     onTransform2D: (centroid: Offset, pan: Offset, zoom: Float) -> Unit,
     onOrbit3D: (dragX: Float, dragY: Float) -> Unit,
     onZoom3D: (zoom: Float) -> Unit,
+    onTwoFingerTap: () -> Unit,
+    onTwoFingerDoubleTap: () -> Unit,
+    onThreeFingerTap: () -> Unit,
     onDoubleTap: (Offset) -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
@@ -926,6 +1188,11 @@ private fun EmbeddingGraphCanvasCard(
     val primaryColor = MaterialTheme.colorScheme.primary
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
     val surfaceColor = MaterialTheme.colorScheme.surface
+    val onSurfaceColor = MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariantColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val resolveClusterColor: (Int) -> Color = remember(dynamicClusterColors) {
+        { cid -> dynamicClusterColors[cid] ?: clusterAccentColor(cid) }
+    }
 
     val bitmapPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
@@ -965,14 +1232,37 @@ private fun EmbeddingGraphCanvasCard(
         for (i in nodes3D.indices) map[nodes3D[i].uri] = i
         map
     }
-    // Zero-allocation primitive buffers for 3D projection
+    // Precomputed 3D cluster nebula centers on the interior globe shell (zero per-frame allocs)
+    val clusterNebulae3D = remember(clusters, is3DMode) {
+        if (!is3DMode || clusters.isEmpty()) {
+            Triple(FloatArray(0), FloatArray(0), FloatArray(0)) to (IntArray(0) to IntArray(0))
+        } else {
+            val multi = clusters.filter { it.memberUris.size >= 2 }.take(32)
+            val cxArr = FloatArray(multi.size)
+            val cyArr = FloatArray(multi.size)
+            val czArr = FloatArray(multi.size)
+            val idArr = IntArray(multi.size)
+            val szArr = IntArray(multi.size)
+            for (i in multi.indices) {
+                val cl = multi[i]
+                EmbeddingGraphEngine.mapToInteriorShell(
+                    cl.centerX, cl.centerY, cl.centerZ, i, cxArr, cyArr, czArr
+                )
+                idArr[i] = cl.id
+                szArr[i] = cl.memberUris.size
+            }
+            Triple(cxArr, cyArr, czArr) to (idArr to szArr)
+        }
+    }
+
+    // Zero-allocation primitive buffers for 360° interior globe projection
     val buffers3D = remember(nodes3D) {
         Projection3DBuffers(nodes3D.size).also { buf ->
             for (i in nodes3D.indices) {
                 val n = nodes3D[i]
-                buf.xs[i] = n.x
-                buf.ys[i] = n.y
-                buf.zs[i] = n.z
+                EmbeddingGraphEngine.mapToInteriorShell(
+                    n.x, n.y, n.z, i, buf.xs, buf.ys, buf.zs
+                )
             }
         }
     }
@@ -994,7 +1284,10 @@ private fun EmbeddingGraphCanvasCard(
                 outScreenX = buffers3D.screenX,
                 outScreenY = buffers3D.screenY,
                 outDepth = buffers3D.depth,
-                outScale = buffers3D.scale
+                outScale = buffers3D.scale,
+                outVisible = buffers3D.visible,
+                outCamX = buffers3D.camX,
+                outCamY = buffers3D.camY
             )
             true
         }
@@ -1060,13 +1353,14 @@ private fun EmbeddingGraphCanvasCard(
         }
     }
 
-    val heatmapSignature = remember(nodes.size, clusters.size, focusedUri, searchMatchUris, is3DMode, selectedClusterId) {
+    val heatmapSignature = remember(nodes.size, clusters.size, focusedUri, searchMatchUris, is3DMode, selectedClusterId, dynamicClusterColors) {
         var h = nodes.size
         h = 31 * h + clusters.size
         h = 31 * h + (focusedUri?.hashCode() ?: 0)
         h = 31 * h + searchMatchUris.hashCode()
         h = 31 * h + (selectedClusterId ?: -1)
         h = 31 * h + if (is3DMode) 1 else 0
+        h = 31 * h + dynamicClusterColors.hashCode()
         h
     }
     val heatmapKey = remember(canvasSize, scale, panOffset, heatmapSignature) {
@@ -1104,7 +1398,8 @@ private fun EmbeddingGraphCanvasCard(
                 val sx = c.centerX * span * captureScale + cx + capturePan.x
                 val sy = c.centerY * span * captureScale + cy + capturePan.y
                 val w = (1.2f + ln(c.memberUris.size.toFloat().coerceAtLeast(1f)) * 0.85f).coerceIn(1.2f, 5.0f)
-                pts.add(ConstellationHeatmapPoint(x = sx, y = sy, weight = w))
+                val rgb = resolveClusterColor(c.id).toArgb() and 0x00FFFFFF
+                pts.add(ConstellationHeatmapPoint(x = sx, y = sy, weight = w, colorRgb = rgb))
             }
         } else {
             for (idx in viewportIndices2D) {
@@ -1117,7 +1412,8 @@ private fun EmbeddingGraphCanvasCard(
                     searchActive -> if (node.uri in searchMatchUris) baseW * 1.25f else baseW * 0.14f
                     else -> baseW
                 }
-                pts.add(ConstellationHeatmapPoint(x = sx, y = sy, weight = w))
+                val rgb = resolveClusterColor(node.clusterId).toArgb() and 0x00FFFFFF
+                pts.add(ConstellationHeatmapPoint(x = sx, y = sy, weight = w, colorRgb = rgb))
             }
         }
 
@@ -1145,8 +1441,8 @@ private fun EmbeddingGraphCanvasCard(
         }
     }
 
-    // Prioritized photo thumbnails to render as Compose AsyncImages (capped at 110 for 60fps)
-    val renderedPhotoNodes = remember(
+    // Zoom-adaptive screen-space decluttered photo thumbnails + hidden stack counts (+N badges)
+    val renderedPhotoDecluttered = remember(
         nodes,
         nodes3D,
         viewportIndices2D,
@@ -1158,22 +1454,24 @@ private fun EmbeddingGraphCanvasCard(
         scale,
         panOffset,
         canvasSize,
+        densityPxPerDp,
         focusedUri,
         focusedNeighborUris,
         searchActive,
         searchMatchUris
     ) {
         if (showClusterBubbles2D || canvasSize.width <= 0 || canvasSize.height <= 0) {
-            emptyList()
+            emptyList<EmbeddingGraphNode>() to emptyMap<String, Int>()
         } else if (is3DMode) {
             if (!projected3DReady) {
-                emptyList()
+                emptyList<EmbeddingGraphNode>() to emptyMap<String, Int>()
             } else {
                 val w = canvasSize.width.toFloat()
                 val h = canvasSize.height.toFloat()
                 val margin = 56f
-                val candidates = ArrayList<Int>(min(nodes3D.size, 256))
+                val candidates = ArrayList<Int>(min(nodes3D.size, 320))
                 for (i in nodes3D.indices) {
+                    if (!buffers3D.visible[i]) continue
                     val sx = buffers3D.screenX[i]
                     val sy = buffers3D.screenY[i]
                     if (sx in -margin..(w + margin) && sy in -margin..(h + margin)) {
@@ -1184,23 +1482,55 @@ private fun EmbeddingGraphCanvasCard(
                     compareByDescending<Int> { nodes3D[it].uri == focusedUri }
                         .thenByDescending { hasFocus && nodes3D[it].uri in focusedNeighborUris }
                         .thenByDescending { searchActive && nodes3D[it].uri in searchMatchUris }
-                        .thenByDescending { buffers3D.depth[it] }
+                        .thenBy { buffers3D.depth[it] } // smaller camZ = closer to viewer
                 )
-                val top = candidates.take(MAX_RENDERED_THUMBNAIL_NODES)
-                // Painter's algorithm: draw back-to-front
-                top.sortedBy { buffers3D.depth[it] }.map { nodes3D[it] }
+
+                val (accepted, hiddenCounts) = declutterScreenThumbnails(
+                    candidates = candidates,
+                    maxCount = MAX_RENDERED_THUMBNAIL_NODES,
+                    spacingFactor = 0.72f,
+                    focusedUri = focusedUri,
+                    uriOf = { nodes3D[it].uri },
+                    screenXOf = { buffers3D.screenX[it] },
+                    screenYOf = { buffers3D.screenY[it] },
+                    radiusPxOf = { idx ->
+                        val baseDp = if (nodes3D[idx].uri == focusedUri) 44f else 28f
+                        (baseDp * buffers3D.scale[idx]).coerceIn(14f, 76f) * 0.5f * densityPxPerDp
+                    }
+                )
+                // Painter's algorithm: draw farthest first (larger camZ), closest on top
+                accepted.sortedByDescending { buffers3D.depth[it] }.map { nodes3D[it] } to hiddenCounts
             }
         } else {
-            val candidates = ArrayList<EmbeddingGraphNode>(viewportIndices2D.size)
-            for (idx in viewportIndices2D) candidates.add(nodes[idx])
-            candidates.sortedWith(
-                compareByDescending<EmbeddingGraphNode> { it.uri == focusedUri }
-                    .thenByDescending { hasFocus && it.uri in focusedNeighborUris }
-                    .thenByDescending { searchActive && it.uri in searchMatchUris }
-                    .thenByDescending { it.degree }
-            ).take(MAX_RENDERED_THUMBNAIL_NODES)
+            val cx = canvasSize.width * 0.5f
+            val cy = canvasSize.height * 0.5f
+            val span = min(canvasSize.width.toFloat(), canvasSize.height.toFloat()) * 0.41f
+            val zoomScale = scale.coerceIn(0.85f, 1.75f)
+            val candidates = ArrayList<EmbeddingGraphNode>(viewportIndices2D.size).apply {
+                for (idx in viewportIndices2D) add(nodes[idx])
+                sortWith(
+                    compareByDescending<EmbeddingGraphNode> { it.uri == focusedUri }
+                        .thenByDescending { hasFocus && it.uri in focusedNeighborUris }
+                        .thenByDescending { searchActive && it.uri in searchMatchUris }
+                        .thenByDescending { it.degree }
+                )
+            }
+            declutterScreenThumbnails(
+                candidates = candidates,
+                maxCount = MAX_RENDERED_THUMBNAIL_NODES,
+                spacingFactor = 0.74f,
+                focusedUri = focusedUri,
+                uriOf = { it.uri },
+                screenXOf = { it.x * span * scale + cx + panOffset.x },
+                screenYOf = { it.y * span * scale + cy + panOffset.y },
+                radiusPxOf = { node ->
+                    (if (node.uri == focusedUri) 46f else 30f) * (0.72f + 0.28f * zoomScale) * 0.5f * densityPxPerDp
+                }
+            )
         }
     }
+    val renderedPhotoNodes = renderedPhotoDecluttered.first
+    val hiddenStackCounts = renderedPhotoDecluttered.second
 
     // Bounded edge list for Canvas drawing (never loops over 200k edges per frame)
     val drawnEdges = remember(edges, focusedUri, searchActive, searchMatchUris, is3DMode, node3DIndexByUri) {
@@ -1275,6 +1605,9 @@ private fun EmbeddingGraphCanvasCard(
                 val currentOnTransform2D by rememberUpdatedState(onTransform2D)
                 val currentOnOrbit3D by rememberUpdatedState(onOrbit3D)
                 val currentOnZoom3D by rememberUpdatedState(onZoom3D)
+                val currentOnTwoFingerTap by rememberUpdatedState(onTwoFingerTap)
+                val currentOnTwoFingerDoubleTap by rememberUpdatedState(onTwoFingerDoubleTap)
+                val currentOnThreeFingerTap by rememberUpdatedState(onThreeFingerTap)
                 val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
                 val currentOnTapPhoto by rememberUpdatedState(onTapPhoto)
                 val currentOnTapClusterBubble by rememberUpdatedState(onTapClusterBubble)
@@ -1287,10 +1620,13 @@ private fun EmbeddingGraphCanvasCard(
                         .fillMaxSize()
                         .onSizeChanged(onCanvasSizeChanged)
                         .pointerInput(Unit) {
+                            var lastTwoFingerTapMs = 0L
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false)
+                                val downTimeMs = SystemClock.uptimeMillis()
                                 val touchSlop = viewConfiguration.touchSlop
                                 var pastTouchSlop = false
+                                var maxPointerCount = 1
                                 var zoomAccum = 1f
                                 var panAccum = Offset.Zero
 
@@ -1300,6 +1636,8 @@ private fun EmbeddingGraphCanvasCard(
                                     if (canceled) break
 
                                     val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount > maxPointerCount) maxPointerCount = pressedCount
+
                                     val zoomChange = event.calculateZoom()
                                     val panChange = event.calculatePan()
                                     val centroid = event.calculateCentroid(useCurrent = true)
@@ -1328,8 +1666,27 @@ private fun EmbeddingGraphCanvasCard(
                                         event.changes.forEach { change ->
                                             if (change.pressed) change.consume()
                                         }
+                                    } else if (maxPointerCount >= 2 && pressedCount == 0) {
+                                        event.changes.forEach { it.consume() }
                                     }
                                 } while (event.changes.any { it.pressed })
+
+                                val elapsedMs = SystemClock.uptimeMillis() - downTimeMs
+                                if (!pastTouchSlop && maxPointerCount >= 2 && elapsedMs <= 340L) {
+                                    val now = SystemClock.uptimeMillis()
+                                    if (maxPointerCount >= 3) {
+                                        lastTwoFingerTapMs = 0L
+                                        currentOnThreeFingerTap()
+                                    } else {
+                                        if (now - lastTwoFingerTapMs <= viewConfiguration.doubleTapTimeoutMillis) {
+                                            lastTwoFingerTapMs = 0L
+                                            currentOnTwoFingerDoubleTap()
+                                        } else {
+                                            lastTwoFingerTapMs = now
+                                            currentOnTwoFingerTap()
+                                        }
+                                    }
+                                }
                             }
                         }
                         .pointerInput(Unit) {
@@ -1381,23 +1738,25 @@ private fun EmbeddingGraphCanvasCard(
                                         // Front-to-back depth-aware hit test: foreground photos win over occluded ones
                                         for (node in currentRenderedPhotoNodes.asReversed()) {
                                             val i3 = idxMap[node.uri] ?: continue
+                                            if (!buf.visible[i3]) continue
                                             val sx = buf.screenX[i3]
                                             val sy = buf.screenY[i3]
                                             val baseDp = if (node.uri == focused) 44f else 28f
-                                            val cardHalfPx = (baseDp * buf.scale[i3]).coerceIn(16f, 54f) * 0.5f * densityPxPerDp
+                                            val cardHalfPx = (baseDp * buf.scale[i3]).coerceIn(14f, 76f) * 0.5f * densityPxPerDp
                                             val hitRadius = max(cardHalfPx + tapPadPx, tapRadiusPx * 0.85f)
                                             if (hypot(sx - tap.x, sy - tap.y) <= hitRadius) {
                                                 currentOnTapPhoto(node.uri)
                                                 return@detectTapGestures
                                             }
                                         }
-                                        // Fallback: front-most visible 3D dot near tap
+                                        // Fallback: closest visible 3D dot near tap (smaller camZ = closer)
                                         var bestDotUri: String? = null
-                                        var bestDepth = Float.NEGATIVE_INFINITY
+                                        var bestDepth = Float.POSITIVE_INFINITY
                                         val n3d = currentNodes3D
                                         for (i in n3d.indices) {
+                                            if (!buf.visible[i]) continue
                                             val d = hypot(buf.screenX[i] - tap.x, buf.screenY[i] - tap.y)
-                                            if (d <= dotTapRadiusPx && buf.depth[i] > bestDepth) {
+                                            if (d <= dotTapRadiusPx && buf.depth[i] < bestDepth) {
                                                 bestDepth = buf.depth[i]
                                                 bestDotUri = n3d[i].uri
                                             }
@@ -1443,11 +1802,45 @@ private fun EmbeddingGraphCanvasCard(
                             )
                         }
                 ) {
-                    // Layer 1: Heatmap (2D) + Bounded Similarity Edges + Viewport/3D Dots
+                    // Layer 1: Spatial Underlay (2D Atlas / 3D Celestial Dome) + Heatmap + Edges + Dots
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val cx = size.width * 0.5f
                         val cy = size.height * 0.5f
                         val span = min(size.width, size.height) * 0.41f
+
+                        if (is3DMode) {
+                            val (coords, meta) = clusterNebulae3D
+                            val (cxs, cys, czs) = coords
+                            val (cIds, cSizes) = meta
+                            with(ConstellationUnderlayRenderer) {
+                                drawCelestialDome3D(
+                                    yawRad = yawRad,
+                                    pitchRad = pitchRad,
+                                    scale = scale,
+                                    clusterCenters3DX = cxs,
+                                    clusterCenters3DY = cys,
+                                    clusterCenters3DZ = czs,
+                                    clusterIds = cIds,
+                                    clusterSizes = cSizes,
+                                    outlineColor = outlineColor,
+                                    onSurfaceColor = onSurfaceColor,
+                                    onSurfaceVariant = onSurfaceVariantColor,
+                                    primaryColor = primaryColor,
+                                    clusterAccent = resolveClusterColor
+                                )
+                            }
+                        } else {
+                            with(ConstellationUnderlayRenderer) {
+                                drawSemanticAtlas2D(
+                                    scale = scale,
+                                    panOffset = panOffset,
+                                    clusters = clusters,
+                                    outlineColor = outlineColor,
+                                    onSurfaceVariant = onSurfaceVariantColor,
+                                    clusterAccent = resolveClusterColor
+                                )
+                            }
+                        }
 
                         if (!is3DMode) {
                             val hm = renderedHeatmap
@@ -1456,7 +1849,10 @@ private fun EmbeddingGraphCanvasCard(
                                 val left = (-cx - hm.capturedPan.x) * ratio + cx + panOffset.x
                                 val top = (-cy - hm.capturedPan.y) * ratio + cy + panOffset.y
                                 val dst = RectF(left, top, left + size.width * ratio, top + size.height * ratio)
+                                val deepZoomFade = (1f - ((scale - 6f) / 10f).coerceIn(0f, 0.82f))
+                                bitmapPaint.alpha = (deepZoomFade * 255f).roundToInt().coerceIn(38, 255)
                                 drawContext.canvas.nativeCanvas.drawBitmap(hm.bitmap, null, dst, bitmapPaint)
+                                bitmapPaint.alpha = 255
                             }
                         }
 
@@ -1476,9 +1872,23 @@ private fun EmbeddingGraphCanvasCard(
                                     if (!projected3DReady) continue
                                     val i1 = node3DIndexByUri[edge.sourceUri] ?: continue
                                     val i2 = node3DIndexByUri[edge.targetUri] ?: continue
-                                    startX = buffers3D.screenX[i1]; startY = buffers3D.screenY[i1]
-                                    endX = buffers3D.screenX[i2]; endY = buffers3D.screenY[i2]
-                                    depthFactor = ((buffers3D.scale[i1] + buffers3D.scale[i2]) * 0.5f).coerceIn(0.35f, 1.15f)
+                                    val z1 = buffers3D.depth[i1]
+                                    val z2 = buffers3D.depth[i2]
+                                    val near = EmbeddingGraphEngine.INTERIOR_NEAR_PLANE
+                                    var clipped = false
+                                    var sx1 = 0f; var sy1 = 0f; var sx2 = 0f; var sy2 = 0f
+                                    val focal = min(size.width, size.height) * EmbeddingGraphEngine.INTERIOR_FOCAL_FACTOR * scale
+                                    ConstellationUnderlayRenderer.clipAndProjectSegment3D(
+                                        buffers3D.camX[i1], buffers3D.camY[i1], z1,
+                                        buffers3D.camX[i2], buffers3D.camY[i2], z2,
+                                        cx, cy, focal
+                                    ) { ax, ay, bx, by ->
+                                        sx1 = ax; sy1 = ay; sx2 = bx; sy2 = by; clipped = true
+                                    }
+                                    if (!clipped) continue
+                                    startX = sx1; startY = sy1; endX = sx2; endY = sy2
+                                    val avgZ = (max(z1, near) + max(z2, near)) * 0.5f
+                                    depthFactor = (1.15f - (avgZ - 0.4f) * 0.45f).coerceIn(0.28f, 1.15f)
                                 } else {
                                     val i1 = nodeIndexByUri[edge.sourceUri] ?: continue
                                     val i2 = nodeIndexByUri[edge.targetUri] ?: continue
@@ -1514,16 +1924,17 @@ private fun EmbeddingGraphCanvasCard(
                         // Background dots (spatially culled in 2D, bounded <= 900 in 3D)
                         if (is3DMode && projected3DReady) {
                             for (i in nodes3D.indices) {
+                                if (!buffers3D.visible[i]) continue
                                 val sx = buffers3D.screenX[i]
                                 val sy = buffers3D.screenY[i]
                                 if (sx < -16f || sx > size.width + 16f || sy < -16f || sy > size.height + 16f) continue
                                 val node = nodes3D[i]
                                 val dimmed = (hasFocus && node.uri !in focusedNeighborUris) ||
                                     (searchActive && node.uri !in searchMatchUris)
-                                val alpha = (0.28f + 0.58f * ((buffers3D.depth[i] + 1f) * 0.5f)).coerceIn(0.18f, 0.86f)
+                                val alpha = (0.90f - (buffers3D.depth[i] - 0.35f) * 0.45f).coerceIn(0.20f, 0.90f)
                                 drawCircle(
-                                    color = clusterAccentColor(node.clusterId).copy(alpha = if (dimmed) 0.12f else alpha),
-                                    radius = (3.2f * buffers3D.scale[i]).coerceIn(1.8f, 6.5f),
+                                    color = resolveClusterColor(node.clusterId).copy(alpha = if (dimmed) 0.12f else alpha),
+                                    radius = (3.2f * buffers3D.scale[i]).coerceIn(1.8f, 7.5f),
                                     center = Offset(sx, sy)
                                 )
                             }
@@ -1537,7 +1948,7 @@ private fun EmbeddingGraphCanvasCard(
                                 val dimmed = (hasFocus && node.uri !in focusedNeighborUris) ||
                                     (searchActive && node.uri !in searchMatchUris)
                                 drawCircle(
-                                    color = clusterAccentColor(node.clusterId).copy(alpha = if (dimmed) 0.12f else 0.55f),
+                                    color = resolveClusterColor(node.clusterId).copy(alpha = if (dimmed) 0.12f else 0.55f),
                                     radius = dotRadius,
                                     center = Offset(sx, sy)
                                 )
@@ -1573,7 +1984,7 @@ private fun EmbeddingGraphCanvasCard(
                                     Surface(
                                         shape = CircleShape,
                                         color = surfaceColor,
-                                        border = BorderStroke(2.dp, clusterAccentColor(cluster.id)),
+                                        border = BorderStroke(2.dp, resolveClusterColor(cluster.id)),
                                         shadowElevation = 3.dp,
                                         modifier = Modifier.fillMaxSize()
                                     ) {
@@ -1623,11 +2034,12 @@ private fun EmbeddingGraphCanvasCard(
 
                             if (is3DMode) {
                                 val i3 = node3DIndexByUri[node.uri] ?: continue
+                                if (!buffers3D.visible[i3]) continue
                                 sx = buffers3D.screenX[i3]
                                 sy = buffers3D.screenY[i3]
                                 val baseDp = if (isFocused) 44f else 28f
-                                diameterDpVal = (baseDp * buffers3D.scale[i3]).coerceIn(16f, 54f)
-                                val depthAlpha = (0.38f + 0.62f * ((buffers3D.depth[i3] + 1f) * 0.5f)).coerceIn(0.32f, 1f)
+                                diameterDpVal = (baseDp * buffers3D.scale[i3]).coerceIn(14f, 76f)
+                                val depthAlpha = (1.0f - (buffers3D.depth[i3] - 0.35f) * 0.40f).coerceIn(0.32f, 1f)
                                 nodeAlpha = when {
                                     hasFocus -> if (isHighlighted) 1f else 0.14f
                                     searchActive -> if (isHighlighted) 1f else 0.14f
@@ -1647,7 +2059,7 @@ private fun EmbeddingGraphCanvasCard(
 
                             val diameterDp = diameterDpVal.dp
                             val radiusPx = with(density) { (diameterDp / 2f).toPx() }
-                            val ringColor = if (isFocused) primaryColor else clusterAccentColor(node.clusterId)
+                            val ringColor = if (isFocused) primaryColor else resolveClusterColor(node.clusterId)
 
                             key("photo_${node.uri}") {
                                 Box(
@@ -1679,6 +2091,24 @@ private fun EmbeddingGraphCanvasCard(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
+                                    }
+                                    val stackCount = hiddenStackCounts[node.uri] ?: 0
+                                    if (stackCount > 0 && diameterDpVal >= 22f) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.inverseSurface,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .offset(x = 3.dp, y = 3.dp)
+                                        ) {
+                                            Text(
+                                                text = if (stackCount > 99) "+99" else "+$stackCount",
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1729,6 +2159,65 @@ private fun EmbeddingGraphCanvasCard(
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
+                    }
+                }
+
+                // Top-Left: Optional Gyroscope Toggle Pill (3D mode on gyro-equipped devices)
+                if (is3DMode && hasGyroscope && !isCompact) {
+                    Surface(
+                        onClick = onToggleGyro,
+                        shape = CircleShape,
+                        color = if (gyroEnabled) {
+                            MaterialTheme.colorScheme.inverseSurface
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.88f)
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = 10.dp, start = 10.dp)
+                            .testTag("embedding_graph_gyro_toggle")
+                    ) {
+                        Text(
+                            text = if (gyroEnabled) "Gyro On" else "Gyro",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (gyroEnabled) {
+                                MaterialTheme.colorScheme.inverseOnSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                // Bottom-Center: Auto-fading 3D Gesture Hint Pill
+                AnimatedVisibility(
+                    visible = is3DMode && show3DHint && !isCompact,
+                    enter = fadeIn(animationSpec = tween(220)),
+                    exit = fadeOut(animationSpec = tween(320)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.86f),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.testTag("embedding_graph_3d_hint_pill")
+                    ) {
+                        Text(
+                            text = "Drag 360° • 2-finger tap zoom out • 2×2-finger 180° • 3-finger reset",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
                     }
                 }
             }

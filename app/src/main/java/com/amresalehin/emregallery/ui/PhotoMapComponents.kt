@@ -773,9 +773,18 @@ fun PhotoMapPlacesTabContent(
     onSelectPlace: (MapPlaceItem) -> Unit,
     onEditPlace: (CustomMapPlace) -> Unit,
     onDeletePlace: (CustomMapPlace) -> Unit,
+    isExpanded: Boolean = false,
+    onToggleExpand: () -> Unit = {},
+    onSetExpanded: (Boolean) -> Unit = {},
+    cornerRadius: Dp = 20.dp,
+    outerPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val latestOnSetExpanded = rememberUpdatedState(onSetExpanded)
+    val dragThresholdPx = with(density) { 40.dp.toPx() }
+    val safeCornerRadius = cornerRadius.coerceAtLeast(0.dp)
     var searchQuery by remember { mutableStateOf("") }
     val trimmedQuery = searchQuery.trim()
 
@@ -797,11 +806,56 @@ fun PhotoMapPlacesTabContent(
     val hasAnyPlaces = customPlaceItems.isNotEmpty() || geocodedPlaces.isNotEmpty()
     val hasFilteredResults = filteredCustom.isNotEmpty() || filteredGeocoded.isNotEmpty()
 
-    Surface(
-        color = MaterialTheme.colorScheme.background,
-        modifier = modifier.fillMaxSize()
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(outerPadding)
+            .testTag("photo_map_places_drawer_card"),
+        shape = RoundedCornerShape(safeCornerRadius),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = if (safeCornerRadius > 0.5.dp) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        } else {
+            null
+        },
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isExpanded) 0.dp else 2.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(dragThresholdPx) {
+                        var cumulativeDrag = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { cumulativeDrag = 0f },
+                            onDragEnd = {
+                                if (cumulativeDrag < -dragThresholdPx) {
+                                    latestOnSetExpanded.value(true)
+                                } else if (cumulativeDrag > dragThresholdPx) {
+                                    latestOnSetExpanded.value(false)
+                                }
+                                cumulativeDrag = 0f
+                            },
+                            onDragCancel = { cumulativeDrag = 0f },
+                            onVerticalDrag = { _, dragAmount ->
+                                cumulativeDrag += dragAmount
+                            }
+                        )
+                    }
+                    .clickable(onClick = onToggleExpand)
+                    .padding(top = 8.dp, bottom = 4.dp)
+                    .testTag("photo_map_places_drawer_handle"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f))
+                )
+            }
+
             // Ente-style inline search bar across both custom places and reverse-geocoded places
             if (hasAnyPlaces) {
                 OutlinedTextField(

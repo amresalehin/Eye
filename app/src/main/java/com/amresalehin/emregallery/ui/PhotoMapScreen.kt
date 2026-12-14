@@ -375,7 +375,7 @@ fun PhotoMapScreen(
     val density = LocalDensity.current
     var collapsedDrawerHeightPx by remember { mutableIntStateOf(0) }
     val expansionFraction by animateFloatAsState(
-        targetValue = if (isDrawerExpanded && selectedTab == PhotoMapTab.EXPLORE) 1f else 0f,
+        targetValue = if (isDrawerExpanded) 1f else 0f,
         animationSpec = spring(dampingRatio = 1f, stiffness = 420f),
         label = "photo_map_drawer_expansion"
     )
@@ -418,8 +418,8 @@ fun PhotoMapScreen(
                     onFitAllPhotos = onFitAllPhotos,
                     selectedTab = selectedTab,
                     onSelectTab = { tab ->
-                        selectedTab = tab
-                        if (tab == PhotoMapTab.PLACES) {
+                        if (selectedTab != tab) {
+                            selectedTab = tab
                             isDrawerExpanded = false
                         }
                     },
@@ -451,46 +451,19 @@ fun PhotoMapScreen(
                         )
                     }
 
-                    if (selectedTab == PhotoMapTab.PLACES) {
-                        PhotoMapPlacesTabContent(
-                            customPlaceItems = uiState.customPlaceItems,
-                            geocodedPlaces = uiState.geocodedPlaces,
-                            isResolvingPlaces = uiState.isResolvingPlaces,
-                            focusedCustomPlaceId = uiState.focusedCustomPlaceId,
-                            onAddPlace = openAddPlaceDialog,
-                            onSelectPlace = { place ->
-                                selectedTab = PhotoMapTab.EXPLORE
-                                val custom = place.customPlace
-                                if (place.isCustom && custom != null) {
-                                    viewModel.focusCustomPlace(custom.id)
-                                    mapRef?.let { map ->
-                                        fitBounds(map, computeCustomPlaceBoundingBox(custom), animated = true)
-                                    }
-                                } else {
-                                    viewModel.focusCustomPlace(null)
-                                    mapRef?.let { map ->
-                                        val points = place.mediaItems.map { it.second }
-                                        if (points.isNotEmpty()) {
-                                            fitPointsToMap(map, points, animated = true)
-                                        } else {
-                                            focusSinglePhoto(map, GeoPoint(place.latitude, place.longitude), animated = true)
-                                        }
-                                    }
-                                }
-                            },
-                            onEditPlace = { place ->
-                                editingPlace = place
-                                pendingPlaceCenter = GeoPoint(place.latitude, place.longitude)
-                                showCreatePlaceDialog = true
-                            },
-                            onDeletePlace = { place ->
-                                viewModel.deleteCustomPlace(place.id)
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
                 }
             }
+
+            val drawerPadding = PaddingValues(
+                start = horizontalPadding,
+                end = horizontalPadding,
+                top = topPadding,
+                bottom = bottomPadding
+            )
+            val drawerModifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(drawerHeight)
 
             if (selectedTab == PhotoMapTab.EXPLORE) {
                 PhotoMapDetailsCard(
@@ -512,16 +485,50 @@ fun PhotoMapScreen(
                     onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
                     onSetExpanded = { isDrawerExpanded = it },
                     cornerRadius = cornerRadius,
-                    outerPadding = PaddingValues(
-                        start = horizontalPadding,
-                        end = horizontalPadding,
-                        top = topPadding,
-                        bottom = bottomPadding
-                    ),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(drawerHeight)
+                    outerPadding = drawerPadding,
+                    modifier = drawerModifier
+                )
+            } else {
+                PhotoMapPlacesTabContent(
+                    customPlaceItems = uiState.customPlaceItems,
+                    geocodedPlaces = uiState.geocodedPlaces,
+                    isResolvingPlaces = uiState.isResolvingPlaces,
+                    focusedCustomPlaceId = uiState.focusedCustomPlaceId,
+                    onAddPlace = openAddPlaceDialog,
+                    onSelectPlace = { place ->
+                        isDrawerExpanded = false
+                        val custom = place.customPlace
+                        if (place.isCustom && custom != null) {
+                            viewModel.focusCustomPlace(custom.id)
+                            mapRef?.let { map ->
+                                fitBounds(map, computeCustomPlaceBoundingBox(custom), animated = true)
+                            }
+                        } else {
+                            viewModel.focusCustomPlace(null)
+                            mapRef?.let { map ->
+                                val points = place.mediaItems.map { it.second }
+                                if (points.isNotEmpty()) {
+                                    fitPointsToMap(map, points, animated = true)
+                                } else {
+                                    focusSinglePhoto(map, GeoPoint(place.latitude, place.longitude), animated = true)
+                                }
+                            }
+                        }
+                    },
+                    onEditPlace = { place ->
+                        editingPlace = place
+                        pendingPlaceCenter = GeoPoint(place.latitude, place.longitude)
+                        showCreatePlaceDialog = true
+                    },
+                    onDeletePlace = { place ->
+                        viewModel.deleteCustomPlace(place.id)
+                    },
+                    isExpanded = isDrawerExpanded,
+                    onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
+                    onSetExpanded = { isDrawerExpanded = it },
+                    cornerRadius = cornerRadius,
+                    outerPadding = drawerPadding,
+                    modifier = drawerModifier
                 )
             }
         }

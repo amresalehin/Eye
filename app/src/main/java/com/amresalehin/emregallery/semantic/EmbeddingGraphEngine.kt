@@ -109,16 +109,20 @@ class EmbeddingSpatialGrid2D(
         if (cMinX > cMaxX || cMinY > cMaxY) return IntArray(0)
 
         var activeCells = 0
+        var totalAvailable = 0
         for (cy in cMinY..cMaxY) {
             val row = cy * gridDim
             for (cx in cMinX..cMaxX) {
-                if (cells[row + cx] != null) activeCells++
+                val bucket = cells[row + cx] ?: continue
+                activeCells++
+                totalAvailable += bucket.size
             }
         }
         if (activeCells == 0) return IntArray(0)
 
-        val perCellCap = max(4, (maxResults + activeCells - 1) / activeCells)
-        val out = IntArray(maxResults)
+        val limit = min(maxResults, totalAvailable)
+        val perCellCap = if (limit >= totalAvailable) Int.MAX_VALUE else max(4, (limit + activeCells - 1) / activeCells)
+        val out = IntArray(limit)
         var count = 0
         for (cy in cMinY..cMaxY) {
             val row = cy * gridDim
@@ -126,12 +130,12 @@ class EmbeddingSpatialGrid2D(
                 val bucket = cells[row + cx] ?: continue
                 val take = min(bucket.size, perCellCap)
                 for (k in 0 until take) {
-                    if (count >= maxResults) return out
+                    if (count >= limit) return out
                     out[count++] = bucket[k]
                 }
             }
         }
-        return if (count == maxResults) out else out.copyOf(count)
+        return if (count == limit) out else out.copyOf(count)
     }
 }
 

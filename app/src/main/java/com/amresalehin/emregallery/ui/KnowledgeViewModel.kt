@@ -240,6 +240,19 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 val selectedProfile = SemanticIndexingSettings.getSelectedProfile(appCtx)
                 val installed = SemanticModelManager.isInstalled(appCtx, selectedProfile)
 
+                // Fast cold-start path: surface the persisted SQLite constellation immediately
+                // before scanning all raw embedding vectors from disk.
+                if (!forceRecompute && lastLoadedSnapshot == null && _uiState.value.nodes.isEmpty()) {
+                    val quickCached = withContext(Dispatchers.IO) {
+                        runCatching { layoutCacheStore.loadLatest(selectedProfile.visionModelId) }.getOrNull()
+                    }
+                    if (quickCached != null && quickCached.nodes.isNotEmpty()) {
+                        lastLoadedSnapshot = quickCached
+                        lastLoadedProfile = selectedProfile
+                        publishCanonicalSnapshot(quickCached, selectedProfile, selectedProfile.visionModelId, installed)
+                    }
+                }
+
                 val (resolvedProfile, validVectors) = withContext(Dispatchers.IO) {
                     val primary = embeddingStore.getAllQuantizedVectors(selectedProfile.visionModelId)
                     val (prof, raw) = if (primary.isNotEmpty()) {
@@ -333,6 +346,13 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                             lastLoadedProfile = resolvedProfile
                             publishCanonicalSnapshot(pruned, resolvedProfile, modelId, installed)
                             return@launch
+                        }
+                        // Stale-while-revalidate: keep showing the cached constellation while
+                        // the updated layout (with newly indexed photos) computes in the background.
+                        if (_uiState.value.nodes.isEmpty() && baseCandidate.nodes.isNotEmpty()) {
+                            lastLoadedSnapshot = baseCandidate
+                            lastLoadedProfile = resolvedProfile
+                            publishCanonicalSnapshot(baseCandidate, resolvedProfile, modelId, installed)
                         }
                     }
                 }

@@ -9,13 +9,10 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -136,13 +133,47 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val MIN_SAFE_SCALE = 1e-3f
+private const val CONSTELLATION_CAMERA_PREFS = "constellation_camera_state"
+
+private data class SavedConstellationView(
+    val is3DMode: Boolean = false,
+    val scale: Float = 1f,
+    val panX: Float = 0f,
+    val panY: Float = 0f,
+    val yawRad: Float = 0f,
+    val pitchRad: Float = 0f
+)
+
+private fun loadSavedConstellationView(context: Context): SavedConstellationView = runCatching {
+    val prefs = context.applicationContext.getSharedPreferences(CONSTELLATION_CAMERA_PREFS, Context.MODE_PRIVATE)
+    val is3D = prefs.getBoolean("is_3d", false)
+    val scale = prefs.getFloat("scale", 1f).takeIf { it.isFinite() && it >= MIN_SAFE_SCALE } ?: 1f
+    val panX = prefs.getFloat("pan_x", 0f).takeIf { it.isFinite() } ?: 0f
+    val panY = prefs.getFloat("pan_y", 0f).takeIf { it.isFinite() } ?: 0f
+    val yaw = prefs.getFloat("yaw_rad", 0f).takeIf { it.isFinite() } ?: 0f
+    val pitch = (prefs.getFloat("pitch_rad", 0f).takeIf { it.isFinite() } ?: 0f).coerceIn(-1.42f, 1.42f)
+    SavedConstellationView(is3D, scale, panX, panY, yaw, pitch)
+}.getOrDefault(SavedConstellationView())
+
+private fun saveConstellationView(context: Context, view: SavedConstellationView) {
+    runCatching {
+        context.applicationContext.getSharedPreferences(CONSTELLATION_CAMERA_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("is_3d", view.is3DMode)
+            .putFloat("scale", if (view.scale.isFinite()) view.scale.coerceAtLeast(MIN_SAFE_SCALE) else 1f)
+            .putFloat("pan_x", if (view.panX.isFinite()) view.panX else 0f)
+            .putFloat("pan_y", if (view.panY.isFinite()) view.panY else 0f)
+            .putFloat("yaw_rad", if (view.yawRad.isFinite()) view.yawRad else 0f)
+            .putFloat("pitch_rad", if (view.pitchRad.isFinite()) view.pitchRad.coerceIn(-1.42f, 1.42f) else 0f)
+            .apply()
+    }
+}
 private const val EMBEDDING_ZOOM_STEP = 1.35f
 private const val MAX_RENDERED_THUMBNAIL_NODES = 110
 private const val MAX_RENDERED_CLUSTER_BUBBLES = 40
 private const val MAX_RENDERED_DOTS_2D = 1200
 private const val MAX_RENDERED_NODES_3D = 900
 private const val MAX_RENDERED_EDGES_PER_FRAME = 700
-private const val MAX_DRAWER_OVERVIEW_ITEMS = 400
 
 private fun clampEmbeddingPan(pan: Offset, scale: Float, canvasSize: IntSize): Offset {
     if (canvasSize.width <= 0 || canvasSize.height <= 0) return pan
@@ -289,15 +320,15 @@ fun KnowledgeScreen(
         }
     }
 
-    var is3DMode by remember { mutableStateOf(false) }
+    val initialView = remember(context) { loadSavedConstellationView(context) }
+    var is3DMode by remember { mutableStateOf(initialView.is3DMode) }
     var gyroEnabled by remember { mutableStateOf(false) }
-    var show3DHint by remember { mutableStateOf(false) }
     var selectedClusterId by remember { mutableStateOf<Int?>(null) }
     var focusedUri by remember { mutableStateOf<String?>(null) }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
-    val yawAnim = remember { Animatable(0f) }
-    val pitchAnim = remember { Animatable(0f) }
+    var scale by remember { mutableFloatStateOf(initialView.scale) }
+    var panOffset by remember { mutableStateOf(Offset(initialView.panX, initialView.panY)) }
+    val yawAnim = remember { Animatable(initialView.yawRad) }
+    val pitchAnim = remember { Animatable(initialView.pitchRad) }
     val yawRad = yawAnim.value
     val pitchRad = pitchAnim.value
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
@@ -341,13 +372,35 @@ fun KnowledgeScreen(
     }
 
     LaunchedEffect(is3DMode) {
-        if (is3DMode) {
-            show3DHint = true
-            delay(4200L)
-            show3DHint = false
-        } else {
-            show3DHint = false
+        if (!is3DMode) {
             gyroEnabled = false
+        }
+    }
+
+    val latestCameraView by rememberUpdatedState(
+        SavedConstellationView(
+            is3DMode = is3DMode,
+            scale = scale,
+            panX = panOffset.x,
+            panY = panOffset.y,
+            yawRad = yawRad,
+            pitchRad = pitchRad
+        )
+    )
+    LaunchedEffect(is3DMode, scale, panOffset, yawRad, pitchRad) {
+        delay(300L)
+        saveConstellationView(context, latestCameraView)
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                saveConstellationView(context, latestCameraView)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            saveConstellationView(context, latestCameraView)
         }
     }
 
@@ -608,7 +661,7 @@ fun KnowledgeScreen(
                 visibleNodes.map { it.uri }
             }
             is3DMode || canvasSize.width <= 0 || canvasSize.height <= 0 -> {
-                visibleNodes.take(MAX_DRAWER_OVERVIEW_ITEMS).map { it.uri }
+                visibleNodes.map { it.uri }
             }
             else -> {
                 val w = canvasSize.width.toFloat()
@@ -625,12 +678,12 @@ fun KnowledgeScreen(
                     maxNormX = maxNormX,
                     minNormY = minNormY,
                     maxNormY = maxNormY,
-                    maxResults = MAX_DRAWER_OVERVIEW_ITEMS
+                    maxResults = Int.MAX_VALUE
                 )
                 if (idxs.isNotEmpty()) {
                     List(idxs.size) { k -> visibleNodes[idxs[k]].uri }
                 } else {
-                    visibleNodes.take(MAX_DRAWER_OVERVIEW_ITEMS).map { it.uri }
+                    visibleNodes.map { it.uri }
                 }
             }
         }
@@ -739,7 +792,6 @@ fun KnowledgeScreen(
                     is3DMode = is3DMode,
                     hasGyroscope = hasGyroscope,
                     gyroEnabled = gyroEnabled,
-                    show3DHint = show3DHint,
                     onToggleGyro = { gyroEnabled = !gyroEnabled },
                     focusedUri = focusedUri,
                     focusedNeighborUris = focusedNeighborUriSet,
@@ -773,7 +825,6 @@ fun KnowledgeScreen(
                         scale = newScale
                     },
                     onOrbit3D = { dragX, dragY ->
-                        if (show3DHint) show3DHint = false
                         val dollyDist = EmbeddingGraphEngine.dollyDistanceForScale(scale)
                         val fovZoom = EmbeddingGraphEngine.dollyFovZoomForScale(scale)
                         // Inside the globe: grab-the-sky look-around; pulled outside: natural globe orbit
@@ -785,15 +836,12 @@ fun KnowledgeScreen(
                         }
                     },
                     onZoom3D = { zoom ->
-                        if (show3DHint) show3DHint = false
                         scale = (scale * zoom).coerceAtLeast(MIN_SAFE_SCALE)
                     },
                     onTwoFingerTap = {
-                        if (show3DHint) show3DHint = false
                         stepZoom(1f / EMBEDDING_ZOOM_STEP)
                     },
                     onTwoFingerDoubleTap = {
-                        if (show3DHint) show3DHint = false
                         if (is3DMode) {
                             animateCamera3D(yawAnim.value + PI.toFloat(), 0f, durationMs = 460)
                         } else {
@@ -801,7 +849,6 @@ fun KnowledgeScreen(
                         }
                     },
                     onThreeFingerTap = {
-                        if (show3DHint) show3DHint = false
                         focusedUri = null
                         selectedClusterId = null
                         scale = 1f
@@ -812,7 +859,6 @@ fun KnowledgeScreen(
                         }
                     },
                     onDoubleTap = { tap ->
-                        if (show3DHint) show3DHint = false
                         if (is3DMode) {
                             if (scale > 1.35f) {
                                 scale = 1f
@@ -857,7 +903,6 @@ fun KnowledgeScreen(
                     onZoomIn = { stepZoom(EMBEDDING_ZOOM_STEP) },
                     onZoomOut = { stepZoom(1f / EMBEDDING_ZOOM_STEP) },
                     onTapPhoto = { uri ->
-                        if (show3DHint) show3DHint = false
                         if (focusedUri == uri) {
                             val item = mediaByUri[uri]
                             if (item != null) {
@@ -992,7 +1037,7 @@ private fun EmbeddingGraphTopBar(
                 ) {
                     if (query.isEmpty()) {
                         Text(
-                            text = "Search visual space…",
+                            text = "Search",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -1094,7 +1139,7 @@ private fun EmbeddingClusterPillsRow(
             shadowElevation = 1.dp
         ) {
             Text(
-                text = "All · $totalPhotos",
+                text = "All",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (allSelected) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (allSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
@@ -1150,7 +1195,6 @@ private fun EmbeddingGraphCanvasCard(
     is3DMode: Boolean,
     hasGyroscope: Boolean,
     gyroEnabled: Boolean,
-    show3DHint: Boolean,
     onToggleGyro: () -> Unit,
     focusedUri: String?,
     focusedNeighborUris: Set<String>,
@@ -1578,15 +1622,7 @@ private fun EmbeddingGraphCanvasCard(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "Mapping visual space…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    CircularProgressIndicator(strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
                 }
             } else {
                 val currentIs3D by rememberUpdatedState(is3DMode)
@@ -2188,7 +2224,7 @@ private fun EmbeddingGraphCanvasCard(
                             .testTag("embedding_graph_gyro_toggle")
                     ) {
                         Text(
-                            text = if (gyroEnabled) "Gyro On" else "Gyro",
+                            text = "Gyro",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = if (gyroEnabled) {
@@ -2201,31 +2237,7 @@ private fun EmbeddingGraphCanvasCard(
                     }
                 }
 
-                // Bottom-Center: Auto-fading 3D Gesture Hint Pill
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = is3DMode && show3DHint && !isCompact,
-                    enter = fadeIn(animationSpec = tween(220)),
-                    exit = fadeOut(animationSpec = tween(320)),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.86f),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier.testTag("embedding_graph_3d_hint_pill")
-                    ) {
-                        Text(
-                            text = "Drag to look • Pinch to fly in/out • 2×2-finger 180° • 3-finger center",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.inverseOnSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
+
             }
         }
     }
@@ -2267,22 +2279,14 @@ private fun EmbeddingMediaDrawerCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (focusedItem != null) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = focusedItem.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val simCount = (items.size - 1).coerceAtLeast(0)
-                        Text(
-                            text = if (simCount == 1) "1 visually similar" else "$simCount visually similar",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
+                    Text(
+                        text = focusedItem.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     Surface(
                         onClick = { onOpenMedia(focusedItem, items) },
                         shape = CircleShape,
@@ -2308,25 +2312,13 @@ private fun EmbeddingMediaDrawerCard(
                         )
                     }
                 } else {
-                    Column(modifier = Modifier.weight(1f)) {
-                        val title = when {
-                            searchQuery.isNotEmpty() -> "Matches (${items.size})"
-                            selectedClusterId != null -> "Cluster (${items.size})"
-                            else -> "${items.size} in view"
-                        }
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "$totalIndexed embedded · $clusterCount clusters",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
+                    Text(
+                        text = "${items.size}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
                 IconButton(
@@ -2347,18 +2339,7 @@ private fun EmbeddingMediaDrawerCard(
             }
 
             if (items.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (searchQuery.isNotEmpty()) "No matching images" else "No images in view",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Spacer(modifier = Modifier.fillMaxSize())
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
@@ -2472,25 +2453,7 @@ private fun EmbeddingEmptyState(
                         )
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "Visual Embedding Space",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = if (modelInstalled) {
-                        "Index your gallery with $profileName to explore clusters of visually similar photos."
-                    } else {
-                        "Download $profileName and index your gallery to map visually similar photos."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
                 if (isDownloading || isIndexing) {
                     val pct = if (isDownloading) downloadPercent else indexPercent
                     LinearProgressIndicator(
@@ -2500,9 +2463,9 @@ private fun EmbeddingEmptyState(
                             .height(6.dp)
                             .clip(CircleShape)
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        text = if (isDownloading) "Downloading model · $pct%" else "Indexing visuals · $pct%",
+                        text = "$pct%",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2513,7 +2476,7 @@ private fun EmbeddingEmptyState(
                         color = MaterialTheme.colorScheme.inverseSurface
                     ) {
                         Text(
-                            text = if (modelInstalled) "Index visuals" else "Download model",
+                            text = if (modelInstalled) "Index" else "Download",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.inverseOnSurface,

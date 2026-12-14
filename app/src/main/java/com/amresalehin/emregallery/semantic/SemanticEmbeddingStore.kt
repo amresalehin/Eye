@@ -36,7 +36,7 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
 ) {
     private class VectorCache(
         val modelId: String,
-        val vectors: ConcurrentHashMap<String, FloatArray>
+        val vectors: ConcurrentHashMap<String, QuantizedVector>
     )
 
     @Volatile
@@ -140,7 +140,7 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         // Update in-memory cache incrementally if already loaded for this model
         val currentCache = vectorCache
         if (currentCache != null && currentCache.modelId == modelId) {
-            currentCache.vectors[mediaUri] = normalized
+            currentCache.vectors[mediaUri] = SemanticVectorMath.quantizeInt8(normalized)
         }
         SemanticStoreEvents.notifyUpdated(mediaUri)
     }
@@ -209,7 +209,9 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    private fun loadAllVectors(modelId: String = SemanticSearchConstants.MODEL_ID): Map<String, FloatArray> {
+    private fun loadAllQuantizedVectors(
+        modelId: String = SemanticSearchConstants.MODEL_ID
+    ): Map<String, QuantizedVector> {
         val existing = vectorCache
         if (existing != null && existing.modelId == modelId) {
             return existing.vectors
@@ -219,7 +221,7 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
             if (current != null && current.modelId == modelId) {
                 return current.vectors
             }
-            val map = ConcurrentHashMap<String, FloatArray>()
+            val map = ConcurrentHashMap<String, QuantizedVector>()
             readableDatabase.rawQuery(
                 "SELECT media_uri, dim, embedding FROM $TABLE_EMBEDDINGS WHERE model_id = ?",
                 arrayOf(modelId)
@@ -230,7 +232,7 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
                     val blob = cursor.getBlob(2)
                     val vec = SemanticVectorMath.fromByteArray(blob, dim)
                     if (vec != null) {
-                        map[uri] = vec
+                        map[uri] = SemanticVectorMath.quantizeInt8(vec)
                     }
                 }
             }
@@ -238,6 +240,13 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
             return map
         }
     }
+
+    /**
+     * Returns the compact Int8-quantized vector cache (4x lower RAM for 50k+ libraries).
+     */
+    fun getAllQuantizedVectors(
+        modelId: String = SemanticSearchConstants.MODEL_ID
+    ): Map<String, QuantizedVector> = loadAllQuantizedVectors(modelId)
 
     fun searchSimilar(
         queryEmbedding: FloatArray,
@@ -247,29 +256,39 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         modelId: String = SemanticSearchConstants.MODEL_ID
     ): List<SemanticSearchHit> {
         if (limit <= 0 || queryEmbedding.isEmpty()) return emptyList()
-        val vectors = loadAllVectors(modelId)
+        val vectors = loadAllQuantizedVectors(modelId)
         if (vectors.isEmpty()) return emptyList()
 
         val qNorm = SemanticVectorMath.l2Normalize(queryEmbedding)
         if (qNorm.all { it == 0f }) return emptyList()
-        val hits = ArrayList<SemanticSearchHit>()
+        val qQuant = SemanticVectorMath.quantizeInt8(qNorm)
+        val topHits = ArrayList<SemanticSearchHit>(minOf(limit + 1, 256))
+        var minTopSim = minSimilarity
         for ((uri, vec) in vectors) {
             if (candidateUris != null && uri !in candidateUris) continue
-            if (vec.size != qNorm.size) continue
-            val sim = SemanticVectorMath.dotProduct(qNorm, vec)
-            if (sim >= minSimilarity) {
-                hits.add(SemanticSearchHit(mediaUri = uri, similarity = sim))
+            if (vec.dim != qQuant.dim) continue
+            val sim = SemanticVectorMath.dotProductQuantized(qQuant, vec)
+            if (sim < minTopSim) continue
+            insertBoundedHit(topHits, SemanticSearchHit(mediaUri = uri, similarity = sim), limit)
+            if (topHits.size == limit) {
+                minTopSim = maxOf(minSimilarity, topHits.last().similarity)
             }
         }
-        hits.sortByDescending { it.similarity }
-        return if (hits.size > limit) ArrayList(hits.subList(0, limit)) else hits
+        return topHits
     }
 
     /**
-     * Returns an in-memory map of all cached L2-normalized visual embeddings for [modelId].
+     * Returns a map of L2-normalized Float32 visual embeddings for [modelId].
+     * Prefer [getAllQuantizedVectors] on large galleries to avoid Float32 expansion.
      */
-    fun getAllVectors(modelId: String = SemanticSearchConstants.MODEL_ID): Map<String, FloatArray> =
-        loadAllVectors(modelId)
+    fun getAllVectors(modelId: String = SemanticSearchConstants.MODEL_ID): Map<String, FloatArray> {
+        val quantized = loadAllQuantizedVectors(modelId)
+        val out = HashMap<String, FloatArray>(quantized.size)
+        for ((uri, qv) in quantized) {
+            out[uri] = SemanticVectorMath.dequantizeInt8(qv)
+        }
+        return out
+    }
 
     /**
      * Finds the top visually similar items to [mediaUri] from the cached embedding index.
@@ -281,18 +300,36 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         modelId: String = SemanticSearchConstants.MODEL_ID
     ): List<SemanticSearchHit> {
         if (limit <= 0) return emptyList()
-        val vectors = loadAllVectors(modelId)
+        val vectors = loadAllQuantizedVectors(modelId)
         val queryVec = vectors[mediaUri] ?: return emptyList()
-        val hits = ArrayList<SemanticSearchHit>()
+        val topHits = ArrayList<SemanticSearchHit>(minOf(limit + 1, 64))
+        var minTopSim = minSimilarity
         for ((uri, vec) in vectors) {
-            if (uri == mediaUri || vec.size != queryVec.size) continue
-            val sim = SemanticVectorMath.dotProduct(queryVec, vec)
-            if (sim >= minSimilarity) {
-                hits.add(SemanticSearchHit(mediaUri = uri, similarity = sim))
+            if (uri == mediaUri || vec.dim != queryVec.dim) continue
+            val sim = SemanticVectorMath.dotProductQuantized(queryVec, vec)
+            if (sim < minTopSim) continue
+            insertBoundedHit(topHits, SemanticSearchHit(mediaUri = uri, similarity = sim), limit)
+            if (topHits.size == limit) {
+                minTopSim = maxOf(minSimilarity, topHits.last().similarity)
             }
         }
-        hits.sortByDescending { it.similarity }
-        return if (hits.size > limit) ArrayList(hits.subList(0, limit)) else hits
+        return topHits
+    }
+
+    private fun insertBoundedHit(
+        hits: ArrayList<SemanticSearchHit>,
+        candidate: SemanticSearchHit,
+        limit: Int
+    ) {
+        var pos = hits.size
+        while (pos > 0 && hits[pos - 1].similarity < candidate.similarity) {
+            pos--
+        }
+        if (pos >= limit) return
+        hits.add(pos, candidate)
+        if (hits.size > limit) {
+            hits.removeAt(hits.lastIndex)
+        }
     }
 
     fun trimCache() {

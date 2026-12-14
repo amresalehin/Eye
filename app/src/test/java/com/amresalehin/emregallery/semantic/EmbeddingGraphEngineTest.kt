@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.semantic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 import kotlin.math.hypot
 
 class EmbeddingGraphEngineTest {
@@ -21,12 +22,22 @@ class EmbeddingGraphEngineTest {
                 for (d in 0 until stride) {
                     v[base + d] = 1.0f + ((i * 7 + d * 3) % 11) * 0.015f
                 }
-                // Tiny cross-axis perturbation
                 v[(base + stride + i) % dim] = 0.02f
                 map["content://media/cluster_${c}_img_${i}"] = SemanticVectorMath.l2Normalize(v)
             }
         }
         return map
+    }
+
+    @Test
+    fun int8Quantization_preservesCosineSimilarityWithinTinyTolerance() {
+        val a = SemanticVectorMath.l2Normalize(FloatArray(512) { i -> ((i * 17) % 100 - 50).toFloat() })
+        val b = SemanticVectorMath.l2Normalize(FloatArray(512) { i -> ((i * 23) % 100 - 45).toFloat() })
+        val exact = SemanticVectorMath.dotProduct(a, b)
+        val qa = SemanticVectorMath.quantizeInt8(a)
+        val qb = SemanticVectorMath.quantizeInt8(b)
+        val approx = SemanticVectorMath.dotProductQuantized(qa, qb)
+        assertTrue("Expected < 0.005 error, got exact=$exact approx=$approx", abs(exact - approx) < 0.005f)
     }
 
     @Test
@@ -61,14 +72,12 @@ class EmbeddingGraphEngineTest {
         assertEquals(3, snapshot.clusters.size)
         assertTrue(snapshot.edges.isNotEmpty())
 
-        // Every coordinate is finite and normalized in [-1, 1]
         for (node in snapshot.nodes) {
             assertTrue(node.x.isFinite() && node.x in -1.001f..1.001f)
             assertTrue(node.y.isFinite() && node.y in -1.001f..1.001f)
             assertTrue(node.z.isFinite() && node.z in -1.001f..1.001f)
         }
 
-        // All 10 items from each synthetic cluster share the same discovered clusterId
         val nodeByUri = snapshot.nodes.associateBy { it.uri }
         val discoveredClusterIds = (0 until 3).map { c ->
             val ids = (0 until 10).map { i -> nodeByUri.getValue("content://media/cluster_${c}_img_${i}").clusterId }.toSet()
@@ -77,7 +86,6 @@ class EmbeddingGraphEngineTest {
         }.toSet()
         assertEquals(3, discoveredClusterIds.size)
 
-        // Inter-cluster centroid distance should exceed intra-cluster spread
         val c0 = snapshot.clusters[0]
         val c1 = snapshot.clusters[1]
         val interDist = hypot(c0.centerX - c1.centerX, c0.centerY - c1.centerY)
@@ -97,33 +105,57 @@ class EmbeddingGraphEngineTest {
     }
 
     @Test
-    fun buildGraph_lshPathProducesValidClusters() {
-        val vectors = makeClusterVectors(clusterCount = 4, perCluster = 15, dim = 64)
+    fun buildGraph_hierarchicalLargeLibraryPathProducesValidClustersAndBounds() {
+        val vectors = makeClusterVectors(clusterCount = 8, perCluster = 20, dim = 64)
         val snapshot = EmbeddingGraphEngine.buildGraph(
             vectors = vectors,
             modelId = "siglip2",
             kNeighbors = 6,
-            minSimilarity = 0.55f,
-            exactKnnLimit = 10 // Force LSH k-NN path
+            minSimilarity = 0.50f,
+            exactKnnLimit = 10 // Force hierarchical 50k+ pipeline
         )
-        assertEquals(60, snapshot.nodes.size)
+        assertEquals(160, snapshot.nodes.size)
+        assertTrue(snapshot.clusters.size in 8..32)
         assertTrue(snapshot.edges.isNotEmpty())
-        assertTrue(snapshot.clusters.size in 4..8)
+        for (node in snapshot.nodes) {
+            assertTrue(node.x.isFinite() && node.x in -1.001f..1.001f)
+            assertTrue(node.y.isFinite() && node.y in -1.001f..1.001f)
+            assertTrue(node.z.isFinite() && node.z in -1.001f..1.001f)
+        }
     }
 
     @Test
-    fun project3D_preservesPerspectiveDepthOrdering() {
-        val front = EmbeddingGraphEngine.project3D(
-            x = 0f, y = 0f, z = 0.8f,
-            yawRad = 0f, pitchRad = 0f,
-            canvasWidth = 1000f, canvasHeight = 1000f, scale = 1f
+    fun spatialGrid2D_queriesOnlyNodesInViewport() {
+        val nodes = listOf(
+            EmbeddingGraphNode("a", -0.9f, -0.9f, 0f, 0, 5),
+            EmbeddingGraphNode("b", 0.0f, 0.0f, 0f, 1, 3),
+            EmbeddingGraphNode("c", 0.9f, 0.9f, 0f, 2, 4)
         )
-        val back = EmbeddingGraphEngine.project3D(
-            x = 0f, y = 0f, z = -0.8f,
+        val grid = EmbeddingSpatialGrid2D(nodes)
+        val topLeft = grid.queryIndices(-1f, -0.5f, -1f, -0.5f, maxResults = 10)
+        assertEquals(1, topLeft.size)
+        assertEquals("a", nodes[topLeft[0]].uri)
+    }
+
+    @Test
+    fun project3DBatch_matchesSingleProject3DAndPreservesDepthOrdering() {
+        val xs = floatArrayOf(0f, 0f)
+        val ys = floatArrayOf(0f, 0f)
+        val zs = floatArrayOf(0.8f, -0.8f)
+        val sx = FloatArray(2)
+        val sy = FloatArray(2)
+        val dp = FloatArray(2)
+        val sc = FloatArray(2)
+        EmbeddingGraphEngine.project3DBatch(
+            xs, ys, zs, count = 2,
             yawRad = 0f, pitchRad = 0f,
-            canvasWidth = 1000f, canvasHeight = 1000f, scale = 1f
+            canvasWidth = 1000f, canvasHeight = 1000f, scale = 1f,
+            outScreenX = sx, outScreenY = sy, outDepth = dp, outScale = sc
         )
-        assertTrue(front.depth > back.depth)
-        assertTrue(front.perspectiveScale > back.perspectiveScale)
+        val singleFront = EmbeddingGraphEngine.project3D(0f, 0f, 0.8f, 0f, 0f, 1000f, 1000f, 1f)
+        assertEquals(singleFront.screenX, sx[0], 0.01f)
+        assertEquals(singleFront.depth, dp[0], 0.01f)
+        assertTrue(dp[0] > dp[1])
+        assertTrue(sc[0] > sc[1])
     }
 }

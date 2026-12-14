@@ -179,7 +179,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 val installed = SemanticModelManager.isInstalled(appCtx, selectedProfile)
 
                 val (resolvedProfile, rawVectors) = withContext(Dispatchers.IO) {
-                    val primary = embeddingStore.getAllVectors(selectedProfile.visionModelId)
+                    val primary = embeddingStore.getAllQuantizedVectors(selectedProfile.visionModelId)
                     if (primary.isNotEmpty()) {
                         selectedProfile to primary
                     } else {
@@ -189,7 +189,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                                 embeddingStore.getTotalIndexedCount(profile.visionModelId) > 0
                         }
                         if (fallback != null) {
-                            fallback to embeddingStore.getAllVectors(fallback.visionModelId)
+                            fallback to embeddingStore.getAllQuantizedVectors(fallback.visionModelId)
                         } else {
                             selectedProfile to emptyMap()
                         }
@@ -277,7 +277,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 }
 
                 val snapshot = withContext(Dispatchers.Default) {
-                    EmbeddingGraphEngine.buildGraph(
+                    EmbeddingGraphEngine.buildGraphQuantized(
                         vectors = filteredVectors,
                         modelId = modelId
                     )

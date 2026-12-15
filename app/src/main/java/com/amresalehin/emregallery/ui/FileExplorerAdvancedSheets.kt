@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
@@ -587,8 +588,9 @@ fun EmptyFolderCleanerSheet(
     var emptyFolders by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var scanning by remember { mutableStateOf(true) }
     var deleting by remember { mutableStateOf(false) }
+    var reloadKey by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(rootPath) {
+    LaunchedEffect(rootPath, reloadKey) {
         scanning = true
         emptyFolders = withContext(Dispatchers.IO) {
             FileExplorerToolsEngine.findEmptyFolders(rootPath, includeHidden = false)
@@ -616,8 +618,16 @@ fun EmptyFolderCleanerSheet(
                     Icon(Icons.Default.DeleteSweep, contentDescription = null)
                     Text("Empty Folder Cleaner", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        FileExplorerToolsEngine.invalidateToolScanCache(rootPath)
+                        reloadKey++
+                    }, enabled = !scanning && !deleting) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Rescan empty folders")
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Close")
+                    }
                 }
             }
             if (scanning) {

@@ -33,6 +33,8 @@ class FileExplorerEngineTest {
         )
         assertEquals(listOf("SubFolder", "alpha.jpg", "zeta.txt"), visibleOnly.map { it.name })
         assertTrue(visibleOnly.first().isDirectory)
+        // Child counts are intentionally deferred during directory navigation.
+        assertEquals(-1, visibleOnly.first().childCount)
 
         val withHidden = FileExplorerEngine.listDirectory(
             directoryPath = root.absolutePath,

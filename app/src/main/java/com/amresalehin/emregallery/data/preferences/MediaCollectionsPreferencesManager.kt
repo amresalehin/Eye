@@ -502,6 +502,99 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
         }
     }
 
+    suspend fun addTagForMediaBatch(uris: Collection<String>, tag: String) {
+        val cleanedTag = MetadataNameNormalizer.normalizeTagPath(tag)
+        val cleanedUris = uris.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanedTag.isEmpty() || cleanedUris.isEmpty()) return
+        context.galleryDataStore.edit { prefs ->
+            val raw = prefs[mediaTagsKey] ?: "{}"
+            val obj = try { JSONObject(raw) } catch (e: Exception) { JSONObject() }
+            var changed = false
+            cleanedUris.forEach { uri ->
+                val arr = obj.optJSONArray(uri) ?: JSONArray()
+                val rawExisting = (0 until arr.length()).map { arr.optString(it, "") }
+                val existing = LinkedHashSet(MetadataNameNormalizer.normalizeTags(rawExisting))
+                if (existing.add(cleanedTag)) {
+                    obj.put(uri, JSONArray(existing.toList()))
+                    changed = true
+                }
+            }
+            if (changed) {
+                prefs[mediaTagsKey] = obj.toString()
+            }
+        }
+    }
+
+    suspend fun renameTagPath(oldPath: String, newPath: String) {
+        val normOld = MetadataNameNormalizer.normalizeTagPath(oldPath)
+        val normNew = MetadataNameNormalizer.normalizeTagPath(newPath)
+        if (normOld.isEmpty() || normNew.isEmpty()) return
+        if (normOld == normNew) return
+        context.galleryDataStore.edit { prefs ->
+            val raw = prefs[mediaTagsKey] ?: "{}"
+            val obj = try { JSONObject(raw) } catch (e: Exception) { JSONObject() }
+            var changed = false
+            val keys = obj.keys().asSequence().toList()
+            keys.forEach { uri ->
+                val arr = obj.optJSONArray(uri) ?: return@forEach
+                val rawExisting = (0 until arr.length()).map { arr.optString(it, "") }
+                val remapped = LinkedHashSet<String>()
+                var uriChanged = false
+                rawExisting.forEach { rawTag ->
+                    val renamed = MetadataNameNormalizer.remapTagPathForRename(rawTag, normOld, normNew)
+                    if (renamed != null) {
+                        if (renamed.isNotBlank()) remapped.add(renamed)
+                        if (renamed != rawTag) uriChanged = true
+                    } else {
+                        val normalized = MetadataNameNormalizer.normalizeTagPath(rawTag)
+                        if (normalized.isNotBlank()) remapped.add(normalized)
+                    }
+                }
+                if (uriChanged) {
+                    val updatedList = remapped.toList()
+                    if (updatedList.isEmpty()) {
+                        obj.remove(uri)
+                    } else {
+                        obj.put(uri, JSONArray(updatedList))
+                    }
+                    changed = true
+                }
+            }
+            if (changed) {
+                prefs[mediaTagsKey] = obj.toString()
+            }
+        }
+    }
+
+    suspend fun deleteTagPath(path: String, includeDescendants: Boolean = true) {
+        val normTarget = MetadataNameNormalizer.normalizeTagPath(path)
+        if (normTarget.isEmpty()) return
+        context.galleryDataStore.edit { prefs ->
+            val raw = prefs[mediaTagsKey] ?: "{}"
+            val obj = try { JSONObject(raw) } catch (e: Exception) { JSONObject() }
+            var changed = false
+            val keys = obj.keys().asSequence().toList()
+            keys.forEach { uri ->
+                val arr = obj.optJSONArray(uri) ?: return@forEach
+                val rawExisting = (0 until arr.length()).map { arr.optString(it, "") }
+                val remaining = rawExisting.filterNot { rawTag ->
+                    MetadataNameNormalizer.tagPathMatches(rawTag, normTarget, includeDescendants)
+                }
+                if (remaining.size != rawExisting.size) {
+                    if (remaining.isEmpty()) {
+                        obj.remove(uri)
+                    } else {
+                        obj.put(uri, JSONArray(remaining))
+                    }
+                    changed = true
+                }
+            }
+            if (changed) {
+                prefs[mediaTagsKey] = obj.toString()
+            }
+        }
+    }
+
     suspend fun ensureAlbumAndAddMedia(albumName: String, uri: String) {
         ensureAlbumsAndAddMedia(listOf(albumName), uri)
     }

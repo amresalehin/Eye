@@ -89,6 +89,16 @@ class PreferencesRepository(context: Context) {
     suspend fun setAlbumCatalogueGridStyle(value: String) = uiPrefs.setAlbumCatalogueGridStyle(value)
     val albumCatalogueListView: Flow<Boolean> get() = uiPrefs.albumCatalogueListView
     suspend fun setAlbumCatalogueListView(value: Boolean) = uiPrefs.setAlbumCatalogueListView(value)
+    val tagTreeGroupBy: Flow<String> get() = uiPrefs.tagTreeGroupBy
+    suspend fun setTagTreeGroupBy(value: String) = uiPrefs.setTagTreeGroupBy(value)
+    val tagTreeSortOrder: Flow<String> get() = uiPrefs.tagTreeSortOrder
+    suspend fun setTagTreeSortOrder(value: String) = uiPrefs.setTagTreeSortOrder(value)
+    val tagTreeGridColumns: Flow<Int> get() = uiPrefs.tagTreeGridColumns
+    suspend fun setTagTreeGridColumns(value: Int) = uiPrefs.setTagTreeGridColumns(value)
+    val tagTreeGridStyle: Flow<String> get() = uiPrefs.tagTreeGridStyle
+    suspend fun setTagTreeGridStyle(value: String) = uiPrefs.setTagTreeGridStyle(value)
+    val tagTreeListView: Flow<Boolean> get() = uiPrefs.tagTreeListView
+    suspend fun setTagTreeListView(value: Boolean) = uiPrefs.setTagTreeListView(value)
     val deviceFoldersCatalogueGridColumns: Flow<Int> get() = uiPrefs.deviceFoldersCatalogueGridColumns
     suspend fun setDeviceFoldersCatalogueGridColumns(value: Int) = uiPrefs.setDeviceFoldersCatalogueGridColumns(value)
     val deviceFoldersCatalogueGridStyle: Flow<String> get() = uiPrefs.deviceFoldersCatalogueGridStyle
@@ -253,6 +263,9 @@ class PreferencesRepository(context: Context) {
     suspend fun clearRecentSearches() = mediaPrefs.clearRecentSearches()
     suspend fun addTagForMedia(uri: String, tag: String) = mediaPrefs.addTagForMedia(uri, tag)
     suspend fun addTagsForMedia(uri: String, tags: Collection<String>) = mediaPrefs.addTagsForMedia(uri, tags)
+    suspend fun addTagForMediaBatch(uris: Collection<String>, tag: String) = mediaPrefs.addTagForMediaBatch(uris, tag)
+    suspend fun renameTagPath(oldPath: String, newPath: String) = mediaPrefs.renameTagPath(oldPath, newPath)
+    suspend fun deleteTagPath(path: String, includeDescendants: Boolean = true) = mediaPrefs.deleteTagPath(path, includeDescendants)
     suspend fun ensureAlbumAndAddMedia(albumName: String, uri: String) = mediaPrefs.ensureAlbumAndAddMedia(albumName, uri)
     suspend fun ensureAlbumsAndAddMedia(albumNames: Collection<String>, uri: String) =
         mediaPrefs.ensureAlbumsAndAddMedia(albumNames, uri)

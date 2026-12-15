@@ -39,6 +39,11 @@ class UiPreferencesManager(private val context: Context) {
     private val albumCatalogueGridColumnsKey = intPreferencesKey("album_catalogue_grid_columns")
     private val albumCatalogueGridStyleKey = stringPreferencesKey("album_catalogue_grid_style")
     private val albumCatalogueListViewKey = booleanPreferencesKey("album_catalogue_list_view")
+    private val tagTreeGroupByKey = stringPreferencesKey("tag_tree_group_by")
+    private val tagTreeSortOrderKey = stringPreferencesKey("tag_tree_sort_order")
+    private val tagTreeGridColumnsKey = intPreferencesKey("tag_tree_grid_columns")
+    private val tagTreeGridStyleKey = stringPreferencesKey("tag_tree_grid_style")
+    private val tagTreeListViewKey = booleanPreferencesKey("tag_tree_list_view")
     private val deviceFoldersCatalogueGridColumnsKey = intPreferencesKey("device_folders_catalogue_grid_columns")
     private val deviceFoldersCatalogueGridStyleKey = stringPreferencesKey("device_folders_catalogue_grid_style")
     private val deviceFoldersCatalogueListViewKey = booleanPreferencesKey("device_folders_catalogue_list_view")
@@ -328,6 +333,59 @@ class UiPreferencesManager(private val context: Context) {
     suspend fun setAlbumCatalogueListView(value: Boolean) {
         context.galleryDataStore.edit {
             it[albumCatalogueListViewKey] = value
+        }
+    }
+
+    val tagTreeGroupBy: Flow<String> = context.galleryDataStore.data.map {
+        it[tagTreeGroupByKey]?.takeIf { value -> value in setOf("none", "initial") } ?: "none"
+    }.distinctUntilChanged()
+
+    suspend fun setTagTreeGroupBy(value: String) {
+        val normalized = value.takeIf { it in setOf("none", "initial") } ?: "none"
+        context.galleryDataStore.edit {
+            it[tagTreeGroupByKey] = normalized
+        }
+    }
+
+    val tagTreeSortOrder: Flow<String> = context.galleryDataStore.data.map {
+        it[tagTreeSortOrderKey] ?: "most_items"
+    }.distinctUntilChanged()
+
+    suspend fun setTagTreeSortOrder(value: String) {
+        val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items", "random")
+        context.galleryDataStore.edit {
+            it[tagTreeSortOrderKey] = value.takeIf(allowed::contains) ?: "most_items"
+        }
+    }
+
+    val tagTreeGridColumns: Flow<Int> = context.galleryDataStore.data.map {
+        (it[tagTreeGridColumnsKey] ?: 3).coerceIn(1, 6)
+    }.distinctUntilChanged()
+
+    suspend fun setTagTreeGridColumns(value: Int) {
+        context.galleryDataStore.edit {
+            it[tagTreeGridColumnsKey] = value.coerceIn(1, 6)
+        }
+    }
+
+    val tagTreeGridStyle: Flow<String> = context.galleryDataStore.data.map {
+        it[tagTreeGridStyleKey]?.takeIf { style -> style in setOf("square", "masonry") } ?: "square"
+    }.distinctUntilChanged()
+
+    suspend fun setTagTreeGridStyle(value: String) {
+        val allowed = setOf("square", "masonry")
+        context.galleryDataStore.edit {
+            it[tagTreeGridStyleKey] = value.takeIf(allowed::contains) ?: "square"
+        }
+    }
+
+    val tagTreeListView: Flow<Boolean> = context.galleryDataStore.data.map {
+        it[tagTreeListViewKey] ?: true
+    }.distinctUntilChanged()
+
+    suspend fun setTagTreeListView(value: Boolean) {
+        context.galleryDataStore.edit {
+            it[tagTreeListViewKey] = value
         }
     }
 

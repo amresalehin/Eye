@@ -232,6 +232,7 @@ fun GalleryModalsHost(
         val isDeviceFoldersCatalogue = destination == Destination.DEVICE_FOLDERS
         val isViewOptionsScreen = destination == Destination.VIEW_OPTIONS
         val isAlbumCatalogue = destination == Destination.ALBUM_CATALOG
+        val isTagTree = destination == Destination.TAG_TREE
         val isBinScreen = destination == Destination.BIN
         val isFavouritesScreen = destination == Destination.FAVOURITES
         val isLockedFolderScreen = destination == Destination.LOCKED_FOLDER
@@ -241,6 +242,7 @@ fun GalleryModalsHost(
             isDeviceFoldersCatalogue -> prefsSlices.deviceFoldersCatalogue.collectAsStateWithLifecycle().value
             isViewOptionsScreen -> prefsSlices.viewOptions.collectAsStateWithLifecycle().value
             isAlbumCatalogue -> prefsSlices.albumCatalogue.collectAsStateWithLifecycle().value
+            isTagTree -> prefsSlices.tagTree.collectAsStateWithLifecycle().value
             isBinScreen -> prefsSlices.bin.collectAsStateWithLifecycle().value
             isFavouritesScreen -> prefsSlices.favourites.collectAsStateWithLifecycle().value
             isLockedFolderScreen -> prefsSlices.lockedFolder.collectAsStateWithLifecycle().value
@@ -250,7 +252,7 @@ fun GalleryModalsHost(
 
         val activeGroupBy = activeOptions.groupBy
         val activeFolderSortOrder = when {
-            isDeviceFoldersCatalogue || isViewOptionsScreen || isAlbumCatalogue -> activeOptions.sortOrder
+            isDeviceFoldersCatalogue || isViewOptionsScreen || isAlbumCatalogue || isTagTree -> activeOptions.sortOrder
             else -> homeAndCollections.folderSortOrder
         }
         val activeListView = activeOptions.listView
@@ -273,10 +275,14 @@ fun GalleryModalsHost(
             showListOption = destination in LIST_OPTION_DESTINATIONS,
             listViewSelected = activeListView,
             onListViewSelected = { onListViewSelected(destination, it) },
-            folderCatalogueMode = isDeviceFoldersCatalogue || isAlbumCatalogue || isViewOptionsScreen,
-            catalogueSortLabel = if (isAlbumCatalogue) "Album" else "Folder",
+            folderCatalogueMode = isDeviceFoldersCatalogue || isAlbumCatalogue || isViewOptionsScreen || isTagTree,
+            catalogueSortLabel = when {
+                isAlbumCatalogue -> "Album"
+                isTagTree -> "Tag"
+                else -> "Folder"
+            },
             hideDayAndYearGroupOptions = isDeviceFoldersCatalogue || isViewOptionsScreen,
-            hideDayMonthYearAndFolderGroupOptions = isAlbumCatalogue,
+            hideDayMonthYearAndFolderGroupOptions = isAlbumCatalogue || isTagTree,
             sortSectionTitle = when {
                 isBinScreen -> "Sort Bin"
                 isFavouritesScreen -> "Sort Favourites"
@@ -296,6 +302,7 @@ private val LIST_OPTION_DESTINATIONS = setOf(
     Destination.DEVICE_FOLDERS,
     Destination.VIEW_OPTIONS,
     Destination.ALBUM_CATALOG,
+    Destination.TAG_TREE,
     Destination.BIN,
     Destination.FAVOURITES,
     Destination.LOCKED_FOLDER,

@@ -131,6 +131,7 @@ class GalleryPreferencesCoordinator(
                 Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueGroupBy(value)
                 Destination.VIEW_OPTIONS -> prefs.setViewOptionsGroupBy(value)
                 Destination.ALBUM_CATALOG -> prefs.setAlbumCatalogueGroupBy(value)
+                Destination.TAG_TREE -> prefs.setTagTreeGroupBy(value)
                 Destination.BIN -> prefs.setBinGroupBy(value)
                 Destination.FAVOURITES -> prefs.setFavouritesGroupBy(value)
                 Destination.LOCKED_FOLDER -> prefs.setLockedFolderGroupBy(value)
@@ -146,6 +147,7 @@ class GalleryPreferencesCoordinator(
                 Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueSortOrder(value)
                 Destination.VIEW_OPTIONS -> prefs.setViewOptionsSortOrder(value)
                 Destination.ALBUM_CATALOG -> prefs.setAlbumCatalogueSortOrder(value)
+                Destination.TAG_TREE -> prefs.setTagTreeSortOrder(value)
                 else -> prefs.setFolderSortOrder(value)
             }
         }
@@ -157,6 +159,7 @@ class GalleryPreferencesCoordinator(
                 Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueGridColumns(value)
                 Destination.VIEW_OPTIONS -> prefs.setViewOptionsGridColumns(value)
                 Destination.ALBUM_CATALOG -> prefs.setAlbumCatalogueGridColumns(value)
+                Destination.TAG_TREE -> prefs.setTagTreeGridColumns(value)
                 Destination.BIN -> prefs.setBinGridColumns(value)
                 Destination.FAVOURITES -> prefs.setFavouritesGridColumns(value)
                 Destination.LOCKED_FOLDER -> prefs.setLockedFolderGridColumns(value)
@@ -172,6 +175,7 @@ class GalleryPreferencesCoordinator(
                 Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueGridStyle(value)
                 Destination.VIEW_OPTIONS -> prefs.setViewOptionsGridStyle(value)
                 Destination.ALBUM_CATALOG -> prefs.setAlbumCatalogueGridStyle(value)
+                Destination.TAG_TREE -> prefs.setTagTreeGridStyle(value)
                 Destination.BIN -> prefs.setBinGridStyle(value)
                 Destination.FAVOURITES -> prefs.setFavouritesGridStyle(value)
                 Destination.LOCKED_FOLDER -> prefs.setLockedFolderGridStyle(value)
@@ -189,6 +193,7 @@ class GalleryPreferencesCoordinator(
                 onSetAlbumCatalogListView(value)
                 scope.launch { prefs.setAlbumCatalogueListView(value) }
             }
+            Destination.TAG_TREE -> scope.launch { prefs.setTagTreeListView(value) }
             Destination.BIN -> scope.launch { prefs.setBinListView(value) }
             Destination.FAVOURITES -> scope.launch { prefs.setFavouritesListView(value) }
             Destination.LOCKED_FOLDER -> scope.launch { prefs.setLockedFolderListView(value) }

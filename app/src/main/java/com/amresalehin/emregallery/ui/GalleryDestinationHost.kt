@@ -446,11 +446,23 @@ fun GalleryDestinationHost(
 
         Destination.TAG_TREE -> {
             val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
+            val tagTreeOptions by viewModel.prefsSlices.tagTree.collectAsStateWithLifecycle()
             TagTreeScreen(
                 media = visibleMediaState.homeVisibleMedia,
                 customTagsMap = collections.customTagsMap,
+                isRefreshing = mediaState.isRefreshing,
+                onRefresh = { viewModel.refreshMedia(userInitiated = true) },
                 onOpenTag = { tag -> viewModel.navigation.openSearchTagFromViewer(tag) },
-                onBack = onBack
+                onBack = onBack,
+                onAddPhotosToTag = { tagPath, uris -> viewModel.addTagForMediaBatch(uris, tagPath) },
+                onRenameTag = { oldPath, newPath -> viewModel.renameTagPath(oldPath, newPath) },
+                onDeleteTag = { path, includeDescendants -> viewModel.deleteTagPath(path, includeDescendants) },
+                tagSortOrder = tagTreeOptions.sortOrder,
+                groupBy = tagTreeOptions.groupBy,
+                gridColumns = tagTreeOptions.gridColumns,
+                gridStyle = tagTreeOptions.gridStyle,
+                listViewSelected = tagTreeOptions.listView,
+                onOpenViewOptions = { viewModel.navigation.setHomeViewOptionsVisible(true) }
             )
         }
 

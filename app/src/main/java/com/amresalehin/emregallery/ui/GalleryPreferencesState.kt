@@ -272,6 +272,24 @@ class GalleryPreferencesStateHolder(
         )
     )
 
+    val tagTree: StateFlow<PresentationOptions> = combinePresentationOptions(
+        prefs.tagTreeSortOrder,
+        prefs.tagTreeGroupBy,
+        prefs.tagTreeGridColumns,
+        prefs.tagTreeGridStyle,
+        prefs.tagTreeListView
+    ).distinctUntilChanged().stateIn(
+        scope = scope,
+        started = SharingStarted.Eagerly,
+        initialValue = PresentationOptions(
+            sortOrder = "most_items",
+            groupBy = "none",
+            gridColumns = 3,
+            gridStyle = "square",
+            listView = true
+        )
+    )
+
     val bin: StateFlow<PresentationOptions> = combinePresentationOptions(
         prefs.binSortOrder,
         prefs.binGroupBy,

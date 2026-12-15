@@ -502,6 +502,40 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefs.addTagsForMedia(uri, tags) }
     }
 
+    fun addTagForMediaBatch(uris: Collection<String>, tag: String) {
+        viewModelScope.launch { prefs.addTagForMediaBatch(uris, tag) }
+    }
+
+    fun renameTagPath(oldPath: String, newPath: String, includeAiTags: Boolean = true) {
+        viewModelScope.launch {
+            prefs.renameTagPath(oldPath, newPath)
+            if (includeAiTags) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        com.amresalehin.emregallery.ai.AiMetadataStore
+                            .getInstance(appContext)
+                            .renameTagPath(oldPath, newPath)
+                    }
+                }
+            }
+        }
+    }
+
+    fun deleteTagPath(path: String, includeDescendants: Boolean = true, includeAiTags: Boolean = true) {
+        viewModelScope.launch {
+            prefs.deleteTagPath(path, includeDescendants)
+            if (includeAiTags) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        com.amresalehin.emregallery.ai.AiMetadataStore
+                            .getInstance(appContext)
+                            .deleteTagPath(path, includeDescendants)
+                    }
+                }
+            }
+        }
+    }
+
     fun addPersonForMedia(uri: String, person: String) {
         viewModelScope.launch { prefs.addPersonForMedia(uri, person) }
     }

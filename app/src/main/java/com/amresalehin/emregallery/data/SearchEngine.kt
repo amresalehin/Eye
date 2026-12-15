@@ -1661,9 +1661,25 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        // Filter by Tag
-        if (filter.selectedTag != null) {
-            candidateList = candidateList.filter { customTagsMap[it.uri]?.contains(filter.selectedTag) == true }
+        // Filter by Tag (supports hierarchical tag paths like Travel -> Travel/Japan and AI tags)
+        val targetTag = filter.selectedTag
+        if (targetTag != null) {
+            val aiMatchedUris = withContext(Dispatchers.IO) {
+                runCatching {
+                    val matched = HashSet<String>()
+                    aiStore.getAllCompleted().forEach { (uri, analysis) ->
+                        if (analysis.tags.any { MetadataNameNormalizer.tagPathMatches(it, targetTag, includeDescendants = true) }) {
+                            matched += uri
+                        }
+                    }
+                    matched
+                }.getOrDefault(emptySet())
+            }
+            candidateList = candidateList.filter { item ->
+                customTagsMap[item.uri]?.any {
+                    MetadataNameNormalizer.tagPathMatches(it, targetTag, includeDescendants = true)
+                } == true || item.uri in aiMatchedUris
+            }
         }
 
         // Filter by location. Resolve uncached candidates through the same batched

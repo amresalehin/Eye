@@ -635,6 +635,82 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
+    @Synchronized
+    fun renameTagPath(oldPath: String, newPath: String): Int {
+        val normOld = MetadataNameNormalizer.normalizeTagPath(oldPath)
+        val normNew = MetadataNameNormalizer.normalizeTagPath(newPath)
+        if (normOld.isEmpty() || normNew.isEmpty() || normOld == normNew) return 0
+        val completed = getAllCompleted()
+        val updatedRows = ArrayList<Pair<String, List<String>>>()
+        completed.forEach { (uri, analysis) ->
+            if (analysis.tags.isEmpty()) return@forEach
+            val remapped = LinkedHashSet<String>()
+            var changed = false
+            analysis.tags.forEach { rawTag ->
+                val renamed = MetadataNameNormalizer.remapTagPathForRename(rawTag, normOld, normNew)
+                if (renamed != null) {
+                    if (renamed.isNotBlank()) remapped.add(renamed)
+                    if (renamed != rawTag) changed = true
+                } else {
+                    val normalized = MetadataNameNormalizer.normalizeTagPath(rawTag)
+                    if (normalized.isNotBlank()) remapped.add(normalized)
+                }
+            }
+            if (changed) {
+                updatedRows += uri to remapped.toList()
+            }
+        }
+        if (updatedRows.isEmpty()) return 0
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            updatedRows.forEach { (uri, tags) ->
+                val tagsArr = JSONArray().apply { tags.forEach { put(it) } }
+                val cv = ContentValues().apply { put("tags_json", tagsArr.toString()) }
+                db.update(TABLE_ANALYSIS, cv, "media_uri=?", arrayOf(uri))
+                refreshAiSearchDocument(db, uri)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        AiStoreEvents.notifyMediaUpdated()
+        return updatedRows.size
+    }
+
+    @Synchronized
+    fun deleteTagPath(path: String, includeDescendants: Boolean = true): Int {
+        val normTarget = MetadataNameNormalizer.normalizeTagPath(path)
+        if (normTarget.isEmpty()) return 0
+        val completed = getAllCompleted()
+        val updatedRows = ArrayList<Pair<String, List<String>>>()
+        completed.forEach { (uri, analysis) ->
+            if (analysis.tags.isEmpty()) return@forEach
+            val remaining = analysis.tags.filterNot { rawTag ->
+                MetadataNameNormalizer.tagPathMatches(rawTag, normTarget, includeDescendants)
+            }
+            if (remaining.size != analysis.tags.size) {
+                updatedRows += uri to remaining
+            }
+        }
+        if (updatedRows.isEmpty()) return 0
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            updatedRows.forEach { (uri, tags) ->
+                val tagsArr = JSONArray().apply { tags.forEach { put(it) } }
+                val cv = ContentValues().apply { put("tags_json", tagsArr.toString()) }
+                db.update(TABLE_ANALYSIS, cv, "media_uri=?", arrayOf(uri))
+                refreshAiSearchDocument(db, uri)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        AiStoreEvents.notifyMediaUpdated()
+        return updatedRows.size
+    }
+
     fun clearForUris(uris: Collection<String>) {
         val distinctUris = uris.distinct()
         if (distinctUris.isEmpty()) return

@@ -33,6 +33,46 @@ object MetadataNameNormalizer {
     fun normalizeTag(value: String): String =
         normalizeCollectionName(value.trim().trimStart('#'))
 
+    fun normalizeTagPath(value: String): String {
+        val segments = value.trim()
+            .trimStart('#')
+            .split('/', ':')
+            .map { normalizeTag(it) }
+            .filter { it.isNotBlank() }
+        return segments.joinToString("/")
+    }
+
+    fun tagPathMatches(
+        rawTag: String,
+        targetPath: String,
+        includeDescendants: Boolean = true
+    ): Boolean {
+        val normTag = normalizeTagPath(rawTag).lowercase(Locale.ROOT)
+        val normTarget = normalizeTagPath(targetPath).lowercase(Locale.ROOT)
+        if (normTag.isEmpty() || normTarget.isEmpty()) return false
+        if (normTag == normTarget) return true
+        return includeDescendants && normTag.startsWith("$normTarget/")
+    }
+
+    fun remapTagPathForRename(
+        rawTag: String,
+        oldPath: String,
+        newPath: String
+    ): String? {
+        val normTag = normalizeTagPath(rawTag)
+        val normOld = normalizeTagPath(oldPath)
+        val normNew = normalizeTagPath(newPath)
+        if (normTag.isEmpty() || normOld.isEmpty() || normNew.isEmpty()) return null
+        val tagLower = normTag.lowercase(Locale.ROOT)
+        val oldLower = normOld.lowercase(Locale.ROOT)
+        if (tagLower == oldLower) return normNew
+        if (tagLower.startsWith("$oldLower/")) {
+            val suffix = normTag.substring(normOld.length)
+            return normalizeTagPath("$normNew$suffix")
+        }
+        return null
+    }
+
     fun normalizeTags(values: Collection<String>): List<String> {
         val unique = LinkedHashSet<String>()
         values.map(::normalizeTag).filter(String::isNotBlank).forEach(unique::add)

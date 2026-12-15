@@ -635,7 +635,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
-    @Synchronized
     fun renameTagPath(oldPath: String, newPath: String): Int {
         val normOld = MetadataNameNormalizer.normalizeTagPath(oldPath)
         val normNew = MetadataNameNormalizer.normalizeTagPath(newPath)

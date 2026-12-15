@@ -87,6 +87,7 @@ private val FLOATING_BOTTOM_BAR_CLEARANCE = 88.dp
 
 enum class FileViewerMode {
     PDF,
+    DOCUMENT,
     AUDIO,
     TEXT,
     ZIP,
@@ -121,10 +122,8 @@ fun FileViewerScreen(
             onShowMessage("No app found to open ${entry.name}")
         }
     }
-    val openInGander: () -> Unit = {
-        if (!GanderBridge.openFile(context, entry)) {
-            onShowMessage("Could not open ${entry.name} in Gander")
-        }
+    val openInDocumentView: () -> Unit = {
+        activeMode = FileViewerMode.DOCUMENT
     }
     val shareFile: () -> Unit = { FileExplorerEngine.shareFiles(context, listOf(entry)) }
 
@@ -133,8 +132,16 @@ fun FileViewerScreen(
             entry = entry,
             onBack = onBack,
             onShare = shareFile,
-            onOpenInGander = openInGander,
+            onOpenInGander = openInDocumentView,
             onOpenExternal = openExternal
+        )
+
+        FileViewerMode.DOCUMENT -> DocumentViewerContent(
+            entry = entry,
+            onBack = onBack,
+            onShare = shareFile,
+            onOpenExternal = openExternal,
+            onShowMessage = onShowMessage
         )
 
         FileViewerMode.AUDIO -> AudioPlayerContent(
@@ -184,14 +191,14 @@ fun FileViewerScreen(
             entry = entry,
             onBack = onBack,
             onShare = shareFile,
-            onOpenInGander = openInGander,
+            onOpenInGander = openInDocumentView,
             onOpenExternal = openExternal
         )
 
         FileViewerMode.TEXT -> TextEditorContent(
             entry = entry,
             onBack = onBack,
-            onOpenInGander = openInGander,
+            onOpenInGander = openInDocumentView,
             onOpenExternal = openExternal,
             onSwitchToHex = { activeMode = FileViewerMode.HEX },
             onSave = { updated, onSaved ->
@@ -215,7 +222,7 @@ fun FileViewerScreen(
 // --- Shared Floating Pill Chrome & Placeholders ---
 
 @Composable
-private fun FileViewerFloatingScaffold(
+internal fun FileViewerFloatingScaffold(
     title: String,
     subtitle: String,
     onBack: () -> Unit,
@@ -404,7 +411,7 @@ private fun FloatingPillActionButton(
 }
 
 @Composable
-private fun FileViewerStatePlaceholder(
+internal fun FileViewerStatePlaceholder(
     loading: Boolean = false,
     loadingLabel: String? = null,
     errorMessage: String? = null,
@@ -575,7 +582,7 @@ private fun PdfViewerContent(
         showChrome = showControls,
         topActions = {
             IconButton(onClick = onOpenInGander, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Visibility, contentDescription = "Open in Gander", modifier = Modifier.size(20.dp))
+                Icon(Icons.Default.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onShare, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Default.Share, contentDescription = "Share PDF", modifier = Modifier.size(20.dp))
@@ -1403,7 +1410,7 @@ private fun HexViewerContent(
         backgroundColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         topActions = {
             IconButton(onClick = onOpenInGander, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Visibility, contentDescription = "Open in Gander", modifier = Modifier.size(20.dp))
+                Icon(Icons.Default.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onShare, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Default.Share, contentDescription = "Share file", modifier = Modifier.size(20.dp))
@@ -1604,7 +1611,7 @@ private fun TextEditorContent(
                 }
             }
             IconButton(onClick = onOpenInGander, modifier = Modifier.size(38.dp)) {
-                Icon(Icons.Default.Visibility, contentDescription = "Open in Gander", modifier = Modifier.size(20.dp))
+                Icon(Icons.Default.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onOpenExternal, modifier = Modifier.size(38.dp)) {
                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open externally", modifier = Modifier.size(20.dp))

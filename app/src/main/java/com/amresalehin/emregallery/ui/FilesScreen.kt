@@ -596,7 +596,8 @@ fun FilesScreen(
             return
         }
         if (SafStorageBridge.isSafPath(entry.path)) {
-            if (GanderBridge.canOpenWithGander(entry) && GanderBridge.openFile(context, entry)) {
+            if (GanderBridge.canOpenWithGander(entry)) {
+                onOpenFileInViewer(entry, FileViewerMode.DOCUMENT)
                 return
             }
             if (!SafStorageBridge.openSafDocumentWithSystemApp(context, entry)) {
@@ -619,18 +620,8 @@ fun FilesScreen(
                 val list = if (siblingMedia.any { it.uri == targetItem.uri }) siblingMedia else listOf(targetItem)
                 onOpenMediaInViewer(targetItem, list)
             }
-            FileOpenStrategy.PDF_VIEWER -> {
-                if (!GanderBridge.openFile(context, entry)) {
-                    onOpenFileInViewer(entry, FileViewerMode.PDF)
-                }
-            }
-            FileOpenStrategy.GANDER_VIEWER -> {
-                if (!GanderBridge.openFile(context, entry) &&
-                    !FileExplorerEngine.openWithSystemApp(context, entry)
-                ) {
-                    onOpenFileInViewer(entry, FileViewerMode.HEX)
-                }
-            }
+            FileOpenStrategy.PDF_VIEWER -> onOpenFileInViewer(entry, FileViewerMode.DOCUMENT)
+            FileOpenStrategy.GANDER_VIEWER -> onOpenFileInViewer(entry, FileViewerMode.DOCUMENT)
             FileOpenStrategy.AUDIO_PLAYER -> onOpenFileInViewer(entry, FileViewerMode.AUDIO)
             FileOpenStrategy.ZIP_BROWSER -> onOpenFileInViewer(entry, FileViewerMode.ZIP)
             FileOpenStrategy.APK_INSPECTOR -> onOpenFileInViewer(entry, FileViewerMode.APK)
@@ -956,6 +947,7 @@ fun FilesScreen(
                         scope = scope,
                         fallbackDirPath = currentPath,
                         onOpen = { openEntry(entry) },
+                        onOpenDocumentView = { onOpenFileInViewer(entry, FileViewerMode.DOCUMENT) },
                         onInspectHex = { onOpenFileInViewer(entry, FileViewerMode.HEX) },
                         onOpenInNewTab = { openNewTab(path = entry.path) },
                         onRename = { renameTarget = entry },
@@ -1678,6 +1670,7 @@ private fun handleSingleFileAction(
     scope: kotlinx.coroutines.CoroutineScope,
     fallbackDirPath: String,
     onOpen: () -> Unit,
+    onOpenDocumentView: () -> Unit,
     onInspectHex: () -> Unit,
     onOpenInNewTab: () -> Unit,
     onRename: () -> Unit,
@@ -1694,11 +1687,7 @@ private fun handleSingleFileAction(
 ) {
     when (action) {
         SingleFileAction.OPEN -> onOpen()
-        SingleFileAction.OPEN_IN_GANDER -> {
-            if (!GanderBridge.openFile(context, entry)) {
-                onMessage("Could not open ${entry.name} in Gander")
-            }
-        }
+        SingleFileAction.OPEN_IN_GANDER -> onOpenDocumentView()
         SingleFileAction.OPEN_WITH -> {
             if (!FileExplorerEngine.openWithSystemApp(context, entry)) {
                 onMessage("No app found to open ${entry.name}")
@@ -2198,8 +2187,8 @@ private fun FileItemOptionsMenu(
             )
         } else {
             DropdownMenuItem(
-                text = { Text("Open in Gander") },
-                leadingIcon = { Icon(Icons.Default.Visibility, contentDescription = null) },
+                text = { Text("Document View") },
+                leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
                 onClick = { onDismiss(); onAction(SingleFileAction.OPEN_IN_GANDER) }
             )
             DropdownMenuItem(

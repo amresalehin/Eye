@@ -92,6 +92,23 @@ object GanderBridge {
     }
 
     /**
+     * Resolves a local or SAF-mounted [FileEntry] to a readable [Uri] for the embedded
+     * Compose document viewer (`GanderDocumentController`).
+     */
+    fun resolveDocumentUri(context: Context, entry: FileEntry): Uri? {
+        if (entry.isDirectory) return null
+        if (SafStorageBridge.isSafPath(entry.path)) {
+            val (treeUriStr, docId) = SafStorageBridge.decodeSafPath(entry.path) ?: return null
+            return runCatching {
+                DocumentsContract.buildDocumentUriUsingTree(Uri.parse(treeUriStr), docId)
+            }.getOrNull()
+        }
+        val file = File(entry.path)
+        if (!file.exists() || !file.isFile) return null
+        return FileExplorerHardening.safeGetShareableUri(context, file) ?: Uri.fromFile(file)
+    }
+
+    /**
      * Opens a local or SAF-mounted [FileEntry] inside Gander's bundled [InternalViewer].
      */
     fun openFile(context: Context, entry: FileEntry): Boolean {

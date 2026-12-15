@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -434,175 +436,87 @@ fun FileSortAndViewSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val isList = viewMode == FileViewMode.LIST
-                val isCompact = viewMode == FileViewMode.COMPACT
-                val isGrid = viewMode == FileViewMode.GRID
-                Surface(
-                    onClick = { onViewModeChange(FileViewMode.LIST) },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isList) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    border = if (isList) BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)) else null,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(58.dp)
-                        .testTag("files_view_option_list")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ViewAgenda,
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "List",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            maxLines = 1
-                        )
-                        if (isList) {
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Selected",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
+                FileViewModeOptionTile(
+                    label = "List",
+                    icon = Icons.Default.ViewAgenda,
+                    selected = viewMode == FileViewMode.LIST,
+                    testTag = "files_view_option_list",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onViewModeChange(FileViewMode.LIST) }
+                )
 
-                Surface(
-                    onClick = { onViewModeChange(FileViewMode.COMPACT) },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isCompact) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    border = if (isCompact) BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)) else null,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(58.dp)
-                        .testTag("files_view_option_compact")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Compact",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            maxLines = 1
-                        )
-                        if (isCompact) {
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Selected",
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
+                FileViewModeOptionTile(
+                    label = "Compact",
+                    icon = Icons.Default.Notes,
+                    selected = viewMode == FileViewMode.COMPACT,
+                    testTag = "files_view_option_compact",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onViewModeChange(FileViewMode.COMPACT) }
+                )
 
-                Surface(
-                    onClick = { onViewModeChange(FileViewMode.GRID) },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isGrid) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    border = if (isGrid) BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)) else null,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(58.dp)
-                        .testTag("files_view_option_grid")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.GridView,
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "Grid",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            maxLines = 1
-                        )
-                        if (isGrid) {
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Selected",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
+                FileViewModeOptionTile(
+                    label = "Grid",
+                    icon = Icons.Default.GridView,
+                    selected = viewMode == FileViewMode.GRID,
+                    testTag = "files_view_option_grid",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onViewModeChange(FileViewMode.GRID) }
+                )
             }
 
-            // 2. Columns slider (Grid density)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Columns",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.width(16.dp))
-                Icon(
-                    imageVector = Icons.Default.GridView,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-                Slider(
-                    value = gridColumns.coerceIn(1, 6).toFloat(),
-                    onValueChange = {
-                        val cols = it.roundToInt().coerceIn(1, 6)
-                        if (viewMode != FileViewMode.GRID) {
-                            onViewModeChange(FileViewMode.GRID)
-                        }
-                        onGridColumnsChange(cols)
-                    },
-                    valueRange = 1f..6f,
-                    steps = 4,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 8.dp)
-                        .testTag("files_view_columns_slider"),
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                        activeTickColor = MaterialTheme.colorScheme.onPrimary,
-                        inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant
+            // 2. Grid Columns slider (only applicable in Grid mode)
+            AnimatedVisibility(visible = viewMode == FileViewMode.GRID) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Columns",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
-                )
-                Icon(
-                    imageVector = Icons.Default.Apps,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "${gridColumns.coerceIn(1, 6)}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                    Spacer(Modifier.width(16.dp))
+                    Icon(
+                        imageVector = Icons.Default.GridView,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                    Slider(
+                        value = gridColumns.coerceIn(1, 6).toFloat(),
+                        onValueChange = {
+                            val cols = it.roundToInt().coerceIn(1, 6)
+                            onGridColumnsChange(cols)
+                        },
+                        valueRange = 1f..6f,
+                        steps = 4,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
+                            .testTag("files_view_columns_slider"),
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            activeTickColor = MaterialTheme.colorScheme.onPrimary,
+                            inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                    Icon(
+                        imageVector = Icons.Default.Apps,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${gridColumns.coerceIn(1, 6)}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
 
             // 3. Sort By section (matching HomeViewOptionsBottomSheet cards)
@@ -1018,6 +932,66 @@ fun TextFileEditorDialog(
                     .padding(innerPadding)
                     .padding(12.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun FileViewModeOptionTile(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+        border = if (selected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        },
+        modifier = modifier
+            .height(64.dp)
+            .testTag(testTag)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(21.dp)
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = label,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (selected) {
+                    Spacer(Modifier.width(3.dp))
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Selected",
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
         }
     }
 }

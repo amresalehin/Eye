@@ -917,16 +917,6 @@ fun FilesScreen(
                 )
             }
 
-            // Quick Tile Grouping Bar (e.g. Group by folder in Images / Videos / Docs quick tiles)
-            if (!isOnLanding && activeCategory != null && !isSearchActive) {
-                QuickTileGroupBar(
-                    groupBy = groupBy,
-                    onSelectGroupBy = { selectedGroup ->
-                        saveDisplayOverrideOrGlobal(newGroup = selectedGroup)
-                    }
-                )
-            }
-
             // Persistent clipboard paste banner (routed through background FileTransferManager with conflict resolution)
             val activeClipboard = clipboard
             if (activeClipboard != null && !isOnLanding && activeCategory == null && !isCurrentSaf) {
@@ -1113,19 +1103,22 @@ fun FilesScreen(
                         )
                     }
                 } else {
+                    val effectiveColumns = gridColumns.coerceIn(1, 6)
+                    val gridSpacing = if (effectiveColumns >= 4) 6.dp else 8.dp
+                    val gridHorizontalPadding = if (effectiveColumns >= 5) 10.dp else 14.dp
                     Box(modifier = Modifier.fillMaxSize()) {
                         LazyVerticalGrid(
                             state = fileGridState,
-                            columns = GridCells.Fixed(gridColumns.coerceIn(1, 6)),
+                            columns = GridCells.Fixed(effectiveColumns),
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
-                                start = 14.dp,
-                                end = 14.dp,
+                                start = gridHorizontalPadding,
+                                end = gridHorizontalPadding,
                                 top = 8.dp,
                                 bottom = nonLandingBottomInset + 84.dp
                             ),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                            verticalArrangement = Arrangement.spacedBy(gridSpacing)
                         ) {
                             if (!isLoading && entries.isEmpty()) {
                                 item(
@@ -1150,8 +1143,10 @@ fun FilesScreen(
                                     gridItems(group.entries, key = { it.path }) { entry ->
                                         FileGridCard(
                                             entry = entry,
+                                            gridColumns = effectiveColumns,
                                             selected = entry.path in selectedPaths,
                                             selectionMode = isSelectionMode,
+                                            folderSizeBytes = folderSizesMap[entry.path],
                                             onClick = {
                                                 if (isSelectionMode) toggleSelection(entry.path) else openEntry(entry)
                                             },
@@ -2409,6 +2404,20 @@ private fun FileListRow(
     var menuExpanded by remember { mutableStateOf(false) }
     val dateFormatter = remember { SimpleDateFormat("d MMM yyyy", Locale.ENGLISH) }
 
+    val compactMetric = remember(entry, folderSizeBytes) {
+        if (entry.isDirectory) {
+            when {
+                folderSizeBytes != null && folderSizeBytes > 0L -> formatBytes(folderSizeBytes)
+                entry.childCount >= 0 -> "${entry.childCount}"
+                else -> ""
+            }
+        } else if (entry.sizeBytes == 0L) {
+            "0 B"
+        } else {
+            formatBytes(entry.sizeBytes)
+        }
+    }
+
     val subtitle = remember(entry, showParentPath, folderSizeBytes) {
         val primary = if (entry.isDirectory) {
             val countStr = if (entry.childCount >= 0) {
@@ -2434,7 +2443,7 @@ private fun FileListRow(
         }
     }
 
-    val cornerRadius = if (compact) 12.dp else 16.dp
+    val cornerRadius = if (compact) 10.dp else 16.dp
     Surface(
         shape = RoundedCornerShape(cornerRadius),
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -2449,61 +2458,85 @@ private fun FileListRow(
                 .fillMaxWidth()
                 .padding(
                     horizontal = if (compact) 10.dp else 12.dp,
-                    vertical = if (compact) 6.dp else 10.dp
+                    vertical = if (compact) 5.dp else 10.dp
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(if (compact) 8.dp else 12.dp))
                     .clickable(onClick = onIconTap)
             ) {
-                FileLeadingThumbnail(entry = entry, size = if (compact) 32.dp else 44.dp)
+                FileLeadingThumbnail(
+                    entry = entry,
+                    size = if (compact) 28.dp else 52.dp,
+                    cornerRadius = if (compact) 8.dp else 12.dp,
+                    decodeSizePx = if (compact) 96 else 200
+                )
             }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = entry.name,
-                        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (entry.isHidden) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (!compact && !entry.isDirectory && !entry.isImage && !entry.isVideo && entry.extension.isNotBlank()) {
-                        val (_, tint, _) = resolveFileVisualStyle(entry)
-                        FileExtensionBadge(extension = entry.extension, tint = tint)
-                    }
-                }
-                if (!compact) {
-                    Spacer(Modifier.height(2.dp))
-                }
+            if (compact) {
                 Text(
-                    text = subtitle,
-                    style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = entry.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (entry.isHidden) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                if (compactMetric.isNotBlank()) {
+                    Text(
+                        text = compactMetric,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            } else {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = entry.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (entry.isHidden) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (!entry.isDirectory && !entry.isImage && !entry.isVideo && entry.extension.isNotBlank()) {
+                            val (_, tint, _) = resolveFileVisualStyle(entry)
+                            FileExtensionBadge(extension = entry.extension, tint = tint)
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             if (selectionMode) {
                 Icon(
                     imageVector = if (selected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
                     contentDescription = if (selected) "Selected" else "Not selected",
-                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(if (compact) 20.dp else 24.dp)
                 )
             } else {
                 Box {
                     IconButton(
                         onClick = { menuExpanded = true },
-                        modifier = Modifier.size(if (compact) 30.dp else 36.dp)
+                        modifier = Modifier.size(if (compact) 28.dp else 36.dp)
                     ) {
                         Icon(
                             Icons.Default.MoreVert,
@@ -2528,52 +2561,112 @@ private fun FileListRow(
 @Composable
 private fun FileGridCard(
     entry: FileEntry,
+    gridColumns: Int,
     selected: Boolean,
     selectionMode: Boolean,
+    folderSizeBytes: Long? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onAction: (SingleFileAction) -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val cardCorner = when {
+        gridColumns >= 5 -> 10.dp
+        gridColumns == 4 -> 12.dp
+        else -> 16.dp
+    }
+    val textPaddingHorizontal = when {
+        gridColumns >= 5 -> 5.dp
+        gridColumns == 4 -> 6.dp
+        gridColumns == 3 -> 8.dp
+        else -> 10.dp
+    }
+    val textPaddingVertical = when {
+        gridColumns >= 5 -> 5.dp
+        gridColumns == 4 -> 6.dp
+        else -> 8.dp
+    }
+    val showOverflowButton = gridColumns <= 4
+    val showSecondaryLine = gridColumns <= 4
+    val isMedia = entry.isImage || entry.isVideo
+
+    val subtitleText = remember(entry, folderSizeBytes) {
+        if (entry.isDirectory) {
+            val countStr = if (entry.childCount >= 0) "${entry.childCount} items" else "Folder"
+            if (folderSizeBytes != null && folderSizeBytes > 0L) {
+                "$countStr · ${formatBytes(folderSizeBytes)}"
+            } else {
+                countStr
+            }
+        } else if (entry.sizeBytes == 0L) {
+            "0 B"
+        } else {
+            formatBytes(entry.sizeBytes)
+        }
+    }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(cardCorner),
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
         border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(cardCorner))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Box(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f),
                 contentAlignment = Alignment.Center
             ) {
-                FileLeadingThumbnail(entry = entry, size = 56.dp)
+                FileGridThumbnail(
+                    entry = entry,
+                    gridColumns = gridColumns
+                )
                 if (selectionMode) {
-                    Icon(
-                        imageVector = if (selected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                        contentDescription = null,
-                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.align(Alignment.TopEnd).size(20.dp)
-                    )
-                } else {
-                    Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.size(28.dp)
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isMedia) Color.Black.copy(alpha = 0.45f) else Color.Transparent,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(if (gridColumns >= 4) 4.dp else 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (selected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                            contentDescription = if (selected) "Selected" else "Not selected",
+                            tint = when {
+                                selected -> MaterialTheme.colorScheme.primary
+                                isMedia -> Color.White
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier
+                                .padding(2.dp)
+                                .size(if (gridColumns >= 5) 16.dp else 20.dp)
+                        )
+                    }
+                } else if (showOverflowButton) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(if (gridColumns == 4) 4.dp else 6.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isMedia) Color.Black.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
                         ) {
-                            Icon(
-                                Icons.Default.MoreVert,
-                                contentDescription = "File options",
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                modifier = Modifier.size(if (gridColumns == 4) 24.dp else 28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.MoreVert,
+                                    contentDescription = "File options",
+                                    modifier = Modifier.size(if (gridColumns == 4) 15.dp else 18.dp),
+                                    tint = if (isMedia) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         FileItemOptionsMenu(
                             entry = entry,
@@ -2584,44 +2677,61 @@ private fun FileGridCard(
                     }
                 }
             }
-            Text(
-                text = entry.name,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = if (entry.isDirectory) {
-                    if (entry.childCount >= 0) "${entry.childCount} items" else "Folder"
-                } else if (entry.sizeBytes == 0L) {
-                    "0 B"
-                } else {
-                    formatBytes(entry.sizeBytes)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = textPaddingHorizontal, vertical = textPaddingVertical),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = entry.name,
+                    style = when {
+                        gridColumns <= 2 -> MaterialTheme.typography.bodyMedium
+                        gridColumns == 3 -> MaterialTheme.typography.bodySmall
+                        else -> MaterialTheme.typography.labelSmall
+                    },
+                    fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (entry.isHidden) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurface,
+                    maxLines = if (gridColumns >= 4) 1 else 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (showSecondaryLine) {
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun FileLeadingThumbnail(entry: FileEntry, size: Dp) {
+private fun FileGridThumbnail(
+    entry: FileEntry,
+    gridColumns: Int
+) {
     val context = LocalContext.current
+    val decodeSizePx = when {
+        gridColumns <= 1 -> 900
+        gridColumns == 2 -> 512
+        gridColumns == 3 -> 360
+        else -> 240
+    }
     if (entry.isImage || entry.isVideo) {
         Box(
             modifier = Modifier
-                .size(size)
-                .clip(RoundedCornerShape(12.dp))
+                .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center
         ) {
-            val imageRequest = remember(context, entry.path) {
+            val imageRequest = remember(context, entry.path, decodeSizePx) {
                 ImageRequest.Builder(context)
                     .data(File(entry.path))
-                    .size(160)
+                    .size(decodeSizePx)
                     .build()
             }
             AsyncImage(
@@ -2631,17 +2741,100 @@ private fun FileLeadingThumbnail(entry: FileEntry, size: Dp) {
                 modifier = Modifier.fillMaxSize()
             )
             if (entry.isVideo) {
+                val badgeSize = when {
+                    gridColumns <= 2 -> 40.dp
+                    gridColumns == 3 -> 32.dp
+                    else -> 24.dp
+                }
+                val iconSize = when {
+                    gridColumns <= 2 -> 24.dp
+                    gridColumns == 3 -> 18.dp
+                    else -> 14.dp
+                }
                 Surface(
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.55f),
-                    modifier = Modifier.size(22.dp)
+                    color = Color.Black.copy(alpha = 0.58f),
+                    modifier = Modifier.size(badgeSize)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(iconSize)
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        val (icon, tint, containerColor) = resolveFileVisualStyle(entry)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(containerColor),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.fillMaxSize(if (gridColumns >= 4) 0.50f else 0.42f)
+            )
+            if (!entry.isDirectory && entry.extension.isNotBlank() && gridColumns <= 4) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(if (gridColumns == 4) 5.dp else 8.dp)
+                ) {
+                    FileExtensionBadge(extension = entry.extension, tint = tint)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileLeadingThumbnail(
+    entry: FileEntry,
+    size: Dp,
+    cornerRadius: Dp = 12.dp,
+    decodeSizePx: Int = 160
+) {
+    val context = LocalContext.current
+    if (entry.isImage || entry.isVideo) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(RoundedCornerShape(cornerRadius))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center
+        ) {
+            val imageRequest = remember(context, entry.path, decodeSizePx) {
+                ImageRequest.Builder(context)
+                    .data(File(entry.path))
+                    .size(decodeSizePx)
+                    .build()
+            }
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = entry.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (entry.isVideo) {
+                val badgeSize = (size * 0.44f).coerceIn(14.dp, 24.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.55f),
+                    modifier = Modifier.size(badgeSize)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(badgeSize * 0.64f)
                         )
                     }
                 }
@@ -2650,7 +2843,7 @@ private fun FileLeadingThumbnail(entry: FileEntry, size: Dp) {
     } else {
         val (icon, tint, containerColor) = resolveFileVisualStyle(entry)
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(cornerRadius),
             color = containerColor,
             modifier = Modifier.size(size)
         ) {
@@ -2688,69 +2881,6 @@ private fun resolveFileVisualStyle(entry: FileEntry): Triple<ImageVector, Color,
         else -> Icons.Default.InsertDriveFile
     }
     return Triple(icon, iconTint, containerColor)
-}
-
-@Composable
-private fun QuickTileGroupBar(
-    groupBy: FileGroupBy,
-    onSelectGroupBy: (FileGroupBy) -> Unit
-) {
-    val options = remember {
-        listOf(
-            FileGroupBy.NONE to "All",
-            FileGroupBy.FOLDER to "By folder",
-            FileGroupBy.DATE to "By date",
-            FileGroupBy.SIZE to "By size"
-        )
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 4.dp)
-            .testTag("files_quick_tile_group_bar"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        options.forEach { (mode, label) ->
-            val selected = groupBy == mode
-            Surface(
-                onClick = { onSelectGroupBy(mode) },
-                shape = CircleShape,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.inverseSurface
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                contentColor = if (selected) {
-                    MaterialTheme.colorScheme.inverseOnSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.testTag("files_quick_tile_group_${mode.name.lowercase(Locale.ROOT)}")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (mode == FileGroupBy.FOLDER) {
-                        Icon(
-                            imageVector = Icons.Default.Folder,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
 }
 
 private fun buildFileExplorerFastScrollSections(

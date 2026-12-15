@@ -18,6 +18,7 @@ import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.PriorityQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.UUID
 import android.content.pm.ApplicationInfo
 import android.os.Environment

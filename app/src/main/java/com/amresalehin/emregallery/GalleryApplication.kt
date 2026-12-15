@@ -117,6 +117,7 @@ class GalleryApplication : Application() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             kotlinx.coroutines.delay(600L)
             launch { com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication) }
+            launch { com.amresalehin.emregallery.files.FileExplorerEngine.prewarmPersistentIndex(this@GalleryApplication) }
             launch {
                 com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)
                 com.amresalehin.emregallery.face.FaceClusterStore.getInstance(this@GalleryApplication)
@@ -155,6 +156,7 @@ class GalleryApplication : Application() {
                     com.amresalehin.emregallery.face.FaceThumbnailHelper.clearCache()
                     com.amresalehin.emregallery.semantic.SemanticEmbeddingStore.trimCacheIfInitialized()
                     com.amresalehin.emregallery.semantic.MediaKnowledgeStore.trimCacheIfInitialized()
+                    com.amresalehin.emregallery.files.FileExplorerEngine.trimMemoryCache()
                     if (level >= TRIM_MEMORY_COMPLETE || level == TRIM_MEMORY_RUNNING_CRITICAL) {
                         CoroutineScope(Dispatchers.IO).launch {
                             runCatching { com.amresalehin.emregallery.semantic.ClipOnnxEngine.closeAll() }

@@ -730,6 +730,7 @@ fun FileSortAndViewSheet(
 
             val groupOptions = listOf(
                 Triple(FileGroupBy.NONE, "None", Icons.Default.Block),
+                Triple(FileGroupBy.FOLDER, "Folder", Icons.Default.Folder),
                 Triple(FileGroupBy.TYPE, "Type", Icons.Default.Apps),
                 Triple(FileGroupBy.DATE, "Date", Icons.Default.CalendarMonth),
                 Triple(FileGroupBy.SIZE, "Size", Icons.Default.Storage),

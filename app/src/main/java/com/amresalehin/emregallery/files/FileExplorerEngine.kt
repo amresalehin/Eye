@@ -9,10 +9,13 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
+import android.provider.MediaStore
 import android.provider.Settings
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -40,13 +43,13 @@ object FileExplorerEngine {
 
     private const val PREFS_NAME = "eye_file_explorer_prefs"
     private const val KEY_BOOKMARKS = "custom_bookmarks_paths"
-    private const val MAX_SEARCH_RESULTS = 500
-    private const val MAX_CATEGORY_RESULTS = 600
+    private const val MAX_SEARCH_RESULTS = Int.MAX_VALUE
     private const val MAX_SCANNER_AFFECTED_PATHS = 250
     private const val LARGE_FILE_THRESHOLD_BYTES = 50L * 1024L * 1024L // 50 MB
     private const val RECENT_WINDOW_MILLIS = 7L * 24L * 60L * 60L * 1000L // 7 days
     private const val SEARCH_INDEX_TTL_MS = 90_000L
-    private const val SEARCH_INDEX_MAX_ENTRIES = 60_000
+    private const val SQLITE_INDEX_FRESHNESS_MS = 5L * 60L * 1000L // 5 minutes
+    private const val SEARCH_INDEX_MAX_ENTRIES = 150_000
     const val MAX_TEXT_EDITOR_BYTES = 512L * 1024L // 512 KB safe inline editor cap
 
     // Aligned with FileExplorerHardening.RICH_MIME_TYPES (includes all camera RAW & modern image formats)
@@ -82,6 +85,31 @@ object FileExplorerEngine {
     )
 
     private val searchIndexCache = ConcurrentHashMap<String, CachedSearchIndex>()
+    private val sqliteSyncMutex = Mutex()
+    private const val MTP_FORMAT_ASSOCIATION = 0x3001 // 12289 (directories in MediaStore.Files)
+
+    private data class CategoryCacheKey(
+        val rootPath: String,
+        val category: FileCategory,
+        val showHidden: Boolean,
+        val sortOrder: FileSortOrder?
+    )
+
+    private data class CountsCacheKey(
+        val rootPath: String,
+        val showHidden: Boolean
+    )
+
+    private val categoryMemoryCache = ConcurrentHashMap<CategoryCacheKey, List<FileEntry>>()
+    private val countsMemoryCache = ConcurrentHashMap<CountsCacheKey, Map<FileCategory, Int>>()
+
+    private data class DirectoryCacheKey(
+        val directoryPath: String,
+        val showHidden: Boolean,
+        val sortOrder: FileSortOrder
+    )
+
+    private val directoryMemoryCache = ConcurrentHashMap<DirectoryCacheKey, List<FileEntry>>()
 
     fun invalidateSearchIndex(rootPath: String? = null) {
         if (rootPath == null) {
@@ -198,30 +226,21 @@ object FileExplorerEngine {
     }
 
     fun loadCustomBookmarks(context: Context): List<QuickBookmark> {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getStringSet(KEY_BOOKMARKS, emptySet()).orEmpty()
-        return raw.mapNotNull { path ->
-            val file = File(path)
-            if (file.exists() && file.isDirectory) {
-                QuickBookmark(label = file.name.ifBlank { path }, path = file.absolutePath, isCustom = true)
-            } else {
-                null
+        val db = FileExplorerDatabase.getInstance(context)
+        if (!db.hasAnyCustomBookmarks()) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val legacy = prefs.getStringSet(KEY_BOOKMARKS, emptySet()).orEmpty()
+            if (legacy.isNotEmpty()) {
+                db.seedCustomBookmarks(legacy)
+                prefs.edit().remove(KEY_BOOKMARKS).apply()
             }
-        }.sortedBy { it.label.lowercase(Locale.ROOT) }
+        }
+        return db.loadCustomBookmarks()
     }
 
     fun toggleCustomBookmark(context: Context, directoryPath: String): Boolean {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val current = prefs.getStringSet(KEY_BOOKMARKS, emptySet()).orEmpty().toMutableSet()
-        val added = if (current.contains(directoryPath)) {
-            current.remove(directoryPath)
-            false
-        } else {
-            current.add(directoryPath)
-            true
-        }
-        prefs.edit().putStringSet(KEY_BOOKMARKS, current).apply()
-        return added
+        val db = FileExplorerDatabase.getInstance(context)
+        return db.toggleCustomBookmark(directoryPath)
     }
 
     fun listDirectory(
@@ -235,7 +254,7 @@ object FileExplorerEngine {
         val children = dir.listFiles() ?: return emptyList()
         val entries = children.asSequence()
             .filter { showHidden || !it.name.startsWith(".") }
-            .map { toFileEntry(it, computeChildCount = true, computeFolderSize = computeFolderSizes) }
+            .map { toFileEntry(it, computeChildCount = false, computeFolderSize = computeFolderSizes) }
             .toList()
         return sortEntries(entries, sortOrder)
     }
@@ -253,7 +272,7 @@ object FileExplorerEngine {
         val childCount = if (isDir && computeChildCount) {
             runCatching { file.list()?.size ?: 0 }.getOrDefault(0)
         } else {
-            0
+            -1
         }
         val sizeBytes = if (isDir) {
             if (computeFolderSize) computeShallowOrRecursiveFolderSize(file) else 0L
@@ -321,14 +340,18 @@ object FileExplorerEngine {
     }
 
     fun sortEntries(entries: List<FileEntry>, sortOrder: FileSortOrder): List<FileEntry> {
+        // Compare names without allocating a lowercased copy on every comparator call.
+        val byName = Comparator<FileEntry> { left, right ->
+            String.CASE_INSENSITIVE_ORDER.compare(left.name, right.name)
+        }
         val baseComparator = when (sortOrder.field) {
-            FileSortField.NAME -> compareBy<FileEntry> { it.name.lowercase(Locale.ROOT) }
-            FileSortField.DATE_MODIFIED -> compareBy<FileEntry> { it.lastModifiedMillis }
-                .thenBy { it.name.lowercase(Locale.ROOT) }
-            FileSortField.SIZE -> compareBy<FileEntry> { it.sizeBytes }
-                .thenBy { it.name.lowercase(Locale.ROOT) }
-            FileSortField.TYPE -> compareBy<FileEntry> { it.extension.lowercase(Locale.ROOT) }
-                .thenBy { it.name.lowercase(Locale.ROOT) }
+            FileSortField.NAME -> byName
+            FileSortField.DATE_MODIFIED -> compareBy<FileEntry> { it.lastModifiedMillis }.then(byName)
+            FileSortField.SIZE -> compareBy<FileEntry> { it.sizeBytes }.then(byName)
+            FileSortField.TYPE -> Comparator { left, right ->
+                val typeOrder = String.CASE_INSENSITIVE_ORDER.compare(left.extension, right.extension)
+                if (typeOrder != 0) typeOrder else byName.compare(left, right)
+            }
         }
         val directed = if (sortOrder.ascending) baseComparator else baseComparator.reversed()
         val finalComparator = if (sortOrder.foldersFirst) {
@@ -378,10 +401,38 @@ object FileExplorerEngine {
             monthStartMillis = 0L
         }
 
+        if (groupBy == FileGroupBy.FOLDER) {
+            val byParent = LinkedHashMap<String, MutableList<FileEntry>>()
+            for (entry in entries) {
+                val parentPath = File(entry.path).parent?.takeIf { it.isNotBlank() } ?: "/"
+                byParent.getOrPut(parentPath) { ArrayList() }.add(entry)
+            }
+            val leafNameCounts = HashMap<String, Int>()
+            for (parentPath in byParent.keys) {
+                val leaf = File(parentPath).name.ifBlank { parentPath }
+                leafNameCounts[leaf] = (leafNameCounts[leaf] ?: 0) + 1
+            }
+            return byParent.entries.map { (parentPath, list) ->
+                val parentFile = File(parentPath)
+                val leaf = parentFile.name.ifBlank { parentPath }
+                val title = if ((leafNameCounts[leaf] ?: 0) > 1) {
+                    val grandParent = parentFile.parentFile?.name.orEmpty()
+                    if (grandParent.isNotBlank()) "$grandParent/$leaf" else parentPath
+                } else {
+                    leaf
+                }
+                FileEntryGroup(
+                    key = "FOLDER_$parentPath",
+                    title = title,
+                    entries = list
+                )
+            }
+        }
+
         val grouped = LinkedHashMap<String, MutableList<FileEntry>>()
         for (entry in entries) {
             val label = when (groupBy) {
-                FileGroupBy.NONE -> ""
+                FileGroupBy.NONE, FileGroupBy.FOLDER -> ""
                 FileGroupBy.TYPE -> when {
                     entry.isDirectory -> "Folders"
                     entry.category == FileCategory.IMAGES -> "Images"
@@ -434,35 +485,61 @@ object FileExplorerEngine {
      * - Otherwise supports OR (`|`), negation (`!term`), and wildcards (`*` and `?`),
      *   with plain substring matching for tokens without wildcards.
      */
-    fun matchesSearchQuery(name: String, rawQuery: String, useRegex: Boolean = false): Boolean {
+    private data class CompiledSearchToken(
+        val expression: String,
+        val negated: Boolean,
+        val globRegex: Regex?
+    )
+
+    /**
+     * Compile regex/glob operators once per search instead of once per filesystem entry.
+     */
+    private fun compileSearchPredicate(rawQuery: String, useRegex: Boolean): (String) -> Boolean {
         val trimmed = rawQuery.trim()
-        if (trimmed.isEmpty()) return true
+        if (trimmed.isEmpty()) return { true }
+
         if (useRegex) {
-            return runCatching {
-                Regex(trimmed, RegexOption.IGNORE_CASE).containsMatchIn(name)
-            }.getOrDefault(false)
+            val pattern = runCatching { Regex(trimmed, RegexOption.IGNORE_CASE) }.getOrNull()
+                ?: return { false }
+            return { name -> pattern.containsMatchIn(name) }
         }
 
-        // Split OR branches on '|'
-        val orBranches = trimmed.split('|').map { it.trim() }.filter { it.isNotEmpty() }
-        if (orBranches.isEmpty()) return true
-
-        val lowerName = name.lowercase(Locale.ROOT)
-        return orBranches.any { branch ->
-            val tokens = branch.split(Regex("\\s+")).filter { it.isNotEmpty() }
-            if (tokens.isEmpty()) return@any true
-            tokens.all { token ->
-                val negated = token.startsWith("!") && token.length > 1
-                val expr = (if (negated) token.substring(1) else token).lowercase(Locale.ROOT)
-                val matched = if (expr.contains('*') || expr.contains('?')) {
-                    globToRegex(expr).matches(lowerName)
-                } else {
-                    lowerName.contains(expr)
+        val branches = trimmed.split('|').mapNotNull { branch ->
+            val tokens = branch.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (tokens.isEmpty()) {
+                null
+            } else {
+                tokens.map { token ->
+                    val negated = token.startsWith("!") && token.length > 1
+                    val expression = (if (negated) token.substring(1) else token).lowercase(Locale.ROOT)
+                    CompiledSearchToken(
+                        expression = expression,
+                        negated = negated,
+                        globRegex = if (expression.contains('*') || expression.contains('?')) {
+                            globToRegex(expression)
+                        } else {
+                            null
+                        }
+                    )
                 }
-                if (negated) !matched else matched
+            }
+        }
+        if (branches.isEmpty()) return { true }
+
+        return { name ->
+            val lowerName = name.lowercase(Locale.ROOT)
+            branches.any { tokens ->
+                tokens.all { token ->
+                    val matched = token.globRegex?.matches(lowerName)
+                        ?: lowerName.contains(token.expression)
+                    if (token.negated) !matched else matched
+                }
             }
         }
     }
+
+    fun matchesSearchQuery(name: String, rawQuery: String, useRegex: Boolean = false): Boolean =
+        compileSearchPredicate(rawQuery, useRegex)(name)
 
     private fun globToRegex(glob: String): Regex {
         val sb = StringBuilder(glob.length + 8)
@@ -521,13 +598,14 @@ object FileExplorerEngine {
         if (cleanQuery.isEmpty() && !filter.hasActiveConstraints) return emptyList()
         val root = File(rootPath)
         if (!root.exists() || !root.isDirectory) return emptyList()
+        val matchesName = compileSearchPredicate(cleanQuery, filter.useRegex)
 
         if (!filter.includeSubfolders) {
             val children = root.listFiles().orEmpty()
             return children.asSequence()
                 .filter { filter.showHidden || !it.name.startsWith(".") }
                 .map { toFileEntry(it, computeChildCount = false) }
-                .filter { matchesSearchFilter(it, filter) && matchesSearchQuery(it.name, cleanQuery, filter.useRegex) }
+                .filter { matchesSearchFilter(it, filter) && matchesName(it.name) }
                 .take(maxResults)
                 .sortedWith(
                     compareByDescending<FileEntry> { it.isDirectory }
@@ -544,7 +622,7 @@ object FileExplorerEngine {
             val results = ArrayList<FileEntry>()
             for (entry in cached.entries) {
                 coroutineContext.ensureActive()
-                if (matchesSearchFilter(entry, filter) && matchesSearchQuery(entry.name, cleanQuery, filter.useRegex)) {
+                if (matchesSearchFilter(entry, filter) && matchesName(entry.name)) {
                     results.add(entry)
                     if (results.size >= maxResults) break
                 }
@@ -565,11 +643,13 @@ object FileExplorerEngine {
             stack.addLast(root)
         }
 
+        var visitedEntries = 0
         while (stack.isNotEmpty()) {
             coroutineContext.ensureActive()
             val current = stack.removeFirst()
             val children = current.listFiles() ?: continue
             for (child in children) {
+                if ((visitedEntries++ and 31) == 0) coroutineContext.ensureActive()
                 if (!filter.showHidden && child.name.startsWith(".")) continue
                 val entry = toFileEntry(child, computeChildCount = false)
                 if (indexedAll.size < SEARCH_INDEX_MAX_ENTRIES) {
@@ -579,7 +659,7 @@ object FileExplorerEngine {
                 }
                 if (results.size < maxResults &&
                     matchesSearchFilter(entry, filter) &&
-                    matchesSearchQuery(entry.name, cleanQuery, filter.useRegex)
+                    matchesName(entry.name)
                 ) {
                     results.add(entry)
                 }
@@ -619,11 +699,641 @@ object FileExplorerEngine {
         )
     }
 
+    /**
+     * Instant synchronous memory-cache peek for Quick Tiles (0 ms, zero disk/SQLite I/O).
+     */
+    fun peekCachedCategory(
+        rootPath: String,
+        category: FileCategory,
+        showHidden: Boolean,
+        sortOrder: FileSortOrder? = null
+    ): List<FileEntry>? {
+        return categoryMemoryCache[CategoryCacheKey(rootPath, category, showHidden, sortOrder)]
+    }
+
+    /**
+     * Instant synchronous memory-cache peek for Quick Tile counts.
+     */
+    fun peekCachedCategoryCounts(
+        rootPath: String,
+        showHidden: Boolean
+    ): Map<FileCategory, Int>? {
+        return countsMemoryCache[CountsCacheKey(rootPath, showHidden)]
+    }
+
+    fun peekCachedDirectory(
+        directoryPath: String,
+        showHidden: Boolean,
+        sortOrder: FileSortOrder
+    ): List<FileEntry>? {
+        val clean = directoryPath.trimEnd('/').ifEmpty { "/" }
+        return directoryMemoryCache[DirectoryCacheKey(clean, showHidden, sortOrder)]
+    }
+
+    fun trimMemoryCache() {
+        categoryMemoryCache.clear()
+        countsMemoryCache.clear()
+        directoryMemoryCache.clear()
+    }
+
+    private fun invalidateCategoryMemoryCaches() {
+        categoryMemoryCache.clear()
+        countsMemoryCache.clear()
+        directoryMemoryCache.clear()
+    }
+
+    /**
+     * Called once during app startup on Dispatchers.IO so the persistent SQLite index and
+     * top Quick Tile snapshots are already warm before the user even opens the Files tab.
+     */
+    suspend fun prewarmPersistentIndex(context: Context) {
+        if (!hasAllFilesAccess(context)) return
+        val rootPath = primaryStorageRootPath()
+        runCatching {
+            syncRootIndex(context, rootPath, force = false)
+            val counts = queryCategoryCounts(context, rootPath, showHidden = false)
+            if (counts.isNotEmpty()) {
+                countsMemoryCache[CountsCacheKey(rootPath, false)] = counts
+            }
+            val defaultSort = FileSortOrder(FileSortField.DATE, ascending = false, foldersFirst = true)
+            loadCategoryFilesFast(context, rootPath, FileCategory.IMAGES, showHidden = false, sortOrder = defaultSort)
+            loadCategoryFilesFast(context, rootPath, FileCategory.RECENT, showHidden = false, sortOrder = defaultSort)
+            val rootSort = FileSortOrder(FileSortField.NAME, ascending = true, foldersFirst = true)
+            loadDirectoryFast(context, rootPath, rootPath, showHidden = false, sortOrder = rootSort)
+        }
+    }
+
+    private fun currentMediaStoreVersion(context: Context): String {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.getVersion(context, MediaStore.VOLUME_EXTERNAL)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaStore.getVersion(context)
+            }
+        }.getOrNull().orEmpty()
+    }
+
+    private fun currentMediaStoreGeneration(context: Context): Long {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return -1L
+        return runCatching {
+            MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL)
+        }.getOrDefault(-1L)
+    }
+
+    /**
+     * Synchronizes a storage root into persistent SQLite (`eye_file_explorer.db`) across launches:
+     * - If MediaStore version + generation match the persisted SQLite checkpoint, returns 0 in <1 ms
+     *   with zero filesystem walk and zero DB writes.
+     * - If only MediaStore generation advanced (API 30+), runs an incremental delta query
+     *   (`GENERATION_MODIFIED > lastGeneration`) and updates only changed/deleted rows.
+     * - On first-ever launch (or version reset / force), runs a single zero-FUSE bulk MediaStore.Files
+     *   query and persists all categories in one SQLite transaction (~200-400 ms), falling back to a
+     *   filesystem walk only if MediaStore is unavailable or empty for the requested root.
+     *
+     * Returns the number of rows written/changed (> 0 when the index changed).
+     */
+    suspend fun syncRootIndex(
+        context: Context,
+        rootPath: String,
+        force: Boolean = false
+    ): Int {
+        val root = File(rootPath)
+        if (!root.exists() || !root.isDirectory) return 0
+        val db = FileExplorerDatabase.getInstance(context)
+        val msVersion = currentMediaStoreVersion(context)
+        val msGeneration = currentMediaStoreGeneration(context)
+        val checkpoint = db.loadSyncCheckpoint(rootPath)
+
+        // Fast-path across launches: if MediaStore version + generation are unchanged, SQLite is 100% up to date.
+        if (!force && checkpoint != null && isCheckpointUpToDate(checkpoint, msVersion, msGeneration)) {
+            return 0
+        }
+
+        return sqliteSyncMutex.withLock {
+            val rechecked = db.loadSyncCheckpoint(rootPath)
+            if (!force && rechecked != null && isCheckpointUpToDate(rechecked, msVersion, msGeneration)) {
+                return@withLock 0
+            }
+
+            // Tier 1: Incremental MediaStore delta sync on API 30+ (typically <15 ms)
+            if (!force &&
+                rechecked != null &&
+                rechecked.syncSource == "mediastore" &&
+                msVersion.isNotEmpty() &&
+                rechecked.mediaStoreVersion == msVersion &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                rechecked.mediaStoreGeneration >= 0L &&
+                msGeneration > rechecked.mediaStoreGeneration
+            ) {
+                val delta = queryMediaStoreDelta(
+                    context = context,
+                    rootPath = rootPath,
+                    sinceGeneration = rechecked.mediaStoreGeneration
+                )
+                if (delta != null) {
+                    val livePaths = queryAllMediaStorePaths(context, rootPath)
+                    val deletedPaths = if (livePaths != null) {
+                        val existing = db.loadIndexedFilePaths(rootPath)
+                        existing.filterTo(ArrayList()) { it !in livePaths }
+                    } else {
+                        emptyList()
+                    }
+                    db.applyIncrementalSync(
+                        rootPath = rootPath,
+                        upserts = delta,
+                        deletedPaths = deletedPaths,
+                        syncedAtMillis = System.currentTimeMillis(),
+                        mediaStoreVersion = msVersion,
+                        mediaStoreGeneration = msGeneration,
+                        syncSource = "mediastore"
+                    )
+                    if (delta.isNotEmpty() || deletedPaths.isNotEmpty()) {
+                        invalidateCategoryMemoryCaches()
+                    }
+                    return@withLock delta.size + deletedPaths.size
+                }
+            }
+
+            // Tier 2: Single zero-FUSE bulk MediaStore.Files seed into persistent SQLite (~200-400 ms)
+            val bulkMediaStore = queryAllFilesFromMediaStore(context, rootPath)
+            if (bulkMediaStore != null && bulkMediaStore.isNotEmpty()) {
+                db.replaceRootIndex(
+                    rootPath = rootPath,
+                    entries = bulkMediaStore,
+                    syncedAtMillis = System.currentTimeMillis(),
+                    mediaStoreVersion = msVersion,
+                    mediaStoreGeneration = msGeneration,
+                    syncSource = "mediastore"
+                )
+                invalidateCategoryMemoryCaches()
+                return@withLock bulkMediaStore.size
+            }
+
+            // Tier 3: Filesystem walk fallback (e.g., secondary volume or MediaStore unavailable)
+            val collected = ArrayList<FileEntry>(4096)
+            val visited = HashSet<String>()
+            val stack = ArrayDeque<File>()
+            if (FileExplorerHardening.isSafeToTraverse(root, visited)) {
+                stack.addLast(root)
+            }
+            var visitedCount = 0
+            while (stack.isNotEmpty()) {
+                coroutineContext.ensureActive()
+                val current = stack.removeFirst()
+                val children = current.listFiles() ?: continue
+                for (child in children) {
+                    if ((visitedCount++ and 63) == 0) coroutineContext.ensureActive()
+                    val entry = toFileEntry(child, computeChildCount = false)
+                    collected.add(entry)
+                    if (child.isDirectory && !shouldSkipSystemDir(child) && FileExplorerHardening.isSafeToTraverse(child, visited)) {
+                        stack.addLast(child)
+                    }
+                }
+            }
+            db.replaceRootIndex(
+                rootPath = rootPath,
+                entries = collected,
+                syncedAtMillis = System.currentTimeMillis(),
+                mediaStoreVersion = msVersion,
+                mediaStoreGeneration = msGeneration,
+                syncSource = "filesystem"
+            )
+            invalidateCategoryMemoryCaches()
+            collected.size
+        }
+    }
+
+    private fun isCheckpointUpToDate(
+        checkpoint: IndexSyncCheckpoint,
+        msVersion: String,
+        msGeneration: Long
+    ): Boolean {
+        if (checkpoint.syncSource == "mediastore" && msVersion.isNotEmpty() && checkpoint.mediaStoreVersion == msVersion) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && msGeneration >= 0L) {
+                return checkpoint.mediaStoreGeneration == msGeneration
+            }
+            return (System.currentTimeMillis() - checkpoint.lastSyncedMillis) <= SQLITE_INDEX_FRESHNESS_MS
+        }
+        return (System.currentTimeMillis() - checkpoint.lastSyncedMillis) <= SQLITE_INDEX_FRESHNESS_MS
+    }
+
+    fun isRootIndexStale(context: Context, rootPath: String): Boolean {
+        val checkpoint = FileExplorerDatabase.getInstance(context).loadSyncCheckpoint(rootPath) ?: return true
+        return !isCheckpointUpToDate(
+            checkpoint = checkpoint,
+            msVersion = currentMediaStoreVersion(context),
+            msGeneration = currentMediaStoreGeneration(context)
+        )
+    }
+
+    fun invalidatePersistentPaths(context: Context, affectedPaths: List<String>) {
+        if (affectedPaths.isEmpty()) return
+        invalidateCategoryMemoryCaches()
+        runCatching {
+            val db = FileExplorerDatabase.getInstance(context)
+            val toDelete = ArrayList<String>()
+            val toUpsertByRoot = LinkedHashMap<String, MutableList<FileEntry>>()
+            val primaryRoot = primaryStorageRootPath()
+            for (path in affectedPaths) {
+                val file = File(path)
+                if (!file.exists()) {
+                    toDelete.add(path)
+                } else {
+                    val root = if (FileExplorerHardening.isWithinRoot(file.absolutePath, primaryRoot)) primaryRoot else (file.parent ?: primaryRoot)
+                    toUpsertByRoot.getOrPut(root) { ArrayList() }.add(toFileEntry(file, computeChildCount = false))
+                }
+            }
+            if (toDelete.isNotEmpty()) {
+                db.deletePathsAndDescendants(toDelete)
+            }
+            toUpsertByRoot.forEach { (root, entries) ->
+                db.upsertEntries(root, entries)
+                entries.forEach { entry ->
+                    File(entry.path).parent?.let { parent -> db.invalidateDirectorySnapshot(parent) }
+                    if (entry.isDirectory) db.invalidateDirectorySnapshot(entry.path)
+                }
+            }
+        }
+    }
+
+    fun queryCategoryCounts(
+        context: Context,
+        rootPath: String,
+        showHidden: Boolean
+    ): Map<FileCategory, Int> {
+        val cacheKey = CountsCacheKey(rootPath, showHidden)
+        countsMemoryCache[cacheKey]?.let { return it }
+        val db = FileExplorerDatabase.getInstance(context)
+        if (!db.hasSyncedRoot(rootPath)) return emptyMap()
+        val counts = db.queryCategoryCounts(
+            rootPath = rootPath,
+            showHidden = showHidden,
+            largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
+            recentCutoffMillis = System.currentTimeMillis() - RECENT_WINDOW_MILLIS
+        )
+        if (counts.isNotEmpty()) {
+            countsMemoryCache[cacheKey] = counts
+        }
+        return counts
+    }
+
+    /**
+     * Ultra-fast, persistent, uncapped Quick Tile loader:
+     * 0) Instant 0 ms in-memory cache hit when already loaded/prewarmed.
+     * 1) Instant persistent SQLite query with SQL-pushed ORDER BY (no Kotlin re-sort).
+     * 2) On first-ever launch before startup prewarm finishes, bulk-seeds SQLite from MediaStore
+     *    in one zero-FUSE pass so all subsequent taps and app launches hit SQLite immediately.
+     */
+    suspend fun loadCategoryFilesFast(
+        context: Context,
+        rootPath: String,
+        category: FileCategory,
+        showHidden: Boolean,
+        sortOrder: FileSortOrder? = null
+    ): List<FileEntry> {
+        val cacheKey = CategoryCacheKey(rootPath, category, showHidden, sortOrder)
+        categoryMemoryCache[cacheKey]?.let { return it }
+
+        val db = FileExplorerDatabase.getInstance(context)
+        if (!db.hasSyncedRoot(rootPath)) {
+            syncRootIndex(context, rootPath, force = false)
+        }
+        val now = System.currentTimeMillis()
+        if (db.hasSyncedRoot(rootPath)) {
+            val rows = db.queryCategory(
+                rootPath = rootPath,
+                category = category,
+                showHidden = showHidden,
+                largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
+                recentCutoffMillis = now - RECENT_WINDOW_MILLIS,
+                sortOrder = sortOrder,
+                limit = null
+            )
+            categoryMemoryCache[cacheKey] = rows
+            return rows
+        }
+        val fallback = scanCategoryFiles(rootPath, category, showHidden, maxResults = Int.MAX_VALUE)
+        val sorted = if (sortOrder != null) sortEntries(fallback, sortOrder) else fallback
+        categoryMemoryCache[cacheKey] = sorted
+        return sorted
+    }
+
+    /**
+     * Ultra-fast, persistent directory loader for all folders:
+     * 0) Instant 0 ms in-memory cache hit.
+     * 1) Instant persistent SQLite query (`queryDirectory` with SQL-pushed ORDER BY + foldersFirst)
+     *    whenever this folder has a persisted snapshot or the root has been indexed.
+     * 2) On first visit to an unindexed folder, reads via `listDirectory`, persists all children +
+     *    the folder's `lastModified()` into SQLite, and caches the sorted result in memory.
+     */
+    fun loadDirectoryFast(
+        context: Context,
+        rootPath: String,
+        directoryPath: String,
+        showHidden: Boolean,
+        sortOrder: FileSortOrder
+    ): List<FileEntry> {
+        val cleanDir = directoryPath.trimEnd('/').ifEmpty { "/" }
+        val cacheKey = DirectoryCacheKey(cleanDir, showHidden, sortOrder)
+        directoryMemoryCache[cacheKey]?.let { return it }
+
+        val db = FileExplorerDatabase.getInstance(context)
+        val hasSnapshot = db.loadDirectorySnapshot(cleanDir) != null
+        if (hasSnapshot) {
+            val rows = db.queryDirectory(cleanDir, showHidden, sortOrder)
+            directoryMemoryCache[cacheKey] = rows
+            return rows
+        }
+        if (db.hasSyncedRoot(rootPath)) {
+            val indexedRows = db.queryDirectory(cleanDir, showHidden, sortOrder)
+            if (indexedRows.isNotEmpty()) {
+                directoryMemoryCache[cacheKey] = indexedRows
+                return indexedRows
+            }
+        }
+        // First visit to a folder with no snapshot yet: read live, persist to SQLite for all future launches.
+        val dirFile = File(cleanDir)
+        val dirMtime = runCatching { dirFile.lastModified() }.getOrDefault(0L)
+        val allChildren = listDirectory(cleanDir, showHidden = true, sortOrder = sortOrder)
+        runCatching {
+            db.replaceDirectoryChildren(
+                rootPath = rootPath,
+                directoryPath = cleanDir,
+                children = allChildren,
+                dirLastModifiedMillis = dirMtime
+            )
+        }
+        val filtered = if (showHidden) allChildren else allChildren.filter { !it.isHidden }
+        directoryMemoryCache[cacheKey] = filtered
+        return filtered
+    }
+
+    /**
+     * Cheap POSIX mtime check (`File(directoryPath).lastModified()`) against the persisted
+     * SQLite `directory_snapshots` table:
+     * - If `dir.lastModified()` matches the persisted snapshot, returns `null` in <0.1 ms
+     *   (zero `File.listFiles()` calls, even across app launches).
+     * - If the folder was modified externally (or never snapshotted), refreshes from disk,
+     *   persists the new snapshot to SQLite, updates the memory cache, and returns the fresh list.
+     */
+    fun refreshDirectoryIfChanged(
+        context: Context,
+        rootPath: String,
+        directoryPath: String,
+        showHidden: Boolean,
+        sortOrder: FileSortOrder,
+        force: Boolean = false
+    ): List<FileEntry>? {
+        val cleanDir = directoryPath.trimEnd('/').ifEmpty { "/" }
+        val dirFile = File(cleanDir)
+        if (!dirFile.exists() || !dirFile.isDirectory) return null
+        val dirMtime = runCatching { dirFile.lastModified() }.getOrDefault(0L)
+        val db = FileExplorerDatabase.getInstance(context)
+        if (!force) {
+            val snapshot = db.loadDirectorySnapshot(cleanDir)
+            if (snapshot != null && dirMtime > 0L && snapshot.dirLastModifiedMillis == dirMtime) {
+                return null
+            }
+        }
+        val allChildren = listDirectory(cleanDir, showHidden = true, sortOrder = sortOrder)
+        runCatching {
+            db.replaceDirectoryChildren(
+                rootPath = rootPath,
+                directoryPath = cleanDir,
+                children = allChildren,
+                dirLastModifiedMillis = dirMtime
+            )
+        }
+        // Clear any stale cached sort/hidden variants for this directory
+        directoryMemoryCache.keys.removeIf { it.directoryPath == cleanDir }
+        val filtered = if (showHidden) allChildren else allChildren.filter { !it.isHidden }
+        directoryMemoryCache[DirectoryCacheKey(cleanDir, showHidden, sortOrder)] = filtered
+        return filtered
+    }
+
+    /**
+     * Single zero-FUSE MediaStore.Files query returning all non-directory files under `rootPath`.
+     * Excludes directories in SQL via `format != 12289` (MtpConstants.FORMAT_ASSOCIATION) so it
+     * never touches `File.isDirectory` or FUSE.
+     */
+    private suspend fun queryAllFilesFromMediaStore(
+        context: Context,
+        rootPath: String
+    ): List<FileEntry>? {
+        val files = queryMediaStoreRows(
+            context = context,
+            rootPath = rootPath,
+            extraSelection = null,
+            extraArgs = emptyArray()
+        ) ?: return null
+        if (files.isEmpty()) return files
+
+        // Synthesize unique ancestor directory rows from file paths (pure string parsing, zero FUSE calls)
+        // so browsing any folder immediately has its subfolders ready in SQLite on first launch.
+        val cleanRoot = rootPath.trimEnd('/')
+        val dirLatestMod = HashMap<String, Long>(512)
+        for (entry in files) {
+            var cur = entry.path
+            while (true) {
+                val slash = cur.lastIndexOf('/')
+                if (slash <= cleanRoot.length) break
+                val parent = cur.substring(0, slash)
+                val prev = dirLatestMod[parent]
+                if (prev == null || entry.lastModifiedMillis > prev) {
+                    dirLatestMod[parent] = entry.lastModifiedMillis
+                }
+                cur = parent
+            }
+        }
+        if (dirLatestMod.isEmpty()) return files
+        val combined = ArrayList<FileEntry>(files.size + dirLatestMod.size)
+        combined.addAll(files)
+        for ((dirPath, modMillis) in dirLatestMod) {
+            val name = dirPath.substringAfterLast('/')
+            if (name.isBlank()) continue
+            val isHidden = name.startsWith(".") || dirPath.contains("/.")
+            combined.add(
+                FileEntry(
+                    path = dirPath,
+                    name = name,
+                    isDirectory = true,
+                    sizeBytes = 0L,
+                    lastModifiedMillis = modMillis,
+                    extension = "",
+                    mimeType = "inode/directory",
+                    childCount = -1,
+                    isHidden = isHidden,
+                    canRead = true,
+                    canWrite = true,
+                    category = FileCategory.ALL
+                )
+            )
+        }
+        return combined
+    }
+
+    private suspend fun queryMediaStoreDelta(
+        context: Context,
+        rootPath: String,
+        sinceGeneration: Long
+    ): List<FileEntry>? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return queryMediaStoreRows(
+            context = context,
+            rootPath = rootPath,
+            extraSelection = "${MediaStore.MediaColumns.GENERATION_MODIFIED} > ?",
+            extraArgs = arrayOf(sinceGeneration.toString())
+        )
+    }
+
+    private suspend fun queryAllMediaStorePaths(
+        context: Context,
+        rootPath: String
+    ): HashSet<String>? {
+        return runCatching {
+            val cleanRoot = rootPath.trimEnd('/')
+            val uri = MediaStore.Files.getContentUri("external")
+            val projection = arrayOf(MediaStore.Files.FileColumns.DATA)
+            val selection = "${MediaStore.Files.FileColumns.DATA} LIKE ? AND format != $MTP_FORMAT_ASSOCIATION"
+            val args = arrayOf("$cleanRoot/%")
+            context.contentResolver.query(uri, projection, selection, args, null)?.use { cursor ->
+                val dataIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+                if (dataIdx < 0) return null
+                val paths = HashSet<String>((cursor.count.coerceAtLeast(16) * 4) / 3 + 1)
+                var row = 0
+                while (cursor.moveToNext()) {
+                    if ((row++ and 511) == 0) coroutineContext.ensureActive()
+                    val p = cursor.getString(dataIdx) ?: continue
+                    if (p.contains("/Android/data/") || p.contains("/Android/obb/")) continue
+                    paths.add(p)
+                }
+                paths
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun queryMediaStoreRows(
+        context: Context,
+        rootPath: String,
+        extraSelection: String?,
+        extraArgs: Array<String>
+    ): List<FileEntry>? {
+        return runCatching {
+            val cleanRoot = rootPath.trimEnd('/')
+            val uri = MediaStore.Files.getContentUri("external")
+            val projection = arrayOf(
+                MediaStore.Files.FileColumns.DATA,
+                MediaStore.Files.FileColumns.DISPLAY_NAME,
+                MediaStore.Files.FileColumns.SIZE,
+                MediaStore.Files.FileColumns.DATE_MODIFIED,
+                MediaStore.Files.FileColumns.MIME_TYPE
+            )
+            val selection = StringBuilder(
+                "${MediaStore.Files.FileColumns.DATA} LIKE ? AND format != $MTP_FORMAT_ASSOCIATION AND ${MediaStore.Files.FileColumns.SIZE} >= 0"
+            )
+            val args = ArrayList<String>(1 + extraArgs.size).apply {
+                add("$cleanRoot/%")
+                addAll(extraArgs)
+            }
+            if (!extraSelection.isNullOrBlank()) {
+                selection.append(" AND (").append(extraSelection).append(")")
+            }
+            context.contentResolver.query(uri, projection, selection.toString(), args.toTypedArray(), null)?.use { cursor ->
+                val dataIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+                val nameIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val sizeIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                val modIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
+                val mimeIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
+                if (dataIdx < 0) return null
+                val results = ArrayList<FileEntry>(cursor.count.coerceAtLeast(64))
+                var rowCount = 0
+                while (cursor.moveToNext()) {
+                    if ((rowCount++ and 255) == 0) coroutineContext.ensureActive()
+                    val filePath = cursor.getString(dataIdx) ?: continue
+                    if (filePath.contains("/Android/data/") || filePath.contains("/Android/obb/")) continue
+                    val slashIdx = filePath.lastIndexOf('/')
+                    val fallbackName = if (slashIdx >= 0 && slashIdx + 1 < filePath.length) {
+                        filePath.substring(slashIdx + 1)
+                    } else {
+                        filePath
+                    }
+                    val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else null)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: fallbackName
+                    if (name.isBlank()) continue
+                    val isHidden = name.startsWith(".") || filePath.contains("/.")
+                    val dotIdx = name.lastIndexOf('.')
+                    val ext = if (dotIdx > 0 && dotIdx + 1 < name.length) {
+                        name.substring(dotIdx + 1).lowercase(Locale.ROOT)
+                    } else {
+                        ""
+                    }
+                    val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
+                    val modMillis = if (modIdx >= 0) cursor.getLong(modIdx) * 1000L else 0L
+                    val mime = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: resolveMimeType(ext)
+                    val classified = classifyCategory(ext)
+                    results.add(
+                        FileEntry(
+                            path = filePath,
+                            name = name,
+                            isDirectory = false,
+                            sizeBytes = size,
+                            lastModifiedMillis = modMillis,
+                            extension = ext,
+                            mimeType = mime,
+                            childCount = -1,
+                            isHidden = isHidden,
+                            canRead = true,
+                            canWrite = true,
+                            category = classified
+                        )
+                    )
+                }
+                results
+            }
+        }.getOrNull()
+    }
+
+    suspend fun searchAdvancedWithIndex(
+        context: Context,
+        rootPath: String,
+        scopePath: String,
+        query: String,
+        filter: FileSearchFilter,
+        maxResults: Int = MAX_SEARCH_RESULTS
+    ): List<FileEntry> {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty() && !filter.hasActiveConstraints) return emptyList()
+        if (filter.includeSubfolders) {
+            val db = FileExplorerDatabase.getInstance(context)
+            if (db.hasSyncedRoot(rootPath)) {
+                val matchesName = compileSearchPredicate(cleanQuery, filter.useRegex)
+                val candidates = db.queryAllUnderPath(rootPath, scopePath, filter.showHidden)
+                val results = ArrayList<FileEntry>()
+                for (entry in candidates) {
+                    coroutineContext.ensureActive()
+                    if (matchesSearchFilter(entry, filter) && matchesName(entry.name)) {
+                        results.add(entry)
+                        if (results.size >= maxResults) break
+                    }
+                }
+                return results.sortedWith(
+                    compareByDescending<FileEntry> { it.isDirectory }
+                        .thenByDescending { it.lastModifiedMillis }
+                )
+            }
+        }
+        return searchAdvanced(scopePath, query, filter, maxResults)
+    }
+
     suspend fun scanCategoryFiles(
         rootPath: String,
         category: FileCategory,
         showHidden: Boolean,
-        maxResults: Int = MAX_CATEGORY_RESULTS
+        maxResults: Int = Int.MAX_VALUE
     ): List<FileEntry> {
         val root = File(rootPath)
         if (!root.exists() || !root.isDirectory) return emptyList()

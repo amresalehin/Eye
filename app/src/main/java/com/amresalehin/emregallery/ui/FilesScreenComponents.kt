@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.DriveFileMove
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
@@ -628,51 +630,63 @@ fun FilesTabSwitcherSheet(
     }
 }
 
+private data class FilesQuickToolTile(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit,
+    val testTag: String
+)
+
 @Composable
 fun FilesQuickToolsRow(
     trashCount: Int,
     onOpenAnalyzer: () -> Unit,
     onOpenDuplicates: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenStorageAccess: () -> Unit,
+    onOpenAppManager: () -> Unit,
+    onOpenEmptyCleaner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    val tileBackground = MaterialTheme.colorScheme.surfaceContainerHigh
+    val tileTint = MaterialTheme.colorScheme.onSurface
+    val tools = listOf(
+        FilesQuickToolTile("Analyzer", "Storage map", Icons.Default.BarChart, onOpenAnalyzer, "files_tool_analyzer"),
+        FilesQuickToolTile("Duplicate", "Find copies", Icons.Default.Layers, onOpenDuplicates, "files_tool_duplicates"),
+        FilesQuickToolTile("Bin", if (trashCount > 0) "$trashCount items" else "Empty", Icons.Default.DeleteOutline, onOpenTrash, "files_tool_trash"),
+        FilesQuickToolTile("SAF", "Storage access", Icons.Default.Shield, onOpenStorageAccess, "files_tool_saf"),
+        FilesQuickToolTile("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager"),
+        FilesQuickToolTile("Clean", "Empty folders", Icons.Default.DeleteSweep, onOpenEmptyCleaner, "files_tool_clean")
+    )
+
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("files_quick_tools_row"),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            .testTag("files_quick_tools_grid"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        QuickToolCard(
-            title = "Analyzer",
-            subtitle = "Storage map",
-            icon = Icons.Default.BarChart,
-            badgeText = null,
-            onClick = onOpenAnalyzer,
-            testTag = "files_tool_analyzer",
-            modifier = Modifier.weight(1f)
-        )
-        QuickToolCard(
-            title = "Duplicates",
-            subtitle = "Find copies",
-            icon = Icons.Default.Layers,
-            badgeText = null,
-            onClick = onOpenDuplicates,
-            testTag = "files_tool_duplicates",
-            modifier = Modifier.weight(1f)
-        )
-        QuickToolCard(
-            title = "Recycle Bin",
-            subtitle = if (trashCount > 0) "$trashCount items" else "Empty",
-            icon = Icons.Default.DeleteOutline,
-            badgeText = if (trashCount > 0) {
-                if (trashCount > 99) "99+" else "$trashCount"
-            } else {
-                null
-            },
-            onClick = onOpenTrash,
-            testTag = "files_tool_trash",
-            modifier = Modifier.weight(1f)
-        )
+        tools.chunked(2).forEach { rowTools ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowTools.forEach { tool ->
+                    CollectionTile(
+                        title = tool.title,
+                        count = tool.subtitle,
+                        icon = tool.icon,
+                        iconTint = tileTint,
+                        iconBg = tileBackground,
+                        onClick = tool.onClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag(tool.testTag)
+                    )
+                }
+                if (rowTools.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
     }
 }
 
@@ -956,7 +970,7 @@ fun FilesSelectionFloatingBar(
 @Composable
 fun FileExtensionBadge(
     extension: String,
-    tint: Color,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     modifier: Modifier = Modifier
 ) {
     val label = extension.trim().trimStart('.').uppercase(Locale.ROOT).take(5)
@@ -964,8 +978,8 @@ fun FileExtensionBadge(
 
     Surface(
         shape = RoundedCornerShape(6.dp),
-        color = tint.copy(alpha = 0.14f),
-        border = BorderStroke(0.75.dp, tint.copy(alpha = 0.30f)),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         modifier = modifier.testTag("file_extension_badge_$label")
     ) {
         Text(
@@ -974,7 +988,7 @@ fun FileExtensionBadge(
                 fontSize = 10.sp,
                 lineHeight = 12.sp,
                 letterSpacing = 0.4.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.SemiBold
             ),
             color = tint,
             maxLines = 1,

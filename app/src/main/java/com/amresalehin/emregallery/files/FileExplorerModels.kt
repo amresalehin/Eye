@@ -14,6 +14,15 @@ enum class FileCategory(val label: String) {
     RECENT("Recent")
 }
 
+enum class FileExplorerToolScreen(val title: String) {
+    ANALYZER("Storage Analyzer"),
+    DUPLICATES("Duplicate Finder"),
+    BIN("Recycle Bin"),
+    SAF("Storage Access & SAF"),
+    APP_MANAGER("App Manager"),
+    CLEAN("Empty Folder Cleaner")
+}
+
 enum class FileSortField(val label: String) {
     NAME("Name"),
     DATE_MODIFIED("Date modified"),
@@ -30,6 +39,7 @@ data class FileSortOrder(
 
 enum class FileGroupBy(val label: String) {
     NONE("None"),
+    FOLDER("Folder"),
     TYPE("Type"),
     DATE("Date"),
     SIZE("Size"),
@@ -182,7 +192,7 @@ data class FileEntry(
     val lastModifiedMillis: Long,
     val extension: String,
     val mimeType: String,
-    val childCount: Int = 0,
+    val childCount: Int = -1,
     val isHidden: Boolean = false,
     val canRead: Boolean = true,
     val canWrite: Boolean = true,

@@ -33,6 +33,8 @@ class FileExplorerEngineTest {
         )
         assertEquals(listOf("SubFolder", "alpha.jpg", "zeta.txt"), visibleOnly.map { it.name })
         assertTrue(visibleOnly.first().isDirectory)
+        // Child counts are intentionally deferred during directory navigation.
+        assertEquals(-1, visibleOnly.first().childCount)
 
         val withHidden = FileExplorerEngine.listDirectory(
             directoryPath = root.absolutePath,
@@ -323,4 +325,112 @@ class FileExplorerEngineTest {
         val restored = File(goodDec.affectedPaths.first())
         assertEquals("photo-bytes-1", restored.readText())
     }
+
+    @Test
+    fun storageToolsReuseOneInventoryUntilExplicitInvalidation() = runBlocking {
+        val root = tempFolder.newFolder("shared_storage_tools")
+        val duplicateBytes = ByteArray(2_048) { (it % 251).toByte() }
+        File(root, "one.bin").writeBytes(duplicateBytes)
+        File(root, "two.bin").writeBytes(duplicateBytes)
+        val emptyFolder = File(root, "empty").apply { mkdir() }
+
+        FileExplorerToolsEngine.invalidateToolScanCache(root.absolutePath)
+
+        val report = FileExplorerToolsEngine.analyzeStorage(root.absolutePath, showHidden = false)
+        assertEquals(2, report.totalScannedFiles)
+        assertEquals(duplicateBytes.size.toLong() * 2L, report.totalScannedBytes)
+
+        val emptyFolders = FileExplorerToolsEngine.findEmptyFolders(
+            root.absolutePath,
+            includeHidden = false
+        )
+        assertEquals(listOf(emptyFolder.absolutePath), emptyFolders.map { it.path })
+
+        // A new file does not cause a second tool to silently walk the tree again.
+        File(root, "added-later.txt").writeText("new")
+        val cachedReport = FileExplorerToolsEngine.analyzeStorage(root.absolutePath, showHidden = false)
+        assertEquals(2, cachedReport.totalScannedFiles)
+
+        val duplicates = FileExplorerToolsEngine.findDuplicates(root.absolutePath, showHidden = false)
+        assertEquals(1, duplicates.size)
+        assertEquals(duplicateBytes.size.toLong(), duplicates.single().sizeBytes)
+        assertEquals(1, duplicates.single().files.size - 1)
+
+        FileExplorerToolsEngine.invalidateToolScanCache(root.absolutePath)
+        val refreshedReport = FileExplorerToolsEngine.analyzeStorage(root.absolutePath, showHidden = false)
+        assertEquals(3, refreshedReport.totalScannedFiles)
+        assertEquals(1, FileExplorerToolsEngine.findDuplicates(root.absolutePath, showHidden = false).size)
+    }
+
+
+    @Test
+    fun groupEntriesByFolderGroupsByParentAndDisambiguatesDuplicateLeafNames() {
+        val now = 1_765_756_800_000L
+        val entries = listOf(
+            FileEntry(
+                path = "/storage/emulated/0/DCIM/Camera/img1.jpg",
+                name = "img1.jpg",
+                isDirectory = false,
+                sizeBytes = 100L,
+                lastModifiedMillis = now,
+                extension = "jpg",
+                mimeType = "image/jpeg",
+                category = FileCategory.IMAGES
+            ),
+            FileEntry(
+                path = "/storage/emulated/0/Pictures/Camera/img2.jpg",
+                name = "img2.jpg",
+                isDirectory = false,
+                sizeBytes = 200L,
+                lastModifiedMillis = now,
+                extension = "jpg",
+                mimeType = "image/jpeg",
+                category = FileCategory.IMAGES
+            ),
+            FileEntry(
+                path = "/storage/emulated/0/Downloads/shot.png",
+                name = "shot.png",
+                isDirectory = false,
+                sizeBytes = 300L,
+                lastModifiedMillis = now,
+                extension = "png",
+                mimeType = "image/png",
+                category = FileCategory.IMAGES
+            ),
+            FileEntry(
+                path = "/storage/emulated/0/DCIM/Camera/img3.jpg",
+                name = "img3.jpg",
+                isDirectory = false,
+                sizeBytes = 150L,
+                lastModifiedMillis = now,
+                extension = "jpg",
+                mimeType = "image/jpeg",
+                category = FileCategory.IMAGES
+            )
+        )
+
+        val groups = FileExplorerEngine.groupEntries(entries, FileGroupBy.FOLDER, now)
+        assertEquals(3, groups.size)
+        val byTitle = groups.associateBy { it.title }
+        assertEquals(listOf("img1.jpg", "img3.jpg"), byTitle["DCIM/Camera"]?.entries?.map { it.name })
+        assertEquals(listOf("img2.jpg"), byTitle["Pictures/Camera"]?.entries?.map { it.name })
+        assertEquals(listOf("shot.png"), byTitle["Downloads"]?.entries?.map { it.name })
+    }
+
+    @Test
+    fun scanCategoryFilesIsNotCappedAtSixHundredResults() = runBlocking {
+        val root = tempFolder.newFolder("uncapped_images")
+        val sub = File(root, "DCIM").apply { mkdir() }
+        for (i in 1..650) {
+            File(sub, "photo_$i.jpg").writeBytes(byteArrayOf(1, 2, 3))
+        }
+
+        val scanned = FileExplorerEngine.scanCategoryFiles(
+            rootPath = root.absolutePath,
+            category = FileCategory.IMAGES,
+            showHidden = false
+        )
+        assertEquals(650, scanned.size)
+    }
+
 }

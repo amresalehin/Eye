@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.ui
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import com.amresalehin.emregallery.files.FileCategory
+import com.amresalehin.emregallery.files.FileExplorerDatabase
 import com.amresalehin.emregallery.files.FileGroupBy
 import com.amresalehin.emregallery.files.FileSortField
 import com.amresalehin.emregallery.files.FileSortOrder
@@ -128,11 +129,25 @@ object FilesPreferencesStore {
     }
 
     // -------------------------------------------------------------------------
-    // Per-Folder Display Overrides (Solid Explorer-style per-folder view/sort)
+    // Per-Folder & Per-Category Display Overrides (SQLite-backed)
     // -------------------------------------------------------------------------
 
+    fun categoryOverrideKey(category: FileCategory): String = "__category__:${category.name}"
+
     fun loadAllFolderOverrides(context: Context): Map<String, FolderDisplayOverride> {
-        val raw = prefs(context).getString(KEY_FOLDER_OVERRIDES, null) ?: return emptyMap()
+        val db = FileExplorerDatabase.getInstance(context)
+        val existing = db.loadAllFolderOverrides()
+        if (existing.isNotEmpty()) return existing
+        val legacyRaw = prefs(context).getString(KEY_FOLDER_OVERRIDES, null) ?: return emptyMap()
+        val migrated = parseLegacyFolderOverrides(legacyRaw)
+        if (migrated.isNotEmpty()) {
+            migrated.forEach { (dirPath, ov) -> db.saveFolderOverride(dirPath, ov) }
+            prefs(context).edit().remove(KEY_FOLDER_OVERRIDES).apply()
+        }
+        return migrated
+    }
+
+    private fun parseLegacyFolderOverrides(raw: String): Map<String, FolderDisplayOverride> {
         return runCatching {
             val rootObj = JSONObject(raw)
             val result = LinkedHashMap<String, FolderDisplayOverride>()
@@ -180,44 +195,12 @@ object FilesPreferencesStore {
 
     fun saveFolderOverride(context: Context, directoryPath: String, override: FolderDisplayOverride) {
         if (directoryPath.isBlank()) return
-        val all = loadAllFolderOverrides(context).toMutableMap()
-        all.remove(directoryPath)
-        all[directoryPath] = override
-        while (all.size > MAX_FOLDER_OVERRIDES) {
-            val oldestKey = all.keys.firstOrNull() ?: break
-            all.remove(oldestKey)
-        }
-        persistFolderOverrides(context, all)
+        FileExplorerDatabase.getInstance(context).saveFolderOverride(directoryPath, override)
     }
 
     fun clearFolderOverride(context: Context, directoryPath: String) {
         if (directoryPath.isBlank()) return
-        val all = loadAllFolderOverrides(context).toMutableMap()
-        if (all.remove(directoryPath) != null) {
-            persistFolderOverrides(context, all)
-        }
-    }
-
-    private fun persistFolderOverrides(context: Context, overrides: Map<String, FolderDisplayOverride>) {
-        val rootObj = JSONObject()
-        overrides.forEach { (path, ov) ->
-            val obj = JSONObject().apply {
-                ov.viewMode?.let { put("viewMode", it.name) }
-                ov.gridColumns?.let { put("gridColumns", it.coerceIn(1, 6)) }
-                ov.sortOrder?.let {
-                    put("sortField", it.field.name)
-                    put("sortAscending", it.ascending)
-                    put("sortFoldersFirst", it.foldersFirst)
-                }
-                ov.groupBy?.let { put("groupBy", it.name) }
-                ov.showHidden?.let { put("showHidden", it) }
-                ov.showFolderSizes?.let { put("showFolderSizes", it) }
-            }
-            rootObj.put(path, obj)
-        }
-        prefs(context).edit()
-            .putString(KEY_FOLDER_OVERRIDES, rootObj.toString())
-            .apply()
+        FileExplorerDatabase.getInstance(context).clearFolderOverride(directoryPath)
     }
 
     // -------------------------------------------------------------------------
@@ -288,12 +271,15 @@ object FilesPreferencesStore {
     }
 
     // -------------------------------------------------------------------------
-    // Recent Directories
+    // Recent Directories (SQLite-backed)
     // -------------------------------------------------------------------------
 
     fun loadRecentDirectories(context: Context): List<String> {
+        val db = FileExplorerDatabase.getInstance(context)
+        val fromDb = db.loadRecentFolders(MAX_RECENT_DIRECTORIES)
+        if (fromDb.isNotEmpty()) return fromDb
         val raw = prefs(context).getString(KEY_RECENT_DIRECTORIES, null) ?: return emptyList()
-        return runCatching {
+        val migrated = runCatching {
             val array = JSONArray(raw)
             val result = ArrayList<String>(array.length().coerceAtMost(MAX_RECENT_DIRECTORIES))
             val seen = HashSet<String>()
@@ -306,6 +292,11 @@ object FilesPreferencesStore {
             }
             result
         }.getOrDefault(emptyList())
+        if (migrated.isNotEmpty()) {
+            db.replaceRecentFolders(migrated, MAX_RECENT_DIRECTORIES)
+            prefs(context).edit().remove(KEY_RECENT_DIRECTORIES).apply()
+        }
+        return migrated
     }
 
     fun saveRecentDirectories(context: Context, directories: List<String>) {
@@ -318,32 +309,19 @@ object FilesPreferencesStore {
                 if (sanitized.size >= MAX_RECENT_DIRECTORIES) break
             }
         }
-        val array = JSONArray()
-        sanitized.forEach { array.put(it) }
-        prefs(context).edit()
-            .putString(KEY_RECENT_DIRECTORIES, array.toString())
-            .apply()
+        FileExplorerDatabase.getInstance(context).replaceRecentFolders(sanitized, MAX_RECENT_DIRECTORIES)
     }
 
     fun recordRecentDirectory(context: Context, path: String): List<String> {
         val normalized = path.trim()
         if (normalized.isEmpty()) return loadRecentDirectories(context)
-        val current = loadRecentDirectories(context)
-        val updated = buildList(MAX_RECENT_DIRECTORIES) {
-            add(normalized)
-            for (existing in current) {
-                if (existing != normalized && size < MAX_RECENT_DIRECTORIES) {
-                    add(existing)
-                }
-            }
-        }
-        saveRecentDirectories(context, updated)
-        return updated
+        val db = FileExplorerDatabase.getInstance(context)
+        db.recordRecentFolder(normalized, MAX_RECENT_DIRECTORIES)
+        return db.loadRecentFolders(MAX_RECENT_DIRECTORIES)
     }
 
     fun clearRecentDirectories(context: Context) {
-        prefs(context).edit()
-            .remove(KEY_RECENT_DIRECTORIES)
-            .apply()
+        FileExplorerDatabase.getInstance(context).clearRecentFolders()
+        prefs(context).edit().remove(KEY_RECENT_DIRECTORIES).apply()
     }
 }

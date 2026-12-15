@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -16,6 +18,7 @@ import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.PriorityQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.UUID
 import android.content.pm.ApplicationInfo
 import android.os.Environment
@@ -167,6 +170,209 @@ object FileExplorerToolsEngine {
     private const val MAX_LARGEST_FOLDERS = 15
 
     private val trashLock = Any()
+
+    private data class StorageToolSnapshot(
+        val report: StorageAnalysisReport,
+        val filesBySize: Map<Long, List<File>>,
+        val emptyFolders: List<FileEntry>,
+        val duplicateGroupsByMinimumSize: MutableMap<Long, List<DuplicateGroup>> = HashMap()
+    )
+
+    // Analyzer, Duplicate Finder, and Empty Folder Cleaner share one root traversal.
+    // Keep snapshots for the process lifetime and invalidate them after mutations or resume.
+    private val storageToolSnapshots = ConcurrentHashMap<String, StorageToolSnapshot>()
+    private val storageToolScanMutex = Mutex()
+    private val duplicateHashMutex = Mutex()
+    private val installedAppsCache = ConcurrentHashMap<Boolean, List<InstalledAppItem>>()
+
+    fun invalidateToolScanCache(rootPath: String? = null) {
+        if (rootPath.isNullOrBlank()) {
+            storageToolSnapshots.clear()
+        } else {
+            val canonicalRoot = runCatching { File(rootPath).canonicalPath }
+                .getOrDefault(File(rootPath).absolutePath)
+            storageToolSnapshots.keys.removeAll { key ->
+                val cachedRoot = key.substringBefore('|')
+                cachedRoot == canonicalRoot || cachedRoot.startsWith(canonicalRoot + File.separator)
+            }
+        }
+        installedAppsCache.clear()
+    }
+
+    suspend fun prewarmStorageTools(rootPath: String, showHidden: Boolean = false) {
+        val snapshot = storageToolSnapshot(rootPath, showHidden)
+        duplicateGroupsFor(snapshot, minSizeBytes = 1024L)
+    }
+
+    private fun emptyStorageToolSnapshot(): StorageToolSnapshot = StorageToolSnapshot(
+        report = StorageAnalysisReport(
+            totalScannedFiles = 0,
+            totalScannedBytes = 0L,
+            categories = emptyList(),
+            largestFiles = emptyList(),
+            largestFolders = emptyList()
+        ),
+        filesBySize = emptyMap(),
+        emptyFolders = emptyList()
+    )
+
+    private suspend fun storageToolSnapshot(
+        rootPath: String,
+        showHidden: Boolean
+    ): StorageToolSnapshot {
+        val root = File(rootPath)
+        if (!root.exists() || !root.isDirectory) return emptyStorageToolSnapshot()
+        val canonicalRoot = runCatching { root.canonicalPath }.getOrNull()
+            ?: return emptyStorageToolSnapshot()
+        val key = "$canonicalRoot|$showHidden"
+        storageToolSnapshots[key]?.let { return it }
+
+        return storageToolScanMutex.withLock {
+            storageToolSnapshots[key]?.let { return@withLock it }
+            val built = buildStorageToolSnapshot(root, canonicalRoot, showHidden)
+            storageToolSnapshots[key] = built
+            built
+        }
+    }
+
+    private suspend fun buildStorageToolSnapshot(
+        root: File,
+        canonicalRoot: String,
+        showHidden: Boolean
+    ): StorageToolSnapshot {
+        var totalFiles = 0
+        var totalBytes = 0L
+        val categoryCounts = HashMap<FileCategory, Int>()
+        val categoryBytes = HashMap<FileCategory, Long>()
+        val directFolderBytes = HashMap<String, Long>()
+        val topFilesHeap = PriorityQueue<FileEntry>(
+            MAX_LARGEST_FILES + 1,
+            compareBy { it.sizeBytes }
+        )
+        val filesBySize = HashMap<Long, MutableList<File>>()
+        val emptyFolders = ArrayList<FileEntry>()
+        val visitedDirs = HashSet<String>()
+        val stack = ArrayDeque<Pair<File, String?>>()
+        if (FileExplorerHardening.isSafeToTraverse(root, visitedDirs)) {
+            stack.addLast(root to null)
+        }
+
+        while (stack.isNotEmpty()) {
+            coroutineContext.ensureActive()
+            val (currentDir, topLevelFolder) = stack.removeFirst()
+            val isRoot = currentDir.absolutePath == root.absolutePath
+            val children = currentDir.listFiles() ?: continue
+
+            if (!isRoot && children.isEmpty()) {
+                emptyFolders += FileExplorerEngine.toFileEntry(
+                    currentDir,
+                    computeChildCount = false
+                )
+            }
+
+            for (child in children) {
+                coroutineContext.ensureActive()
+                if (!showHidden && child.name.startsWith(".")) continue
+                if (child.isDirectory) {
+                    if (shouldSkipSystemDir(child)) continue
+                    if (FileExplorerHardening.isSafeToTraverse(child, visitedDirs)) {
+                        val folderTag = if (isRoot) child.absolutePath else topLevelFolder
+                        if (isRoot) directFolderBytes.putIfAbsent(child.absolutePath, 0L)
+                        stack.addLast(child to folderTag)
+                    }
+                    continue
+                }
+                if (!child.isFile) continue
+
+                val entry = FileExplorerEngine.toFileEntry(child, computeChildCount = false)
+                val size = entry.sizeBytes.coerceAtLeast(0L)
+                totalFiles++
+                totalBytes += size
+                categoryCounts[entry.category] = (categoryCounts[entry.category] ?: 0) + 1
+                categoryBytes[entry.category] = (categoryBytes[entry.category] ?: 0L) + size
+                filesBySize.getOrPut(size) { ArrayList() }.add(child)
+
+                if (topLevelFolder != null) {
+                    directFolderBytes[topLevelFolder] =
+                        (directFolderBytes[topLevelFolder] ?: 0L) + size
+                }
+                if (topFilesHeap.size < MAX_LARGEST_FILES) {
+                    topFilesHeap.offer(entry)
+                } else if (size > (topFilesHeap.peek()?.sizeBytes ?: Long.MAX_VALUE)) {
+                    topFilesHeap.poll()
+                    topFilesHeap.offer(entry)
+                }
+            }
+        }
+
+        val categoryStats = categoryCounts.keys.map { category ->
+            CategoryStorageStat(
+                category = category,
+                fileCount = categoryCounts[category] ?: 0,
+                totalBytes = categoryBytes[category] ?: 0L
+            )
+        }.sortedByDescending { it.totalBytes }
+
+        val report = StorageAnalysisReport(
+            totalScannedFiles = totalFiles,
+            totalScannedBytes = totalBytes,
+            categories = categoryStats,
+            largestFiles = topFilesHeap.toList().sortedByDescending { it.sizeBytes },
+            largestFolders = directFolderBytes.entries
+                .sortedByDescending { it.value }
+                .take(MAX_LARGEST_FOLDERS)
+                .map { it.key to it.value }
+        )
+        return StorageToolSnapshot(
+            report = report,
+            filesBySize = filesBySize.mapValues { (_, files) -> files.toList() },
+            emptyFolders = emptyFolders.sortedBy { it.path.lowercase(Locale.ROOT) }
+        )
+    }
+
+    private suspend fun duplicateGroupsFor(
+        snapshot: StorageToolSnapshot,
+        minSizeBytes: Long
+    ): List<DuplicateGroup> {
+        val threshold = minSizeBytes.coerceAtLeast(0L)
+        synchronized(snapshot.duplicateGroupsByMinimumSize) {
+            snapshot.duplicateGroupsByMinimumSize[threshold]?.let { return it }
+        }
+        return duplicateHashMutex.withLock {
+            synchronized(snapshot.duplicateGroupsByMinimumSize) {
+                snapshot.duplicateGroupsByMinimumSize[threshold]?.let { return@withLock it }
+            }
+            val duplicateGroups = ArrayList<DuplicateGroup>()
+            for ((size, candidates) in snapshot.filesBySize) {
+                if (size < threshold || candidates.size < 2) continue
+                val byHash = HashMap<String, MutableList<File>>()
+                for (file in candidates) {
+                    coroutineContext.ensureActive()
+                    val hash = FileExplorerEngine.computeSha256(file) ?: continue
+                    byHash.getOrPut(hash) { ArrayList() }.add(file)
+                }
+                for ((hash, groupFiles) in byHash) {
+                    if (groupFiles.size < 2) continue
+                    val entries = groupFiles.map {
+                        FileExplorerEngine.toFileEntry(it, computeChildCount = false)
+                    }.sortedBy { it.path.lowercase(Locale.ROOT) }
+                    duplicateGroups += DuplicateGroup(
+                        sha256 = hash,
+                        sizeBytes = size,
+                        files = entries
+                    )
+                }
+            }
+            val result = duplicateGroups.sortedWith(
+                compareByDescending<DuplicateGroup> { it.reclaimableBytes }
+                    .thenByDescending { it.sizeBytes }
+            )
+            synchronized(snapshot.duplicateGroupsByMinimumSize) {
+                snapshot.duplicateGroupsByMinimumSize[threshold] = result
+            }
+            result
+        }
+    }
 
     // -------------------------------------------------------------------------
     // ZIP Inspection & Single-Entry Extraction
@@ -555,173 +761,14 @@ object FileExplorerToolsEngine {
         showHidden: Boolean,
         minSizeBytes: Long = 1024L
     ): List<DuplicateGroup> {
-        val root = File(rootPath)
-        if (!root.exists() || !root.isDirectory) return emptyList()
-
-        val threshold = minSizeBytes.coerceAtLeast(0L)
-        val visitedDirs = HashSet<String>()
-        val filesBySize = HashMap<Long, MutableList<File>>()
-        val stack = ArrayDeque<File>()
-
-        val rootCanonical = runCatching { root.canonicalPath }.getOrNull() ?: return emptyList()
-        visitedDirs.add(rootCanonical)
-        stack.addLast(root)
-
-        // Phase 1: Walk directory tree and bucket files by exact byte size
-        while (stack.isNotEmpty()) {
-            coroutineContext.ensureActive()
-            val current = stack.removeFirst()
-            val children = current.listFiles() ?: continue
-            for (child in children) {
-                if (!showHidden && child.name.startsWith(".")) continue
-                if (child.isDirectory) {
-                    if (shouldSkipSystemDir(child)) continue
-                    val canonical = runCatching { child.canonicalPath }.getOrNull() ?: continue
-                    if (visitedDirs.add(canonical)) {
-                        stack.addLast(child)
-                    }
-                } else if (child.isFile) {
-                    val size = runCatching { child.length() }.getOrDefault(0L)
-                    if (size >= threshold) {
-                        filesBySize.getOrPut(size) { mutableListOf() }.add(child)
-                    }
-                }
-            }
-        }
-
-        // Phase 2: Hash only size-collision buckets using SHA-256
-        val duplicateGroups = mutableListOf<DuplicateGroup>()
-        for ((size, candidates) in filesBySize) {
-            if (candidates.size < 2) continue
-            val byHash = HashMap<String, MutableList<File>>()
-            for (file in candidates) {
-                coroutineContext.ensureActive()
-                val hash = FileExplorerEngine.computeSha256(file) ?: continue
-                byHash.getOrPut(hash) { mutableListOf() }.add(file)
-            }
-            for ((hash, groupFiles) in byHash) {
-                if (groupFiles.size > 1) {
-                    val entries = groupFiles
-                        .map { FileExplorerEngine.toFileEntry(it, computeChildCount = false) }
-                        .sortedBy { it.path.lowercase(Locale.ROOT) }
-                    duplicateGroups.add(
-                        DuplicateGroup(
-                            sha256 = hash,
-                            sizeBytes = size,
-                            files = entries
-                        )
-                    )
-                }
-            }
-        }
-
-        return duplicateGroups.sortedWith(
-            compareByDescending<DuplicateGroup> { it.reclaimableBytes }
-                .thenByDescending { it.sizeBytes }
-        )
+        val snapshot = storageToolSnapshot(rootPath, showHidden)
+        return duplicateGroupsFor(snapshot, minSizeBytes)
     }
-
-    // -------------------------------------------------------------------------
-    // Storage Analyzer
-    // -------------------------------------------------------------------------
 
     suspend fun analyzeStorage(
         rootPath: String,
         showHidden: Boolean
-    ): StorageAnalysisReport {
-        val root = File(rootPath)
-        if (!root.exists() || !root.isDirectory) {
-            return StorageAnalysisReport(
-                totalScannedFiles = 0,
-                totalScannedBytes = 0L,
-                categories = emptyList(),
-                largestFiles = emptyList(),
-                largestFolders = emptyList()
-            )
-        }
-
-        val visitedDirs = HashSet<String>()
-        val rootCanonical = runCatching { root.canonicalPath }.getOrNull() ?: root.absolutePath
-        visitedDirs.add(rootCanonical)
-
-        var totalFiles = 0
-        var totalBytes = 0L
-
-        val categoryCounts = HashMap<FileCategory, Int>()
-        val categoryBytes = HashMap<FileCategory, Long>()
-        val directFolderBytes = HashMap<String, Long>()
-        val topFilesHeap = PriorityQueue<FileEntry>(MAX_LARGEST_FILES + 1, compareBy { it.sizeBytes })
-
-        // Pair of (directory, directChildFolderPath under rootPath)
-        val stack = ArrayDeque<Pair<File, String?>>()
-        stack.addLast(root to null)
-
-        while (stack.isNotEmpty()) {
-            coroutineContext.ensureActive()
-            val (currentDir, topLevelFolder) = stack.removeFirst()
-            val isRoot = topLevelFolder == null && currentDir.absolutePath == root.absolutePath
-            val children = currentDir.listFiles() ?: continue
-
-            for (child in children) {
-                if (!showHidden && child.name.startsWith(".")) continue
-                if (child.isDirectory) {
-                    if (shouldSkipSystemDir(child)) continue
-                    val canonical = runCatching { child.canonicalPath }.getOrNull() ?: continue
-                    if (visitedDirs.add(canonical)) {
-                        val folderTag = if (isRoot) child.absolutePath else topLevelFolder
-                        if (isRoot) {
-                            directFolderBytes.putIfAbsent(child.absolutePath, 0L)
-                        }
-                        stack.addLast(child to folderTag)
-                    }
-                } else if (child.isFile) {
-                    val entry = FileExplorerEngine.toFileEntry(child, computeChildCount = false)
-                    val size = entry.sizeBytes.coerceAtLeast(0L)
-                    totalFiles++
-                    totalBytes += size
-
-                    val cat = entry.category
-                    categoryCounts[cat] = (categoryCounts[cat] ?: 0) + 1
-                    categoryBytes[cat] = (categoryBytes[cat] ?: 0L) + size
-
-                    if (topLevelFolder != null) {
-                        directFolderBytes[topLevelFolder] = (directFolderBytes[topLevelFolder] ?: 0L) + size
-                    }
-
-                    if (topFilesHeap.size < MAX_LARGEST_FILES) {
-                        topFilesHeap.offer(entry)
-                    } else if (size > (topFilesHeap.peek()?.sizeBytes ?: Long.MAX_VALUE)) {
-                        topFilesHeap.poll()
-                        topFilesHeap.offer(entry)
-                    }
-                }
-            }
-        }
-
-        val categoryStats = categoryCounts.keys
-            .map { cat ->
-                CategoryStorageStat(
-                    category = cat,
-                    fileCount = categoryCounts[cat] ?: 0,
-                    totalBytes = categoryBytes[cat] ?: 0L
-                )
-            }
-            .sortedByDescending { it.totalBytes }
-
-        val largestFiles = topFilesHeap.toList().sortedByDescending { it.sizeBytes }
-        val largestFolders = directFolderBytes.entries
-            .sortedByDescending { it.value }
-            .take(MAX_LARGEST_FOLDERS)
-            .map { it.key to it.value }
-
-        return StorageAnalysisReport(
-            totalScannedFiles = totalFiles,
-            totalScannedBytes = totalBytes,
-            categories = categoryStats,
-            largestFiles = largestFiles,
-            largestFolders = largestFolders
-        )
-    }
+    ): StorageAnalysisReport = storageToolSnapshot(rootPath, showHidden).report
 
     // -------------------------------------------------------------------------
     // Batch Rename
@@ -1340,40 +1387,19 @@ object FileExplorerToolsEngine {
     // Empty Folder Cleaner
     // -------------------------------------------------------------------------
 
-    suspend fun findEmptyFolders(rootPath: String, includeHidden: Boolean = false): List<FileEntry> {
-        val root = File(rootPath)
-        if (!root.exists() || !root.isDirectory) return emptyList()
-        val emptyDirs = mutableListOf<FileEntry>()
-        val visited = HashSet<String>()
-        val stack = ArrayDeque<File>()
-        if (FileExplorerHardening.isSafeToTraverse(root, visited)) {
-            stack.addLast(root)
-        }
-        while (stack.isNotEmpty()) {
-            coroutineContext.ensureActive()
-            val cur = stack.removeFirst()
-            val children = cur.listFiles() ?: continue
-            if (cur.absolutePath != root.absolutePath && children.isEmpty()) {
-                emptyDirs.add(FileExplorerEngine.toFileEntry(cur, computeChildCount = false))
-                continue
-            }
-            for (child in children) {
-                if (!child.isDirectory) continue
-                if (!includeHidden && child.name.startsWith(".")) continue
-                if (shouldSkipSystemDir(child)) continue
-                if (FileExplorerHardening.isSafeToTraverse(child, visited)) {
-                    stack.addLast(child)
-                }
-            }
-        }
-        return emptyDirs.sortedBy { it.path.lowercase(Locale.ROOT) }
-    }
+    suspend fun findEmptyFolders(rootPath: String, includeHidden: Boolean = false): List<FileEntry> =
+        storageToolSnapshot(rootPath, includeHidden).emptyFolders
 
     // -------------------------------------------------------------------------
     // Installed Apps Browser & APK / Split-Bundle Backup
     // -------------------------------------------------------------------------
 
-    fun listInstalledApps(context: Context, includeSystemApps: Boolean = false): List<InstalledAppItem> {
+    fun listInstalledApps(
+        context: Context,
+        includeSystemApps: Boolean = false,
+        forceRefresh: Boolean = false
+    ): List<InstalledAppItem> {
+        if (!forceRefresh) installedAppsCache[includeSystemApps]?.let { return it }
         val pm = context.packageManager
         val apps = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1384,7 +1410,7 @@ object FileExplorerToolsEngine {
             }
         }.getOrDefault(emptyList())
 
-        return apps.mapNotNull { appInfo ->
+        val result = apps.mapNotNull { appInfo ->
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             if (!includeSystemApps && isSystem) return@mapNotNull null
             val sourcePath = appInfo.publicSourceDir ?: appInfo.sourceDir ?: return@mapNotNull null
@@ -1418,6 +1444,8 @@ object FileExplorerToolsEngine {
                 splitApkPaths = splitPaths
             )
         }.sortedBy { it.appName.lowercase(Locale.ROOT) }
+        installedAppsCache[includeSystemApps] = result
+        return result
     }
 
     fun backupInstalledAppApk(app: InstalledAppItem, destinationDirPath: String): FileOperationResult {

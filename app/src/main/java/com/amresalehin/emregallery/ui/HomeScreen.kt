@@ -62,6 +62,8 @@ import com.amresalehin.emregallery.data.DEFAULT_RAM_LOOK_BEHIND_ROWS
 import com.amresalehin.emregallery.data.DEFAULT_RAM_MAX_ITEMS
 import com.amresalehin.emregallery.data.DEFAULT_RAM_PREFETCH_ITEMS
 import com.amresalehin.emregallery.data.DEFAULT_RAM_MICRO_BATCH_SIZE
+import com.amresalehin.emregallery.data.FAST_FLING_RAM_PREFETCH_ITEMS
+import com.amresalehin.emregallery.data.FAST_FLING_MICRO_BATCH_SIZE
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.SearchFilterState
 import com.amresalehin.emregallery.data.MediaTypeFilter
@@ -922,9 +924,9 @@ fun HomeScreen(
             }
         }
     }
-
-    // Keep one rolling RAM-prefetch worker alive while the viewport moves. Each update
-    // replaces only its pending window; an already-running micro-batch is allowed to finish.
+    // Keep a rolling, directional RAM-prefetch worker active during flings.
+    // The viewport is the highest-priority workload; speculative decoding is deliberately
+    // tiny during fast scroll and is cancelled/replaced whenever the landing window moves.
     LaunchedEffect(
         isVisible,
         listState,
@@ -946,24 +948,22 @@ fun HomeScreen(
                 if (pendingItems.isEmpty()) {
                     pendingItems = ramPrefetchWindows.receiveCatching().getOrNull() ?: break
                 }
-                // Let visible on-screen tiles own 100% of Coil's decode threads during active scroll/fling.
-                if (isScrollingFlow.value) {
-                    isScrollingFlow.first { !it }
-                }
                 ramPrefetchWindows.tryReceive().getOrNull()?.let { latestWindow ->
                     pendingItems = latestWindow
                 }
-                val microBatch = pendingItems.take(DEFAULT_RAM_MICRO_BATCH_SIZE)
-                pendingItems = pendingItems.drop(microBatch.size)
-                if (microBatch.isEmpty()) continue
+                if (pendingItems.isEmpty()) continue
 
+                // Keep visible cells dominant, but do not starve look-ahead during the fling.
+                // A fast-scroll window is capped at 12 small thumbnails in 3-item batches.
+                val microBatch = pendingItems.take(FAST_FLING_MICRO_BATCH_SIZE)
+                pendingItems = pendingItems.drop(microBatch.size)
                 val uncached = microBatch.filter { item ->
                     !ThumbnailUtils.isThumbnailInMemoryCache(appContext, item.uri)
                 }
                 if (uncached.isNotEmpty()) {
                     coroutineScope {
                         uncached.map { item ->
-                            async {
+                            async(Dispatchers.IO) {
                                 imageLoader.execute(
                                     ThumbnailUtils.buildThumbnailRequest(appContext, item.uri)
                                 )
@@ -981,29 +981,22 @@ fun HomeScreen(
                 val first = if (info.isEmpty()) -1 else info.first().index
                 val last = if (info.isEmpty()) -1 else info.last().index
                 Triple(first, last, listState.isScrollInProgress)
-            }.distinctUntilChanged().conflate().collect { (firstItemIdx, _, isScrolling) ->
+            }.distinctUntilChanged().conflate().collect { (firstItemIdx, lastItemIdx, isScrolling) ->
                 isScrollingFlow.value = isScrolling
-                if (firstItemIdx < 0 || predictivePrefetchRows.isEmpty()) {
+                if (firstItemIdx < 0 || lastItemIdx < 0 || predictivePrefetchRows.isEmpty()) {
                     ramPrefetchWindows.trySend(emptyList())
                     previousFirstItem = firstItemIdx
+                    previousAnchor = -1
                     return@collect
                 }
 
                 val direction = when {
-                    previousFirstItem < 0 -> 1
+                    previousFirstItem < 0 -> observedScrollDirection
                     firstItemIdx > previousFirstItem -> 1
                     firstItemIdx < previousFirstItem -> -1
-                    else -> previousDirection
-                }
+                    else -> observedScrollDirection
+                }.let { if (it == 0) 1 else it }
                 observedScrollDirection = direction
-
-                // Skip speculative look-ahead planning while a scroll/fling is active so
-                // CPU and Coil stay 100% dedicated to the currently visible viewport.
-                if (isScrolling) {
-                    previousFirstItem = firstItemIdx
-                    previousDirection = direction
-                    return@collect
-                }
 
                 val visibleRows = listState.layoutInfo.visibleItemsInfo
                     .mapNotNull { predictivePrefetchIndex[it.key.toString()] }
@@ -1012,36 +1005,38 @@ fun HomeScreen(
                 if (visibleRows.isEmpty()) {
                     ramPrefetchWindows.trySend(emptyList())
                     previousFirstItem = firstItemIdx
+                    previousAnchor = -1
                     return@collect
                 }
+
                 val anchor = if (direction > 0) visibleRows.last() else visibleRows.first()
                 val fastScrollJump = isFastScrollJump(previousAnchor, anchor, isScrolling)
-
-                val movedEnough = previousAnchor < 0 || anchor != previousAnchor
-                val settledAfterMove = !isScrolling
-                if (movedEnough || direction != previousDirection || settledAfterMove) {
+                val viewportMoved = anchor != previousAnchor || direction != previousDirection
+                if (viewportMoved || previousAnchor < 0 || !isScrolling) {
                     val rowsSnapshot = predictivePrefetchRows
                     val plan = withContext(Dispatchers.Default) {
                         buildGranularLookAheadPlan(
                             rows = rowsSnapshot,
                             visibleRowIndices = visibleRows,
                             direction = direction,
-                            // During scrollbar scrubbing or a fast fling, speculative
-                            // look-ahead must stay close to the landing viewport. The previous
-                            // policy still warmed up to 120 RAM thumbnails on every large jump.
-                            // Search forward until the RAM cap is full. The planner now
-                            // stops at 120 items instead of iterating the remaining library.
-                            ramAheadRows = if (fastScrollJump) 1 else rowsSnapshot.size,
+                            ramAheadRows = if (isScrolling || fastScrollJump) 4 else rowsSnapshot.size,
                             ramBehindRows = 0,
-                            ramMaxItems = if (fastScrollJump) DEFAULT_RAM_MICRO_BATCH_SIZE else DEFAULT_RAM_PREFETCH_ITEMS,
-                            microBatchSize = DEFAULT_RAM_MICRO_BATCH_SIZE,
-                            diskAheadRows = if (fastScrollJump) 0 else DEFAULT_DISK_LOOK_AHEAD_ROWS,
-                            diskMaxItems = if (fastScrollJump) 0 else DEFAULT_DISK_MAX_ITEMS
+                            ramMaxItems = if (isScrolling || fastScrollJump) {
+                                FAST_FLING_RAM_PREFETCH_ITEMS
+                            } else {
+                                DEFAULT_RAM_PREFETCH_ITEMS
+                            },
+                            microBatchSize = FAST_FLING_MICRO_BATCH_SIZE,
+                            diskAheadRows = if (isScrolling || fastScrollJump) 0 else DEFAULT_DISK_LOOK_AHEAD_ROWS,
+                            diskMaxItems = if (isScrolling || fastScrollJump) 0 else DEFAULT_DISK_MAX_ITEMS
                         )
                     }
-                    ThumbnailPrewarmManager.prioritize(appContext, plan.diskItems)
+                    // Persistent video preparation is intentionally paused during flings.
+                    ThumbnailPrewarmManager.prioritize(
+                        appContext,
+                        if (isScrolling || fastScrollJump) emptyList() else plan.diskItems
+                    )
                     ramPrefetchWindows.trySend(plan.ramMicroBatches.flatten())
-
                     previousAnchor = anchor
                     previousDirection = direction
                 }
@@ -1052,6 +1047,7 @@ fun HomeScreen(
             ramPrefetchWorker.cancel()
         }
     }
+
 
     val pullRefreshState = rememberPullToRefreshState()
 

@@ -138,7 +138,10 @@ fun StorageAnalyzerBottomSheet(
                         )
                     }
                 }
-                IconButton(onClick = { reloadKey++ }, enabled = !loading) {
+                IconButton(onClick = {
+                    FileExplorerToolsEngine.invalidateToolScanCache(rootPath)
+                    reloadKey++
+                }, enabled = !loading) {
                     Icon(Icons.Default.Refresh, contentDescription = "Rescan storage")
                 }
             }
@@ -504,7 +507,10 @@ fun DuplicateFinderBottomSheet(
                         )
                     }
                 }
-                IconButton(onClick = { reloadKey++ }, enabled = !loading) {
+                IconButton(onClick = {
+                    FileExplorerToolsEngine.invalidateToolScanCache(rootPath)
+                    reloadKey++
+                }, enabled = !loading) {
                     Icon(Icons.Default.Refresh, contentDescription = "Rescan duplicates")
                 }
             }

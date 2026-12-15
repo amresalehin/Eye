@@ -173,21 +173,20 @@ fun FilesScreen(
     val gridColumns = currentFolderOverride?.gridColumns ?: globalGridColumns
     val showHidden = currentFolderOverride?.showHidden ?: globalShowHidden
 
-    LaunchedEffect(resumeTick) {
-        if (resumeTick > 0) {
-            FileExplorerToolsEngine.invalidateToolScanCache()
-        }
-    }
-
+    var lastToolCacheResumeTick by remember { mutableIntStateOf(resumeTick) }
     // Warm the shared file-tool snapshot while the Files landing screen is visible.
     // The dashboard stays responsive; tool sheets can immediately reuse this one traversal.
     LaunchedEffect(isVisible, isOnLanding, toolScanRoot, showHidden, refreshNonce, resumeTick) {
         if (!isVisible || !isOnLanding || SafStorageBridge.isSafPath(activeVolumeRoot)) {
             return@LaunchedEffect
         }
+        if (lastToolCacheResumeTick != resumeTick) {
+            FileExplorerToolsEngine.invalidateToolScanCache()
+            lastToolCacheResumeTick = resumeTick
+        }
         withContext(Dispatchers.IO) {
-            FileExplorerToolsEngine.prewarmStorageTools(toolScanRoot, showHidden)
             FileExplorerToolsEngine.listInstalledApps(context, includeSystemApps = false)
+            FileExplorerToolsEngine.prewarmStorageTools(toolScanRoot, showHidden)
         }
     }
 

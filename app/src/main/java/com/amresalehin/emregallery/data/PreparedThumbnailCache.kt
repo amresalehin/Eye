@@ -125,17 +125,27 @@ object PreparedThumbnailCache {
             }
             if (writeAsync) {
                 // Hand the decoded bitmap to the UI immediately; compress and write the WebP
-                // cache entry asynchronously on a bounded background writer.
-                val snapshot = runCatching {
-                    val copyConfig = if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-                    bitmap.copy(copyConfig, false)
-                }.getOrNull()
-                if (snapshot != null) {
+                // cache entry asynchronously without copying software bitmaps on the hot path.
+                val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    bitmap.config == Bitmap.Config.HARDWARE
+                if (isHardware) {
+                    val snapshot = runCatching {
+                        val copyConfig = if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+                        bitmap.copy(copyConfig, false)
+                    }.getOrNull()
+                    if (snapshot != null) {
+                        diskWriteScope.launch {
+                            try {
+                                writePreparedIfSafe(appContext, file, snapshot)
+                            } finally {
+                                if (!snapshot.isRecycled) snapshot.recycle()
+                            }
+                        }
+                    }
+                } else {
                     diskWriteScope.launch {
-                        try {
-                            writePreparedIfSafe(appContext, file, snapshot)
-                        } finally {
-                            if (!snapshot.isRecycled) snapshot.recycle()
+                        if (!bitmap.isRecycled) {
+                            writePreparedIfSafe(appContext, file, bitmap)
                         }
                     }
                 }
@@ -164,7 +174,7 @@ object PreparedThumbnailCache {
             heightPx = CACHED_THUMBNAIL_HEIGHT,
             allowHardware = false,
             preferRgb565 = false,
-            writeAsync = true
+            writeAsync = false
         )
         result?.bitmap?.let { bitmap ->
             if (!bitmap.isRecycled) bitmap.recycle()
@@ -438,6 +448,8 @@ object ThumbnailPrewarmManager {
     private val priorityQueue = java.util.ArrayDeque<MediaItem>()
     private val queuedPriorityUris = HashSet<String>()
 
+    fun hasActiveVisibleRequests(): Boolean = synchronized(lock) { activeVisibleRequests > 0 }
+
     private fun canRunLocked(): Boolean =
         shouldAllowBackgroundThumbnailPreparation(activeVisibleRequests, isGalleryActive) &&
             !com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.isUiBusy.value
@@ -480,10 +492,9 @@ object ThumbnailPrewarmManager {
             appContext = context.applicationContext
             priorityQueue.clear()
             queuedPriorityUris.clear()
-            // Still images use the platform's native MediaStore thumbnail loader on
-            // visible requests. Speculatively encoding them to a second WebP cache only
-            // competes with visible decoding, so background preparation is video-only.
-            boundedThumbnailLookAhead(items.filter { it.isVideo }, MAX_QUEUED_ITEMS)
+            // Prewarm both videos (first) and cold still photos during idle gaps; visible
+            // requests and active scrolling always pre-empt this single background worker.
+            boundedThumbnailLookAhead(items.sortedByDescending { it.isVideo }, MAX_QUEUED_ITEMS)
                 .forEach { item ->
                     priorityQueue.addLast(item)
                     queuedPriorityUris.add(item.uri)

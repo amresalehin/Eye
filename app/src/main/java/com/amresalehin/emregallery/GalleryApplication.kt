@@ -63,12 +63,13 @@ class GalleryApplication : Application() {
         // 420px bounded and can be re-decoded quickly from PreparedThumbnailCache on disk;
         // full-resolution viewer images are READ_ONLY in the memory cache (see ThumbnailUtils).
         // Avoid reserving a large fraction of the app heap for images on large libraries.
-        val cachePercent = if (isLowRam) 0.15 else 0.22
+        val cachePercent = if (isLowRam) 0.15 else 0.25
 
-        // Bound Coil's IO and decode pools so rapid flings cannot saturate all CPU cores
-        // and starve the Main thread or RenderThread on low-end hardware.
-        val imageIoDispatcher = Dispatchers.IO.limitedParallelism(4)
-        val imageComputeDispatcher = Dispatchers.Default.limitedParallelism(if (isLowRam) 2 else 3)
+        // Scale Coil's IO and decode pools to device cores while still capping concurrency
+        // so rapid flings clear visible thumbnail queues quickly without starving RenderThread.
+        val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(4)
+        val imageIoDispatcher = Dispatchers.IO.limitedParallelism(if (isLowRam) 4 else cpuCores.coerceIn(6, 8))
+        val imageComputeDispatcher = Dispatchers.Default.limitedParallelism(if (isLowRam) 2 else (cpuCores / 2).coerceIn(3, 4))
 
         val imageLoader = ImageLoader.Builder(this)
             .okHttpClient { OkHttpDownloader.client }

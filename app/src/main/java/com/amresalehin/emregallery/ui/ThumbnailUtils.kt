@@ -22,6 +22,7 @@ import kotlin.math.max
  */
 object ThumbnailUtils {
     const val THUMBNAIL_DIMENSION = 420
+    const val PARAM_IS_PREFETCH = "emre_is_prefetch"
 
     fun mediaThumbnailKey(uri: String): String = "${uri}_thumb"
     fun previewThumbnailKey(uri: String): String = "${uri}_thumb_preview"
@@ -62,7 +63,8 @@ object ThumbnailUtils {
         widthPx: Int = THUMBNAIL_DIMENSION,
         heightPx: Int = THUMBNAIL_DIMENSION,
         useRgb565: Boolean = true,
-        cacheKey: String? = null
+        cacheKey: String? = null,
+        isPrefetch: Boolean = false
     ): ImageRequest {
         // Normalize ordinary grid/card/constellation sizes (160..420px) to a single unified
         // THUMBNAIL_DIMENSION so screens requesting 200px, 240px, and 420px share the exact
@@ -85,7 +87,12 @@ object ThumbnailUtils {
             .allowHardware(true)
             .allowRgb565(true)
 
-        if (useRgb565) {
+        if (isPrefetch) {
+            builder.setParameter(PARAM_IS_PREFETCH, true, memoryCacheKey = null)
+        }
+        // On Android 9+ allow Coil's HARDWARE bitmap path (avoiding software decode + GPU upload);
+        // keep explicit RGB_565 only on older API levels.
+        if (useRgb565 && Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             builder.bitmapConfig(Bitmap.Config.RGB_565)
         }
         return builder.build()

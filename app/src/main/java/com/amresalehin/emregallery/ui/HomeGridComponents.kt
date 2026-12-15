@@ -2543,9 +2543,10 @@ fun MosaicMediaItem(
         }
     }
 
-    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    DisposableEffect(item.uri, dragSelectionController) {
-        onDispose { dragSelectionController?.unregister(item.uri) }
+    if (dragSelectionController != null) {
+        DisposableEffect(item.uri, dragSelectionController) {
+            onDispose { dragSelectionController.unregister(item.uri) }
+        }
     }
 
     Box(
@@ -2576,7 +2577,7 @@ fun MosaicMediaItem(
             .then(
                 if (dragSelectionController == null) {
                     Modifier.combinedClickable(
-                        interactionSource = interactionSource,
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                         onClick = { if (selected) onToggleSelection() else onOpen(item) },
                         onLongClick = onLongPress

@@ -36,59 +36,72 @@ class MediaStoreThumbnailFetcher(
     private val options: Options
 ) : Fetcher {
 
-    override suspend fun fetch(): FetchResult? =
-        ThumbnailPrewarmManager.withVisibleRequest {
-            val widthDim = options.size.width
-            val heightDim = options.size.height
-            if (widthDim !is Dimension.Pixels || heightDim !is Dimension.Pixels) {
-                return@withVisibleRequest null
+    override suspend fun fetch(): FetchResult? {
+        val isPrefetch = options.parameters.value<Boolean>(
+            com.amresalehin.emregallery.ui.ThumbnailUtils.PARAM_IS_PREFETCH
+        ) == true
+        return if (isPrefetch) {
+            if (ThumbnailPrewarmManager.hasActiveVisibleRequests()) {
+                return null
             }
+            fetchThumbnail()
+        } else {
+            ThumbnailPrewarmManager.withVisibleRequest { fetchThumbnail() }
+        }
+    }
 
-            val widthPx = widthDim.px.coerceIn(MIN_THUMBNAIL_DIMENSION, MAX_THUMBNAIL_DIMENSION)
-            val heightPx = heightDim.px.coerceIn(MIN_THUMBNAIL_DIMENSION, MAX_THUMBNAIL_DIMENSION)
-            if (widthDim.px > MAX_REQUEST_DIMENSION || heightDim.px > MAX_REQUEST_DIMENSION) {
-                return@withVisibleRequest null
-            }
+    private suspend fun fetchThumbnail(): FetchResult? {
+        val widthDim = options.size.width
+        val heightDim = options.size.height
+        if (widthDim !is Dimension.Pixels || heightDim !is Dimension.Pixels) {
+            return null
+        }
 
-            // Always check PreparedThumbnailCache first (persistent 420px WebP in filesDir).
-            // On a miss, loadOrCreate calls ContentResolver.loadThumbnail / VideoThumbnailExtractor,
-            // returns the bitmap immediately, and writes the WebP asynchronously in the background.
-            val preferRgb565 = options.config == Bitmap.Config.RGB_565
-            val allowHardware = !preferRgb565 &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-                options.config == Bitmap.Config.HARDWARE
-            val prepared = PreparedThumbnailCache.loadOrCreate(
-                context = context,
-                uri = uri,
-                widthPx = widthPx,
-                heightPx = heightPx,
-                allowHardware = allowHardware,
-                preferRgb565 = preferRgb565,
-                writeAsync = true
+        val widthPx = widthDim.px.coerceIn(MIN_THUMBNAIL_DIMENSION, MAX_THUMBNAIL_DIMENSION)
+        val heightPx = heightDim.px.coerceIn(MIN_THUMBNAIL_DIMENSION, MAX_THUMBNAIL_DIMENSION)
+        if (widthDim.px > MAX_REQUEST_DIMENSION || heightDim.px > MAX_REQUEST_DIMENSION) {
+            return null
+        }
+
+        // Always check PreparedThumbnailCache first (persistent 420px WebP in filesDir).
+        // On a miss, loadOrCreate calls ContentResolver.loadThumbnail / VideoThumbnailExtractor,
+        // returns the bitmap immediately, and writes the WebP asynchronously in the background.
+        val preferRgb565 = options.config == Bitmap.Config.RGB_565
+        val allowHardware = !preferRgb565 &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            options.config == Bitmap.Config.HARDWARE
+        val prepared = PreparedThumbnailCache.loadOrCreate(
+            context = context,
+            uri = uri,
+            widthPx = widthPx,
+            heightPx = heightPx,
+            allowHardware = allowHardware,
+            preferRgb565 = preferRgb565,
+            writeAsync = true
+        )
+        if (prepared != null) {
+            return DrawableResult(
+                drawable = BitmapDrawable(context.resources, prepared.bitmap),
+                isSampled = true,
+                dataSource = DataSource.DISK
             )
-            if (prepared != null) {
-                return@withVisibleRequest DrawableResult(
-                    drawable = BitmapDrawable(context.resources, prepared.bitmap),
+        }
+
+        // Final fallback: direct MediaStore thumbnail on Android 10+ if disk cache creation fails.
+        val isMediaStoreUri = uri.scheme == "content" &&
+            (uri.authority == "media" || uri.authority == MediaStore.AUTHORITY)
+        val isVideo = VideoThumbnailExtractor.looksLikeVideoUri(uri)
+        if (isMediaStoreUri && !isVideo && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            loadNativeStillThumbnail(widthPx, heightPx)?.let { bitmap ->
+                return DrawableResult(
+                    drawable = BitmapDrawable(context.resources, bitmap),
                     isSampled = true,
                     dataSource = DataSource.DISK
                 )
             }
-
-            // Final fallback: direct MediaStore thumbnail on Android 10+ if disk cache creation fails.
-            val isMediaStoreUri = uri.scheme == "content" &&
-                (uri.authority == "media" || uri.authority == MediaStore.AUTHORITY)
-            val isVideo = VideoThumbnailExtractor.looksLikeVideoUri(uri)
-            if (isMediaStoreUri && !isVideo && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                loadNativeStillThumbnail(widthPx, heightPx)?.let { bitmap ->
-                    return@withVisibleRequest DrawableResult(
-                        drawable = BitmapDrawable(context.resources, bitmap),
-                        isSampled = true,
-                        dataSource = DataSource.DISK
-                    )
-                }
-            }
-            null
         }
+        return null
+    }
 
     private suspend fun loadNativeStillThumbnail(widthPx: Int, heightPx: Int): Bitmap? {
         val signal = CancellationSignal()

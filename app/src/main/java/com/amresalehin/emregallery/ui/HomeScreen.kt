@@ -953,9 +953,13 @@ fun HomeScreen(
                 }
                 if (pendingItems.isEmpty()) continue
 
-                // Keep visible cells dominant, but do not starve look-ahead during the fling.
-                // A fast-scroll window is capped at 12 small thumbnails in 3-item batches.
-                val microBatch = pendingItems.take(FAST_FLING_MICRO_BATCH_SIZE)
+                // Never compete with visible tiles for Coil's fetcher pool during a fling.
+                if (ThumbnailPrewarmManager.hasActiveVisibleRequests()) {
+                    kotlinx.coroutines.delay(24L)
+                    continue
+                }
+                val batchSize = if (isScrollingFlow.value) 1 else FAST_FLING_MICRO_BATCH_SIZE
+                val microBatch = pendingItems.take(batchSize)
                 pendingItems = pendingItems.drop(microBatch.size)
                 val uncached = microBatch.filter { item ->
                     !ThumbnailUtils.isThumbnailInMemoryCache(appContext, item.uri)
@@ -965,7 +969,11 @@ fun HomeScreen(
                         uncached.map { item ->
                             async(Dispatchers.IO) {
                                 imageLoader.execute(
-                                    ThumbnailUtils.buildThumbnailRequest(appContext, item.uri)
+                                    ThumbnailUtils.buildThumbnailRequest(
+                                        appContext,
+                                        item.uri,
+                                        isPrefetch = true
+                                    )
                                 )
                             }
                         }.awaitAll()
@@ -1084,6 +1092,7 @@ fun HomeScreen(
                 }
                 .nestedScroll(predictivePrefetchConnection)
         ) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalPhotoStackCounts provides stackCountsByUri) {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -1423,7 +1432,6 @@ fun HomeScreen(
                             contentType = { if (isTrueMosaic) "mosaic_quilt" else "photo_row" }
                         ) { rowIndex ->
                             Box(modifier = Modifier.animateItem()) {
-                            androidx.compose.runtime.CompositionLocalProvider(LocalPhotoStackCounts provides stackCountsByUri) {
                             if (isTrueMosaic) {
                                 TrueMosaicRow(
                                     items = rowChunks[rowIndex],
@@ -1463,7 +1471,6 @@ fun HomeScreen(
                                 )
                             }
                             }
-                            }
                         }
                     }
                 }
@@ -1481,6 +1488,7 @@ fun HomeScreen(
                     }
                 }
             }
+        }
         }
 
         HomeFastScrollbar(

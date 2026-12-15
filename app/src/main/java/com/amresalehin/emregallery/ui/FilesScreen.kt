@@ -338,7 +338,7 @@ fun FilesScreen(
         val loaded = withContext(Dispatchers.IO) {
             when {
                 isSearchActive && (searchQuery.isNotBlank() || searchFilter.hasActiveConstraints) -> {
-                    delay(180)
+                    delay(250)
                     val searchRoot = if (activeTab.isOnLanding) activeVolumeRoot else currentPath
                     if (SafStorageBridge.isSafPath(searchRoot)) {
                         val q = searchQuery.trim().lowercase(Locale.ROOT)
@@ -2401,12 +2401,14 @@ private fun FileLeadingThumbnail(entry: FileEntry, size: Dp) {
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center
         ) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+            val imageRequest = remember(context, entry.path) {
+                ImageRequest.Builder(context)
                     .data(File(entry.path))
-                    .crossfade(true)
                     .size(160)
-                    .build(),
+                    .build()
+            }
+            AsyncImage(
+                model = imageRequest,
                 contentDescription = entry.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

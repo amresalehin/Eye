@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.DriveFileMove
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
@@ -634,45 +636,49 @@ fun FilesQuickToolsRow(
     onOpenAnalyzer: () -> Unit,
     onOpenDuplicates: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenStorageAccess: () -> Unit,
+    onOpenAppManager: () -> Unit,
+    onOpenEmptyCleaner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    val tileBackground = MaterialTheme.colorScheme.surfaceContainerHigh
+    val tileTint = MaterialTheme.colorScheme.onSurface
+    val tools = listOf(
+        Triple("Analyzer", "Storage map", Icons.Default.BarChart, onOpenAnalyzer, "files_tool_analyzer"),
+        Triple("Duplicate", "Find copies", Icons.Default.Layers, onOpenDuplicates, "files_tool_duplicates"),
+        Triple("Bin", if (trashCount > 0) "$trashCount items" else "Empty", Icons.Default.DeleteOutline, onOpenTrash, "files_tool_trash"),
+        Triple("SAF", "Storage access", Icons.Default.Shield, onOpenStorageAccess, "files_tool_saf"),
+        Triple("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager"),
+        Triple("Clean", "Empty folders", Icons.Default.DeleteSweep, onOpenEmptyCleaner, "files_tool_clean")
+    )
+
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("files_quick_tools_row"),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            .testTag("files_quick_tools_grid"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        QuickToolCard(
-            title = "Analyzer",
-            subtitle = "Storage map",
-            icon = Icons.Default.BarChart,
-            badgeText = null,
-            onClick = onOpenAnalyzer,
-            testTag = "files_tool_analyzer",
-            modifier = Modifier.weight(1f)
-        )
-        QuickToolCard(
-            title = "Duplicates",
-            subtitle = "Find copies",
-            icon = Icons.Default.Layers,
-            badgeText = null,
-            onClick = onOpenDuplicates,
-            testTag = "files_tool_duplicates",
-            modifier = Modifier.weight(1f)
-        )
-        QuickToolCard(
-            title = "Recycle Bin",
-            subtitle = if (trashCount > 0) "$trashCount items" else "Empty",
-            icon = Icons.Default.DeleteOutline,
-            badgeText = if (trashCount > 0) {
-                if (trashCount > 99) "99+" else "$trashCount"
-            } else {
-                null
-            },
-            onClick = onOpenTrash,
-            testTag = "files_tool_trash",
-            modifier = Modifier.weight(1f)
-        )
+        tools.chunked(2).forEach { rowTools ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowTools.forEach { (title, subtitle, icon, onClick, tag) ->
+                    CollectionTile(
+                        title = title,
+                        count = subtitle,
+                        icon = icon,
+                        iconTint = tileTint,
+                        iconBg = tileBackground,
+                        onClick = onClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag(tag)
+                    )
+                }
+                if (rowTools.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
     }
 }
 

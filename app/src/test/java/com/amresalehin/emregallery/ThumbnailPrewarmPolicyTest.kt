@@ -117,6 +117,30 @@ class ThumbnailPrewarmPolicyTest {
     }
 
     @Test
+    fun fastFlingRamWindowIsSmallAndPrioritizesLandingRows() {
+        val rows = sampleRows(rowCount = 40, perRow = 3)
+        val plan = buildGranularLookAheadPlan(
+            rows = rows,
+            visibleRowIndices = listOf(10, 11, 12),
+            direction = 1,
+            ramAheadRows = 4,
+            ramBehindRows = 0,
+            ramMaxItems = FAST_FLING_RAM_PREFETCH_ITEMS,
+            microBatchSize = FAST_FLING_MICRO_BATCH_SIZE,
+            diskAheadRows = 0,
+            diskMaxItems = 0
+        )
+
+        val prefetched = plan.ramMicroBatches.flatten()
+        assertEquals(FAST_FLING_RAM_PREFETCH_ITEMS, prefetched.size)
+        assertEquals(rows[13].second + rows[14].second + rows[15].second + rows[16].second, prefetched)
+        assertEquals(4, plan.ramMicroBatches.size)
+        assertTrue(plan.diskItems.isEmpty())
+        val visibleUris = rows.slice(10..12).flatMap { it.second }.map { it.uri }.toSet()
+        assertTrue(prefetched.none { it.uri in visibleUris })
+    }
+
+    @Test
     fun granularLookAheadFollowsBackwardScrollDirection() {
         val rows = sampleRows(rowCount = 12, perRow = 3)
         // Visible rows: 8 and 9. Backward (-1) RAM window should be rows 7, 6, 5 then behind row 10.

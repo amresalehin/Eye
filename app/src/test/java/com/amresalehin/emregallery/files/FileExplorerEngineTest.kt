@@ -252,25 +252,25 @@ class FileExplorerEngineTest {
 
         // Wildcard + negation
         val wildcard = FileExplorerEngine.searchAdvanced(
-            context = null,
             rootPath = root.absolutePath,
-            filter = FileSearchFilter(query = "invoice_*.pdf !2025")
+            query = "invoice_*.pdf !2025",
+            filter = FileSearchFilter()
         )
         assertEquals(listOf("invoice_2026.pdf"), wildcard.map { it.name })
 
         // OR operator
         val orQuery = FileExplorerEngine.searchAdvanced(
-            context = null,
             rootPath = root.absolutePath,
-            filter = FileSearchFilter(query = "*.jpg | *.txt")
+            query = "*.jpg | *.txt",
+            filter = FileSearchFilter()
         )
         assertEquals(setOf("receipt_2026.jpg", "notes.txt"), orQuery.map { it.name }.toSet())
 
         // Regex + minimum size
         val regexSize = FileExplorerEngine.searchAdvanced(
-            context = null,
             rootPath = root.absolutePath,
-            filter = FileSearchFilter(query = "^invoice_\\d{4}\\.pdf$", useRegex = true, minSizeBytes = 15L)
+            query = "^invoice_\\d{4}\\.pdf$",
+            filter = FileSearchFilter(useRegex = true, minSizeBytes = 15L)
         )
         assertEquals(listOf("invoice_2026.pdf"), regexSize.map { it.name })
     }
@@ -295,14 +295,14 @@ class FileExplorerEngineTest {
                 findText = "IMG_(\\d+)",
                 replaceText = "trip_$1",
                 useRegex = true,
-                caseTransform = BatchRenameCase.LOWERCASE,
-                newExtension = "jpeg"
+                caseTransform = BatchRenameCase.LOWER,
+                customExtension = "jpeg"
             )
         )
         assertEquals("trip_001.jpeg", previews.first().newName)
 
         // Multi-hash includes CRC32 and matchesChecksum works case-insensitively
-        val hashes = FileExplorerToolsEngine.computeAllHashes(f1)
+        val hashes = requireNotNull(FileExplorerToolsEngine.computeAllHashes(f1))
         assertEquals(8, hashes.crc32.length)
         assertEquals("CRC32", hashes.matchesChecksum(hashes.crc32.lowercase()))
         assertEquals("SHA-256", hashes.matchesChecksum(hashes.sha256.uppercase()))

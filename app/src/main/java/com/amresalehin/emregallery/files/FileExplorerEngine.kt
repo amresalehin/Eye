@@ -1249,13 +1249,37 @@ object FileExplorerEngine {
     fun openWithSystemApp(context: Context, entry: FileEntry): Boolean {
         return runCatching {
             val file = File(entry.path)
+            if (!file.exists() || !file.isFile) return false
             val contentUri = FileExplorerHardening.safeGetShareableUri(context, file) ?: return false
+            val isApk = entry.extension.equals("apk", ignoreCase = true) ||
+                entry.mimeType.equals("application/vnd.android.package-archive", ignoreCase = true)
+            if (isApk) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    !context.packageManager.canRequestPackageInstalls()
+                ) {
+                    val settingsIntent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}")
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(settingsIntent)
+                    return true
+                }
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(contentUri, "application/vnd.android.package-archive")
+                    clipData = ClipData.newRawUri(entry.name, contentUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(installIntent)
+                return true
+            }
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(contentUri, entry.mimeType.ifBlank { "*/*" })
+                clipData = ClipData.newRawUri(entry.name, contentUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(Intent.createChooser(intent, "Open ${entry.name}"))
+            context.startActivity(Intent.createChooser(intent, "Open ${entry.name}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             true
         }.getOrDefault(false)
     }

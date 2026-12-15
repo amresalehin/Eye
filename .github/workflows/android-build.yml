@@ -367,12 +367,22 @@ jobs:
 
           BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           APKSIGNER="$BUILD_TOOLS/apksigner"
+          ZIPALIGN="$BUILD_TOOLS/zipalign"
+          AAPT2="$BUILD_TOOLS/aapt2"
           if [ ! -x "$APKSIGNER" ]; then
             echo "Android apksigner was not found"
             exit 1
           fi
 
           verify_apk "$OPTIMIZED_APK" "Optimized APK"
+          if [ -x "$ZIPALIGN" ]; then
+            "$ZIPALIGN" -c -v 4 "$OPTIMIZED_APK" >/dev/null
+            echo "Optimized APK zipalign check passed."
+          fi
+          if [ -x "$AAPT2" ]; then
+            "$AAPT2" dump badging "$OPTIMIZED_APK" | head -n 10
+            echo "Optimized APK manifest/package parsing check passed."
+          fi
           "$APKSIGNER" verify --verbose "$OPTIMIZED_APK"
           echo "Optimized APK signature is valid."
 

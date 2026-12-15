@@ -116,3 +116,8 @@
 -keep class com.drew.** { *; }
 -dontwarn com.drew.**
 -dontwarn com.adobe.internal.xmp.**
+
+# File Explorer background foreground service
+-keep class com.amresalehin.emregallery.files.FileTransferService {
+    public <init>();
+}

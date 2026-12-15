@@ -10,6 +10,7 @@ import java.util.Locale
 enum class FileOpenStrategy {
     GALLERY_VIEWER,
     PDF_VIEWER,
+    GANDER_VIEWER,
     AUDIO_PLAYER,
     TEXT_EDITOR,
     ZIP_BROWSER,
@@ -424,6 +425,7 @@ object FileExplorerHardening {
         }
 
         return when {
+            GanderBridge.isGanderDocumentFormat(ext, resolvedMime) -> FileOpenStrategy.GANDER_VIEWER
             entry.isImage || entry.isVideo -> FileOpenStrategy.GALLERY_VIEWER
             resolvedMime.startsWith("image/") || resolvedMime.startsWith("video/") -> FileOpenStrategy.GALLERY_VIEWER
             ext == "pdf" || resolvedMime == "application/pdf" -> FileOpenStrategy.PDF_VIEWER

@@ -28,6 +28,10 @@ class GalleryApplication : Application() {
      * The System option deliberately leaves the configuration untouched.
      */
     override fun attachBaseContext(base: Context) {
+        if (com.arjun.gander.GanderRuntime.isIsolatedProcess()) {
+            super.attachBaseContext(base)
+            return
+        }
         val savedTheme = runCatching {
             base.getSharedPreferences(LaunchState.PREFS_NAME, Context.MODE_PRIVATE)
                 .getString("theme", "system")
@@ -50,6 +54,9 @@ class GalleryApplication : Application() {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     override fun onCreate() {
         super.onCreate()
+        // Gander's isolated PDF renderer services spawn inside an isolatedProcess with no
+        // data directory or storage access; skip all host app initialization there.
+        if (com.arjun.gander.GanderRuntime.isIsolatedProcess()) return
         // Warm the tiny SharedPreferences snapshot before DataStore and image work.
         LaunchState.warm(this)
         // Register notification channels upfront so Android Settings and workers share consistent channels.
@@ -118,6 +125,7 @@ class GalleryApplication : Application() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             kotlinx.coroutines.delay(600L)
             launch { com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication) }
+            launch { com.arjun.gander.GanderRuntime.warmUpWebView(this@GalleryApplication) }
             launch { com.amresalehin.emregallery.files.FileExplorerEngine.prewarmPersistentIndex(this@GalleryApplication) }
             launch {
                 com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="privacy_share" path="privacy_share/" />
+    <cache-path name="shared" path="shared/" />
     <files-path name="internal_files" path="." />
     <external-files-path name="external_app_files" path="." />
     <external-path name="external_storage" path="." />

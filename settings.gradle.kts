@@ -14,4 +14,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "EmreGallery"
-include(":app")
+include(":app", ":gander")

@@ -69,6 +69,7 @@ import com.amresalehin.emregallery.files.AudioFileMetadata
 import com.amresalehin.emregallery.files.FileEntry
 import com.amresalehin.emregallery.files.FileExplorerEngine
 import com.amresalehin.emregallery.files.FileExplorerToolsEngine
+import com.amresalehin.emregallery.files.GanderBridge
 import com.amresalehin.emregallery.files.HexChunk
 import com.amresalehin.emregallery.files.PdfDocumentSession
 import com.amresalehin.emregallery.files.UniversalFilePreviewEngine
@@ -120,6 +121,11 @@ fun FileViewerScreen(
             onShowMessage("No app found to open ${entry.name}")
         }
     }
+    val openInGander: () -> Unit = {
+        if (!GanderBridge.openFile(context, entry)) {
+            onShowMessage("Could not open ${entry.name} in Gander")
+        }
+    }
     val shareFile: () -> Unit = { FileExplorerEngine.shareFiles(context, listOf(entry)) }
 
     when (activeMode) {
@@ -127,6 +133,7 @@ fun FileViewerScreen(
             entry = entry,
             onBack = onBack,
             onShare = shareFile,
+            onOpenInGander = openInGander,
             onOpenExternal = openExternal
         )
 
@@ -177,12 +184,14 @@ fun FileViewerScreen(
             entry = entry,
             onBack = onBack,
             onShare = shareFile,
+            onOpenInGander = openInGander,
             onOpenExternal = openExternal
         )
 
         FileViewerMode.TEXT -> TextEditorContent(
             entry = entry,
             onBack = onBack,
+            onOpenInGander = openInGander,
             onOpenExternal = openExternal,
             onSwitchToHex = { activeMode = FileViewerMode.HEX },
             onSave = { updated, onSaved ->
@@ -496,6 +505,7 @@ private fun PdfViewerContent(
     entry: FileEntry,
     onBack: () -> Unit,
     onShare: () -> Unit,
+    onOpenInGander: () -> Unit,
     onOpenExternal: () -> Unit
 ) {
     var pageCount by remember(entry.path) { mutableIntStateOf(0) }
@@ -564,6 +574,9 @@ private fun PdfViewerContent(
         backgroundColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         showChrome = showControls,
         topActions = {
+            IconButton(onClick = onOpenInGander, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.Visibility, contentDescription = "Open in Gander", modifier = Modifier.size(20.dp))
+            }
             IconButton(onClick = onShare, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Default.Share, contentDescription = "Share PDF", modifier = Modifier.size(20.dp))
             }
@@ -1363,6 +1376,7 @@ private fun HexViewerContent(
     entry: FileEntry,
     onBack: () -> Unit,
     onShare: () -> Unit,
+    onOpenInGander: () -> Unit,
     onOpenExternal: () -> Unit
 ) {
     var offset by remember(entry.path) { mutableLongStateOf(0L) }
@@ -1388,6 +1402,9 @@ private fun HexViewerContent(
         onBack = onBack,
         backgroundColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         topActions = {
+            IconButton(onClick = onOpenInGander, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.Visibility, contentDescription = "Open in Gander", modifier = Modifier.size(20.dp))
+            }
             IconButton(onClick = onShare, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Default.Share, contentDescription = "Share file", modifier = Modifier.size(20.dp))
             }
@@ -1463,6 +1480,7 @@ private fun HexViewerContent(
 private fun TextEditorContent(
     entry: FileEntry,
     onBack: () -> Unit,
+    onOpenInGander: () -> Unit,
     onOpenExternal: () -> Unit,
     onSwitchToHex: () -> Unit,
     onSave: (String, onSaved: () -> Unit) -> Unit
@@ -1584,6 +1602,9 @@ private fun TextEditorContent(
                         Icon(Icons.Default.AutoAwesome, contentDescription = "Pretty format JSON", modifier = Modifier.size(20.dp))
                     }
                 }
+            }
+            IconButton(onClick = onOpenInGander, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.Default.Visibility, contentDescription = "Open in Gander", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onOpenExternal, modifier = Modifier.size(38.dp)) {
                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open externally", modifier = Modifier.size(20.dp))

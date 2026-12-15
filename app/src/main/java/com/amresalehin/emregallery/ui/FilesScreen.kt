@@ -596,6 +596,9 @@ fun FilesScreen(
             return
         }
         if (SafStorageBridge.isSafPath(entry.path)) {
+            if (GanderBridge.canOpenWithGander(entry) && GanderBridge.openFile(context, entry)) {
+                return
+            }
             if (!SafStorageBridge.openSafDocumentWithSystemApp(context, entry)) {
                 onShowMessage("No app found to open ${entry.name}")
             }
@@ -616,7 +619,18 @@ fun FilesScreen(
                 val list = if (siblingMedia.any { it.uri == targetItem.uri }) siblingMedia else listOf(targetItem)
                 onOpenMediaInViewer(targetItem, list)
             }
-            FileOpenStrategy.PDF_VIEWER -> onOpenFileInViewer(entry, FileViewerMode.PDF)
+            FileOpenStrategy.PDF_VIEWER -> {
+                if (!GanderBridge.openFile(context, entry)) {
+                    onOpenFileInViewer(entry, FileViewerMode.PDF)
+                }
+            }
+            FileOpenStrategy.GANDER_VIEWER -> {
+                if (!GanderBridge.openFile(context, entry) &&
+                    !FileExplorerEngine.openWithSystemApp(context, entry)
+                ) {
+                    onOpenFileInViewer(entry, FileViewerMode.HEX)
+                }
+            }
             FileOpenStrategy.AUDIO_PLAYER -> onOpenFileInViewer(entry, FileViewerMode.AUDIO)
             FileOpenStrategy.ZIP_BROWSER -> onOpenFileInViewer(entry, FileViewerMode.ZIP)
             FileOpenStrategy.APK_INSPECTOR -> onOpenFileInViewer(entry, FileViewerMode.APK)
@@ -1654,7 +1668,7 @@ fun FilesScreen(
 }
 
 private enum class SingleFileAction {
-    OPEN, OPEN_WITH, OPEN_IN_NEW_TAB, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, ENCRYPT_DECRYPT, SHARE, BOOKMARK, PROPERTIES, DELETE
+    OPEN, OPEN_IN_GANDER, OPEN_WITH, OPEN_IN_NEW_TAB, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, ENCRYPT_DECRYPT, SHARE, BOOKMARK, PROPERTIES, DELETE
 }
 
 private fun handleSingleFileAction(
@@ -1680,6 +1694,11 @@ private fun handleSingleFileAction(
 ) {
     when (action) {
         SingleFileAction.OPEN -> onOpen()
+        SingleFileAction.OPEN_IN_GANDER -> {
+            if (!GanderBridge.openFile(context, entry)) {
+                onMessage("Could not open ${entry.name} in Gander")
+            }
+        }
         SingleFileAction.OPEN_WITH -> {
             if (!FileExplorerEngine.openWithSystemApp(context, entry)) {
                 onMessage("No app found to open ${entry.name}")
@@ -2178,6 +2197,11 @@ private fun FileItemOptionsMenu(
                 onClick = { onDismiss(); onAction(SingleFileAction.OPEN_IN_NEW_TAB) }
             )
         } else {
+            DropdownMenuItem(
+                text = { Text("Open in Gander") },
+                leadingIcon = { Icon(Icons.Default.Visibility, contentDescription = null) },
+                onClick = { onDismiss(); onAction(SingleFileAction.OPEN_IN_GANDER) }
+            )
             DropdownMenuItem(
                 text = { Text("Open with…") },
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },

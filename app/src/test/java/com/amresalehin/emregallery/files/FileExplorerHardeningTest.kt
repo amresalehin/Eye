@@ -195,7 +195,16 @@ class FileExplorerHardeningTest {
         assertEquals(FileOpenStrategy.APK_INSPECTOR, FileExplorerHardening.resolveOpenStrategy(entry("bundle.xapk")))
         assertEquals(FileOpenStrategy.HEX_OR_EXTERNAL, FileExplorerHardening.resolveOpenStrategy(entry("archive.7z")))
         assertEquals(FileOpenStrategy.HEX_OR_EXTERNAL, FileExplorerHardening.resolveOpenStrategy(entry("data.sqlite")))
-        assertEquals(FileOpenStrategy.HEX_OR_EXTERNAL, FileExplorerHardening.resolveOpenStrategy(entry("sheet.xlsx")))
+        assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("sheet.xlsx")))
+        assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("report.docx")))
+        assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("legacy.doc")))
+        assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("notes.odt")))
+        assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("memo.rtf")))
+        assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("budget.ods")))
+        assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("deck.pptx")))
+        assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("book.epub")))
+        assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("part.stl")))
+        assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("plan.dxf")))
         assertEquals(FileOpenStrategy.HEX_OR_EXTERNAL, FileExplorerHardening.resolveOpenStrategy(entry("unknown.bin")))
         assertEquals(
             FileOpenStrategy.HEX_OR_EXTERNAL,

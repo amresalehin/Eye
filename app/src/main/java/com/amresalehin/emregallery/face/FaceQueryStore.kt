@@ -191,17 +191,17 @@ internal class FaceQueryStore(private val store: FaceClusterStore) {
         store.readableDatabase.rawQuery(
             """SELECT p.id, p.name,
                       (COALESCE(fc.cnt, 0) + COALESCE(pc.cnt, 0)) AS face_count,
-                      COALESCE(NULLIF(p.cover_media_uri, ''), portrait_bounds.media_uri, pc.sample_uri) AS sample_uri,
-                      portrait_bounds.media_uri AS portrait_uri,
-                      portrait_bounds.face_index AS portrait_face_index,
+                      COALESCE(NULLIF(p.cover_media_uri, ''), explicit_portrait.media_uri, fallback_portrait.media_uri, pc.sample_uri) AS sample_uri,
+                      COALESCE(explicit_portrait.media_uri, fallback_portrait.media_uri) AS portrait_uri,
+                      COALESCE(explicit_portrait.face_index, fallback_portrait.face_index) AS portrait_face_index,
                       p.is_hidden,
                       COALESCE(cc.cnt, 0) AS cluster_count,
                       p.updated_at,
                       p.engine_id,
-                      portrait_bounds.box_left,
-                      portrait_bounds.box_top,
-                      portrait_bounds.box_right,
-                      portrait_bounds.box_bottom,
+                      COALESCE(explicit_portrait.box_left, fallback_portrait.box_left),
+                      COALESCE(explicit_portrait.box_top, fallback_portrait.box_top),
+                      COALESCE(explicit_portrait.box_right, fallback_portrait.box_right),
+                      COALESCE(explicit_portrait.box_bottom, fallback_portrait.box_bottom),
                       COALESCE(p.is_pinned, 0),
                       COALESCE(p.is_me, 0),
                       COALESCE(p.is_pet, 0),
@@ -235,10 +235,24 @@ internal class FaceQueryStore(private val store: FaceClusterStore) {
                    WHERE engine_id = ? AND person_id IS NOT NULL
                    GROUP BY person_id
                ) pc ON pc.person_id = p.id
-               LEFT JOIN faces portrait_bounds
-                 ON portrait_bounds.face_id = p.cover_face_id
-                 AND portrait_bounds.person_id = p.id
-                 AND portrait_bounds.engine_id = p.engine_id
+               LEFT JOIN faces explicit_portrait
+                 ON explicit_portrait.face_id = p.cover_face_id
+                 AND explicit_portrait.person_id = p.id
+                 AND explicit_portrait.engine_id = p.engine_id
+               LEFT JOIN faces fallback_portrait
+                 ON explicit_portrait.rowid IS NULL
+                 AND fallback_portrait.rowid = (
+                     SELECT best_face.rowid
+                     FROM faces best_face
+                     WHERE best_face.person_id = p.id
+                       AND best_face.engine_id = p.engine_id
+                     ORDER BY best_face.quality_score DESC,
+                              best_face.detection_confidence DESC,
+                              ((best_face.box_right - best_face.box_left) *
+                               (best_face.box_bottom - best_face.box_top)) DESC,
+                              best_face.media_uri ASC, best_face.face_index ASC
+                     LIMIT 1
+                 )
                $hiddenClause
                  AND (COALESCE(fc.cnt, 0) + COALESCE(pc.cnt, 0)) > 0
                ORDER BY COALESCE(p.is_pinned, 0) DESC, face_count DESC, p.updated_at DESC""".trimIndent(),

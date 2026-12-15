@@ -182,7 +182,7 @@ data class FileEntry(
     val lastModifiedMillis: Long,
     val extension: String,
     val mimeType: String,
-    val childCount: Int = 0,
+    val childCount: Int = -1,
     val isHidden: Boolean = false,
     val canRead: Boolean = true,
     val canWrite: Boolean = true,

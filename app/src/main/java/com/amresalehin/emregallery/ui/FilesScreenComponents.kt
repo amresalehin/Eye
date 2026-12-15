@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -65,6 +66,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -306,8 +308,8 @@ fun FilesFloatingTopBar(
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = "Search files",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp)
                         )
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -472,11 +474,15 @@ fun FilesTabSwitcherSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 18.dp)
         ) {
@@ -690,92 +696,6 @@ fun FilesQuickToolsRow(
     }
 }
 
-@Composable
-private fun QuickToolCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    badgeText: String?,
-    onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        modifier = modifier
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp)
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            if (badgeText != null) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .testTag("${testTag}_badge")
-                ) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun FilesSelectionFloatingBar(
     selectedCount: Int,
     allSelected: Boolean,
@@ -805,7 +725,7 @@ fun FilesSelectionFloatingBar(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -816,7 +736,7 @@ fun FilesSelectionFloatingBar(
                 IconButton(
                     onClick = onClose,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .testTag("files_selection_close_button")
                 ) {
                     Icon(
@@ -837,7 +757,7 @@ fun FilesSelectionFloatingBar(
                 IconButton(
                     onClick = onSelectAllToggle,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .testTag("files_selection_select_all_button")
                 ) {
                     Icon(
@@ -851,7 +771,7 @@ fun FilesSelectionFloatingBar(
                     IconButton(
                         onClick = onInvertSelection,
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
                             .testTag("files_selection_invert_button")
                     ) {
                         Icon(
@@ -872,7 +792,7 @@ fun FilesSelectionFloatingBar(
                 IconButton(
                     onClick = onCopy,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .testTag("files_selection_copy_button")
                 ) {
                     Icon(
@@ -885,7 +805,7 @@ fun FilesSelectionFloatingBar(
                 IconButton(
                     onClick = onMove,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .testTag("files_selection_move_button")
                 ) {
                     Icon(
@@ -898,7 +818,7 @@ fun FilesSelectionFloatingBar(
                 IconButton(
                     onClick = onBatchRename,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .testTag("files_selection_rename_button")
                 ) {
                     Icon(
@@ -911,7 +831,7 @@ fun FilesSelectionFloatingBar(
                 IconButton(
                     onClick = onCompressZip,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .testTag("files_selection_compress_button")
                 ) {
                     Icon(
@@ -925,7 +845,7 @@ fun FilesSelectionFloatingBar(
                     IconButton(
                         onClick = onMultiProperties,
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
                             .testTag("files_selection_properties_button")
                     ) {
                         Icon(
@@ -939,7 +859,7 @@ fun FilesSelectionFloatingBar(
                 IconButton(
                     onClick = onShare,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .testTag("files_selection_share_button")
                 ) {
                     Icon(
@@ -952,7 +872,7 @@ fun FilesSelectionFloatingBar(
                 IconButton(
                     onClick = onDelete,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .testTag("files_selection_delete_button")
                 ) {
                     Icon(

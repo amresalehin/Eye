@@ -578,7 +578,7 @@ private fun PdfViewerContent(
             else -> formatBytes(entry.sizeBytes)
         },
         onBack = onBack,
-        backgroundColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        backgroundColor = MaterialTheme.colorScheme.surfaceContainerLow,
         showChrome = showControls,
         topActions = {
             IconButton(onClick = onOpenInGander, modifier = Modifier.size(40.dp)) {
@@ -1407,7 +1407,6 @@ private fun HexViewerContent(
         title = entry.name,
         subtitle = String.format(Locale.US, "Offset 0x%08X · %s", offset, formatBytes(totalBytes)),
         onBack = onBack,
-        backgroundColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         topActions = {
             IconButton(onClick = onOpenInGander, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Default.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))

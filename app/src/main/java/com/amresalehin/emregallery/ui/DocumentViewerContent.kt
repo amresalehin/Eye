@@ -14,7 +14,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -45,10 +44,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.amresalehin.emregallery.files.FileEntry
 import com.amresalehin.emregallery.files.GanderBridge
+import com.amresalehin.emregallery.ui.theme.LocalEmreGalleryDarkTheme
 import com.arjun.gander.FileKind
 import com.arjun.gander.GanderDocumentCallbacks
 import com.arjun.gander.GanderDocumentController
@@ -72,7 +73,7 @@ internal fun DocumentViewerContent(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val systemDark = isSystemInDarkTheme()
+    val appDarkTheme = LocalEmreGalleryDarkTheme.current
 
     val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp().value.toInt() }
     val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp().value.toInt() }
@@ -201,17 +202,19 @@ internal fun DocumentViewerContent(
         }
     }
 
+    val viewerBackdropColor = if (nightMode || appDarkTheme) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+
     FileViewerFloatingScaffold(
         title = entry.name,
         subtitle = subtitle,
         onBack = {
             if (!controller.handleBack()) onBack()
         },
-        backgroundColor = if (nightMode || systemDark) {
-            MaterialTheme.colorScheme.surfaceContainerLowest
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
+        backgroundColor = viewerBackdropColor,
         topActions = {
             if (supportsSearch && renderError == null) {
                 IconButton(
@@ -337,15 +340,20 @@ internal fun DocumentViewerContent(
                                         ViewGroup.LayoutParams.MATCH_PARENT,
                                         ViewGroup.LayoutParams.MATCH_PARENT
                                     )
+                                    setBackgroundColor(viewerBackdropColor.toArgb())
                                     controller.load(
                                         uri = resolvedUri,
                                         name = entry.name,
                                         ext = ext,
                                         mime = entry.mimeType.ifBlank { null },
                                         topBarHeightDp = topBarClearanceDp,
-                                        footRoomDp = footClearanceDp
+                                        footRoomDp = footClearanceDp,
+                                        initialNightMode = appDarkTheme
                                     )
                                 }
+                            },
+                            update = { webView ->
+                                webView.setBackgroundColor(viewerBackdropColor.toArgb())
                             }
                         )
                     }
@@ -425,7 +433,9 @@ internal fun DocumentViewerContent(
     if (showContentsSheet && outlineItems.isNotEmpty()) {
         ModalBottomSheet(
             onDismissRequest = { showContentsSheet = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
             Text(
                 text = "Contents",
@@ -436,7 +446,8 @@ internal fun DocumentViewerContent(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp),
+                    .heightIn(max = 420.dp)
+                    .navigationBarsPadding(),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
                 items(outlineItems, key = { it.index }) { item ->
@@ -480,6 +491,7 @@ internal fun DocumentViewerContent(
         }
         AlertDialog(
             onDismissRequest = { showGoToPageDialog = false },
+            icon = { Icon(Icons.Default.Menu, contentDescription = null) },
             title = { Text("Go to page") },
             text = {
                 OutlinedTextField(
@@ -521,6 +533,7 @@ internal fun DocumentViewerContent(
     pendingLinkOffer?.let { address ->
         AlertDialog(
             onDismissRequest = { pendingLinkOffer = null },
+            icon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
             title = { Text("Open link?") },
             text = {
                 Text(

@@ -14,6 +14,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -40,6 +41,13 @@ private val Light = lightColorScheme(
     surfaceVariant = Color(0xFFE8E8E8),
     onSurfaceVariant = Color(0xFF444444),
     surfaceTint = Color(0x00000000),
+    surfaceDim = Color(0xFFDCDCDC),
+    surfaceBright = Color(0xFFFFFFFF),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF6F6F6),
+    surfaceContainer = Color(0xFFF0F0F0),
+    surfaceContainerHigh = Color(0xFFE9E9E9),
+    surfaceContainerHighest = Color(0xFFE2E2E2),
     inverseSurface = Color(0xFF282828),
     inverseOnSurface = Color(0xFFF5F5F5),
     inversePrimary = Color(0xFFD4D4D4),
@@ -68,6 +76,13 @@ private val Dark = darkColorScheme(
     surfaceVariant = Color(0xFF262626),
     onSurfaceVariant = Color(0xFFC0C0C0),
     surfaceTint = Color(0x00000000),
+    surfaceDim = Color(0xFF0C0C0C),
+    surfaceBright = Color(0xFF343434),
+    surfaceContainerLowest = Color(0xFF0B0B0B),
+    surfaceContainerLow = Color(0xFF171717),
+    surfaceContainer = Color(0xFF1E1E1E),
+    surfaceContainerHigh = Color(0xFF262626),
+    surfaceContainerHighest = Color(0xFF2F2F2F),
     inverseSurface = Color(0xFFEDEDED),
     inverseOnSurface = Color(0xFF222222),
     inversePrimary = Color(0xFF404040),
@@ -75,6 +90,9 @@ private val Dark = darkColorScheme(
     outlineVariant = Color(0xFF404040),
     scrim = Color(0x99000000)
 )
+
+/** Resolved dark-theme state for the active Emre Gallery palette (respects light/dark/system setting). */
+val LocalEmreGalleryDarkTheme = staticCompositionLocalOf { false }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,7 +115,10 @@ fun EmreGalleryTheme(
     MaterialTheme(colorScheme = colors) {
         // A null ripple configuration disables Material 3's ripple/press indication
         // throughout the app while preserving click, long-press, and gesture behavior.
-        CompositionLocalProvider(LocalRippleConfiguration provides null) {
+        CompositionLocalProvider(
+            LocalRippleConfiguration provides null,
+            LocalEmreGalleryDarkTheme provides darkTheme
+        ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = surfaceColor ?: colors.background,

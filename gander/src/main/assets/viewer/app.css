@@ -10,10 +10,10 @@
  * pdf.html, pptx.html and imgweb.html paint their own and are still left alone.
  */
 :root {
-  --vw-ground: #F4F5F7;
+  --vw-ground: #F6F6F6;
   --vw-card: #FFFFFF;
-  --vw-ink: #1A1C1E;
-  --vw-accent: #2F343A;
+  --vw-ink: #141414;
+  --vw-accent: #202020;
   --vw-accent-ink: #FFFFFF;
   --vw-error-ink: #B3261E;
   --vw-shadow: rgba(0, 0, 0, 0.12);
@@ -240,11 +240,11 @@ body {
  */
 @media (prefers-color-scheme: dark) {
   :root {
-    --vw-ground: #121214;
-    --vw-card: #1E1F22;
-    --vw-ink: #E6E8EC;
-    --vw-accent: #D0D5DD;
-    --vw-accent-ink: #121214;
+    --vw-ground: #101010;
+    --vw-card: #1E1E1E;
+    --vw-ink: #EDEDED;
+    --vw-accent: #EEEEEE;
+    --vw-accent-ink: #161616;
     --vw-error-ink: #F2B8B5;
     --vw-shadow: rgba(0, 0, 0, 0.5);
   }

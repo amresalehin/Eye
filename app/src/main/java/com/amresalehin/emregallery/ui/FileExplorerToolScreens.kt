@@ -59,7 +59,7 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-private fun FileToolFloatingTopBar(
+internal fun FileToolFloatingTopBar(
     title: String,
     subtitle: String? = null,
     onBack: () -> Unit,
@@ -594,15 +594,24 @@ fun DuplicateFinderScreen(
         },
         bottomBar = {
             if (hasStartedScan && !loading && groups.isNotEmpty()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    tonalElevation = 2.dp
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 6.dp,
+                        shadowElevation = 10.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -635,6 +644,7 @@ fun DuplicateFinderScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Delete Selected")
                         }
+                    }
                     }
                 }
             }
@@ -1515,15 +1525,24 @@ fun EmptyFolderCleanerScreen(
         },
         bottomBar = {
             if (hasStartedScan && !scanning && emptyFolders.isNotEmpty()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    tonalElevation = 2.dp
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 6.dp,
+                        shadowElevation = 10.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         Button(
                             enabled = !deleting,
@@ -1544,6 +1563,7 @@ fun EmptyFolderCleanerScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Delete ${emptyFolders.size} empty folders")
                         }
+                    }
                     }
                 }
             }

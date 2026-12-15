@@ -811,7 +811,7 @@ fun FilesScreen(
             // Permission fallback banner
             if (!hasAllFiles) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1956,7 +1956,7 @@ private fun FilesRootDashboard(
             ) {
                 volumes.forEach { vol ->
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         border = BorderStroke(
                             width = 1.dp,
@@ -2053,7 +2053,7 @@ private fun FilesRootDashboard(
                                 title = bm.label,
                                 count = "Pinned folder",
                                 icon = Icons.Default.Star,
-                                iconTint = MaterialTheme.colorScheme.primary,
+                                iconTint = MaterialTheme.colorScheme.onSurface,
                                 iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 onClick = { onSelectBookmark(bm) },
                                 modifier = Modifier.weight(1f)
@@ -2261,7 +2261,7 @@ private fun FileItemOptionsMenu(
                 onClick = { onDismiss(); onAction(SingleFileAction.PROPERTIES) }
             )
         }
-        HorizontalDivider()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         DropdownMenuItem(
             text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
             leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
@@ -2334,7 +2334,7 @@ private fun FileListRow(
     Surface(
         shape = RoundedCornerShape(cornerRadius),
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)) else null,
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(cornerRadius))

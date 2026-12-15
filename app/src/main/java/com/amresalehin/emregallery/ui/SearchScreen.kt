@@ -1679,23 +1679,7 @@ private fun SubmittedResultsContent(
     onAddSelectedToAlbum: (List<MediaItem>) -> Unit,
     isDark: Boolean = false
 ) {
-    // Show a subtle delayed progress bar only if search takes >180ms so fast local queries never flicker.
     if (isSearching) {
-        var showProgress by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) {
-            delay(180L)
-            showProgress = true
-        }
-        if (showProgress) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-                    .height(2.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = Color.Transparent
-            )
-        }
         return
     }
 

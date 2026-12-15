@@ -19,6 +19,9 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -233,6 +236,95 @@ object FileExplorerEngine {
             directed
         }
         return entries.sortedWith(finalComparator)
+    }
+
+    fun groupEntries(
+        entries: List<FileEntry>,
+        groupBy: FileGroupBy,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<FileEntryGroup> {
+        if (entries.isEmpty()) return emptyList()
+        if (groupBy == FileGroupBy.NONE) {
+            return listOf(FileEntryGroup(key = "all", title = null, entries = entries))
+        }
+
+        val monthYearFormat = if (groupBy == FileGroupBy.DATE) {
+            SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
+        } else {
+            null
+        }
+        val todayStartMillis: Long
+        val yesterdayStartMillis: Long
+        val weekStartMillis: Long
+        val monthStartMillis: Long
+        if (groupBy == FileGroupBy.DATE) {
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = nowMillis
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            todayStartMillis = cal.timeInMillis
+            yesterdayStartMillis = todayStartMillis - 24L * 60L * 60L * 1000L
+            weekStartMillis = todayStartMillis - 6L * 24L * 60L * 60L * 1000L
+            cal.set(Calendar.DAY_OF_MONTH, 1)
+            monthStartMillis = cal.timeInMillis
+        } else {
+            todayStartMillis = 0L
+            yesterdayStartMillis = 0L
+            weekStartMillis = 0L
+            monthStartMillis = 0L
+        }
+
+        val grouped = LinkedHashMap<String, MutableList<FileEntry>>()
+        for (entry in entries) {
+            val label = when (groupBy) {
+                FileGroupBy.NONE -> ""
+                FileGroupBy.TYPE -> when {
+                    entry.isDirectory -> "Folders"
+                    entry.category == FileCategory.IMAGES -> "Images"
+                    entry.category == FileCategory.VIDEOS -> "Videos"
+                    entry.category == FileCategory.AUDIO -> "Audio"
+                    entry.category == FileCategory.DOCUMENTS -> "Documents"
+                    entry.category == FileCategory.ARCHIVES -> "Archives"
+                    entry.category == FileCategory.APKS -> "APKs"
+                    entry.isTextEditable -> "Text & Code"
+                    else -> "Other"
+                }
+                FileGroupBy.DATE -> {
+                    val ts = entry.lastModifiedMillis
+                    when {
+                        ts <= 0L -> "Unknown Date"
+                        ts >= todayStartMillis -> "Today"
+                        ts >= yesterdayStartMillis -> "Yesterday"
+                        ts >= weekStartMillis -> "This Week"
+                        ts >= monthStartMillis -> "This Month"
+                        else -> monthYearFormat!!.format(Date(ts))
+                    }
+                }
+                FileGroupBy.SIZE -> when {
+                    entry.isDirectory -> "Folders"
+                    entry.sizeBytes >= 100L * 1024L * 1024L -> "Large (100 MB+)"
+                    entry.sizeBytes >= 10L * 1024L * 1024L -> "Medium (10–100 MB)"
+                    entry.sizeBytes >= 1L * 1024L * 1024L -> "Small (1–10 MB)"
+                    else -> "Tiny (< 1 MB)"
+                }
+                FileGroupBy.INITIAL -> {
+                    val first = entry.name.trim().firstOrNull()
+                    if (first != null && first.isLetter()) first.uppercaseChar().toString() else "#"
+                }
+            }
+            grouped.getOrPut(label) { ArrayList() }.add(entry)
+        }
+
+        return grouped.entries.map { (title, list) ->
+            FileEntryGroup(
+                key = "${groupBy.name}_$title",
+                title = title,
+                entries = list
+            )
+        }
     }
 
     suspend fun searchRecursive(

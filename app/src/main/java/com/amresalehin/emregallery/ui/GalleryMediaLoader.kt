@@ -128,10 +128,11 @@ class GalleryMediaLoader(
             ensureActive()
             if (visibleHiddenFoldersLower.isEmpty()) return@launch
             hiddenItems = scanned
+            val combined = combinedMedia()
             _state.update { current ->
                 current.copy(
-                    media = combinedMedia(),
-                    loading = false
+                    media = combined,
+                    loading = current.loading && combined.isEmpty()
                 )
             }
         }

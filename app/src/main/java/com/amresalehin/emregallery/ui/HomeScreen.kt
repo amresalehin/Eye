@@ -1551,13 +1551,6 @@ fun HomeScreen(
                     onToggleDynamicChip = {},
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (collectionLoading) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp)
-                    )
-                }
             }
         }
     }

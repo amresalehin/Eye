@@ -84,17 +84,6 @@ fun MetadataSettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (isAuditing) {
-                item(key = "metadata_loading") {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .clip(CircleShape)
-                    )
-                }
-            }
-
             // Write Strategy & Sidecars Card
             item(key = "metadata_write_strategy") {
                 Surface(

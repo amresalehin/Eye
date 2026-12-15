@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.ui
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import com.amresalehin.emregallery.files.FileCategory
+import com.amresalehin.emregallery.files.FileGroupBy
 import com.amresalehin.emregallery.files.FileSortField
 import com.amresalehin.emregallery.files.FileSortOrder
 import com.amresalehin.emregallery.files.FileViewMode
@@ -14,12 +15,14 @@ data class FileExplorerTab(
     val id: String,
     val volumeRoot: String,
     val currentPath: String,
-    val activeCategory: FileCategory? = null
+    val activeCategory: FileCategory? = null,
+    val isOnLanding: Boolean = true
 ) {
     val displayTitle: String
         get() = when {
             activeCategory != null -> activeCategory.label
-            currentPath == volumeRoot -> "Storage"
+            isOnLanding -> "Files"
+            currentPath == volumeRoot -> "Internal storage"
             else -> File(currentPath).name.ifBlank { "Storage" }
         }
 }
@@ -29,7 +32,9 @@ object FilesPreferencesStore {
     private const val KEY_SORT_FIELD = "sort_field"
     private const val KEY_SORT_ASCENDING = "sort_ascending"
     private const val KEY_SORT_FOLDERS_FIRST = "sort_folders_first"
+    private const val KEY_GROUP_BY = "group_by"
     private const val KEY_VIEW_MODE = "view_mode"
+    private const val KEY_GRID_COLUMNS = "grid_columns"
     private const val KEY_SHOW_HIDDEN = "show_hidden"
     private const val KEY_RECENT_DIRECTORIES = "recent_directories"
     private const val MAX_RECENT_DIRECTORIES = 8
@@ -58,6 +63,17 @@ object FilesPreferencesStore {
             .apply()
     }
 
+    fun loadGroupBy(context: Context): FileGroupBy {
+        val raw = prefs(context).getString(KEY_GROUP_BY, FileGroupBy.NONE.name)
+        return FileGroupBy.entries.firstOrNull { it.name == raw } ?: FileGroupBy.NONE
+    }
+
+    fun saveGroupBy(context: Context, groupBy: FileGroupBy) {
+        prefs(context).edit()
+            .putString(KEY_GROUP_BY, groupBy.name)
+            .apply()
+    }
+
     fun loadViewMode(context: Context): FileViewMode {
         val raw = prefs(context).getString(KEY_VIEW_MODE, FileViewMode.LIST.name)
         return FileViewMode.entries.firstOrNull { it.name == raw } ?: FileViewMode.LIST
@@ -66,6 +82,16 @@ object FilesPreferencesStore {
     fun saveViewMode(context: Context, viewMode: FileViewMode) {
         prefs(context).edit()
             .putString(KEY_VIEW_MODE, viewMode.name)
+            .apply()
+    }
+
+    fun loadGridColumns(context: Context): Int {
+        return prefs(context).getInt(KEY_GRID_COLUMNS, 3).coerceIn(1, 6)
+    }
+
+    fun saveGridColumns(context: Context, columns: Int) {
+        prefs(context).edit()
+            .putInt(KEY_GRID_COLUMNS, columns.coerceIn(1, 6))
             .apply()
     }
 

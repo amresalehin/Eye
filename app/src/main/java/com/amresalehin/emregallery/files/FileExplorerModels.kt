@@ -28,6 +28,21 @@ data class FileSortOrder(
     val foldersFirst: Boolean = true
 )
 
+enum class FileGroupBy(val label: String) {
+    NONE("None"),
+    TYPE("Type"),
+    DATE("Date"),
+    SIZE("Size"),
+    INITIAL("Initial")
+}
+
+@Immutable
+data class FileEntryGroup(
+    val key: String,
+    val title: String?,
+    val entries: List<FileEntry>
+)
+
 enum class FileViewMode {
     LIST,
     GRID

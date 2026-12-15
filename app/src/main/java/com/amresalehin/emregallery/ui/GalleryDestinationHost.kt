@@ -639,7 +639,7 @@ private fun PersistentHomeHost(
             listState = scrollStates.homeListState,
             gridState = scrollStates.homeGridState,
             media = visibleMediaState.homeVisibleMedia,
-            loading = mediaState.loading && visibleMediaState.homeVisibleMedia.isEmpty(),
+            loading = (mediaState.loading || !visibleMediaState.homeVisibleMediaReady) && visibleMediaState.homeVisibleMedia.isEmpty(),
             collectionLoading = false,
             mediaLoadError = mediaState.mediaLoadError,
             hasMoreMedia = mediaState.hasMoreMedia,

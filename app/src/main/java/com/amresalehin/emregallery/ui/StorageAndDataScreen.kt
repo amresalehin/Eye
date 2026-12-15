@@ -253,16 +253,6 @@ fun StorageAndDataScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (isScanning) {
-                item {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .clip(CircleShape)
-                    )
-                }
-            }
             // Error banner if scan failed
             if (scanError != null) {
                 item {

@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 
 data class VisibleMediaUiState(
     val homeVisibleMedia: List<MediaItem> = emptyList(),
+    val homeVisibleMediaReady: Boolean = false,
     val visibleMediaForCurrentFilter: List<MediaItem> = emptyList(),
     val visibleMediaLoading: Boolean = false,
     val folderCollectionLoading: Boolean = false,
@@ -150,11 +151,12 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private fun observeHomeVisibleMedia() {
         viewModelScope.launch {
             combine(
-                mediaState.map { it.media },
+                mediaState.map { it.media to it.loading }.distinctUntilChanged(),
                 prefsSlices.collections.map { Triple(it.hidden, it.inBin, it.archive) }.distinctUntilChanged(),
                 prefsSlices.general.map { it.hiddenFolders }.distinctUntilChanged()
-            ) { media, visibility, hiddenFolders -> Triple(media, visibility, hiddenFolders) }
-                .distinctUntilChanged().collect { (media, visibility, hiddenFolders) ->
+            ) { mediaAndLoading, visibility, hiddenFolders -> Triple(mediaAndLoading, visibility, hiddenFolders) }
+                .distinctUntilChanged().collect { (mediaAndLoading, visibility, hiddenFolders) ->
+                    val (media, mediaLoading) = mediaAndLoading
                     val (hidden, inBin, archive) = visibility
                     val filtered = if (media.size <= 150) {
                         GalleryMediaFilter.filterStandardVisible(media, hidden, inBin, archive, hiddenFolders)
@@ -163,7 +165,13 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                             GalleryMediaFilter.filterStandardVisible(media, hidden, inBin, archive, hiddenFolders)
                         }
                     }
-                    _visibleMediaState.update { it.copy(homeVisibleMedia = filtered) }
+                    val isReady = !mediaLoading || filtered.isNotEmpty()
+                    _visibleMediaState.update {
+                        it.copy(
+                            homeVisibleMedia = filtered,
+                            homeVisibleMediaReady = isReady
+                        )
+                    }
                     if (filtered.size > 90 && com.amresalehin.emregallery.data.PhotoMapLocationCache.hasMediaLocationPermission(appContext)) {
                         PhotoMapBackgroundIndexer.ensureIndexing(appContext, filtered, forceRescan = false)
                     }

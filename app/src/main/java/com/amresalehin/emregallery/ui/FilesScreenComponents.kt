@@ -1,24 +1,25 @@
 package com.amresalehin.emregallery.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,8 +28,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkRemove
@@ -44,7 +47,8 @@ import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
@@ -52,19 +56,24 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -82,7 +91,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.amresalehin.emregallery.files.FileViewMode
+import com.amresalehin.emregallery.files.FileCategory
 import java.util.Locale
 
 @Composable
@@ -93,7 +102,7 @@ fun FilesFloatingTopBar(
     isSearchActive: Boolean,
     searchQuery: String,
     searchRecursive: Boolean,
-    viewMode: FileViewMode,
+    tabCount: Int,
     isCurrentBookmarked: Boolean,
     showHidden: Boolean,
     showOverflow: Boolean,
@@ -103,8 +112,8 @@ fun FilesFloatingTopBar(
     onSearchToggle: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onToggleSearchRecursive: () -> Unit,
-    onToggleViewMode: () -> Unit,
-    onOpenSortSheet: () -> Unit,
+    onOpenViewOptions: () -> Unit,
+    onOpenTabs: () -> Unit,
     onToggleHidden: () -> Unit,
     onRefresh: () -> Unit,
     onNewFolder: () -> Unit,
@@ -318,32 +327,47 @@ fun FilesFloatingTopBar(
                         }
                     }
 
+                    // Merged View, Sort & Group Options button
                     IconButton(
-                        onClick = onToggleViewMode,
+                        onClick = onOpenViewOptions,
                         modifier = Modifier
-                            .size(40.dp)
-                            .testTag("files_view_mode_button")
+                            .size(38.dp)
+                            .testTag("files_view_options_button")
                     ) {
                         Icon(
-                            imageVector = if (viewMode == FileViewMode.LIST) Icons.Default.GridView else Icons.Default.ViewAgenda,
-                            contentDescription = if (viewMode == FileViewMode.LIST) "Switch to grid view" else "Switch to list view",
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "View, sort and group options",
                             modifier = Modifier.size(20.dp),
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
+                    // Browser-style tab switcher button: rounded outlined tile with tab count inside
                     IconButton(
-                        onClick = onOpenSortSheet,
+                        onClick = onOpenTabs,
                         modifier = Modifier
-                            .size(40.dp)
-                            .testTag("files_sort_button")
+                            .size(36.dp)
+                            .testTag("files_tabs_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.SwapVert,
-                            contentDescription = "Sort options",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .border(
+                                    BorderStroke(1.6.dp, MaterialTheme.colorScheme.onSurface),
+                                    RoundedCornerShape(5.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (tabCount > 99) "99+" else tabCount.toString(),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = if (tabCount > 99) 8.sp else 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                maxLines = 1
+                            )
+                        }
                     }
 
                     Box {
@@ -432,110 +456,170 @@ fun FilesFloatingTopBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FilesTabStrip(
+fun FilesTabSwitcherSheet(
     tabs: List<FileExplorerTab>,
     activeTabId: String,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
     onNewTab: () -> Unit,
-    showWhenSingleTab: Boolean = false,
-    modifier: Modifier = Modifier
+    onDismiss: () -> Unit
 ) {
-    if (tabs.isEmpty()) return
-    if (tabs.size <= 1 && !showWhenSingleTab) return
-
-    LazyRow(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("files_tab_strip"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
-        items(tabs, key = { it.id }) { tab ->
-            val selected = tab.id == activeTabId
-            val containerColor = if (selected) {
-                MaterialTheme.colorScheme.secondaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainer
-            }
-            val contentColor = if (selected) {
-                MaterialTheme.colorScheme.onSecondaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            val borderAlpha = if (selected) 0.55f else 0.30f
-
-            Surface(
-                shape = CircleShape,
-                color = containerColor,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = borderAlpha)),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 18.dp)
+        ) {
+            Row(
                 modifier = Modifier
-                    .height(34.dp)
-                    .clickable { onSelectTab(tab.id) }
-                    .testTag("files_tab_${tab.id}")
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(
-                        start = 10.dp,
-                        end = if (tabs.size > 1) 4.dp else 12.dp
-                    ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Folder,
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(15.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Tabs",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = tab.displayTitle,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 132.dp)
+                        text = "${tabs.size} open",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (tabs.size > 1) {
-                        Box(
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "Close tabs overview")
+                }
+            }
+
+            FilledTonalButton(
+                onClick = onNewTab,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp)
+                    .testTag("files_new_tab_button")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("New tab")
+            }
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .testTag("files_tabs_grid"),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(tabs, key = { it.id }) { tab ->
+                    val isActive = tab.id == activeTabId
+                    val tabIcon = when (tab.activeCategory) {
+                        FileCategory.IMAGES -> Icons.Default.Image
+                        FileCategory.VIDEOS -> Icons.Default.Videocam
+                        FileCategory.AUDIO -> Icons.Default.Audiotrack
+                        FileCategory.DOCUMENTS -> Icons.Default.Description
+                        FileCategory.ARCHIVES -> Icons.Default.Archive
+                        FileCategory.APKS -> Icons.Default.Apps
+                        FileCategory.LARGE_FILES -> Icons.Default.Storage
+                        FileCategory.RECENT -> Icons.Default.History
+                        else -> if (tab.isOnLanding || tab.currentPath == tab.volumeRoot) {
+                            Icons.Default.Storage
+                        } else {
+                            Icons.Default.Folder
+                        }
+                    }
+                    val tabSubtitle = when {
+                        tab.activeCategory != null -> "Category"
+                        tab.isOnLanding -> "Home"
+                        tab.currentPath == tab.volumeRoot -> tab.volumeRoot
+                        else -> tab.currentPath.removePrefix(tab.volumeRoot).trimStart('/').ifBlank { tab.currentPath }
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 132.dp)
+                            .clickable { onSelectTab(tab.id) }
+                            .testTag("files_tab_${tab.id}"),
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isActive) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isActive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            }
+                        ),
+                        tonalElevation = if (isActive) 1.dp else 0.dp
+                    ) {
+                        Column(
                             modifier = Modifier
-                                .size(24.dp)
-                                .clickable { onCloseTab(tab.id) }
-                                .testTag("files_tab_close_${tab.id}"),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Close tab ${tab.displayTitle}",
-                                tint = contentColor,
-                                modifier = Modifier.size(14.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = tabIcon,
+                                            contentDescription = null,
+                                            tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onCloseTab(tab.id) },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("files_close_tab_${tab.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Close ${tab.displayTitle} tab",
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = tab.displayTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = tabSubtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                }
-            }
-        }
-
-        item(key = "new_tab_button") {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .size(34.dp)
-                    .clickable(onClick = onNewTab)
-                    .testTag("files_tab_new_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "Open new tab",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
             }
         }
@@ -548,60 +632,45 @@ fun FilesQuickToolsRow(
     onOpenAnalyzer: () -> Unit,
     onOpenDuplicates: () -> Unit,
     onOpenTrash: () -> Unit,
-    onOpenNewTab: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyRow(
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .testTag("files_quick_tools_row"),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(horizontal = 2.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item(key = "tool_analyzer") {
-            QuickToolCard(
-                title = "Analyzer",
-                subtitle = "Storage map",
-                icon = Icons.Default.BarChart,
-                badgeText = null,
-                onClick = onOpenAnalyzer,
-                testTag = "files_tool_analyzer"
-            )
-        }
-        item(key = "tool_duplicates") {
-            QuickToolCard(
-                title = "Duplicates",
-                subtitle = "Find copies",
-                icon = Icons.Default.Layers,
-                badgeText = null,
-                onClick = onOpenDuplicates,
-                testTag = "files_tool_duplicates"
-            )
-        }
-        item(key = "tool_trash") {
-            QuickToolCard(
-                title = "Recycle Bin",
-                subtitle = if (trashCount > 0) "$trashCount items" else "Empty",
-                icon = Icons.Default.DeleteOutline,
-                badgeText = if (trashCount > 0) {
-                    if (trashCount > 99) "99+" else "$trashCount"
-                } else {
-                    null
-                },
-                onClick = onOpenTrash,
-                testTag = "files_tool_trash"
-            )
-        }
-        item(key = "tool_new_tab") {
-            QuickToolCard(
-                title = "New Tab",
-                subtitle = "Multi-folder",
-                icon = Icons.Default.Add,
-                badgeText = null,
-                onClick = onOpenNewTab,
-                testTag = "files_tool_new_tab"
-            )
-        }
+        QuickToolCard(
+            title = "Analyzer",
+            subtitle = "Storage map",
+            icon = Icons.Default.BarChart,
+            badgeText = null,
+            onClick = onOpenAnalyzer,
+            testTag = "files_tool_analyzer",
+            modifier = Modifier.weight(1f)
+        )
+        QuickToolCard(
+            title = "Duplicates",
+            subtitle = "Find copies",
+            icon = Icons.Default.Layers,
+            badgeText = null,
+            onClick = onOpenDuplicates,
+            testTag = "files_tool_duplicates",
+            modifier = Modifier.weight(1f)
+        )
+        QuickToolCard(
+            title = "Recycle Bin",
+            subtitle = if (trashCount > 0) "$trashCount items" else "Empty",
+            icon = Icons.Default.DeleteOutline,
+            badgeText = if (trashCount > 0) {
+                if (trashCount > 99) "99+" else "$trashCount"
+            } else {
+                null
+            },
+            onClick = onOpenTrash,
+            testTag = "files_tool_trash",
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
@@ -612,14 +681,14 @@ private fun QuickToolCard(
     icon: ImageVector,
     badgeText: String?,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        modifier = Modifier
-            .width(122.dp)
+        modifier = modifier
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {

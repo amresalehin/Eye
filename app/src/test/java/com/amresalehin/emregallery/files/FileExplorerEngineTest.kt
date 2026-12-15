@@ -131,4 +131,53 @@ class FileExplorerEngineTest {
         assertNotNull(props.sha256)
         assertEquals(64, props.sha256?.length)
     }
+
+    @Test
+    fun groupEntriesSupportsTypeSizeDateAndInitial() {
+        val now = 1_765_756_800_000L // 2025-12-15 00:00:00 UTC
+        val entries = listOf(
+            FileEntry(
+                path = "/storage/emulated/0/Docs",
+                name = "Docs",
+                isDirectory = true,
+                sizeBytes = 0L,
+                lastModifiedMillis = now,
+                extension = "",
+                mimeType = "inode/directory"
+            ),
+            FileEntry(
+                path = "/storage/emulated/0/alpha.jpg",
+                name = "alpha.jpg",
+                isDirectory = false,
+                sizeBytes = 2L * 1024L * 1024L,
+                lastModifiedMillis = now,
+                extension = "jpg",
+                mimeType = "image/jpeg",
+                category = FileCategory.IMAGES
+            ),
+            FileEntry(
+                path = "/storage/emulated/0/99_archive.zip",
+                name = "99_archive.zip",
+                isDirectory = false,
+                sizeBytes = 120L * 1024L * 1024L,
+                lastModifiedMillis = now - 40L * 24L * 60L * 60L * 1000L,
+                extension = "zip",
+                mimeType = "application/zip",
+                category = FileCategory.ARCHIVES
+            )
+        )
+
+        val noneGroups = FileExplorerEngine.groupEntries(entries, FileGroupBy.NONE, now)
+        assertEquals(1, noneGroups.size)
+        assertEquals(null, noneGroups.first().title)
+
+        val typeGroups = FileExplorerEngine.groupEntries(entries, FileGroupBy.TYPE, now)
+        assertEquals(listOf("Folders", "Images", "Archives"), typeGroups.map { it.title })
+
+        val sizeGroups = FileExplorerEngine.groupEntries(entries, FileGroupBy.SIZE, now)
+        assertEquals(listOf("Folders", "Small (1–10 MB)", "Large (100 MB+)"), sizeGroups.map { it.title })
+
+        val initialGroups = FileExplorerEngine.groupEntries(entries, FileGroupBy.INITIAL, now)
+        assertEquals(listOf("D", "A", "#"), initialGroups.map { it.title })
+    }
 }

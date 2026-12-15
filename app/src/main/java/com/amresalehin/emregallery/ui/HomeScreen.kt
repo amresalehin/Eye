@@ -62,6 +62,8 @@ import com.amresalehin.emregallery.data.DEFAULT_RAM_LOOK_BEHIND_ROWS
 import com.amresalehin.emregallery.data.DEFAULT_RAM_MAX_ITEMS
 import com.amresalehin.emregallery.data.DEFAULT_RAM_PREFETCH_ITEMS
 import com.amresalehin.emregallery.data.DEFAULT_RAM_MICRO_BATCH_SIZE
+import com.amresalehin.emregallery.data.FAST_FLING_RAM_PREFETCH_ITEMS
+import com.amresalehin.emregallery.data.FAST_FLING_MICRO_BATCH_SIZE
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.SearchFilterState
 import com.amresalehin.emregallery.data.MediaTypeFilter

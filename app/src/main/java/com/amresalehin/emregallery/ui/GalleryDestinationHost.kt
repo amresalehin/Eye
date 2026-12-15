@@ -503,6 +503,10 @@ fun GalleryDestinationHost(
         Destination.METADATA_SETTINGS,
         Destination.ABOUT,
         Destination.MEDIA_INBOX,
+        Destination.LIBRARY_CHAT,
+        Destination.CULL_STUDIO,
+        Destination.AUTOMATION_RULES,
+        Destination.WEB_WORKSTATION,
         Destination.SEARCH -> GalleryUtilityDestinationHost(
             baseDestination = baseDestination,
             navState = navState,

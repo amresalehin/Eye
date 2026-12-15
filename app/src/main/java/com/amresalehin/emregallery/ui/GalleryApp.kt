@@ -117,6 +117,12 @@ fun GalleryApp(
             AppNotifications.TARGET_LOCKED_FOLDER -> {
                 viewModel.navigation.navigateTo(Destination.LOCKED_FOLDER)
             }
+            AppNotifications.TARGET_LIBRARY_CHAT -> {
+                viewModel.navigation.navigateTo(Destination.LIBRARY_CHAT)
+            }
+            AppNotifications.TARGET_QUICK_SEARCH -> {
+                viewModel.navigation.openSearchFromPill()
+            }
         }
         onExternalNotificationTargetConsumed?.invoke(request.requestId)
     }

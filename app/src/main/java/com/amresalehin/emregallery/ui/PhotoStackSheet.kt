@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.MediaQualityScore
+import com.amresalehin.emregallery.data.MediaQualityScorer
 import com.amresalehin.emregallery.data.PhotoStack
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,6 +42,14 @@ fun PhotoStackSheet(
 ) {
     val context = LocalContext.current
     var selectedItem by remember(stack.id) { mutableStateOf(stack.topPick) }
+    var qualityScores by remember(stack.id) { mutableStateOf<Map<String, MediaQualityScore>>(emptyMap()) }
+    var autoBestUri by remember(stack.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(stack.id) {
+        val (best, map) = MediaQualityScorer.pickBestShot(context, stack.items)
+        qualityScores = map
+        autoBestUri = best.uri
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -78,13 +88,26 @@ fun PhotoStackSheet(
                         fontWeight = FontWeight.Bold
                     )
                 }
-                TextButton(
-                    onClick = {
-                        onUnstack(stack.id)
-                        onDismiss()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val bestUri = autoBestUri
+                    if (bestUri != null && bestUri != stack.topPick.uri) {
+                        TextButton(
+                            onClick = {
+                                onSetTopPick(stack.id, bestUri)
+                                stack.items.firstOrNull { it.uri == bestUri }?.let { selectedItem = it }
+                            }
+                        ) {
+                            Text("Auto-Best")
+                        }
                     }
-                ) {
-                    Text("Unstack")
+                    TextButton(
+                        onClick = {
+                            onUnstack(stack.id)
+                            onDismiss()
+                        }
+                    ) {
+                        Text("Unstack")
+                    }
                 }
             }
 

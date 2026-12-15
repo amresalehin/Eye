@@ -48,6 +48,8 @@ object AppNotifications {
     const val TARGET_BACKUP_RESTORE = "backup_restore"
     const val TARGET_OCR_SETTINGS = "ocr_settings"
     const val TARGET_LOCKED_FOLDER = "locked_folder"
+    const val TARGET_LIBRARY_CHAT = "library_chat"
+    const val TARGET_QUICK_SEARCH = "quick_search"
 
     // Notification action controls
     const val ACTION_DOWNLOAD_PAUSE = "com.amresalehin.emregallery.action.DOWNLOAD_PAUSE"

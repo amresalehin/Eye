@@ -49,6 +49,10 @@ fun MetadataManagementDrawerCard(
     val syncVersion by MetadataSyncEvents.version.collectAsState()
     var unified by remember(item.uri) { mutableStateOf<UnifiedMediaMetadata?>(null) }
     var isExportingSidecar by remember { mutableStateOf(false) }
+    var showSmartRedaction by remember { mutableStateOf(false) }
+    var showQuickEdit by remember { mutableStateOf(false) }
+    var showForensics by remember { mutableStateOf(false) }
+    var showTranscript by remember { mutableStateOf(false) }
 
     LaunchedEffect(item.uri, syncVersion) {
         unified = withContext(Dispatchers.IO) {
@@ -206,8 +210,72 @@ fun MetadataManagementDrawerCard(
                     Spacer(Modifier.width(6.dp))
                     Text("Undo", style = MaterialTheme.typography.labelMedium)
                 }
+                if (!item.isVideo) {
+                    OutlinedButton(
+                        onClick = { showSmartRedaction = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Smart Redact", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                OutlinedButton(
+                    onClick = { showQuickEdit = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (item.isVideo) "Quick Trim" else "Quick Edit", style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = { showForensics = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Forensics", style = MaterialTheme.typography.labelMedium)
+                }
+                if (item.isVideo) {
+                    OutlinedButton(
+                        onClick = { showTranscript = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.ClosedCaption, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Transcript", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
+    }
+
+    if (showSmartRedaction) {
+        SmartRedactionSheet(
+            item = item,
+            onDismiss = { showSmartRedaction = false },
+            onShareRedactedUri = { redactedUri ->
+                shareMultipleMediaItems(context, listOf(item.copy(uri = redactedUri.toString())))
+            }
+        )
+    }
+    if (showQuickEdit) {
+        QuickEditSheet(
+            item = item,
+            onDismiss = { showQuickEdit = false }
+        )
+    }
+    if (showForensics) {
+        MediaForensicsSheet(
+            item = item,
+            onDismiss = { showForensics = false }
+        )
+    }
+    if (showTranscript) {
+        VideoTranscriptSheet(
+            item = item,
+            onDismiss = { showTranscript = false }
+        )
     }
 }
 

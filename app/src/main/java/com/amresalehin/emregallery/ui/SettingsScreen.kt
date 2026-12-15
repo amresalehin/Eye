@@ -69,6 +69,8 @@ fun SettingsScreen(
         "AI & API Key" to Icons.Outlined.AutoAwesome,
         "Indexing Status" to Icons.Default.Storage,
         "Metadata & Sidecars" to Icons.Default.Tune,
+        "Smart Albums & Rules" to Icons.Default.Bolt,
+        "Workstation, Sync & ASR" to Icons.Default.DesktopWindows,
         "Storage & Clear Data" to Icons.Default.DeleteSweep,
         "Backup & Restore" to Icons.Default.Restore,
         "About" to Icons.Default.Info

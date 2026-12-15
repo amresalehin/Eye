@@ -431,6 +431,18 @@ class GalleryNavigationController {
         }
     }
 
+    fun openSearchWithQuery(query: String) {
+        _state.update {
+            it.copy(
+                returnToViewerOnSearchFilterBack = false,
+                searchQuery = query.trim(),
+                searchStage = SearchStage.RESULTS,
+                pendingSearchFilter = null
+            )
+        }
+        navigateTo(Destination.SEARCH)
+    }
+
     fun resetSearchState() {
         _state.update {
             it.copy(
@@ -511,7 +523,10 @@ class GalleryNavigationController {
             Destination.ARCHIVE,
             Destination.PEOPLE,
             Destination.MAP,
-            Destination.CONSTELLATION
+            Destination.CONSTELLATION,
+            Destination.LIBRARY_CHAT,
+            Destination.CULL_STUDIO,
+            Destination.AUTOMATION_RULES
         )
 
         val SETTINGS_SUB_DESTINATIONS = setOf(
@@ -523,6 +538,7 @@ class GalleryNavigationController {
             Destination.BACKUP_RESTORE,
             Destination.STORAGE_DATA,
             Destination.METADATA_SETTINGS,
+            Destination.WEB_WORKSTATION,
             Destination.ABOUT
         )
     }

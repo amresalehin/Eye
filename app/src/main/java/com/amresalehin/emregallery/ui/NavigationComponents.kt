@@ -337,7 +337,10 @@ fun SideNavigationDrawer(
                         listOf(
                             Triple(Destination.PEOPLE, "People & pets", Icons.Default.Face),
                             Triple(Destination.MAP, "Map & Places", Icons.Default.Map),
-                            Triple(Destination.CONSTELLATION, "Constellation", Icons.Default.AutoAwesome)
+                            Triple(Destination.CONSTELLATION, "Constellation", Icons.Default.AutoAwesome),
+                            Triple(Destination.LIBRARY_CHAT, "Ask Library", Icons.Default.Forum),
+                            Triple(Destination.CULL_STUDIO, "Cull Studio", Icons.Default.HighQuality),
+                            Triple(Destination.AUTOMATION_RULES, "Smart Albums & Rules", Icons.Default.Bolt)
                         ),
                         listOf(
                             Triple(Destination.LOCKED_FOLDER, "Locked folder", Icons.Default.Lock),
@@ -347,6 +350,7 @@ fun SideNavigationDrawer(
                         listOf(
                             Triple(Destination.MEDIA_INBOX, "Inbox", Icons.Default.Inbox),
                             Triple(null, "Browser", Icons.Default.Language),
+                            Triple(Destination.WEB_WORKSTATION, "Wi-Fi Workstation", Icons.Default.DesktopWindows),
                             Triple(Destination.SETTINGS, "Settings", Icons.Default.Settings),
                             Triple(Destination.INDEXING_STATUS, "Indexing Status", Icons.Default.Storage)
                         )

@@ -29,7 +29,11 @@ enum class Destination {
     ABOUT,
     SEARCH,
     VIEWER,
-    MEDIA_INBOX
+    MEDIA_INBOX,
+    LIBRARY_CHAT,
+    CULL_STUDIO,
+    AUTOMATION_RULES,
+    WEB_WORKSTATION
 }
 
 enum class SearchStage {

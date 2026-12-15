@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="emre_window_background">#FFFFFF</color>
+    <color name="emre_widget_bg">#FFFFFF</color>
+    <color name="emre_widget_pill">#F0F0F0</color>
+    <color name="emre_widget_pill_accent">#E8E8E8</color>
+    <color name="emre_widget_border">#D0D0D0</color>
+    <color name="emre_widget_text_primary">#141414</color>
+    <color name="emre_widget_text_secondary">#444444</color>
 </resources>

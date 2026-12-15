@@ -696,7 +696,6 @@ fun FilesQuickToolsRow(
     }
 }
 
-@Composable
 fun FilesSelectionFloatingBar(
     selectedCount: Int,
     allSelected: Boolean,

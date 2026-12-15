@@ -54,6 +54,8 @@ fun GalleryUtilityDestinationHost(
                         "About" -> viewModel.navigation.navigateTo(Destination.ABOUT)
                         "View Options" -> viewModel.navigation.navigateTo(Destination.VIEW_OPTIONS)
                         "Inbox" -> viewModel.navigation.navigateTo(Destination.MEDIA_INBOX)
+                        "Smart Albums & Rules" -> viewModel.navigation.navigateTo(Destination.AUTOMATION_RULES)
+                        "Workstation, Sync & ASR" -> viewModel.navigation.navigateTo(Destination.WEB_WORKSTATION)
                     }
                 },
                 onPermissionSettings = {
@@ -164,6 +166,34 @@ fun GalleryUtilityDestinationHost(
         )
         Destination.METADATA_SETTINGS -> MetadataSettingsScreen(onBack = onBack)
         Destination.ABOUT -> AboutScreen(onBack = onBack)
+
+        Destination.LIBRARY_CHAT -> LibraryChatScreen(
+            allMedia = visibleMediaState.homeVisibleMedia,
+            onOpenMedia = onOpenInViewer,
+            onBack = onBack
+        )
+
+        Destination.CULL_STUDIO -> CullStudioScreen(
+            allMedia = visibleMediaState.homeVisibleMedia,
+            onToggleFavourite = { uri -> viewModel.toggleFavourite(uri) },
+            onMoveToBin = { items -> actions.moveToDeviceTrash(items) },
+            onOpenInViewer = onOpenInViewer,
+            onBack = onBack
+        )
+
+        Destination.AUTOMATION_RULES -> AutomationRulesScreen(
+            allMedia = visibleMediaState.homeVisibleMedia,
+            onAddTag = { uri, tag -> viewModel.addTagForMedia(uri, tag) },
+            onArchive = { uri -> viewModel.setArchived(uri, true) },
+            onFavourite = { uri -> viewModel.toggleFavourite(uri) },
+            onOpenSmartAlbumQuery = { query -> viewModel.navigation.openSearchWithQuery(query) },
+            onBack = onBack
+        )
+
+        Destination.WEB_WORKSTATION -> WebWorkstationScreen(
+            allMedia = visibleMediaState.homeVisibleMedia,
+            onBack = onBack
+        )
 
         Destination.MEDIA_INBOX -> MediaInboxScreen(
             initialViewMode = navState.inboxInitialViewMode,

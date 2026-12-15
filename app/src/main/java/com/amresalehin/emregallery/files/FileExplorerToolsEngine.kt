@@ -251,9 +251,11 @@ object FileExplorerToolsEngine {
         )
         val filesBySize = HashMap<Long, MutableList<File>>()
         val emptyFolders = ArrayList<FileEntry>()
-        val visitedDirs = HashSet<String>().apply { add(canonicalRoot) }
+        val visitedDirs = HashSet<String>()
         val stack = ArrayDeque<Pair<File, String?>>()
-        stack.addLast(root to null)
+        if (FileExplorerHardening.isSafeToTraverse(root, visitedDirs)) {
+            stack.addLast(root to null)
+        }
 
         while (stack.isNotEmpty()) {
             coroutineContext.ensureActive()
@@ -273,8 +275,7 @@ object FileExplorerToolsEngine {
                 if (!showHidden && child.name.startsWith(".")) continue
                 if (child.isDirectory) {
                     if (shouldSkipSystemDir(child)) continue
-                    val canonical = runCatching { child.canonicalPath }.getOrNull() ?: continue
-                    if (visitedDirs.add(canonical)) {
+                    if (FileExplorerHardening.isSafeToTraverse(child, visitedDirs)) {
                         val folderTag = if (isRoot) child.absolutePath else topLevelFolder
                         if (isRoot) directFolderBytes.putIfAbsent(child.absolutePath, 0L)
                         stack.addLast(child to folderTag)

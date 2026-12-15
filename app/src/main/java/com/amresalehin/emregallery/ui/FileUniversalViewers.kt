@@ -2,6 +2,11 @@ package com.amresalehin.emregallery.ui
 
 import android.graphics.Bitmap
 import android.media.MediaPlayer
+import android.view.ViewGroup
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,6 +58,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +66,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.amresalehin.emregallery.files.ApkInfo
 import com.amresalehin.emregallery.files.AudioFileMetadata
 import com.amresalehin.emregallery.files.FileEntry
@@ -76,6 +86,35 @@ import org.json.JSONObject
 import java.util.Locale
 
 private const val HEX_PAGE_SIZE = 4096
+
+@Composable
+private fun ConfigureFullscreenDialogWindow(hideSystemBars: Boolean) {
+    val view = LocalView.current
+    val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+    DisposableEffect(dialogWindow, hideSystemBars) {
+        val window = dialogWindow
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (window != null) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            if (hideSystemBars) {
+                controller?.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller?.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            if (hideSystemBars) {
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -146,128 +185,24 @@ fun PdfViewerDialog(
         loadingPage = false
     }
 
+    var showControls by remember(entry.path) { mutableStateOf(true) }
+
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = entry.name,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = when {
-                                    loadingDoc -> "Opening PDF…"
-                                    pageCount > 0 -> "${currentPage + 1} / $pageCount · ${(zoom * 100).toInt()}%"
-                                    else -> formatBytes(entry.sizeBytes)
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "Close PDF viewer")
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = onShare) {
-                            Icon(Icons.Default.Share, contentDescription = "Share PDF")
-                        }
-                        IconButton(onClick = onOpenExternal) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open externally")
-                        }
-                    }
-                )
-            },
-            bottomBar = {
-                if (pageCount > 0) {
-                    Surface(
-                        tonalElevation = 3.dp,
-                        color = MaterialTheme.colorScheme.surfaceContainer
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                FilledTonalIconButton(
-                                    onClick = { if (currentPage > 0) currentPage-- },
-                                    enabled = currentPage > 0 && !loadingPage
-                                ) {
-                                    Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Previous page")
-                                }
-                                Text(
-                                    text = "${currentPage + 1} / $pageCount",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 8.dp)
-                                )
-                                FilledTonalIconButton(
-                                    onClick = { if (currentPage < pageCount - 1) currentPage++ },
-                                    enabled = currentPage < pageCount - 1 && !loadingPage
-                                ) {
-                                    Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Next page")
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        zoom = (zoom - 0.5f).coerceAtLeast(1f)
-                                        if (zoom == 1f) {
-                                            panX = 0f
-                                            panY = 0f
-                                        }
-                                    },
-                                    enabled = zoom > 1f
-                                ) {
-                                    Icon(Icons.Default.Remove, contentDescription = "Zoom out")
-                                }
-                                IconButton(
-                                    onClick = {
-                                        zoom = 1f
-                                        panX = 0f
-                                        panY = 0f
-                                    },
-                                    enabled = zoom != 1f || panX != 0f || panY != 0f
-                                ) {
-                                    Icon(Icons.Default.RestartAlt, contentDescription = "Reset zoom")
-                                }
-                                IconButton(
-                                    onClick = { zoom = (zoom + 0.5f).coerceAtMost(4f) },
-                                    enabled = zoom < 4f
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = "Zoom in")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        ) { innerPadding ->
+        ConfigureFullscreenDialogWindow(hideSystemBars = true)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+                    .pointerInput(entry.path) {
+                        detectTapGestures(onTap = { showControls = !showControls })
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 when {
@@ -359,6 +294,130 @@ fun PdfViewerDialog(
                         }
                         if (loadingPage) {
                             CircularProgressIndicator(modifier = Modifier.size(36.dp))
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showControls,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.TopCenter)
+            ) {
+                TopAppBar(
+                    windowInsets = WindowInsets(0, 0, 0, 0),
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f)
+                    ),
+                    title = {
+                        Column {
+                            Text(
+                                text = entry.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = when {
+                                    loadingDoc -> "Opening PDF…"
+                                    pageCount > 0 -> "${currentPage + 1} / $pageCount · ${(zoom * 100).toInt()}%"
+                                    else -> formatBytes(entry.sizeBytes)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Default.Close, contentDescription = "Close PDF viewer")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = onShare) {
+                            Icon(Icons.Default.Share, contentDescription = "Share PDF")
+                        }
+                        IconButton(onClick = onOpenExternal) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open externally")
+                        }
+                    }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showControls && pageCount > 0,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                Surface(
+                    tonalElevation = 3.dp,
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = { if (currentPage > 0) currentPage-- },
+                                enabled = currentPage > 0 && !loadingPage
+                            ) {
+                                Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Previous page")
+                            }
+                            Text(
+                                text = "${currentPage + 1} / $pageCount",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                            FilledTonalIconButton(
+                                onClick = { if (currentPage < pageCount - 1) currentPage++ },
+                                enabled = currentPage < pageCount - 1 && !loadingPage
+                            ) {
+                                Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Next page")
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    zoom = (zoom - 0.5f).coerceAtLeast(1f)
+                                    if (zoom == 1f) {
+                                        panX = 0f
+                                        panY = 0f
+                                    }
+                                },
+                                enabled = zoom > 1f
+                            ) {
+                                Icon(Icons.Default.Remove, contentDescription = "Zoom out")
+                            }
+                            IconButton(
+                                onClick = {
+                                    zoom = 1f
+                                    panX = 0f
+                                    panY = 0f
+                                },
+                                enabled = zoom != 1f || panX != 0f || panY != 0f
+                            ) {
+                                Icon(Icons.Default.RestartAlt, contentDescription = "Reset zoom")
+                            }
+                            IconButton(
+                                onClick = { zoom = (zoom + 0.5f).coerceAtMost(4f) },
+                                enabled = zoom < 4f
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Zoom in")
+                            }
                         }
                     }
                 }
@@ -715,8 +774,9 @@ fun ZipArchiveBrowserDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        ConfigureFullscreenDialogWindow(hideSystemBars = false)
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -1110,8 +1170,9 @@ fun HexBinaryViewerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        ConfigureFullscreenDialogWindow(hideSystemBars = false)
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -1321,8 +1382,9 @@ fun EnhancedTextCodeEditorDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        ConfigureFullscreenDialogWindow(hideSystemBars = false)
         Scaffold(
             topBar = {
                 TopAppBar(

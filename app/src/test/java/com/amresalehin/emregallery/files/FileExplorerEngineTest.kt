@@ -186,8 +186,8 @@ class FileExplorerEngineTest {
         val root = tempFolder.newFolder("dotted_folder_ops")
         val existing = File(root, "backup.v1").apply { mkdir() }
         val nonConflicting = FileExplorerEngine.resolveNonConflictingTarget(
-            parentDir = root,
-            desiredName = "backup.v1",
+            destDir = root,
+            originalName = "backup.v1",
             isDirectory = true
         )
         assertEquals("backup.v1 (1)", nonConflicting.name)
@@ -215,7 +215,7 @@ class FileExplorerEngineTest {
         FileExplorerEngine.pasteClipboardSuspend(
             clipboard = FileClipboard(ClipboardOperation.COPY, listOf(srcFile.absolutePath)),
             destinationDirPath = dstDir.absolutePath,
-            conflictPolicy = ConflictPolicy.SKIP
+            defaultPolicy = ConflictPolicy.SKIP
         )
         assertEquals("OLD", dstFile.readText())
 
@@ -223,7 +223,7 @@ class FileExplorerEngineTest {
         FileExplorerEngine.pasteClipboardSuspend(
             clipboard = FileClipboard(ClipboardOperation.COPY, listOf(srcFile.absolutePath)),
             destinationDirPath = dstDir.absolutePath,
-            conflictPolicy = ConflictPolicy.OVERWRITE
+            defaultPolicy = ConflictPolicy.OVERWRITE
         )
         assertEquals("NEW", dstFile.readText())
 
@@ -236,7 +236,7 @@ class FileExplorerEngineTest {
         FileExplorerEngine.pasteClipboardSuspend(
             clipboard = FileClipboard(ClipboardOperation.COPY, listOf(srcFolder.absolutePath)),
             destinationDirPath = dstDir.absolutePath,
-            conflictPolicy = ConflictPolicy.MERGE
+            defaultPolicy = ConflictPolicy.MERGE
         )
         assertEquals("from-dst", File(dstFolder, "existing.txt").readText())
         assertEquals("from-src", File(dstFolder, "new.txt").readText())

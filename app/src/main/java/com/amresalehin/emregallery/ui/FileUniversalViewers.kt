@@ -2,7 +2,7 @@ package com.amresalehin.emregallery.ui
 
 import android.graphics.Bitmap
 import android.media.MediaPlayer
-import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -58,18 +59,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.zIndex
 import com.amresalehin.emregallery.files.ApkInfo
 import com.amresalehin.emregallery.files.AudioFileMetadata
 import com.amresalehin.emregallery.files.FileEntry
@@ -88,32 +83,23 @@ import java.util.Locale
 private const val HEX_PAGE_SIZE = 4096
 
 @Composable
-private fun ConfigureFullscreenDialogWindow(hideSystemBars: Boolean) {
-    val view = LocalView.current
-    val dialogWindow = (view.parent as? DialogWindowProvider)?.window
-    DisposableEffect(dialogWindow, hideSystemBars) {
-        val window = dialogWindow
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        if (window != null) {
-            WindowCompat.setDecorFitsSystemWindows(window, false)
-            window.setLayout(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            if (hideSystemBars) {
-                controller?.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                controller?.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                controller?.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-        onDispose {
-            if (hideSystemBars) {
-                controller?.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-    }
+private fun FullscreenFileViewerOverlay(
+    onDismiss: () -> Unit,
+    content: @Composable BoxScope.() -> Unit
+) {
+    BackHandler(onBack = onDismiss)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(20f)
+            .background(MaterialTheme.colorScheme.background)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
+        content = content
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -187,11 +173,7 @@ fun PdfViewerDialog(
 
     var showControls by remember(entry.path) { mutableStateOf(true) }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        ConfigureFullscreenDialogWindow(hideSystemBars = true)
+    FullscreenFileViewerOverlay(onDismiss = onDismiss) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -306,7 +288,6 @@ fun PdfViewerDialog(
                 modifier = Modifier.align(Alignment.TopCenter)
             ) {
                 TopAppBar(
-                    windowInsets = WindowInsets(0, 0, 0, 0),
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f)
                     ),
@@ -358,6 +339,7 @@ fun PdfViewerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .navigationBarsPadding()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -772,16 +754,10 @@ fun ZipArchiveBrowserDialog(
     val totalCompressed = remember(entries) { entries.sumOf { it.compressedSize.coerceAtLeast(0L) } }
     val totalUncompressed = remember(entries) { entries.sumOf { it.uncompressedSize.coerceAtLeast(0L) } }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        ConfigureFullscreenDialogWindow(hideSystemBars = true)
+    FullscreenFileViewerOverlay(onDismiss = onDismiss) {
         Scaffold(
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 TopAppBar(
-                    windowInsets = WindowInsets(0, 0, 0, 0),
                     title = {
                         Column {
                             Text(
@@ -1170,16 +1146,10 @@ fun HexBinaryViewerDialog(
     val hasPrev = offset > 0L
     val hasNext = offset + HEX_PAGE_SIZE < totalBytes
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        ConfigureFullscreenDialogWindow(hideSystemBars = true)
+    FullscreenFileViewerOverlay(onDismiss = onDismiss) {
         Scaffold(
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 TopAppBar(
-                    windowInsets = WindowInsets(0, 0, 0, 0),
                     title = {
                         Column {
                             Text(
@@ -1220,6 +1190,7 @@ fun HexBinaryViewerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .navigationBarsPadding()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1383,16 +1354,11 @@ fun EnhancedTextCodeEditorDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        ConfigureFullscreenDialogWindow(hideSystemBars = true)
+    FullscreenFileViewerOverlay(onDismiss = onDismiss) {
         Scaffold(
-            contentWindowInsets = WindowInsets.ime,
+            contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.ime),
             topBar = {
                 TopAppBar(
-                    windowInsets = WindowInsets(0, 0, 0, 0),
                     title = {
                         Column {
                             Row(

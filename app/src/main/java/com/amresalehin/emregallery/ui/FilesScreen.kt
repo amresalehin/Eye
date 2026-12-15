@@ -1399,6 +1399,78 @@ fun FilesScreen(
             }
             null -> Unit
         }
+
+        // Fullscreen Universal File Viewers (in-activity edge-to-edge overlays)
+        pdfViewerTarget?.let { entry ->
+            PdfViewerDialog(
+                entry = entry,
+                onOpenExternal = { FileExplorerEngine.openWithSystemApp(context, entry) },
+                onShare = { FileExplorerEngine.shareFiles(context, listOf(entry)) },
+                onDismiss = { pdfViewerTarget = null }
+            )
+        }
+
+        zipBrowserTarget?.let { entry ->
+            val destDir = File(entry.path).parent ?: currentPath
+            ZipArchiveBrowserDialog(
+                entry = entry,
+                onExtractAll = {
+                    zipBrowserTarget = null
+                    scope.launch {
+                        isBusyOperation = true
+                        val res = withContext(Dispatchers.IO) {
+                            FileExplorerEngine.extractZip(entry.path, destDir)
+                        }
+                        isBusyOperation = false
+                        onShowMessage(res.message)
+                        triggerRefresh(res.affectedPaths)
+                    }
+                },
+                onExtractEntry = { entryName ->
+                    scope.launch {
+                        isBusyOperation = true
+                        val res = withContext(Dispatchers.IO) {
+                            FileExplorerToolsEngine.extractSingleZipEntry(entry.path, entryName, destDir)
+                        }
+                        isBusyOperation = false
+                        onShowMessage(res.message)
+                        triggerRefresh(res.affectedPaths)
+                    }
+                },
+                onDismiss = { zipBrowserTarget = null }
+            )
+        }
+
+        hexViewerTarget?.let { entry ->
+            HexBinaryViewerDialog(
+                entry = entry,
+                onOpenExternal = { FileExplorerEngine.openWithSystemApp(context, entry) },
+                onDismiss = { hexViewerTarget = null }
+            )
+        }
+
+        textEditorTarget?.let { (entry, text) ->
+            EnhancedTextCodeEditorDialog(
+                entry = entry,
+                initialText = text,
+                onSave = { updated ->
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            FileExplorerEngine.writeTextFile(entry.path, updated)
+                        }
+                        result.onSuccess {
+                            onShowMessage("Saved ${entry.name}")
+                            textEditorTarget = null
+                            triggerRefresh(listOf(entry.path))
+                        }.onFailure { err ->
+                            onShowMessage("Failed to save: ${err.message}")
+                        }
+                    }
+                },
+                onOpenExternal = { FileExplorerEngine.openWithSystemApp(context, entry) },
+                onDismiss = { textEditorTarget = null }
+            )
+        }
     }
 
     // --- Dialogs & Universal Viewers ---
@@ -1628,53 +1700,13 @@ fun FilesScreen(
         )
     }
 
-    // Universal Built-in Viewers
-    pdfViewerTarget?.let { entry ->
-        PdfViewerDialog(
-            entry = entry,
-            onOpenExternal = { FileExplorerEngine.openWithSystemApp(context, entry) },
-            onShare = { FileExplorerEngine.shareFiles(context, listOf(entry)) },
-            onDismiss = { pdfViewerTarget = null }
-        )
-    }
-
+    // Universal Built-in Viewer Sheets & Dialogs
     audioPlayerTarget?.let { entry ->
         AudioPlayerBottomSheet(
             entry = entry,
             onOpenExternal = { FileExplorerEngine.openWithSystemApp(context, entry) },
             onShare = { FileExplorerEngine.shareFiles(context, listOf(entry)) },
             onDismiss = { audioPlayerTarget = null }
-        )
-    }
-
-    zipBrowserTarget?.let { entry ->
-        val destDir = File(entry.path).parent ?: currentPath
-        ZipArchiveBrowserDialog(
-            entry = entry,
-            onExtractAll = {
-                zipBrowserTarget = null
-                scope.launch {
-                    isBusyOperation = true
-                    val res = withContext(Dispatchers.IO) {
-                        FileExplorerEngine.extractZip(entry.path, destDir)
-                    }
-                    isBusyOperation = false
-                    onShowMessage(res.message)
-                    triggerRefresh(res.affectedPaths)
-                }
-            },
-            onExtractEntry = { entryName ->
-                scope.launch {
-                    isBusyOperation = true
-                    val res = withContext(Dispatchers.IO) {
-                        FileExplorerToolsEngine.extractSingleZipEntry(entry.path, entryName, destDir)
-                    }
-                    isBusyOperation = false
-                    onShowMessage(res.message)
-                    triggerRefresh(res.affectedPaths)
-                }
-            },
-            onDismiss = { zipBrowserTarget = null }
         )
     }
 
@@ -1688,37 +1720,6 @@ fun FilesScreen(
                 }
             },
             onDismiss = { apkInspectorTarget = null }
-        )
-    }
-
-    hexViewerTarget?.let { entry ->
-        HexBinaryViewerDialog(
-            entry = entry,
-            onOpenExternal = { FileExplorerEngine.openWithSystemApp(context, entry) },
-            onDismiss = { hexViewerTarget = null }
-        )
-    }
-
-    textEditorTarget?.let { (entry, text) ->
-        EnhancedTextCodeEditorDialog(
-            entry = entry,
-            initialText = text,
-            onSave = { updated ->
-                scope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        FileExplorerEngine.writeTextFile(entry.path, updated)
-                    }
-                    result.onSuccess {
-                        onShowMessage("Saved ${entry.name}")
-                        textEditorTarget = null
-                        triggerRefresh(listOf(entry.path))
-                    }.onFailure { err ->
-                        onShowMessage("Failed to save: ${err.message}")
-                    }
-                }
-            },
-            onOpenExternal = { FileExplorerEngine.openWithSystemApp(context, entry) },
-            onDismiss = { textEditorTarget = null }
         )
     }
 

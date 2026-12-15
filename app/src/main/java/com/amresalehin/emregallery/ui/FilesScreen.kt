@@ -172,6 +172,18 @@ fun FilesScreen(
     val gridColumns = currentFolderOverride?.gridColumns ?: globalGridColumns
     val showHidden = currentFolderOverride?.showHidden ?: globalShowHidden
 
+    // Warm the shared file-tool snapshot while the Files landing screen is visible.
+    // The dashboard stays responsive; tool sheets can immediately reuse this one traversal.
+    LaunchedEffect(isVisible, isOnLanding, activeVolumeRoot, showHidden, refreshNonce, resumeTick) {
+        if (!isVisible || !isOnLanding || SafStorageBridge.isSafPath(activeVolumeRoot)) {
+            return@LaunchedEffect
+        }
+        withContext(Dispatchers.IO) {
+            FileExplorerToolsEngine.prewarmStorageTools(activeVolumeRoot, showHidden)
+            FileExplorerToolsEngine.listInstalledApps(context, includeSystemApps = false)
+        }
+    }
+
     fun saveDisplayOverrideOrGlobal(
         newSort: FileSortOrder? = null,
         newGroup: FileGroupBy? = null,
@@ -412,6 +424,7 @@ fun FilesScreen(
             FileExplorerEngine.notifyMediaScanner(context, notifyMediaStorePaths)
             onNotifyMediaStoreChanged()
         }
+        FileExplorerToolsEngine.invalidateToolScanCache()
         refreshNonce++
     }
 
@@ -1927,33 +1940,11 @@ private fun FilesRootDashboard(
             trashCount = trashCount,
             onOpenAnalyzer = onOpenAnalyzer,
             onOpenDuplicates = onOpenDuplicates,
-            onOpenTrash = onOpenTrash
+            onOpenTrash = onOpenTrash,
+            onOpenStorageAccess = onOpenStorageAccess,
+            onOpenAppManager = onOpenAppManager,
+            onOpenEmptyCleaner = onOpenEmptyCleaner
         )
-
-        // Extended Power Tools & Storage Reach Strip
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AssistChip(
-                onClick = onOpenStorageAccess,
-                label = { Text("SAF & Access", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = { Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                modifier = Modifier.weight(1f)
-            )
-            AssistChip(
-                onClick = onOpenAppManager,
-                label = { Text("App APK", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = { Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                modifier = Modifier.weight(1f)
-            )
-            AssistChip(
-                onClick = onOpenEmptyCleaner,
-                label = { Text("Clean Empty", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                modifier = Modifier.weight(1f)
-            )
-        }
 
         // Recently visited folders strip
         if (recentDirectories.isNotEmpty()) {

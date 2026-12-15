@@ -123,28 +123,35 @@ fun AlbumsScreen(
         else customAlbums.sortedByDescending { it.id in pinnedAlbums }
     }
 
+    var lastAppliedFaceVersion by remember(selectedEngineId, restoreVersion) { mutableLongStateOf(-1L) }
+
     // Face database reads and update subscriptions are needed only while Albums is visible.
     LaunchedEffect(isVisible, selectedEngineId, restoreVersion) {
         if (!isVisible) return@LaunchedEffect
         suspend fun refreshPeople() {
+            val v = FaceStoreEvents.currentVersion()
             detectedPeople = withContext(Dispatchers.IO) {
                 faceStore.loadVisiblePeopleCached(engineId = selectedEngineId)
             }
+            lastAppliedFaceVersion = v
         }
+        val currentVersion = FaceStoreEvents.currentVersion()
         val cached = faceStore.getCachedVisiblePeople(selectedEngineId)
         if (cached != null) {
             detectedPeople = cached
+            lastAppliedFaceVersion = currentVersion
         }
         kotlinx.coroutines.coroutineScope {
             launch {
-                merge(
-                    FaceStoreEvents.peopleUpdates.map { Unit },
-                    FaceStoreEvents.mediaUpdates.map { Unit }
-                ).debounce(180L).collectLatest {
-                    refreshPeople()
-                }
+                FaceStoreEvents.versionFlow
+                    .debounce(150L)
+                    .collectLatest { version ->
+                        if (version != lastAppliedFaceVersion) {
+                            refreshPeople()
+                        }
+                    }
             }
-            if (!faceStore.isVisiblePeopleCacheFresh(selectedEngineId)) {
+            if (lastAppliedFaceVersion != currentVersion || !faceStore.isVisiblePeopleCacheFresh(selectedEngineId)) {
                 refreshPeople()
             }
         }

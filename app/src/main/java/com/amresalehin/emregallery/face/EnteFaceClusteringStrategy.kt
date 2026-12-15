@@ -126,6 +126,7 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
                     db.endTransaction()
                 }
                 store.clearPeopleMemoryCache()
+        FaceStoreEvents.notifyAllUpdated()
             }
             onProgress(0, 0)
             return 0
@@ -634,6 +635,7 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
             } finally {
                 db.endTransaction()
                 store.clearPeopleMemoryCache()
+        FaceStoreEvents.notifyAllUpdated()
             }
         }
         return workingClusters.size

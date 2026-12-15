@@ -262,6 +262,14 @@ fun PeopleScreen(
     val reloadScope = rememberCoroutineScope()
     val reloadGeneration = remember { AtomicInteger(0) }
     val activeReloadJob = remember { AtomicReference<Job?>(null) }
+    val activeSecondaryJob = remember { AtomicReference<Job?>(null) }
+    val pendingReloadDirty = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    var lastAppliedStoreVersion by remember(selectedEngineId, restoreVersion) {
+        mutableLongStateOf(initialSnapshot?.version ?: -1L)
+    }
+    var lastAppliedMediaSignature by remember(selectedEngineId, restoreVersion) {
+        mutableIntStateOf(initialSnapshot?.mediaSignature ?: Int.MIN_VALUE)
+    }
 
     var selectedPersonId by remember(initialPersonId) { mutableStateOf<String?>(initialPersonId) }
     var searchQuery by remember { mutableStateOf("") }
@@ -345,53 +353,78 @@ fun PeopleScreen(
     var selectedMediaForAction by remember { mutableStateOf<MediaItem?>(null) }
 
     fun reload(forceRefresh: Boolean = false) {
+        // If a fast Stage-1 read is already running, coalesce rather than cancelling it so
+        // burst indexing events never starve the People grid from publishing results.
+        val existing = activeReloadJob.get()
+        if (existing != null && existing.isActive && !forceRefresh) {
+            pendingReloadDirty.set(true)
+            return
+        }
         val request = reloadGeneration.incrementAndGet()
         val job = reloadScope.launch(start = CoroutineStart.LAZY) {
-            val engineId = selectedEngineId
-            val sig = mediaSignature
-            // Map keySet is a read-only view; avoid allocating another full URI list on the UI thread.
-            val availableUris = photoByUri.keys
-            val indexingActive = FaceProcessingCoordinator.isBusy(context)
-            val loaded = withContext(Dispatchers.IO) {
-                runCatching {
-                    val snap = store.loadPeopleScreenSnapshotCached(
-                        engineId = engineId,
-                        availableUris = availableUris,
-                        mediaSignature = sig
-                    )
-                    val unknownCount = runCatching {
-                        store.countUnknownFaces(engineId = engineId, availableUris = availableUris)
-                    }.getOrDefault(unknownFaceCount)
-                    // Defer O(N^2) duplicate centroid comparison while face indexing is actively writing.
-                    val duplicates = if (indexingActive) {
-                        duplicateSuggestions
-                    } else {
+            try {
+                do {
+                    pendingReloadDirty.set(false)
+                    val engineId = selectedEngineId
+                    val sig = mediaSignature
+                    val availableUris = photoByUri.keys
+                    val versionBefore = FaceStoreEvents.currentVersion()
+                    // Stage 1: Fast read-only core snapshot (never blocked by unknown/duplicate scans)
+                    val snapshot = withContext(Dispatchers.IO) {
                         runCatching {
-                            store.findDuplicatePersonSuggestions(engineId = engineId)
-                        }.getOrDefault(duplicateSuggestions)
+                            store.loadPeopleScreenSnapshotCached(
+                                engineId = engineId,
+                                availableUris = availableUris,
+                                mediaSignature = sig
+                            )
+                        }.getOrNull()
+                    } ?: return@launch
+                    if (engineId == selectedEngineId) {
+                        val changed = snapshot.people != allPeople ||
+                            snapshot.hiddenPeople != hiddenPeople ||
+                            snapshot.suggestions != pendingSuggestions ||
+                            snapshot.mediaIndex.size != personMediaIndex.size
+                        allPeople = snapshot.people
+                        hiddenPeople = snapshot.hiddenPeople
+                        pendingSuggestions = snapshot.suggestions
+                        personMediaIndex = snapshot.mediaIndex
+                        lastAppliedStoreVersion = maxOf(snapshot.version, versionBefore)
+                        lastAppliedMediaSignature = sig
+                        if (changed || forceRefresh) dataRefreshTick++
+
+                        // Stage 2: Deferred secondary metrics (unknown count + O(N^2) duplicate suggestions)
+                        val secondaryJob = reloadScope.launch {
+                            val indexingActive = FaceProcessingCoordinator.isBusy(context)
+                            val (loadedUnknownCount, loadedDuplicates) = withContext(Dispatchers.IO) {
+                                val uCount = runCatching {
+                                    store.countUnknownFaces(engineId = engineId, availableUris = availableUris)
+                                }.getOrDefault(unknownFaceCount)
+                                val dups = if (indexingActive) {
+                                    duplicateSuggestions
+                                } else {
+                                    runCatching {
+                                        store.findDuplicatePersonSuggestions(engineId = engineId)
+                                    }.getOrDefault(duplicateSuggestions)
+                                }
+                                uCount to dups
+                            }
+                            if (engineId == selectedEngineId) {
+                                unknownFaceCount = loadedUnknownCount
+                                duplicateSuggestions = loadedDuplicates
+                                hasLoadedSecondaryData = true
+                            }
+                        }
+                        activeSecondaryJob.getAndSet(secondaryJob)?.cancel()
                     }
-                    Triple(snap, unknownCount, duplicates)
-                }.getOrNull()
-            } ?: return@launch
-            if (request == reloadGeneration.get() && engineId == selectedEngineId) {
-                val (snapshot, loadedUnknownCount, loadedDuplicates) = loaded
-                val changed = snapshot.people != allPeople ||
-                    snapshot.hiddenPeople != hiddenPeople ||
-                    loadedUnknownCount != unknownFaceCount ||
-                    snapshot.mediaIndex.size != personMediaIndex.size
-                allPeople = snapshot.people
-                hiddenPeople = snapshot.hiddenPeople
-                pendingSuggestions = snapshot.suggestions
-                personMediaIndex = snapshot.mediaIndex
-                unknownFaceCount = loadedUnknownCount
-                duplicateSuggestions = loadedDuplicates
-                hasLoadedSecondaryData = true
-                if (changed || forceRefresh) dataRefreshTick++
+                } while (pendingReloadDirty.getAndSet(false) && request == reloadGeneration.get())
+            } finally {
+                activeReloadJob.compareAndSet(coroutineContext[Job], null)
             }
         }
-        // Cancel obsolete snapshots before starting another read. The generation check
-        // still protects against a blocking SQLite operation that cannot stop immediately.
-        activeReloadJob.getAndSet(job)?.cancel()
+        val prev = activeReloadJob.getAndSet(job)
+        if (forceRefresh) {
+            prev?.cancel()
+        }
         job.start()
     }
 
@@ -513,39 +546,43 @@ fun PeopleScreen(
         }
     }
 
-    LaunchedEffect(selectedEngineId, photoByUri, isVisible, restoreVersion) {
+    LaunchedEffect(selectedEngineId, mediaSignature, isVisible, restoreVersion) {
         if (!isVisible) return@LaunchedEffect
+        val currentVersion = FaceStoreEvents.currentVersion()
         val cached = store.getCachedPeopleScreenSnapshot(selectedEngineId)
-        if (cached != null) {
+        if (cached != null && cached.mediaSignature == mediaSignature) {
             allPeople = cached.people
             hiddenPeople = cached.hiddenPeople
             pendingSuggestions = cached.suggestions
             personMediaIndex = cached.mediaIndex
+            lastAppliedStoreVersion = cached.version
+            lastAppliedMediaSignature = cached.mediaSignature
         }
         kotlinx.coroutines.coroutineScope {
-            // Subscribe before triggering the initial reload so mutations arriving mid-load
-            // are never missed, and coalesce burst indexing events into a single refresh.
+            // Observe StateFlow version so mutations while off-screen or during bursts are never lost.
             launch {
-                merge(
-                    FaceStoreEvents.peopleUpdates.map { Unit },
-                    FaceStoreEvents.mediaUpdates.map { Unit }
-                ).debounce {
-                    if (FaceProcessingCoordinator.isBusy(context)) 1_500L else 180L
-                }.collectLatest {
-                    reload(forceRefresh = true)
-                }
+                FaceStoreEvents.versionFlow
+                    .debounce { if (FaceProcessingCoordinator.isBusy(context)) 900L else 120L }
+                    .collectLatest { version ->
+                        if (version != lastAppliedStoreVersion || mediaSignature != lastAppliedMediaSignature) {
+                            reload(forceRefresh = false)
+                        }
+                    }
             }
             launch {
                 var wasBusy = FaceProcessingCoordinator.isProcessingActive.value
                 FaceProcessingCoordinator.isProcessingActive.collect { active ->
                     if (wasBusy && !active) {
-                        reload()
+                        reload(forceRefresh = true)
                     }
                     wasBusy = active
                 }
             }
-            if (!store.isPeopleScreenSnapshotFresh(selectedEngineId, mediaSignature) || !hasLoadedSecondaryData) {
-                reload()
+            if (lastAppliedStoreVersion != currentVersion ||
+                lastAppliedMediaSignature != mediaSignature ||
+                !hasLoadedSecondaryData
+            ) {
+                reload(forceRefresh = false)
             }
         }
     }

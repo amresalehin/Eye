@@ -11,9 +11,16 @@ import java.nio.ByteOrder
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.sqrt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -22,8 +29,16 @@ import org.json.JSONObject
  */
 object FaceStoreEvents {
     private val mutationVersion = java.util.concurrent.atomic.AtomicLong(1L)
+    private val _versionFlow = MutableStateFlow(1L)
+    val versionFlow: StateFlow<Long> = _versionFlow.asStateFlow()
 
     fun currentVersion(): Long = mutationVersion.get()
+
+    private fun bumpVersion(): Long {
+        val next = mutationVersion.incrementAndGet()
+        _versionFlow.value = next
+        return next
+    }
 
     private val _mediaUpdates = MutableSharedFlow<String>(
         extraBufferCapacity = 128,
@@ -32,7 +47,7 @@ object FaceStoreEvents {
     val mediaUpdates = _mediaUpdates.asSharedFlow()
 
     fun notifyMediaUpdated(uri: String) {
-        mutationVersion.incrementAndGet()
+        bumpVersion()
         _mediaUpdates.tryEmit(uri)
     }
 
@@ -43,12 +58,12 @@ object FaceStoreEvents {
     val peopleUpdates = _peopleUpdates.asSharedFlow()
 
     fun notifyPeopleUpdated() {
-        mutationVersion.incrementAndGet()
+        bumpVersion()
         _peopleUpdates.tryEmit(Unit)
     }
 
     fun notifyAllUpdated() {
-        mutationVersion.incrementAndGet()
+        bumpVersion()
         _mediaUpdates.tryEmit("")
         _peopleUpdates.tryEmit(Unit)
     }
@@ -2239,6 +2254,48 @@ class FaceClusterStore(context: Context) :
      * cover_face_id directly; otherwise choose the highest-quality observation deterministically.
      */
     @Synchronized
+    private val backgroundMaintenanceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val coverBackfillInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Cheap read-only check for missing person covers; if any exist and indexing is not holding
+     * the write lock, schedules `ensurePersonCovers` asynchronously so UI reads never stall on
+     * SQLite's 15-second write busy_timeout.
+     */
+    private fun scheduleMissingCoversBackfillIfNeeded(engineId: String) {
+        val versionBefore = FaceStoreEvents.currentVersion()
+        if (coversEnsuredVersionByEngine[engineId] == versionBefore) return
+        if (FaceProcessingCoordinator.isProcessingActive.value) return
+        val hasMissing = runCatching {
+            readableDatabase.rawQuery(
+                """SELECT 1 FROM people p
+                   WHERE p.engine_id = ?
+                     AND p.cover_face_id IS NULL
+                     AND EXISTS (SELECT 1 FROM faces f WHERE f.person_id = p.id AND f.engine_id = p.engine_id)
+                   LIMIT 1""".trimIndent(),
+                arrayOf(engineId)
+            ).use { it.moveToFirst() }
+        }.getOrDefault(false)
+        if (!hasMissing) {
+            coversEnsuredVersionByEngine[engineId] = versionBefore
+            return
+        }
+        if (!coverBackfillInFlight.add(engineId)) return
+        backgroundMaintenanceScope.launch {
+            try {
+                if (!FaceProcessingCoordinator.isProcessingActive.value) {
+                    ensurePersonCovers(engineId)
+                    clearPeopleMemoryCache()
+                    FaceStoreEvents.notifyPeopleUpdated()
+                }
+            } catch (_: Throwable) {
+                // Non-fatal: will retry on next idle load
+            } finally {
+                coverBackfillInFlight.remove(engineId)
+            }
+        }
+    }
+
     fun ensurePersonCovers(engineId: String) {
         val versionBefore = FaceStoreEvents.currentVersion()
         if (coversEnsuredVersionByEngine[engineId] == versionBefore) return
@@ -2284,7 +2341,7 @@ class FaceClusterStore(context: Context) :
         includeHidden: Boolean = false,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
     ): List<PersonSummary> {
-        ensurePersonCovers(engineId)
+        scheduleMissingCoversBackfillIfNeeded(engineId)
         val result = mutableListOf<PersonSummary>()
         val hiddenClause = if (includeHidden) "WHERE p.engine_id = ?" else "WHERE p.engine_id = ? AND p.is_hidden = 0"
         readableDatabase.rawQuery(

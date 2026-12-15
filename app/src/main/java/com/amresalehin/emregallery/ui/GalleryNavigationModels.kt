@@ -18,7 +18,8 @@ data class NavBackStackEntry(
     val albumFilterReturnDestination: Destination = Destination.ALBUMS,
     val inboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
     val inboxInitialStack: MediaInboxStack? = null,
-    val isDeviceFolderCollection: Boolean = false
+    val isDeviceFolderCollection: Boolean = false,
+    val fileViewerRequest: FileViewerRequest? = null
 )
 
 @Immutable
@@ -42,6 +43,8 @@ data class GalleryNavigationState(
     val hasOpenedAlbumsScreen: Boolean = false,
     val hasOpenedFilesScreen: Boolean = false,
     val showFilesGlobalNavigation: Boolean = true,
+    val fileViewerRequest: FileViewerRequest? = null,
+    val filesRefreshNonce: Int = 0,
     val inboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
     val inboxInitialStack: MediaInboxStack? = null,
     val showInboxGlobalNavigation: Boolean = true,

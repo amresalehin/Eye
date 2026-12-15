@@ -4,6 +4,7 @@ import com.amresalehin.emregallery.data.MediaInboxStack
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.SearchFilterState
 import com.amresalehin.emregallery.data.StoryGroup
+import com.amresalehin.emregallery.files.FileEntry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,7 +31,8 @@ class GalleryNavigationController {
         newViewerStories: List<StoryGroup> = if (dest == Destination.VIEWER) s.viewerStories else emptyList(),
         newCurrentStoryIndex: Int = if (dest == Destination.VIEWER) s.currentStoryIndex else 0,
         newInboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
-        newInboxInitialStack: MediaInboxStack? = null
+        newInboxInitialStack: MediaInboxStack? = null,
+        newFileViewerRequest: FileViewerRequest? = if (dest == Destination.FILE_VIEWER) s.fileViewerRequest else null
     ): GalleryNavigationState {
         val updatedBackStack = if (rememberPrevious && s.destination != dest) {
             s.backStack + NavBackStackEntry(
@@ -45,7 +47,8 @@ class GalleryNavigationController {
                 albumFilterReturnDestination = s.albumFilterReturnDestination,
                 inboxInitialViewMode = s.inboxInitialViewMode,
                 inboxInitialStack = s.inboxInitialStack,
-                isDeviceFolderCollection = s.isDeviceFolderCollection
+                isDeviceFolderCollection = s.isDeviceFolderCollection,
+                fileViewerRequest = s.fileViewerRequest
             )
         } else {
             s.backStack
@@ -73,7 +76,8 @@ class GalleryNavigationController {
             viewerStories = newViewerStories,
             currentStoryIndex = newCurrentStoryIndex,
             inboxInitialViewMode = newInboxInitialViewMode,
-            inboxInitialStack = newInboxInitialStack
+            inboxInitialStack = newInboxInitialStack,
+            fileViewerRequest = newFileViewerRequest
         )
     }
 
@@ -144,6 +148,21 @@ class GalleryNavigationController {
         }
     }
 
+    fun openFileInViewer(entry: FileEntry, mode: FileViewerMode) {
+        _state.update { s ->
+            applyNavigation(
+                s = s,
+                dest = Destination.FILE_VIEWER,
+                rememberPrevious = true,
+                newFileViewerRequest = FileViewerRequest(entry = entry, mode = mode)
+            )
+        }
+    }
+
+    fun notifyFilesChanged() {
+        _state.update { it.copy(filesRefreshNonce = it.filesRefreshNonce + 1) }
+    }
+
     fun performBackNavigation(onInvalidateDeviceFolderScan: () -> Unit = {}) {
         val s = _state.value
         if (s.homeSelectedUris.isNotEmpty()) {
@@ -182,6 +201,7 @@ class GalleryNavigationController {
                     inboxInitialViewMode = entry.inboxInitialViewMode,
                     inboxInitialStack = entry.inboxInitialStack,
                     isDeviceFolderCollection = entry.isDeviceFolderCollection,
+                    fileViewerRequest = entry.fileViewerRequest,
                     previousDestination = remaining.lastOrNull()?.destination ?: Destination.HOME
                 )
             }
@@ -205,6 +225,12 @@ class GalleryNavigationController {
                 _state.value = lockedClearedState.copy(
                     destination = Destination.SETTINGS,
                     viewerStoryTitle = null
+                )
+            }
+            lockedClearedState.destination == Destination.FILE_VIEWER -> {
+                _state.value = lockedClearedState.copy(
+                    destination = Destination.FILES,
+                    fileViewerRequest = null
                 )
             }
             lockedClearedState.destination == Destination.MEDIA_INBOX ||

@@ -30,8 +30,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.amresalehin.emregallery.files.FileEntry
 import com.amresalehin.emregallery.files.FileGroupBy
 import com.amresalehin.emregallery.files.FilePropertiesInfo
@@ -866,72 +864,6 @@ fun FileSortAndViewSheet(
                     }
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun TextFileEditorDialog(
-    entry: FileEntry,
-    initialText: String,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var content by remember(entry.path, initialText) { mutableStateOf(initialText) }
-    val hasChanges = content != initialText
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = entry.name,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = if (hasChanges) "Unsaved changes" else formatBytes(entry.sizeBytes),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (hasChanges) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "Close editor")
-                        }
-                    },
-                    actions = {
-                        FilledTonalButton(
-                            onClick = { onSave(content) },
-                            enabled = hasChanges && entry.canWrite,
-                            modifier = Modifier.padding(end = 8.dp)
-                        ) {
-                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Save")
-                        }
-                    }
-                )
-            }
-        ) { innerPadding ->
-            OutlinedTextField(
-                value = content,
-                onValueChange = { content = it },
-                readOnly = !entry.canWrite,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(12.dp)
-            )
         }
     }
 }

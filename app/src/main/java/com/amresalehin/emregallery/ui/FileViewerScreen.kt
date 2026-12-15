@@ -1,0 +1,1648 @@
+package com.amresalehin.emregallery.ui
+
+import android.graphics.Bitmap
+import android.media.MediaPlayer
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.amresalehin.emregallery.files.ApkInfo
+import com.amresalehin.emregallery.files.AudioFileMetadata
+import com.amresalehin.emregallery.files.FileEntry
+import com.amresalehin.emregallery.files.FileExplorerEngine
+import com.amresalehin.emregallery.files.FileExplorerToolsEngine
+import com.amresalehin.emregallery.files.HexChunk
+import com.amresalehin.emregallery.files.PdfDocumentSession
+import com.amresalehin.emregallery.files.UniversalFilePreviewEngine
+import com.amresalehin.emregallery.files.ZipEntryInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+
+private const val HEX_PAGE_SIZE = 4096
+
+enum class FileViewerMode {
+    PDF,
+    AUDIO,
+    TEXT,
+    ZIP,
+    APK,
+    HEX
+}
+
+@Immutable
+data class FileViewerRequest(
+    val entry: FileEntry,
+    val mode: FileViewerMode
+)
+
+/**
+ * Dedicated full-screen file viewer destination supporting PDF, Audio, Text/Code/CSV/JSON,
+ * ZIP archives, APK packages, and paged Hex binary inspection.
+ */
+@Composable
+fun FileViewerScreen(
+    request: FileViewerRequest,
+    onBack: () -> Unit,
+    onShowMessage: (String) -> Unit,
+    onFilesChanged: (List<String>) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val entry = request.entry
+    var activeMode by remember(request) { mutableStateOf(request.mode) }
+
+    val openExternal: () -> Unit = {
+        if (!FileExplorerEngine.openWithSystemApp(context, entry)) {
+            onShowMessage("No app found to open ${entry.name}")
+        }
+    }
+    val shareFile: () -> Unit = { FileExplorerEngine.shareFiles(context, listOf(entry)) }
+
+    when (activeMode) {
+        FileViewerMode.PDF -> PdfViewerContent(
+            entry = entry,
+            onBack = onBack,
+            onShare = shareFile,
+            onOpenExternal = openExternal
+        )
+
+        FileViewerMode.AUDIO -> AudioPlayerContent(
+            entry = entry,
+            onBack = onBack,
+            onShare = shareFile,
+            onOpenExternal = openExternal
+        )
+
+        FileViewerMode.ZIP -> ZipBrowserContent(
+            entry = entry,
+            onBack = onBack,
+            onExtractAll = { onDone ->
+                val destDir = File(entry.path).parent ?: FileExplorerEngine.primaryStorageRootPath()
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) { FileExplorerEngine.extractZip(entry.path, destDir) }
+                    onDone()
+                    onShowMessage(res.message)
+                    onFilesChanged(res.affectedPaths)
+                }
+            },
+            onExtractEntry = { entryName, onDone ->
+                val destDir = File(entry.path).parent ?: FileExplorerEngine.primaryStorageRootPath()
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        FileExplorerToolsEngine.extractSingleZipEntry(entry.path, entryName, destDir)
+                    }
+                    onDone()
+                    onShowMessage(res.message)
+                    onFilesChanged(res.affectedPaths)
+                }
+            }
+        )
+
+        FileViewerMode.APK -> ApkInspectorContent(
+            entry = entry,
+            onBack = onBack,
+            onShare = shareFile,
+            onInstallOrOpen = {
+                if (!FileExplorerEngine.openWithSystemApp(context, entry)) {
+                    onShowMessage("Unable to launch APK installer")
+                }
+            }
+        )
+
+        FileViewerMode.HEX -> HexViewerContent(
+            entry = entry,
+            onBack = onBack,
+            onShare = shareFile,
+            onOpenExternal = openExternal
+        )
+
+        FileViewerMode.TEXT -> TextEditorContent(
+            entry = entry,
+            onBack = onBack,
+            onOpenExternal = openExternal,
+            onSwitchToHex = { activeMode = FileViewerMode.HEX },
+            onSave = { updated, onSaved ->
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        FileExplorerEngine.writeTextFile(entry.path, updated)
+                    }
+                    result.onSuccess {
+                        onShowMessage("Saved ${entry.name}")
+                        onFilesChanged(listOf(entry.path))
+                        onSaved()
+                    }.onFailure { err ->
+                        onShowMessage("Failed to save: ${err.message}")
+                    }
+                }
+            }
+        )
+    }
+}
+
+// --- Shared Viewer Chrome & Placeholders ---
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FileViewerTopBar(
+    title: String,
+    subtitle: String,
+    onBack: () -> Unit,
+    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    badge: (@Composable () -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    TopAppBar(
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = containerColor),
+        title = {
+            Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    badge?.invoke()
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+        },
+        actions = actions
+    )
+}
+
+@Composable
+private fun FileViewerStatePlaceholder(
+    loading: Boolean = false,
+    loadingLabel: String? = null,
+    errorMessage: String? = null,
+    emptyMessage: String? = null,
+    onOpenExternal: (() -> Unit)? = null,
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            loading -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator()
+                if (!loadingLabel.isNullOrBlank()) {
+                    Text(
+                        text = loadingLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            errorMessage != null -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(44.dp)
+                )
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onOpenExternal != null) {
+                        FilledTonalButton(onClick = onOpenExternal) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open externally")
+                        }
+                    }
+                    if (secondaryActionLabel != null && onSecondaryAction != null) {
+                        OutlinedButton(onClick = onSecondaryAction) {
+                            Text(secondaryActionLabel)
+                        }
+                    }
+                }
+            }
+
+            emptyMessage != null -> Text(
+                text = emptyMessage,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ViewerInfoRow(
+    label: String,
+    value: String,
+    monospace: Boolean = false
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = if (monospace) {
+                MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+            } else {
+                MaterialTheme.typography.bodyMedium
+            },
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+// --- 1. PDF Viewer ---
+
+@Composable
+private fun PdfViewerContent(
+    entry: FileEntry,
+    onBack: () -> Unit,
+    onShare: () -> Unit,
+    onOpenExternal: () -> Unit
+) {
+    var pageCount by remember(entry.path) { mutableIntStateOf(0) }
+    var currentPage by remember(entry.path) { mutableIntStateOf(0) }
+    var pageBitmap by remember(entry.path) { mutableStateOf<Bitmap?>(null) }
+    var loadingDoc by remember(entry.path) { mutableStateOf(true) }
+    var loadingPage by remember(entry.path) { mutableStateOf(false) }
+    var errorMessage by remember(entry.path) { mutableStateOf<String?>(null) }
+    var showControls by remember(entry.path) { mutableStateOf(true) }
+
+    var zoom by remember(entry.path, currentPage) { mutableFloatStateOf(1f) }
+    var panX by remember(entry.path, currentPage) { mutableFloatStateOf(0f) }
+    var panY by remember(entry.path, currentPage) { mutableFloatStateOf(0f) }
+    var pdfSession by remember(entry.path) { mutableStateOf<PdfDocumentSession?>(null) }
+
+    DisposableEffect(entry.path) {
+        onDispose {
+            runCatching { pdfSession?.close() }
+            pdfSession = null
+        }
+    }
+
+    LaunchedEffect(entry.path) {
+        loadingDoc = true
+        errorMessage = null
+        withContext(Dispatchers.IO) { PdfDocumentSession.open(entry.path) }
+            .onSuccess { session ->
+                runCatching { pdfSession?.close() }
+                pdfSession = session
+                pageCount = session.pageCount
+                currentPage = 0
+                if (session.pageCount <= 0) {
+                    errorMessage = "This PDF has no renderable pages or could not be opened."
+                }
+            }
+            .onFailure { err -> errorMessage = err.message ?: "Unable to open PDF document." }
+        loadingDoc = false
+    }
+
+    val renderBucketWidth = if (zoom > 1.5f) 2200 else 1280
+    LaunchedEffect(pdfSession, currentPage, pageCount, renderBucketWidth) {
+        val session = pdfSession ?: return@LaunchedEffect
+        if (pageCount <= 0 || currentPage !in 0 until pageCount) return@LaunchedEffect
+        loadingPage = true
+        withContext(Dispatchers.IO) { runCatching { session.renderPage(currentPage, targetWidthPx = renderBucketWidth) } }
+            .onSuccess { bmp ->
+                if (bmp != null) {
+                    pageBitmap = bmp
+                    errorMessage = null
+                } else {
+                    errorMessage = "Failed to render page ${currentPage + 1}."
+                }
+            }
+            .onFailure { err -> errorMessage = err.message ?: "Failed to render page ${currentPage + 1}." }
+        loadingPage = false
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(entry.path) { detectTapGestures(onTap = { showControls = !showControls }) },
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                loadingDoc -> FileViewerStatePlaceholder(loading = true, loadingLabel = "Loading PDF…")
+                errorMessage != null && pageBitmap == null -> FileViewerStatePlaceholder(
+                    errorMessage = errorMessage,
+                    onOpenExternal = onOpenExternal
+                )
+                else -> {
+                    pageBitmap?.let { bmp ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(currentPage) {
+                                    detectTransformGestures { _, pan, gestureZoom, _ ->
+                                        val nextZoom = (zoom * gestureZoom).coerceIn(1f, 4f)
+                                        zoom = nextZoom
+                                        if (nextZoom > 1f) {
+                                            val maxPanX = (size.width * (nextZoom - 1f)) / 2f
+                                            val maxPanY = (size.height * (nextZoom - 1f)) / 2f
+                                            panX = (panX + pan.x).coerceIn(-maxPanX, maxPanX)
+                                            panY = (panY + pan.y).coerceIn(-maxPanY, maxPanY)
+                                        } else {
+                                            panX = 0f
+                                            panY = 0f
+                                        }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                color = Color.White,
+                                shape = RoundedCornerShape(8.dp),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .padding(12.dp)
+                                    .graphicsLayer {
+                                        scaleX = zoom
+                                        scaleY = zoom
+                                        translationX = panX
+                                        translationY = panY
+                                    }
+                            ) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "PDF page ${currentPage + 1}",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+                    if (loadingPage) {
+                        CircularProgressIndicator(modifier = Modifier.size(36.dp))
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showControls,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            FileViewerTopBar(
+                title = entry.name,
+                subtitle = when {
+                    loadingDoc -> "Opening PDF…"
+                    pageCount > 0 -> "${currentPage + 1} / $pageCount · ${(zoom * 100).toInt()}%"
+                    else -> formatBytes(entry.sizeBytes)
+                },
+                onBack = onBack,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
+                actions = {
+                    IconButton(onClick = onShare) {
+                        Icon(Icons.Default.Share, contentDescription = "Share PDF")
+                    }
+                    IconButton(onClick = onOpenExternal) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open externally")
+                    }
+                }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showControls && pageCount > 0,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            Surface(
+                tonalElevation = 3.dp,
+                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = { if (currentPage > 0) currentPage-- },
+                            enabled = currentPage > 0 && !loadingPage
+                        ) {
+                            Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Previous page")
+                        }
+                        Text(
+                            text = "${currentPage + 1} / $pageCount",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                        FilledTonalIconButton(
+                            onClick = { if (currentPage < pageCount - 1) currentPage++ },
+                            enabled = currentPage < pageCount - 1 && !loadingPage
+                        ) {
+                            Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Next page")
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                zoom = (zoom - 0.5f).coerceAtLeast(1f)
+                                if (zoom == 1f) {
+                                    panX = 0f
+                                    panY = 0f
+                                }
+                            },
+                            enabled = zoom > 1f
+                        ) {
+                            Icon(Icons.Default.Remove, contentDescription = "Zoom out")
+                        }
+                        IconButton(
+                            onClick = {
+                                zoom = 1f
+                                panX = 0f
+                                panY = 0f
+                            },
+                            enabled = zoom != 1f || panX != 0f || panY != 0f
+                        ) {
+                            Icon(Icons.Default.RestartAlt, contentDescription = "Reset zoom")
+                        }
+                        IconButton(
+                            onClick = { zoom = (zoom + 0.5f).coerceAtMost(4f) },
+                            enabled = zoom < 4f
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Zoom in")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- 2. Audio Player ---
+
+@Composable
+private fun AudioPlayerContent(
+    entry: FileEntry,
+    onBack: () -> Unit,
+    onShare: () -> Unit,
+    onOpenExternal: () -> Unit
+) {
+    var metadata by remember(entry.path) { mutableStateOf<AudioFileMetadata?>(null) }
+    var mediaPlayer by remember(entry.path) { mutableStateOf<MediaPlayer?>(null) }
+    var isPrepared by remember(entry.path) { mutableStateOf(false) }
+    var isPlaying by remember(entry.path) { mutableStateOf(false) }
+    var durationMs by remember(entry.path) { mutableLongStateOf(0L) }
+    var positionMs by remember(entry.path) { mutableLongStateOf(0L) }
+    var isSeeking by remember(entry.path) { mutableStateOf(false) }
+    var seekSliderValue by remember(entry.path) { mutableFloatStateOf(0f) }
+    var errorMessage by remember(entry.path) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(entry.path) {
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching { UniversalFilePreviewEngine.readAudioMetadata(entry.path) }.getOrNull()
+        }
+        metadata = loaded
+        if (durationMs <= 0L && loaded != null && loaded.durationMs > 0L) {
+            durationMs = loaded.durationMs
+        }
+    }
+
+    DisposableEffect(entry.path) {
+        val mp = MediaPlayer()
+        var disposed = false
+        val startedAsync = runCatching {
+            mp.setDataSource(entry.path)
+            mp.setOnPreparedListener { readyMp ->
+                if (disposed) {
+                    runCatching { readyMp.release() }
+                    return@setOnPreparedListener
+                }
+                durationMs = readyMp.duration.toLong().coerceAtLeast(0L)
+                isPrepared = true
+                mediaPlayer = readyMp
+            }
+            mp.setOnCompletionListener {
+                isPlaying = false
+                positionMs = 0L
+                seekSliderValue = 0f
+                runCatching { it.seekTo(0) }
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                isPlaying = false
+                isPrepared = false
+                errorMessage = "Audio playback error."
+                true
+            }
+            mp.prepareAsync()
+        }.onFailure { err ->
+            errorMessage = err.message ?: "Unable to play this audio file."
+            runCatching { mp.release() }
+        }.isSuccess
+
+        onDispose {
+            disposed = true
+            isPlaying = false
+            isPrepared = false
+            mediaPlayer = null
+            if (startedAsync) {
+                runCatching { if (mp.isPlaying) mp.stop() }
+                runCatching { mp.release() }
+            }
+        }
+    }
+
+    LaunchedEffect(isPlaying, mediaPlayer) {
+        while (isPlaying) {
+            val mp = mediaPlayer ?: break
+            val current = runCatching { mp.currentPosition.toLong() }.getOrDefault(positionMs)
+            positionMs = current.coerceAtLeast(0L)
+            if (!isSeeking) seekSliderValue = positionMs.toFloat()
+            delay(250L)
+        }
+    }
+
+    val effectiveDuration = durationMs.takeIf { it > 0L } ?: metadata?.durationMs ?: 0L
+    val displayPosition = if (isSeeking) seekSliderValue.toLong() else positionMs
+    val trackTitle = metadata?.title?.takeIf { it.isNotBlank() } ?: entry.name
+    val artistAlbum = listOfNotNull(
+        metadata?.artist?.takeIf { it.isNotBlank() },
+        metadata?.album?.takeIf { it.isNotBlank() }
+    ).joinToString(" · ")
+    val techParts = buildList {
+        add(formatBytes(entry.sizeBytes))
+        metadata?.bitrateKbps?.takeIf { it > 0 }?.let { add("$it kbps") }
+        metadata?.sampleRateHz?.takeIf { it > 0 }?.let { add(String.format(Locale.US, "%.1f kHz", it / 1000.0)) }
+        metadata?.mimeType?.takeIf { it.isNotBlank() }?.let { add(it) }
+    }.joinToString(" · ")
+
+    Scaffold(
+        topBar = {
+            FileViewerTopBar(
+                title = entry.name,
+                subtitle = techParts,
+                onBack = onBack,
+                actions = {
+                    IconButton(onClick = onShare) {
+                        Icon(Icons.Default.Share, contentDescription = "Share audio")
+                    }
+                    IconButton(onClick = onOpenExternal) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open externally")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(160.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Audiotrack,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(64.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(28.dp))
+
+            Text(
+                text = trackTitle,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (artistAlbum.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = artistAlbum,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (errorMessage != null) {
+                Spacer(Modifier.height(16.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = errorMessage ?: "Unable to play audio.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            Slider(
+                value = seekSliderValue.coerceIn(0f, effectiveDuration.coerceAtLeast(1L).toFloat()),
+                onValueChange = {
+                    isSeeking = true
+                    seekSliderValue = it
+                },
+                onValueChangeFinished = {
+                    val targetMs = seekSliderValue.toLong().coerceIn(0L, effectiveDuration.coerceAtLeast(0L))
+                    runCatching { mediaPlayer?.seekTo(targetMs.toInt()) }
+                    positionMs = targetMs
+                    isSeeking = false
+                },
+                valueRange = 0f..effectiveDuration.coerceAtLeast(1L).toFloat(),
+                enabled = isPrepared && effectiveDuration > 0L,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = formatDuration(displayPosition),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = formatDuration(effectiveDuration),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = {
+                        val target = (positionMs - 10_000L).coerceAtLeast(0L)
+                        runCatching { mediaPlayer?.seekTo(target.toInt()) }
+                        positionMs = target
+                        seekSliderValue = target.toFloat()
+                    },
+                    enabled = isPrepared
+                ) {
+                    Text("-10s")
+                }
+
+                FilledIconButton(
+                    onClick = {
+                        val mp = mediaPlayer ?: return@FilledIconButton
+                        runCatching {
+                            if (isPlaying) {
+                                mp.pause()
+                                isPlaying = false
+                            } else {
+                                mp.start()
+                                isPlaying = true
+                            }
+                        }.onFailure {
+                            errorMessage = it.message ?: "Playback failed."
+                            isPlaying = false
+                        }
+                    },
+                    enabled = isPrepared,
+                    shape = CircleShape,
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+
+                TextButton(
+                    onClick = {
+                        val target = (positionMs + 10_000L).coerceAtMost(effectiveDuration.coerceAtLeast(0L))
+                        runCatching { mediaPlayer?.seekTo(target.toInt()) }
+                        positionMs = target
+                        seekSliderValue = target.toFloat()
+                    },
+                    enabled = isPrepared && effectiveDuration > 0L
+                ) {
+                    Text("+10s")
+                }
+            }
+        }
+    }
+}
+
+// --- 3. ZIP Archive Browser ---
+
+@Composable
+private fun ZipBrowserContent(
+    entry: FileEntry,
+    onBack: () -> Unit,
+    onExtractAll: (onDone: () -> Unit) -> Unit,
+    onExtractEntry: (String, onDone: () -> Unit) -> Unit
+) {
+    var entries by remember(entry.path) { mutableStateOf<List<ZipEntryInfo>>(emptyList()) }
+    var loading by remember(entry.path) { mutableStateOf(true) }
+    var extracting by remember(entry.path) { mutableStateOf(false) }
+    var errorMessage by remember(entry.path) { mutableStateOf<String?>(null) }
+    var filterQuery by remember(entry.path) { mutableStateOf("") }
+
+    LaunchedEffect(entry.path) {
+        loading = true
+        errorMessage = null
+        withContext(Dispatchers.IO) { FileExplorerToolsEngine.listZipEntries(entry.path) }
+            .onSuccess { entries = it }
+            .onFailure { errorMessage = it.message ?: "Unable to read ZIP archive." }
+        loading = false
+    }
+
+    val filteredEntries = remember(entries, filterQuery) {
+        if (filterQuery.isBlank()) entries
+        else entries.filter { it.name.contains(filterQuery.trim(), ignoreCase = true) }
+    }
+    val totalCompressed = remember(entries) { entries.sumOf { it.compressedSize.coerceAtLeast(0L) } }
+    val totalUncompressed = remember(entries) { entries.sumOf { it.uncompressedSize.coerceAtLeast(0L) } }
+
+    Scaffold(
+        topBar = {
+            FileViewerTopBar(
+                title = entry.name,
+                subtitle = if (loading) "Reading archive…" else "${entries.size} entries · ${formatBytes(entry.sizeBytes)}",
+                onBack = onBack,
+                actions = {
+                    FilledTonalButton(
+                        onClick = {
+                            extracting = true
+                            onExtractAll { extracting = false }
+                        },
+                        enabled = !loading && !extracting && errorMessage == null,
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Extract all")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            if (extracting) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            if (!loading && errorMessage == null && entries.isNotEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val ratio = if (totalUncompressed > 0L) {
+                            ((1.0 - (totalCompressed.toDouble() / totalUncompressed.toDouble())) * 100.0).coerceIn(0.0, 100.0)
+                        } else 0.0
+                        Text(
+                            text = "Compressed ${formatBytes(totalCompressed)} · Uncompressed ${formatBytes(totalUncompressed)} (${ratio.toInt()}% saved)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (entries.size > 8) {
+                            OutlinedTextField(
+                                value = filterQuery,
+                                onValueChange = { filterQuery = it },
+                                singleLine = true,
+                                placeholder = { Text("Filter archive entries…") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                trailingIcon = {
+                                    if (filterQuery.isNotEmpty()) {
+                                        IconButton(onClick = { filterQuery = "" }) {
+                                            Icon(Icons.Default.Close, contentDescription = "Clear filter")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+
+            when {
+                loading -> FileViewerStatePlaceholder(loading = true)
+                errorMessage != null -> FileViewerStatePlaceholder(errorMessage = errorMessage)
+                filteredEntries.isEmpty() -> FileViewerStatePlaceholder(
+                    emptyMessage = if (entries.isEmpty()) "Archive is empty." else "No entries match \"$filterQuery\"."
+                )
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(filteredEntries, key = { it.name }) { item ->
+                        val triggerExtract = {
+                            if (!extracting && !item.isDirectory) {
+                                extracting = true
+                                onExtractEntry(item.name) { extracting = false }
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = !item.isDirectory && !extracting, onClick = triggerExtract)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (item.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                                    contentDescription = null,
+                                    tint = if (item.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (item.isDirectory) {
+                                            "Folder"
+                                        } else {
+                                            "${formatBytes(item.compressedSize)} compressed · ${formatBytes(item.uncompressedSize)} raw"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (!item.isDirectory) {
+                                    IconButton(onClick = triggerExtract, enabled = !extracting) {
+                                        Icon(
+                                            imageVector = Icons.Default.Download,
+                                            contentDescription = "Extract entry",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- 4. APK Inspector ---
+
+@Composable
+private fun ApkInspectorContent(
+    entry: FileEntry,
+    onBack: () -> Unit,
+    onShare: () -> Unit,
+    onInstallOrOpen: () -> Unit
+) {
+    val context = LocalContext.current
+    var apkInfo by remember(entry.path) { mutableStateOf<ApkInfo?>(null) }
+    var loading by remember(entry.path) { mutableStateOf(true) }
+    var errorMessage by remember(entry.path) { mutableStateOf<String?>(null) }
+    var permissionsExpanded by remember(entry.path) { mutableStateOf(false) }
+
+    LaunchedEffect(entry.path) {
+        loading = true
+        errorMessage = null
+        withContext(Dispatchers.IO) { runCatching { FileExplorerToolsEngine.inspectApk(context, entry.path) } }
+            .onSuccess { info ->
+                apkInfo = info
+                if (info == null) errorMessage = "Could not parse APK package metadata."
+            }
+            .onFailure { err -> errorMessage = err.message ?: "Failed to inspect APK file." }
+        loading = false
+    }
+
+    Scaffold(
+        topBar = {
+            FileViewerTopBar(
+                title = apkInfo?.appName?.takeIf { it.isNotBlank() } ?: entry.name,
+                subtitle = formatBytes(apkInfo?.fileSizeBytes?.takeIf { it > 0L } ?: entry.sizeBytes),
+                onBack = onBack,
+                actions = {
+                    IconButton(onClick = onShare) {
+                        Icon(Icons.Default.Share, contentDescription = "Share APK")
+                    }
+                    FilledTonalButton(
+                        onClick = onInstallOrOpen,
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Install")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            when {
+                loading -> FileViewerStatePlaceholder(loading = true, loadingLabel = "Inspecting APK…")
+                apkInfo == null -> FileViewerStatePlaceholder(
+                    errorMessage = errorMessage ?: "Unable to inspect this APK.",
+                    onOpenExternal = onInstallOrOpen
+                )
+                else -> {
+                    val info = apkInfo!!
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Default.Apps,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                    }
+                                    Column {
+                                        Text(
+                                            text = info.appName.ifBlank { entry.name },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = entry.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                ViewerInfoRow("Package", info.packageName.ifBlank { "Unknown" }, monospace = true)
+                                ViewerInfoRow(
+                                    label = "Version",
+                                    value = "${info.versionName.ifBlank { "—" }} (code ${info.versionCode})"
+                                )
+                                ViewerInfoRow(
+                                    label = "SDK levels",
+                                    value = "Min API ${info.minSdk} · Target API ${info.targetSdk}"
+                                )
+                                ViewerInfoRow(
+                                    label = "APK size",
+                                    value = formatBytes(info.fileSizeBytes.takeIf { it > 0L } ?: entry.sizeBytes)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            onClick = { permissionsExpanded = !permissionsExpanded },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Shield,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "Permissions (${info.permissions.size})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = if (permissionsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                        contentDescription = if (permissionsExpanded) "Collapse" else "Expand"
+                                    )
+                                }
+
+                                if (permissionsExpanded) {
+                                    Spacer(Modifier.height(10.dp))
+                                    if (info.permissions.isEmpty()) {
+                                        Text(
+                                            text = "No permissions declared.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            info.permissions.forEach { perm ->
+                                                Text(
+                                                    text = perm,
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 11.5.sp
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- 5. Hex Binary Viewer ---
+
+@Composable
+private fun HexViewerContent(
+    entry: FileEntry,
+    onBack: () -> Unit,
+    onShare: () -> Unit,
+    onOpenExternal: () -> Unit
+) {
+    var offset by remember(entry.path) { mutableLongStateOf(0L) }
+    var chunk by remember(entry.path) { mutableStateOf<HexChunk?>(null) }
+    var loading by remember(entry.path) { mutableStateOf(true) }
+    var errorMessage by remember(entry.path) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(entry.path, offset) {
+        loading = true
+        errorMessage = null
+        withContext(Dispatchers.IO) { UniversalFilePreviewEngine.readHexChunk(entry.path, offset, HEX_PAGE_SIZE) }
+            .onSuccess { chunk = it }
+            .onFailure { errorMessage = it.message ?: "Unable to read binary chunk." }
+        loading = false
+    }
+
+    val totalBytes = chunk?.totalBytes ?: entry.sizeBytes
+    val pageEnd = (offset + HEX_PAGE_SIZE).coerceAtMost(totalBytes)
+
+    Scaffold(
+        topBar = {
+            FileViewerTopBar(
+                title = entry.name,
+                subtitle = String.format(Locale.US, "Offset 0x%08X · %s", offset, formatBytes(totalBytes)),
+                onBack = onBack,
+                actions = {
+                    IconButton(onClick = onShare) {
+                        Icon(Icons.Default.Share, contentDescription = "Share file")
+                    }
+                    IconButton(onClick = onOpenExternal) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open externally")
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            Surface(
+                tonalElevation = 3.dp,
+                color = MaterialTheme.colorScheme.surfaceContainer
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    FilledTonalButton(
+                        onClick = { offset = (offset - HEX_PAGE_SIZE).coerceAtLeast(0L) },
+                        enabled = offset > 0L && !loading
+                    ) {
+                        Icon(Icons.Default.KeyboardArrowLeft, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Prev 4 KB")
+                    }
+
+                    Text(
+                        text = if (totalBytes > 0L) String.format(Locale.US, "0x%X – 0x%X", offset, pageEnd) else "0 bytes",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    FilledTonalButton(
+                        onClick = { offset += HEX_PAGE_SIZE },
+                        enabled = offset + HEX_PAGE_SIZE < totalBytes && !loading
+                    ) {
+                        Text("Next 4 KB")
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+        ) {
+            when {
+                loading -> FileViewerStatePlaceholder(loading = true)
+                errorMessage != null -> FileViewerStatePlaceholder(errorMessage = errorMessage, onOpenExternal = onOpenExternal)
+                chunk == null || chunk!!.lines.isEmpty() -> FileViewerStatePlaceholder(emptyMessage = "File is empty.")
+                else -> {
+                    val hScroll = rememberScrollState()
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .horizontalScroll(hScroll),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(chunk!!.lines) { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- 6. Text / Code / CSV / JSON Viewer & Editor ---
+
+@Composable
+private fun TextEditorContent(
+    entry: FileEntry,
+    onBack: () -> Unit,
+    onOpenExternal: () -> Unit,
+    onSwitchToHex: () -> Unit,
+    onSave: (String, onSaved: () -> Unit) -> Unit
+) {
+    var loading by remember(entry.path) { mutableStateOf(true) }
+    var loadError by remember(entry.path) { mutableStateOf<String?>(null) }
+    var savedText by remember(entry.path) { mutableStateOf("") }
+    var content by remember(entry.path) { mutableStateOf("") }
+    var showSearchBar by remember(entry.path) { mutableStateOf(false) }
+    var searchQuery by remember(entry.path) { mutableStateOf("") }
+    var formatError by remember(entry.path) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(entry.path) {
+        loading = true
+        loadError = null
+        withContext(Dispatchers.IO) { FileExplorerEngine.readTextFile(entry.path) }
+            .onSuccess { text ->
+                savedText = text
+                content = text
+            }
+            .onFailure { err ->
+                loadError = err.message ?: "Unable to read text file."
+            }
+        loading = false
+    }
+
+    val hasChanges = !loading && loadError == null && content != savedText
+    val isJson = entry.extension.equals("json", ignoreCase = true) || entry.name.endsWith(".json", ignoreCase = true)
+    val isCsv = entry.extension.equals("csv", ignoreCase = true) || entry.extension.equals("tsv", ignoreCase = true)
+    var showCsvTable by remember(entry.path) { mutableStateOf(isCsv) }
+
+    val csvRows = remember(content, isCsv, showCsvTable) {
+        if (isCsv && showCsvTable) {
+            val normalized = if (entry.extension.equals("tsv", ignoreCase = true)) content.replace('\t', ',') else content
+            UniversalFilePreviewEngine.parseCsvPreview(normalized, maxRows = 120)
+        } else {
+            emptyList()
+        }
+    }
+    val lineCount = remember(content) { if (content.isEmpty()) 0 else content.count { it == '\n' } + 1 }
+    val matchCount = remember(content, searchQuery) {
+        if (searchQuery.isEmpty()) 0
+        else {
+            var count = 0
+            var index = 0
+            while (index in content.indices) {
+                val found = content.indexOf(searchQuery, startIndex = index, ignoreCase = true)
+                if (found >= 0) {
+                    count++
+                    index = found + searchQuery.length
+                } else break
+            }
+            count
+        }
+    }
+
+    Scaffold(
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.ime),
+        topBar = {
+            FileViewerTopBar(
+                title = entry.name,
+                subtitle = when {
+                    loading -> "Loading…"
+                    loadError != null -> formatBytes(entry.sizeBytes)
+                    else -> buildString {
+                        append("$lineCount lines · ${content.length} chars")
+                        if (hasChanges) append(" · Unsaved")
+                    }
+                },
+                subtitleColor = if (hasChanges) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                onBack = onBack,
+                badge = if (!entry.canWrite) {
+                    {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Visibility,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(12.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = "Read-only",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+                } else null,
+                actions = {
+                    if (!loading && loadError == null) {
+                        IconButton(onClick = { showSearchBar = !showSearchBar }) {
+                            Icon(Icons.Default.Search, contentDescription = "Find in file")
+                        }
+                        if (isCsv) {
+                            IconButton(onClick = { showCsvTable = !showCsvTable }) {
+                                Icon(
+                                    imageVector = if (showCsvTable) Icons.Default.Edit else Icons.Default.GridView,
+                                    contentDescription = if (showCsvTable) "Edit raw text" else "Table preview"
+                                )
+                            }
+                        }
+                        if (isJson && entry.canWrite) {
+                            IconButton(
+                                onClick = {
+                                    formatError = null
+                                    UniversalFilePreviewEngine.prettyFormatJson(content)
+                                        .onSuccess { content = it }
+                                        .onFailure { formatError = "Invalid JSON: ${it.message ?: "parse error"}" }
+                                }
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = "Pretty format JSON")
+                            }
+                        }
+                    }
+                    IconButton(onClick = onOpenExternal) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open externally")
+                    }
+                    if (!loading && loadError == null && entry.canWrite) {
+                        FilledTonalButton(
+                            onClick = { onSave(content) { savedText = content } },
+                            enabled = hasChanges,
+                            modifier = Modifier.padding(end = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Save")
+                        }
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            when {
+                loading -> FileViewerStatePlaceholder(loading = true, loadingLabel = "Opening file…")
+                loadError != null -> FileViewerStatePlaceholder(
+                    errorMessage = loadError,
+                    onOpenExternal = onOpenExternal,
+                    secondaryActionLabel = "Inspect as Hex",
+                    onSecondaryAction = onSwitchToHex
+                )
+                else -> {
+                    if (showSearchBar) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    singleLine = true,
+                                    placeholder = { Text("Find in file…") },
+                                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { searchQuery = "" }) {
+                                                Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (matchCount > 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest
+                                ) {
+                                    Text(
+                                        text = "$matchCount",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (matchCount > 0) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    formatError?.let { err ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { formatError = null }, modifier = Modifier.size(24.dp)) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Dismiss error",
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (isCsv && showCsvTable && csvRows.isNotEmpty()) {
+                        val hScroll = rememberScrollState()
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .horizontalScroll(hScroll)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            itemsIndexed(csvRows) { rowIndex, cols ->
+                                val isHeader = rowIndex == 0
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = when {
+                                        isHeader -> MaterialTheme.colorScheme.secondaryContainer
+                                        rowIndex % 2 == 0 -> MaterialTheme.colorScheme.surfaceContainerLow
+                                        else -> MaterialTheme.colorScheme.surface
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        cols.forEach { cell ->
+                                            Text(
+                                                text = cell,
+                                                style = if (isHeader) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall,
+                                                fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
+                                                fontFamily = FontFamily.Monospace,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.width(140.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = content,
+                            onValueChange = {
+                                if (entry.canWrite) {
+                                    content = it
+                                    formatError = null
+                                }
+                            },
+                            readOnly = !entry.canWrite,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp
+                            ),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(12.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

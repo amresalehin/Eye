@@ -2,6 +2,8 @@ package com.amresalehin.emregallery.ui
 
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.files.FileCategory
+import com.amresalehin.emregallery.files.FileEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -231,5 +233,36 @@ class GalleryNavigationAndFilterTest {
 
         controller.performBackNavigation()
         assertEquals(Destination.HOME, controller.current.destination)
+    }
+
+    @Test
+    fun fileViewerScreenNavigationPreservesFilesBackStackAndRefreshNonce() {
+        val controller = GalleryNavigationController()
+        controller.selectBottomNavDestination(Destination.FILES)
+
+        val samplePdf = FileEntry(
+            name = "spec.pdf",
+            path = "/storage/emulated/0/Documents/spec.pdf",
+            isDirectory = false,
+            sizeBytes = 2048L,
+            lastModifiedMillis = 1_700_000_000_000L,
+            extension = "pdf",
+            mimeType = "application/pdf",
+            category = FileCategory.DOCUMENTS
+        )
+
+        controller.openFileInViewer(samplePdf, FileViewerMode.PDF)
+        assertEquals(Destination.FILE_VIEWER, controller.current.destination)
+        assertEquals(samplePdf, controller.current.fileViewerRequest?.entry)
+        assertEquals(FileViewerMode.PDF, controller.current.fileViewerRequest?.mode)
+        assertTrue(controller.current.canGoBack)
+
+        val beforeNonce = controller.current.filesRefreshNonce
+        controller.notifyFilesChanged()
+        assertEquals(beforeNonce + 1, controller.current.filesRefreshNonce)
+
+        controller.performBackNavigation()
+        assertEquals(Destination.FILES, controller.current.destination)
+        assertNull(controller.current.fileViewerRequest)
     }
 }

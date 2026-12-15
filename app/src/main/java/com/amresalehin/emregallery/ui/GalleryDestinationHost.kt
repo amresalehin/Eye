@@ -8,6 +8,7 @@ import android.app.Activity
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -25,6 +26,8 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.files.FileExplorerEngine
+import com.amresalehin.emregallery.files.FileExplorerToolsEngine
 
 /**
  * Routes and hosts all non-viewer app destinations, keeping persistent off-screen subtrees
@@ -107,6 +110,7 @@ fun GalleryDestinationHost(
     if (navState.hasOpenedFilesScreen || baseDestination == Destination.FILES) {
         PersistentFilesHost(
             filesVisible = baseDestination == Destination.FILES,
+            externalRefreshNonce = navState.filesRefreshNonce,
             bottomContentPadding = bottomContentPadding,
             viewModel = viewModel,
             actions = actions,
@@ -176,6 +180,28 @@ fun GalleryDestinationHost(
         Destination.FILES,
         Destination.VIEWER,
         Destination.PEOPLE -> Unit
+
+        Destination.FILE_VIEWER -> {
+            val request = navState.fileViewerRequest
+            if (request != null) {
+                FileViewerScreen(
+                    request = request,
+                    onBack = onBack,
+                    onShowMessage = { actions.showMessage(it) },
+                    onFilesChanged = { affectedPaths ->
+                        if (affectedPaths.isNotEmpty()) {
+                            FileExplorerEngine.notifyMediaScanner(hostContext, affectedPaths)
+                            FileExplorerEngine.invalidatePersistentPaths(hostContext, affectedPaths)
+                            viewModel.refreshMedia()
+                        }
+                        FileExplorerToolsEngine.invalidateToolScanCache()
+                        viewModel.navigation.notifyFilesChanged()
+                    }
+                )
+            } else {
+                LaunchedEffect(Unit) { onBack() }
+            }
+        }
 
         Destination.FAVOURITES -> {
             val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
@@ -556,6 +582,7 @@ private fun PersistentAlbumsHost(
 @Composable
 private fun PersistentFilesHost(
     filesVisible: Boolean,
+    externalRefreshNonce: Int,
     bottomContentPadding: Dp,
     viewModel: GalleryViewModel,
     actions: MediaActionsController,
@@ -573,10 +600,12 @@ private fun PersistentFilesHost(
     ) {
         FilesScreen(
             isVisible = filesVisible,
+            externalRefreshNonce = externalRefreshNonce,
             bottomContentPadding = bottomContentPadding,
             onOpenMenu = { viewModel.navigation.setSidePanelVisible(true) },
             onGlobalNavigationVisibilityChanged = { viewModel.navigation.setFilesGlobalNavigation(it) },
             onOpenMediaInViewer = onOpenInViewer,
+            onOpenFileInViewer = { entry, mode -> viewModel.navigation.openFileInViewer(entry, mode) },
             onNotifyMediaStoreChanged = { viewModel.refreshMedia() },
             onShowMessage = { actions.showMessage(it) },
             onBack = onBack

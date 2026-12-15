@@ -68,10 +68,12 @@ import java.util.UUID
 @Composable
 fun FilesScreen(
     isVisible: Boolean,
+    externalRefreshNonce: Int = 0,
     bottomContentPadding: Dp,
     onOpenMenu: () -> Unit,
     onGlobalNavigationVisibilityChanged: (Boolean) -> Unit,
     onOpenMediaInViewer: (MediaItem, List<MediaItem>) -> Unit,
+    onOpenFileInViewer: (FileEntry, FileViewerMode) -> Unit,
     onNotifyMediaStoreChanged: () -> Unit,
     onShowMessage: (String) -> Unit,
     onBack: () -> Unit
@@ -144,6 +146,9 @@ fun FilesScreen(
     var isLoading by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var refreshNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(externalRefreshNonce) {
+        if (externalRefreshNonce > 0) refreshNonce++
+    }
 
     // Persisted global display preferences + per-folder overrides
     var globalSortOrder by remember { mutableStateOf(FilesPreferencesStore.loadSortOrder(context)) }
@@ -291,32 +296,16 @@ fun FilesScreen(
     var multiHashResult by remember { mutableStateOf<MultiHashResult?>(null) }
     var computingHashes by remember { mutableStateOf(false) }
 
-    // Universal built-in viewers
-    var pdfViewerTarget by remember { mutableStateOf<FileEntry?>(null) }
-    var audioPlayerTarget by remember { mutableStateOf<FileEntry?>(null) }
-    var zipBrowserTarget by remember { mutableStateOf<FileEntry?>(null) }
-    var apkInspectorTarget by remember { mutableStateOf<FileEntry?>(null) }
-    var hexViewerTarget by remember { mutableStateOf<FileEntry?>(null) }
-    var textEditorTarget by remember { mutableStateOf<Pair<FileEntry, String>?>(null) }
-
     // Dedicated full-screen power tool destination
     var activeToolScreen by remember { mutableStateOf<FileExplorerToolScreen?>(null) }
 
     var isBusyOperation by remember { mutableStateOf(false) }
 
     val isSelectionMode = selectedPaths.isNotEmpty()
-    val hasOpenViewerOrSheet = pdfViewerTarget != null ||
-        audioPlayerTarget != null ||
-        zipBrowserTarget != null ||
-        apkInspectorTarget != null ||
-        hexViewerTarget != null ||
-        textEditorTarget != null ||
-        activeToolScreen != null
 
     // Show the floating bottom navigation bar ONLY on the File Explorer main landing page.
     val isOnMainLandingPage = isOnLanding &&
         activeToolScreen == null &&
-        !hasOpenViewerOrSheet &&
         !isSelectionMode &&
         !isSearchActive
 
@@ -627,32 +616,11 @@ fun FilesScreen(
                 val list = if (siblingMedia.any { it.uri == targetItem.uri }) siblingMedia else listOf(targetItem)
                 onOpenMediaInViewer(targetItem, list)
             }
-            FileOpenStrategy.PDF_VIEWER -> {
-                pdfViewerTarget = entry
-            }
-            FileOpenStrategy.AUDIO_PLAYER -> {
-                audioPlayerTarget = entry
-            }
-            FileOpenStrategy.ZIP_BROWSER -> {
-                zipBrowserTarget = entry
-            }
-            FileOpenStrategy.APK_INSPECTOR -> {
-                apkInspectorTarget = entry
-            }
-            FileOpenStrategy.TEXT_EDITOR -> {
-                scope.launch {
-                    val result = withContext(Dispatchers.IO) { FileExplorerEngine.readTextFile(entry.path) }
-                    result.onSuccess { text ->
-                        textEditorTarget = entry to text
-                    }.onFailure { err ->
-                        val opened = FileExplorerEngine.openWithSystemApp(context, entry)
-                        if (!opened) {
-                            onShowMessage(err.message ?: "Opening in Hex inspector")
-                            hexViewerTarget = entry
-                        }
-                    }
-                }
-            }
+            FileOpenStrategy.PDF_VIEWER -> onOpenFileInViewer(entry, FileViewerMode.PDF)
+            FileOpenStrategy.AUDIO_PLAYER -> onOpenFileInViewer(entry, FileViewerMode.AUDIO)
+            FileOpenStrategy.ZIP_BROWSER -> onOpenFileInViewer(entry, FileViewerMode.ZIP)
+            FileOpenStrategy.APK_INSPECTOR -> onOpenFileInViewer(entry, FileViewerMode.APK)
+            FileOpenStrategy.TEXT_EDITOR -> onOpenFileInViewer(entry, FileViewerMode.TEXT)
             FileOpenStrategy.HEX_OR_EXTERNAL -> {
                 val lower = entry.name.lowercase(Locale.ROOT)
                 if (lower.endsWith(".tar") || lower.endsWith(".gz") || lower.endsWith(".tgz") || lower.endsWith(".tar.gz")) {
@@ -666,11 +634,8 @@ fun FilesScreen(
                         onShowMessage(res.message)
                         triggerRefresh(res.affectedPaths)
                     }
-                } else {
-                    val opened = FileExplorerEngine.openWithSystemApp(context, entry)
-                    if (!opened) {
-                        hexViewerTarget = entry
-                    }
+                } else if (!FileExplorerEngine.openWithSystemApp(context, entry)) {
+                    onOpenFileInViewer(entry, FileViewerMode.HEX)
                 }
             }
         }
@@ -734,7 +699,7 @@ fun FilesScreen(
 
     // Gate BackHandler so Android 14–15 predictive back works natively when on landing page
     val shouldInterceptBack = isVisible && (
-        hasOpenViewerOrSheet ||
+        activeToolScreen != null ||
             showTabSwitcher ||
             isSelectionMode ||
             isSearchActive ||
@@ -743,12 +708,6 @@ fun FilesScreen(
         )
     BackHandler(enabled = shouldInterceptBack) {
         when {
-            pdfViewerTarget != null -> pdfViewerTarget = null
-            audioPlayerTarget != null -> audioPlayerTarget = null
-            zipBrowserTarget != null -> zipBrowserTarget = null
-            apkInspectorTarget != null -> apkInspectorTarget = null
-            hexViewerTarget != null -> hexViewerTarget = null
-            textEditorTarget != null -> textEditorTarget = null
             activeToolScreen != null -> activeToolScreen = null
             showTabSwitcher -> showTabSwitcher = false
             isSelectionMode -> selectedPaths = emptySet()
@@ -983,7 +942,7 @@ fun FilesScreen(
                         scope = scope,
                         fallbackDirPath = currentPath,
                         onOpen = { openEntry(entry) },
-                        onInspectHex = { hexViewerTarget = entry },
+                        onInspectHex = { onOpenFileInViewer(entry, FileViewerMode.HEX) },
                         onOpenInNewTab = { openNewTab(path = entry.path) },
                         onRename = { renameTarget = entry },
                         onCopy = { clipboard = FileClipboard(ClipboardOperation.COPY, listOf(entry.path)) },
@@ -1422,80 +1381,9 @@ fun FilesScreen(
             null -> Unit
         }
 
-        // Fullscreen Universal File Viewers (in-activity edge-to-edge overlays)
-        pdfViewerTarget?.let { entry ->
-            PdfViewerDialog(
-                entry = entry,
-                onOpenExternal = { FileExplorerEngine.openWithSystemApp(context, entry) },
-                onShare = { FileExplorerEngine.shareFiles(context, listOf(entry)) },
-                onDismiss = { pdfViewerTarget = null }
-            )
-        }
-
-        zipBrowserTarget?.let { entry ->
-            val destDir = File(entry.path).parent ?: currentPath
-            ZipArchiveBrowserDialog(
-                entry = entry,
-                onExtractAll = {
-                    zipBrowserTarget = null
-                    scope.launch {
-                        isBusyOperation = true
-                        val res = withContext(Dispatchers.IO) {
-                            FileExplorerEngine.extractZip(entry.path, destDir)
-                        }
-                        isBusyOperation = false
-                        onShowMessage(res.message)
-                        triggerRefresh(res.affectedPaths)
-                    }
-                },
-                onExtractEntry = { entryName ->
-                    scope.launch {
-                        isBusyOperation = true
-                        val res = withContext(Dispatchers.IO) {
-                            FileExplorerToolsEngine.extractSingleZipEntry(entry.path, entryName, destDir)
-                        }
-                        isBusyOperation = false
-                        onShowMessage(res.message)
-                        triggerRefresh(res.affectedPaths)
-                    }
-                },
-                onDismiss = { zipBrowserTarget = null }
-            )
-        }
-
-        hexViewerTarget?.let { entry ->
-            HexBinaryViewerDialog(
-                entry = entry,
-                onOpenExternal = { FileExplorerEngine.openWithSystemApp(context, entry) },
-                onDismiss = { hexViewerTarget = null }
-            )
-        }
-
-        textEditorTarget?.let { (entry, text) ->
-            EnhancedTextCodeEditorDialog(
-                entry = entry,
-                initialText = text,
-                onSave = { updated ->
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            FileExplorerEngine.writeTextFile(entry.path, updated)
-                        }
-                        result.onSuccess {
-                            onShowMessage("Saved ${entry.name}")
-                            textEditorTarget = null
-                            triggerRefresh(listOf(entry.path))
-                        }.onFailure { err ->
-                            onShowMessage("Failed to save: ${err.message}")
-                        }
-                    }
-                },
-                onOpenExternal = { FileExplorerEngine.openWithSystemApp(context, entry) },
-                onDismiss = { textEditorTarget = null }
-            )
-        }
     }
 
-    // --- Dialogs & Universal Viewers ---
+    // --- Dialogs & Sheets ---
 
     if (showSortSheet) {
         FileSortAndViewSheet(
@@ -1721,31 +1609,6 @@ fun FilesScreen(
             }
         )
     }
-
-    // Universal Built-in Viewer Sheets & Dialogs
-    audioPlayerTarget?.let { entry ->
-        AudioPlayerBottomSheet(
-            entry = entry,
-            onOpenExternal = { FileExplorerEngine.openWithSystemApp(context, entry) },
-            onShare = { FileExplorerEngine.shareFiles(context, listOf(entry)) },
-            onDismiss = { audioPlayerTarget = null }
-        )
-    }
-
-    apkInspectorTarget?.let { entry ->
-        ApkInspectorDialog(
-            entry = entry,
-            onInstallOrOpen = {
-                apkInspectorTarget = null
-                if (!FileExplorerEngine.openWithSystemApp(context, entry)) {
-                    onShowMessage("Unable to launch APK installer")
-                }
-            },
-            onDismiss = { apkInspectorTarget = null }
-        )
-    }
-
-
 
     // Interactive Conflict Resolution Dialog driven by FileTransferManager
     transferState.pendingConflict?.let { conflict ->

@@ -10,7 +10,7 @@
  * pdf.html, pptx.html and imgweb.html paint their own and are still left alone.
  */
 :root {
-  --vw-ground: #F6F6F6;
+  --vw-ground: #FFFFFF;
   --vw-card: #FFFFFF;
   --vw-ink: #141414;
   --vw-accent: #202020;
@@ -81,7 +81,7 @@ body {
      something such an engine can read, so every token here is preceded by the literal
      it resolves to in the light theme. An engine that understands var() takes the
      second declaration; one that does not drops it and keeps the first. */
-  background: #F4F5F7;
+  background: #FFFFFF;
   background: var(--vw-ground);
 }
 
@@ -211,7 +211,7 @@ body {
   border-radius: calc(6px * var(--vw-zoom));
   font: inherit;
   font-weight: 500;
-  background: #af2d18;
+  background: #202020;
   background: var(--vw-accent);
   color: #ffffff;
   color: var(--vw-accent-ink);

@@ -578,7 +578,6 @@ private fun PdfViewerContent(
             else -> formatBytes(entry.sizeBytes)
         },
         onBack = onBack,
-        backgroundColor = MaterialTheme.colorScheme.surfaceContainerLow,
         showChrome = showControls,
         topActions = {
             IconButton(onClick = onOpenInGander, modifier = Modifier.size(40.dp)) {

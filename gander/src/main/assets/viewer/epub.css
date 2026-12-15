@@ -7,18 +7,18 @@
  * has no night mode of its own: see test_theme.py for the two families.
  */
 :root {
-  --epub-paper: #ffffff;
-  --epub-ink: #1E1B15;
-  --epub-quiet: #6B655A;
-  --epub-line: #E2DDD2;
+  --epub-paper: #FFFFFF;
+  --epub-ink: #141414;
+  --epub-quiet: #555555;
+  --epub-line: #D0D0D0;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --epub-paper: #17130A;
-    --epub-ink: #E7E2D9;
-    --epub-quiet: #A8A294;
-    --epub-line: #3A362D;
+    --epub-paper: #101010;
+    --epub-ink: #EDEDED;
+    --epub-quiet: #BBBBBB;
+    --epub-line: #404040;
   }
 }
 

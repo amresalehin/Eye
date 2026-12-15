@@ -37,11 +37,6 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
                    AND (fb.source_id=people.id OR fb.target_id=people.id))""".trimIndent(),
             arrayOf(engineId))
 
-    /**
-     * Keep a single representative face for each person. Explicit cover selection sets
-     * cover_face_id directly; otherwise choose the highest-quality observation deterministically.
-     */
-    @Synchronized
     private val backgroundMaintenanceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val coverBackfillInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -85,6 +80,11 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
         }
     }
 
+    /**
+     * Keep a single representative face for each person. Explicit cover selection sets
+     * cover_face_id directly; otherwise choose the highest-quality observation deterministically.
+     */
+    @Synchronized
     fun ensurePersonCovers(engineId: String) {
         val versionBefore = FaceStoreEvents.currentVersion()
         if (store.cache.coversEnsuredVersionByEngine[engineId] == versionBefore) return

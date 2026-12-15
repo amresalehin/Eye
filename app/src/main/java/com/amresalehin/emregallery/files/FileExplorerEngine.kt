@@ -747,7 +747,7 @@ object FileExplorerEngine {
      * top Quick Tile snapshots are already warm before the user even opens the Files tab.
      */
     suspend fun prewarmPersistentIndex(context: Context) {
-        if (!hasAllFilesAccess(context)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) return
         val rootPath = primaryStorageRootPath()
         runCatching {
             syncRootIndex(context, rootPath, force = false)
@@ -755,7 +755,7 @@ object FileExplorerEngine {
             if (counts.isNotEmpty()) {
                 countsMemoryCache[CountsCacheKey(rootPath, false)] = counts
             }
-            val defaultSort = FileSortOrder(FileSortField.DATE, ascending = false, foldersFirst = true)
+            val defaultSort = FileSortOrder(FileSortField.DATE_MODIFIED, ascending = false, foldersFirst = true)
             loadCategoryFilesFast(context, rootPath, FileCategory.IMAGES, showHidden = false, sortOrder = defaultSort)
             loadCategoryFilesFast(context, rootPath, FileCategory.RECENT, showHidden = false, sortOrder = defaultSort)
             val rootSort = FileSortOrder(FileSortField.NAME, ascending = true, foldersFirst = true)

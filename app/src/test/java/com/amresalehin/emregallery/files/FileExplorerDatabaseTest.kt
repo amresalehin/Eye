@@ -144,7 +144,7 @@ class FileExplorerDatabaseTest {
         val expected = FolderDisplayOverride(
             viewMode = FileViewMode.GRID,
             gridColumns = 3,
-            sortOrder = FileSortOrder(FileSortField.DATE, ascending = false, foldersFirst = true),
+            sortOrder = FileSortOrder(FileSortField.DATE_MODIFIED, ascending = false, foldersFirst = true),
             groupBy = FileGroupBy.FOLDER,
             showHidden = false,
             showFolderSizes = true

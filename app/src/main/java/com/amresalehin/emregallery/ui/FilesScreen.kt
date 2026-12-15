@@ -535,7 +535,7 @@ fun FilesScreen(
 
     val groupedEntries by produceState(
         initialValue = if (groupBy == FileGroupBy.NONE) {
-            if (entries.isEmpty()) emptyList() else listOf(FileGroupSection(null, entries))
+            if (entries.isEmpty()) emptyList() else listOf(FileEntryGroup(key = "all", title = null, entries = entries))
         } else {
             emptyList()
         },
@@ -543,7 +543,7 @@ fun FilesScreen(
         key2 = groupBy
     ) {
         value = if (groupBy == FileGroupBy.NONE) {
-            if (entries.isEmpty()) emptyList() else listOf(FileGroupSection(null, entries))
+            if (entries.isEmpty()) emptyList() else listOf(FileEntryGroup(key = "all", title = null, entries = entries))
         } else {
             withContext(Dispatchers.Default) {
                 FileExplorerEngine.groupEntries(entries, groupBy)

@@ -82,12 +82,7 @@ internal fun PeopleMainBrowseContent(
                         locationLabel = activeMainLocation,
                         dateRangeLabel = activeMainDateRangeLabel,
                         resultCount = mainSearchMedia.size,
-                        onClear = {
-                            searchQuery = ""
-                            selectedPeopleFilterIds = emptyList()
-                            selectedLocationFilter = null
-                            selectedDateRangeFilter = null
-                        }
+                        onClear = onClearMainFilters
                     )
                 }
 

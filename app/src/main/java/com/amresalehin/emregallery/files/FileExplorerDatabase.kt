@@ -504,7 +504,7 @@ class FileExplorerDatabase(context: Context) :
             when (sortOrder.field) {
                 FileSortField.NAME -> "name COLLATE NOCASE $dir"
                 FileSortField.SIZE -> "size_bytes $dir, last_modified_millis DESC"
-                FileSortField.DATE -> "last_modified_millis $dir, name COLLATE NOCASE ASC"
+                FileSortField.DATE_MODIFIED -> "last_modified_millis $dir, name COLLATE NOCASE ASC"
                 FileSortField.TYPE -> "extension COLLATE NOCASE $dir, name COLLATE NOCASE ASC"
             }
         } else {
@@ -611,7 +611,7 @@ class FileExplorerDatabase(context: Context) :
         val primarySort = when (sortOrder.field) {
             FileSortField.NAME -> "name COLLATE NOCASE $dir"
             FileSortField.SIZE -> "size_bytes $dir, name COLLATE NOCASE ASC"
-            FileSortField.DATE -> "last_modified_millis $dir, name COLLATE NOCASE ASC"
+            FileSortField.DATE_MODIFIED -> "last_modified_millis $dir, name COLLATE NOCASE ASC"
             FileSortField.TYPE -> "extension COLLATE NOCASE $dir, name COLLATE NOCASE ASC"
         }
         val orderBy = if (sortOrder.foldersFirst) {

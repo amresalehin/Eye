@@ -44,20 +44,18 @@ class FaceClusterStore(context: Context) :
     data class MediaIndexedInfo(
         val mediaUri: String,
         val engineId: String,
-        val indexedAt: Long,
-        val detectedFaces: Int,
-        val isFailed: Boolean,
-        val errorMessage: String?
+        val status: String,
+        val faceCount: Int,
+        val errorMessage: String?,
+        val indexedAt: Long
     )
 
     data class EngineIndexingSnapshot(
-        val engineId: String,
-        val indexedUris: Set<String>,
-        val failedUris: Set<String>,
-        val mediaWithFacesUris: Set<String>,
-        val totalIndexedCount: Int,
-        val totalMediaWithFacesCount: Int,
-        val totalFailedCount: Int
+        val indexedCount: Int,
+        val mediaWithFacesCount: Int,
+        val totalFacesCount: Int,
+        val failedCount: Int,
+        val failedMedia: List<Pair<String, String>>
     )
 
     override fun onConfigure(db: SQLiteDatabase) {

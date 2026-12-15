@@ -996,22 +996,26 @@ fun PeopleScreen(
                 onEditFaceBox = { face ->
                     faceToEditBox = face
                 },
-                onAcceptSuggestion = { suggestion ->
+                onAcceptSuggestions = { suggestions ->
                     reloadScope.launch(Dispatchers.IO) {
-                        store.acceptSuggestion(suggestion.id)
+                        suggestions.forEach { store.acceptSuggestion(it.id) }
                         reload()
                     }
                 },
-                onRejectSuggestion = { suggestion ->
+                onRejectSuggestions = { suggestions ->
                     reloadScope.launch(Dispatchers.IO) {
-                        store.rejectSuggestion(suggestion.id)
+                        suggestions.forEach { store.rejectSuggestion(it.id) }
                         reload()
                     }
                 },
-                onAssignOtherSuggestion = { suggestion ->
-                    facesToAssign = listOf(suggestion.mediaUri to suggestion.faceIndex)
-                    assignExcludePersonId = suggestion.suggestedPersonId
-                    assignSourceMediaUri = suggestion.mediaUri
+                onAssignOtherSuggestions = { suggestions ->
+                    val first = suggestions.firstOrNull()
+                    if (first != null) {
+                        facesToAssign = suggestions.map { it.mediaUri to it.faceIndex }
+                        assignTargetFace = null
+                        assignExcludePersonId = first.suggestedPersonId
+                        assignSourceMediaUri = first.mediaUri
+                    }
                 },
                 onMergeDuplicatePair = { sourceId, targetId ->
                     reloadScope.launch {

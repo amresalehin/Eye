@@ -236,7 +236,9 @@ internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterS
         val result = mutableListOf<ReviewSuggestion>()
         store.readableDatabase.rawQuery(
             """SELECT s.id, s.face_id, s.media_uri, s.face_index, s.suggested_person_id,
-                      COALESCE(p.name, 'Person'), s.distance, s.engine_id
+                      COALESCE(p.name, 'Person'), s.distance, s.engine_id,
+                      COALESCE(f.cluster_id, ''), f.embedding,
+                      COALESCE(f.detection_confidence, 1.0), COALESCE(f.quality_score, 1.0)
                FROM review_suggestions s
                JOIN people p ON s.suggested_person_id = p.id AND p.engine_id = s.engine_id
                JOIN faces f ON f.media_uri = s.media_uri AND f.face_index = s.face_index AND f.engine_id = s.engine_id
@@ -245,7 +247,7 @@ internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterS
                  AND COALESCE(p.is_hidden, 0) = 0
                  AND COALESCE(p.allow_recognition, 1) = 1
                  AND COALESCE(f.person_id, '') != s.suggested_person_id
-               ORDER BY s.distance ASC LIMIT 50""".trimIndent(),
+               ORDER BY s.distance ASC, s.media_uri ASC, s.face_index ASC""".trimIndent(),
             arrayOf(engineId)
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -257,7 +259,11 @@ internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterS
                     suggestedPersonId = cursor.getString(4),
                     suggestedPersonName = cursor.getString(5),
                     distance = cursor.getFloat(6),
-                    engineId = cursor.getString(7)
+                    engineId = cursor.getString(7),
+                    clusterId = cursor.getString(8).orEmpty(),
+                    embedding = if (cursor.isNull(9)) FloatArray(0) else FaceClusterStore.bytesToFloats(cursor.getBlob(9)),
+                    confidence = cursor.getFloat(10).coerceIn(0f, 1f),
+                    quality = cursor.getFloat(11).coerceIn(0f, 1f)
                 )
             }
         }

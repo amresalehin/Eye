@@ -16,6 +16,10 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -63,9 +67,9 @@ internal fun PeopleOrganizeHubView(
     onBulkCreatePerson: (List<FaceKey>) -> Unit,
     onDismissFaces: (List<FaceKey>) -> Unit,
     onEditFaceBox: (StoredFace) -> Unit,
-    onAcceptSuggestion: (ReviewSuggestion) -> Unit,
-    onRejectSuggestion: (ReviewSuggestion) -> Unit,
-    onAssignOtherSuggestion: (ReviewSuggestion) -> Unit,
+    onAcceptSuggestions: (List<ReviewSuggestion>) -> Unit,
+    onRejectSuggestions: (List<ReviewSuggestion>) -> Unit,
+    onAssignOtherSuggestions: (List<ReviewSuggestion>) -> Unit,
     onMergeDuplicatePair: (sourceId: String, targetId: String) -> Unit,
     onDismissDuplicatePair: (personAId: String, personBId: String) -> Unit
 ) {
@@ -95,6 +99,16 @@ internal fun PeopleOrganizeHubView(
 
     val reviewActionableGroups = remember(similarityGroups) {
         similarityGroups.filter { it.size > 1 || it.suggestions.isNotEmpty() }
+    }
+    val reviewSuggestionGroups by produceState<List<ReviewSuggestionGroup>>(
+        initialValue = emptyList(),
+        key1 = pendingSuggestions
+    ) {
+        value = if (pendingSuggestions.isEmpty()) emptyList() else {
+            withContext(Dispatchers.Default) {
+                UnknownFacesEngine.groupReviewSuggestions(pendingSuggestions)
+            }
+        }
     }
     val reviewBadgeCount = duplicateSuggestions.size + pendingSuggestions.size + reviewActionableGroups.size
 
@@ -171,15 +185,15 @@ internal fun PeopleOrganizeHubView(
                 PeopleOrganizeTab.REVIEW -> {
                     DigiKamReviewTabView(
                         duplicateSuggestions = duplicateSuggestions,
-                        pendingSuggestions = pendingSuggestions,
-                        similarityGroups = similarityGroups,
+                        reviewSuggestionGroups = reviewSuggestionGroups,
+                        similarityGroups = reviewActionableGroups,
                         peopleById = peopleById,
                         engineId = engineId,
                         onMergeDuplicatePair = onMergeDuplicatePair,
                         onDismissDuplicatePair = onDismissDuplicatePair,
-                        onAcceptSuggestion = onAcceptSuggestion,
-                        onRejectSuggestion = onRejectSuggestion,
-                        onAssignOtherSuggestion = onAssignOtherSuggestion,
+                        onAcceptSuggestions = onAcceptSuggestions,
+                        onRejectSuggestions = onRejectSuggestions,
+                        onAssignOtherSuggestions = onAssignOtherSuggestions,
                         onAssignSingleFace = onAssignSingleFace,
                         onQuickAssignFaces = onQuickAssignFaces,
                         onBulkAssignFaces = onBulkAssignFaces,
@@ -195,15 +209,15 @@ internal fun PeopleOrganizeHubView(
 @Composable
 private fun DigiKamReviewTabView(
     duplicateSuggestions: List<DuplicatePersonSuggestion>,
-    pendingSuggestions: List<ReviewSuggestion>,
+    reviewSuggestionGroups: List<ReviewSuggestionGroup>,
     similarityGroups: List<UnknownFaceGroup>,
     peopleById: Map<String, PersonSummary>,
     engineId: String,
     onMergeDuplicatePair: (sourceId: String, targetId: String) -> Unit,
     onDismissDuplicatePair: (personAId: String, personBId: String) -> Unit,
-    onAcceptSuggestion: (ReviewSuggestion) -> Unit,
-    onRejectSuggestion: (ReviewSuggestion) -> Unit,
-    onAssignOtherSuggestion: (ReviewSuggestion) -> Unit,
+    onAcceptSuggestions: (List<ReviewSuggestion>) -> Unit,
+    onRejectSuggestions: (List<ReviewSuggestion>) -> Unit,
+    onAssignOtherSuggestions: (List<ReviewSuggestion>) -> Unit,
     onAssignSingleFace: (StoredFace) -> Unit,
     onQuickAssignFaces: (List<FaceKey>, String) -> Unit,
     onBulkAssignFaces: (List<FaceKey>) -> Unit,
@@ -218,7 +232,7 @@ private fun DigiKamReviewTabView(
         }
     }
 
-    if (duplicatePairs.isEmpty() && pendingSuggestions.isEmpty() && similarityGroups.isEmpty()) {
+    if (duplicatePairs.isEmpty() && reviewSuggestionGroups.isEmpty() && similarityGroups.isEmpty()) {
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
@@ -369,11 +383,11 @@ private fun DigiKamReviewTabView(
             }
         }
 
-        // 2. Borderline AI face confirmations
-        if (pendingSuggestions.isNotEmpty()) {
+        // 2. Suggested matches, clustered by target identity and face similarity.
+        if (reviewSuggestionGroups.isNotEmpty()) {
             item(key = "review_confirm_header") {
                 Text(
-                    text = "Confirm matches · ${pendingSuggestions.size}",
+                    text = "Suggested identity matches · \${reviewSuggestionGroups.size} groups",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -381,90 +395,163 @@ private fun DigiKamReviewTabView(
                 )
             }
 
-            items(pendingSuggestions, key = { "confirm_${it.id}" }) { suggestion ->
-                val targetPerson = peopleById[suggestion.suggestedPersonId]
-                val targetName = targetPerson?.takeIf { it.isNamed }?.displayName ?: "Person"
+            items(reviewSuggestionGroups, key = { "review_match_\${it.id}" }) { group ->
+                val targetPerson = peopleById[group.suggestedPersonId]
+                val groupFaceIds = remember(group.suggestions) { group.suggestions.map { it.id }.toSet() }
+                var selectedIds by remember(group.id, groupFaceIds) { mutableStateOf(emptySet<String>()) }
+                var expanded by remember(group.id) { mutableStateOf(true) }
+                val selectedSuggestions = remember(group.suggestions, selectedIds) {
+                    group.suggestions.filter { it.id in selectedIds }
+                }
+                val allSelected = groupFaceIds.isNotEmpty() && selectedIds.containsAll(groupFaceIds)
 
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            FaceCropThumbnail(
-                                mediaUri = suggestion.mediaUri,
-                                faceIndex = suggestion.faceIndex,
-                                engineId = engineId,
-                                size = 56.dp,
-                                shape = CircleShape
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
+                            if (targetPerson != null) {
+                                PersonAvatar(person = targetPerson, size = 52.dp)
+                            } else {
+                                Surface(
+                                    modifier = Modifier.size(52.dp),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.Person, contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                                    }
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
-                                    text = "$targetName?",
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    text = targetPerson?.takeIf { it.isNamed }?.displayName
+                                        ?: group.suggestedPersonName.ifBlank { "Person" },
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (targetPerson != null) {
-                                    Text(
-                                        text = "${targetPerson.faceCount} photos",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Text(
+                                    text = "\${group.suggestions.size} similar candidate \${if (group.suggestions.size == 1) "face" else "faces"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Best match \${group.bestSimilarityPercent}% · Average \${group.averageSimilarityPercent}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
-                            if (targetPerson != null) {
-                                PersonAvatar(person = targetPerson, size = 44.dp)
+                            IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(36.dp)) {
+                                Icon(
+                                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (expanded) "Collapse group" else "Expand group"
+                                )
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { onRejectSuggestion(suggestion) },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("No", maxLines = 1)
+                        if (expanded) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(group.suggestions, key = { it.id }) { suggestion ->
+                                    val isSelected = suggestion.id in selectedIds
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(
+                                            if (isSelected) 2.dp else 1.dp,
+                                            if (isSelected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier.width(96.dp).clickable {
+                                            selectedIds = if (isSelected) selectedIds - suggestion.id
+                                                else selectedIds + suggestion.id
+                                        }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(7.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.TopEnd) {
+                                                FaceCropThumbnail(
+                                                    mediaUri = suggestion.mediaUri,
+                                                    faceIndex = suggestion.faceIndex,
+                                                    engineId = engineId,
+                                                    size = 68.dp,
+                                                    shape = RoundedCornerShape(10.dp)
+                                                )
+                                                if (isSelected) {
+                                                    Icon(Icons.Default.CheckCircle, contentDescription = "Selected",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(22.dp).padding(2.dp))
+                                                }
+                                            }
+                                            Text(
+                                                text = "\${((1f - suggestion.distance).coerceIn(0f, 1f) * 100f).toInt()}%",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Quality \${(suggestion.quality.coerceIn(0f, 1f) * 100f).toInt()}%",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                            OutlinedButton(
-                                onClick = { onAssignOtherSuggestion(suggestion) },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Other", maxLines = 1)
+                                Text(
+                                    text = "\${selectedSuggestions.size} of \${group.suggestions.size} selected",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(onClick = {
+                                    selectedIds = if (allSelected) emptySet() else groupFaceIds
+                                }) {
+                                    Text(if (allSelected) "Clear" else "Select all")
+                                }
                             }
-                            Button(
-                                onClick = { onAcceptSuggestion(suggestion) },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                            ) {
-                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Yes", maxLines = 1)
+
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                OutlinedButton(
+                                    enabled = selectedSuggestions.isNotEmpty(),
+                                    onClick = { onRejectSuggestions(selectedSuggestions); selectedIds = emptySet() },
+                                    shape = CircleShape,
+                                    modifier = Modifier.weight(1f).height(38.dp)
+                                ) { Text("No", maxLines = 1) }
+                                OutlinedButton(
+                                    enabled = selectedSuggestions.isNotEmpty(),
+                                    onClick = { onAssignOtherSuggestions(selectedSuggestions) },
+                                    shape = CircleShape,
+                                    modifier = Modifier.weight(1f).height(38.dp)
+                                ) { Text("Other", maxLines = 1) }
+                                Button(
+                                    enabled = selectedSuggestions.isNotEmpty(),
+                                    onClick = { onAcceptSuggestions(selectedSuggestions); selectedIds = emptySet() },
+                                    shape = CircleShape,
+                                    modifier = Modifier.weight(1f).height(38.dp)
+                                ) { Text("Yes", maxLines = 1) }
                             }
                         }
                     }

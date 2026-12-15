@@ -286,8 +286,40 @@ data class ReviewSuggestion(
     val suggestedPersonName: String,
     val distance: Float,
     val status: String = "pending",
-    val engineId: String = BuffaloLFaceEngine.ENGINE_ID
-)
+    val engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+    val clusterId: String = "",
+    val embedding: FloatArray = FloatArray(0),
+    val confidence: Float = 1f,
+    val quality: Float = 1f
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ReviewSuggestion) return false
+        return id == other.id && faceId == other.faceId && mediaUri == other.mediaUri &&
+            faceIndex == other.faceIndex && suggestedPersonId == other.suggestedPersonId &&
+            suggestedPersonName == other.suggestedPersonName && distance == other.distance &&
+            status == other.status && engineId == other.engineId && clusterId == other.clusterId &&
+            confidence == other.confidence && quality == other.quality &&
+            embedding.contentEquals(other.embedding)
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + faceId.hashCode()
+        result = 31 * result + mediaUri.hashCode()
+        result = 31 * result + faceIndex
+        result = 31 * result + suggestedPersonId.hashCode()
+        result = 31 * result + suggestedPersonName.hashCode()
+        result = 31 * result + distance.hashCode()
+        result = 31 * result + status.hashCode()
+        result = 31 * result + engineId.hashCode()
+        result = 31 * result + clusterId.hashCode()
+        result = 31 * result + embedding.contentHashCode()
+        result = 31 * result + confidence.hashCode()
+        result = 31 * result + quality.hashCode()
+        return result
+    }
+}
 
 data class EngineComparisonFace(
     val faceIndex: Int,

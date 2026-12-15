@@ -2157,66 +2157,7 @@ private fun FilesRootDashboard(
             }
         }
 
-        // Power Tools & Smart Categories sit together cleanly without being split by Recent Folders
-        FilesQuickToolsRow(
-            trashCount = trashCount,
-            onOpenAnalyzer = onOpenAnalyzer,
-            onOpenDuplicates = onOpenDuplicates,
-            onOpenTrash = onOpenTrash,
-            onOpenStorageAccess = onOpenStorageAccess,
-            onOpenAppManager = onOpenAppManager,
-            onOpenEmptyCleaner = onOpenEmptyCleaner
-        )
-
-        // Smart Categories as 2-column Tiles matching AlbumsScreen's CollectionTile design
-        val categories = remember {
-            listOf(
-                Triple(FileCategory.IMAGES, Icons.Default.Image, "Photos & graphics"),
-                Triple(FileCategory.VIDEOS, Icons.Default.Videocam, "Clips & movies"),
-                Triple(FileCategory.AUDIO, Icons.Default.Audiotrack, "Music & voice"),
-                Triple(FileCategory.DOCUMENTS, Icons.Default.Description, "PDF & office"),
-                Triple(FileCategory.ARCHIVES, Icons.Default.Archive, "ZIP & TAR"),
-                Triple(FileCategory.APKS, Icons.Default.Apps, "Installers"),
-                Triple(FileCategory.LARGE_FILES, Icons.Default.Storage, "Over 50 MB"),
-                Triple(FileCategory.RECENT, Icons.Default.History, "Last 7 days")
-            )
-        }
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            categories.chunked(2).forEach { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    rowItems.forEach { (cat, icon, subtitle) ->
-                        val countValue = categoryCounts[cat]
-                        val countLabel = if (countValue != null) {
-                            "$countValue ${if (countValue == 1) "item" else "items"}"
-                        } else {
-                            subtitle
-                        }
-                        CollectionTile(
-                            title = cat.label,
-                            count = countLabel,
-                            icon = icon,
-                            iconTint = MaterialTheme.colorScheme.onSurface,
-                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            onClick = { onSelectCategory(cat) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("files_category_tile_${cat.name.lowercase(Locale.ROOT)}")
-                        )
-                    }
-                    if (rowItems.size == 1) {
-                        Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-
-        // User-pinned custom bookmarks only (no duplicate default Download/DCIM/Pictures/Documents/Movies/Music row)
+        // User-pinned custom bookmarks right below Storage for instant access
         if (customBookmarks.isNotEmpty()) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -2251,6 +2192,89 @@ private fun FilesRootDashboard(
                     }
                 }
             }
+        }
+
+        // Smart Categories as 2-column Tiles matching AlbumsScreen's CollectionTile design
+        val categories = remember {
+            listOf(
+                Triple(FileCategory.RECENT, Icons.Default.History, "Last 7 days"),
+                Triple(FileCategory.DOCUMENTS, Icons.Default.Description, "PDF & office"),
+                Triple(FileCategory.IMAGES, Icons.Default.Image, "Photos & graphics"),
+                Triple(FileCategory.VIDEOS, Icons.Default.Videocam, "Clips & movies"),
+                Triple(FileCategory.AUDIO, Icons.Default.Audiotrack, "Music & voice"),
+                Triple(FileCategory.ARCHIVES, Icons.Default.Archive, "ZIP & TAR"),
+                Triple(FileCategory.APKS, Icons.Default.Apps, "Installers"),
+                Triple(FileCategory.LARGE_FILES, Icons.Default.Storage, "Over 50 MB")
+            )
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Categories",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                categories.chunked(2).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowItems.forEach { (cat, icon, subtitle) ->
+                            val countValue = categoryCounts[cat]
+                            val countLabel = if (countValue != null) {
+                                "$countValue ${if (countValue == 1) "item" else "items"}"
+                            } else {
+                                subtitle
+                            }
+                            CollectionTile(
+                                title = cat.label,
+                                count = countLabel,
+                                icon = icon,
+                                iconTint = MaterialTheme.colorScheme.onSurface,
+                                iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                onClick = { onSelectCategory(cat) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("files_category_tile_${cat.name.lowercase(Locale.ROOT)}")
+                            )
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Power Tools grouped by purpose below Categories
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Tools",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
+            FilesQuickToolsRow(
+                trashCount = trashCount,
+                onOpenAnalyzer = onOpenAnalyzer,
+                onOpenDuplicates = onOpenDuplicates,
+                onOpenTrash = onOpenTrash,
+                onOpenStorageAccess = onOpenStorageAccess,
+                onOpenAppManager = onOpenAppManager,
+                onOpenEmptyCleaner = onOpenEmptyCleaner
+            )
         }
     }
 }

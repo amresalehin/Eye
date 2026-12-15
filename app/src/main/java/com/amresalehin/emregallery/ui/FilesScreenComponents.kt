@@ -654,10 +654,10 @@ fun FilesQuickToolsRow(
     val tools = listOf(
         FilesQuickToolTile("Analyzer", "Storage map", Icons.Default.BarChart, onOpenAnalyzer, "files_tool_analyzer"),
         FilesQuickToolTile("Duplicate", "Find copies", Icons.Default.Layers, onOpenDuplicates, "files_tool_duplicates"),
+        FilesQuickToolTile("Clean", "Empty folders", Icons.Default.DeleteSweep, onOpenEmptyCleaner, "files_tool_clean"),
         FilesQuickToolTile("Bin", if (trashCount > 0) "$trashCount items" else "Empty", Icons.Default.DeleteOutline, onOpenTrash, "files_tool_trash"),
-        FilesQuickToolTile("SAF", "Storage access", Icons.Default.Shield, onOpenStorageAccess, "files_tool_saf"),
         FilesQuickToolTile("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager"),
-        FilesQuickToolTile("Clean", "Empty folders", Icons.Default.DeleteSweep, onOpenEmptyCleaner, "files_tool_clean")
+        FilesQuickToolTile("SAF", "Storage access", Icons.Default.Shield, onOpenStorageAccess, "files_tool_saf")
     )
 
     Column(

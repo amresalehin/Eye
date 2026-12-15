@@ -387,7 +387,7 @@ private fun DigiKamReviewTabView(
         if (reviewSuggestionGroups.isNotEmpty()) {
             item(key = "review_confirm_header") {
                 Text(
-                    text = "Suggested identity matches · \${reviewSuggestionGroups.size} groups",
+                    text = "Suggested identity matches · ${reviewSuggestionGroups.size} groups",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -395,7 +395,7 @@ private fun DigiKamReviewTabView(
                 )
             }
 
-            items(reviewSuggestionGroups, key = { "review_match_\${it.id}" }) { group ->
+            items(reviewSuggestionGroups, key = { "review_match_${it.id}" }) { group ->
                 val targetPerson = peopleById[group.suggestedPersonId]
                 val groupFaceIds = remember(group.suggestions) { group.suggestions.map { it.id }.toSet() }
                 var selectedIds by remember(group.id, groupFaceIds) { mutableStateOf(emptySet<String>()) }
@@ -445,12 +445,12 @@ private fun DigiKamReviewTabView(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "\${group.suggestions.size} similar candidate \${if (group.suggestions.size == 1) "face" else "faces"}",
+                                    text = "${group.suggestions.size} similar candidate ${if (group.suggestions.size == 1) "face" else "faces"}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    text = "Best match \${group.bestSimilarityPercent}% · Average \${group.averageSimilarityPercent}%",
+                                    text = "Best match ${group.bestSimilarityPercent}% · Average ${group.averageSimilarityPercent}%",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -501,13 +501,13 @@ private fun DigiKamReviewTabView(
                                                 }
                                             }
                                             Text(
-                                                text = "\${((1f - suggestion.distance).coerceIn(0f, 1f) * 100f).toInt()}%",
+                                                text = "${((1f - suggestion.distance).coerceIn(0f, 1f) * 100f).toInt()}%",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = "Quality \${(suggestion.quality.coerceIn(0f, 1f) * 100f).toInt()}%",
+                                                text = "Quality ${(suggestion.quality.coerceIn(0f, 1f) * 100f).toInt()}%",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -522,7 +522,7 @@ private fun DigiKamReviewTabView(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "\${selectedSuggestions.size} of \${group.suggestions.size} selected",
+                                    text = "${selectedSuggestions.size} of ${group.suggestions.size} selected",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

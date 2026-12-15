@@ -13,12 +13,12 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -135,13 +135,9 @@ fun FilesScreen(
                 isOnLanding = false
             )
         }
-        if (!SafStorageBridge.isSafPath(targetPath)) {
-            FilesPreferencesStore.recordRecentDirectory(context, targetPath)
-        }
     }
 
     var customBookmarks by remember { mutableStateOf<List<QuickBookmark>>(emptyList()) }
-    var recentDirectories by remember { mutableStateOf<List<String>>(emptyList()) }
     var trashCount by remember { mutableIntStateOf(0) }
     var entries by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var folderSizesMap by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
@@ -214,7 +210,6 @@ fun FilesScreen(
                 withContext(Dispatchers.Main) { categoryCounts = updatedCounts }
             }
             FileExplorerToolsEngine.listInstalledApps(context, includeSystemApps = false)
-            FileExplorerToolsEngine.prewarmStorageTools(toolScanRoot, showHidden)
         }
     }
 
@@ -341,12 +336,8 @@ fun FilesScreen(
                 FileExplorerToolsEngine.listTrash(context).size
             )
         }
-        val loadedRecent = withContext(Dispatchers.IO) {
-            FilesPreferencesStore.loadRecentDirectories(context)
-        }
         storageVolumes = loadedVolumes
         customBookmarks = loadedBookmarks
-        recentDirectories = loadedRecent
         trashCount = trashed
         if (loadedVolumes.isNotEmpty() && loadedVolumes.none { it.rootPath == activeVolumeRoot }) {
             val fallback = loadedVolumes.first().rootPath
@@ -837,9 +828,16 @@ fun FilesScreen(
                 onNewTextFile = { createDialogIsFolder = false },
                 onToggleBookmark = {
                     if (!isOnLanding && activeCategory == null) {
-                        val added = FileExplorerEngine.toggleCustomBookmark(context, currentPath)
-                        customBookmarks = FileExplorerEngine.loadCustomBookmarks(context)
-                        onShowMessage(if (added) "Pinned folder to bookmarks" else "Removed from bookmarks")
+                        val targetPath = currentPath
+                        scope.launch {
+                            val (added, updatedBookmarks) = withContext(Dispatchers.IO) {
+                                val isAdded = FileExplorerEngine.toggleCustomBookmark(context, targetPath)
+                                val list = FileExplorerEngine.loadCustomBookmarks(context)
+                                isAdded to list
+                            }
+                            customBookmarks = updatedBookmarks
+                            onShowMessage(if (added) "Pinned folder to bookmarks" else "Removed from bookmarks")
+                        }
                     }
                 },
                 onNewTab = { openNewTab() },
@@ -999,8 +997,13 @@ fun FilesScreen(
                         onDelete = { deleteTargets = listOf(entry) },
                         onProperties = { propertiesTarget = entry },
                         onBookmarkToggled = { added ->
-                            customBookmarks = FileExplorerEngine.loadCustomBookmarks(context)
-                            onShowMessage(if (added) "Pinned \"${entry.name}\"" else "Removed bookmark")
+                            scope.launch {
+                                val updatedBookmarks = withContext(Dispatchers.IO) {
+                                    FileExplorerEngine.loadCustomBookmarks(context)
+                                }
+                                customBookmarks = updatedBookmarks
+                                onShowMessage(if (added) "Pinned \"${entry.name}\"" else "Removed bookmark")
+                            }
                         },
                         onMessage = onShowMessage,
                         onBusyChange = { isBusyOperation = it }
@@ -1024,13 +1027,11 @@ fun FilesScreen(
                                 FilesRootDashboard(
                                     volumes = storageVolumes,
                                     customBookmarks = customBookmarks,
-                                    recentDirectories = recentDirectories,
                                     categoryCounts = categoryCounts,
                                     trashCount = trashCount,
                                     onSelectVolume = { vol -> navigateToPath(vol.rootPath, vol.rootPath) },
                                     onSelectCategory = { cat -> updateActiveTab { it.copy(activeCategory = cat) } },
                                     onSelectBookmark = { bm -> navigateToPath(bm.path) },
-                                    onSelectRecentDir = { dirPath -> navigateToPath(dirPath) },
                                     onOpenAnalyzer = { activeToolScreen = FileExplorerToolScreen.ANALYZER },
                                     onOpenDuplicates = { activeToolScreen = FileExplorerToolScreen.DUPLICATES },
                                     onOpenTrash = { activeToolScreen = FileExplorerToolScreen.BIN },
@@ -1068,14 +1069,24 @@ fun FilesScreen(
                             } else {
                                 groupedEntries.forEach { group ->
                                     if (group.title != null) {
-                                        item(key = "group_header_${group.key}") {
+                                        item(key = "group_header_${group.key}", contentType = "group_header") {
                                             FilesGroupHeader(
                                                 title = group.title,
                                                 count = group.entries.size
                                             )
                                         }
                                     }
-                                    items(group.entries, key = { it.path }) { entry ->
+                                    items(
+                                        items = group.entries,
+                                        key = { it.path },
+                                        contentType = { entry ->
+                                            when {
+                                                entry.isDirectory -> "dir"
+                                                entry.isImage || entry.isVideo -> "media"
+                                                else -> "file"
+                                            }
+                                        }
+                                    ) { entry ->
                                         FileListRow(
                                             entry = entry,
                                             selected = entry.path in selectedPaths,
@@ -1132,7 +1143,8 @@ fun FilesScreen(
                                     if (group.title != null) {
                                         item(
                                             key = "group_header_grid_${group.key}",
-                                            span = { GridItemSpan(maxLineSpan) }
+                                            span = { GridItemSpan(maxLineSpan) },
+                                            contentType = "group_header"
                                         ) {
                                             FilesGroupHeader(
                                                 title = group.title,
@@ -1140,7 +1152,17 @@ fun FilesScreen(
                                             )
                                         }
                                     }
-                                    gridItems(group.entries, key = { it.path }) { entry ->
+                                    gridItems(
+                                        items = group.entries,
+                                        key = { it.path },
+                                        contentType = { entry ->
+                                            when {
+                                                entry.isDirectory -> "dir"
+                                                entry.isImage || entry.isVideo -> "media"
+                                                else -> "file"
+                                            }
+                                        }
+                                    ) { entry ->
                                         FileGridCard(
                                             entry = entry,
                                             gridColumns = effectiveColumns,
@@ -1844,8 +1866,12 @@ private fun handleSingleFileAction(
             }
         }
         SingleFileAction.BOOKMARK -> {
-            val added = FileExplorerEngine.toggleCustomBookmark(context, entry.path)
-            onBookmarkToggled(added)
+            scope.launch {
+                val added = withContext(Dispatchers.IO) {
+                    FileExplorerEngine.toggleCustomBookmark(context, entry.path)
+                }
+                onBookmarkToggled(added)
+            }
         }
         SingleFileAction.PROPERTIES -> onProperties()
         SingleFileAction.DELETE -> onDelete()
@@ -2034,13 +2060,11 @@ private fun FilesGroupHeader(
 private fun FilesRootDashboard(
     volumes: List<StorageVolumeInfo>,
     customBookmarks: List<QuickBookmark>,
-    recentDirectories: List<String>,
     categoryCounts: Map<FileCategory, Int>,
     trashCount: Int,
     onSelectVolume: (StorageVolumeInfo) -> Unit,
     onSelectCategory: (FileCategory) -> Unit,
     onSelectBookmark: (QuickBookmark) -> Unit,
-    onSelectRecentDir: (String) -> Unit,
     onOpenAnalyzer: () -> Unit,
     onOpenDuplicates: () -> Unit,
     onOpenTrash: () -> Unit,
@@ -2052,24 +2076,6 @@ private fun FilesRootDashboard(
         modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Recently visited folders row immediately below the top search bar
-        if (recentDirectories.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("files_recent_folders_row")
-            ) {
-                items(recentDirectories.take(8), key = { it }) { dirPath ->
-                    val label = File(dirPath).name.ifBlank { dirPath }
-                    SuggestionChip(
-                        onClick = { onSelectRecentDir(dirPath) },
-                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        icon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    )
-                }
-            }
-        }
 
         // Full-width tappable storage overview card(s) that open the volume root
         if (volumes.isNotEmpty()) {
@@ -2388,6 +2394,10 @@ private fun FileItemOptionsMenu(
     }
 }
 
+private val fileRowDateFormatter = ThreadLocal.withInitial {
+    SimpleDateFormat("d MMM yyyy", Locale.ENGLISH)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileListRow(
@@ -2403,7 +2413,7 @@ private fun FileListRow(
     onAction: (SingleFileAction) -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val dateFormatter = remember { SimpleDateFormat("d MMM yyyy", Locale.ENGLISH) }
+    val dateFormatter = fileRowDateFormatter.get()!!
 
     val compactMetric = remember(entry, folderSizeBytes) {
         if (entry.isDirectory) {
@@ -2546,12 +2556,14 @@ private fun FileListRow(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    FileItemOptionsMenu(
-                        entry = entry,
-                        expanded = menuExpanded,
-                        onDismiss = { menuExpanded = false },
-                        onAction = onAction
-                    )
+                    if (menuExpanded) {
+                        FileItemOptionsMenu(
+                            entry = entry,
+                            expanded = true,
+                            onDismiss = { menuExpanded = false },
+                            onAction = onAction
+                        )
+                    }
                 }
             }
         }
@@ -2669,12 +2681,14 @@ private fun FileGridCard(
                                 )
                             }
                         }
-                        FileItemOptionsMenu(
-                            entry = entry,
-                            expanded = menuExpanded,
-                            onDismiss = { menuExpanded = false },
-                            onAction = onAction
-                        )
+                        if (menuExpanded) {
+                            FileItemOptionsMenu(
+                                entry = entry,
+                                expanded = true,
+                                onDismiss = { menuExpanded = false },
+                                onAction = onAction
+                            )
+                        }
                     }
                 }
             }
@@ -2693,8 +2707,11 @@ private fun FileGridCard(
                     },
                     fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (entry.isHidden) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurface,
-                    maxLines = if (gridColumns >= 4) 1 else 2,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 if (showSecondaryLine) {
                     Text(

@@ -1431,7 +1431,6 @@ fun HomeScreen(
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().uri}" },
                             contentType = { if (isTrueMosaic) "mosaic_quilt" else "photo_row" }
                         ) { rowIndex ->
-                            Box(modifier = Modifier.animateItem()) {
                             if (isTrueMosaic) {
                                 TrueMosaicRow(
                                     items = rowChunks[rowIndex],
@@ -1469,7 +1468,6 @@ fun HomeScreen(
                                         }
                                     }
                                 )
-                            }
                             }
                         }
                     }

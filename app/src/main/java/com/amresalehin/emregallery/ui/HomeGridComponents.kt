@@ -263,12 +263,13 @@ private fun calculateFastScrollbarGeometry(
 private fun fastScrollbarMetrics(
     geometry: FastScrollbarGeometry,
     firstVisibleItemIndex: Int,
-    firstVisibleItemScrollOffset: Int
+    firstVisibleItemScrollOffset: Int,
+    currentFirstVisibleItemSizePx: Float = geometry.firstVisibleItemSizePx
 ): FastScrollbarMetrics {
     if (!geometry.canScroll || geometry.totalItemsCount <= 0) return FastScrollbarMetrics()
 
     val subItemFraction = (
-        firstVisibleItemScrollOffset.toFloat() / geometry.firstVisibleItemSizePx
+        firstVisibleItemScrollOffset.toFloat() / currentFirstVisibleItemSizePx.coerceAtLeast(1f)
     ).coerceIn(0f, 1f)
     val continuousIndex = firstVisibleItemIndex.toFloat() + subItemFraction
     val scrollFraction = (continuousIndex / geometry.maxIndex).coerceIn(0f, 1f)
@@ -513,7 +514,18 @@ internal fun HomeFastScrollbar(
                     )
                 }.conflate().collect { (geometry, index, offset) ->
                     withFrameNanos { }
-                    scrollbarMetricsState.value = fastScrollbarMetrics(geometry, index, offset)
+                    val liveFirstItemSize = listState.layoutInfo.visibleItemsInfo
+                        .firstOrNull()
+                        ?.size
+                        ?.takeIf { it > 0 }
+                        ?.toFloat()
+                        ?: geometry.firstVisibleItemSizePx
+                    scrollbarMetricsState.value = fastScrollbarMetrics(
+                        geometry = geometry,
+                        firstVisibleItemIndex = index,
+                        firstVisibleItemScrollOffset = offset,
+                        currentFirstVisibleItemSizePx = liveFirstItemSize
+                    )
                 }
             }
 

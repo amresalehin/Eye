@@ -140,12 +140,14 @@ fun StorageAnalyzerScreen(
     onBack: () -> Unit
 ) {
     var report by remember(rootPath, showHidden) { mutableStateOf<StorageAnalysisReport?>(null) }
-    var loading by remember(rootPath, showHidden) { mutableStateOf(true) }
+    var hasStartedScan by remember(rootPath, showHidden) { mutableStateOf(false) }
+    var loading by remember(rootPath, showHidden) { mutableStateOf(false) }
     var errorMessage by remember(rootPath, showHidden) { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(rootPath, showHidden, reloadKey) {
+    LaunchedEffect(rootPath, showHidden, hasStartedScan, reloadKey) {
+        if (!hasStartedScan) return@LaunchedEffect
         loading = true
         errorMessage = null
         val result = withContext(Dispatchers.IO) {
@@ -173,6 +175,7 @@ fun StorageAnalyzerScreen(
                     IconButton(
                         onClick = {
                             FileExplorerToolsEngine.invalidateToolScanCache(rootPath)
+                            hasStartedScan = true
                             reloadKey++
                         },
                         enabled = !loading
@@ -189,6 +192,54 @@ fun StorageAnalyzerScreen(
                 .padding(innerPadding)
         ) {
             when {
+                !hasStartedScan && !loading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.size(68.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Storage,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Storage Analyzer",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Scan $rootPath to inspect category sizes, largest folders, and largest files.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = {
+                                    hasStartedScan = true
+                                    reloadKey++
+                                }
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Start scan")
+                            }
+                        }
+                    }
+                }
                 loading -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
@@ -484,12 +535,14 @@ fun DuplicateFinderScreen(
 ) {
     var groups by remember(rootPath, showHidden) { mutableStateOf<List<DuplicateGroup>>(emptyList()) }
     var selectedPaths by remember(rootPath, showHidden) { mutableStateOf<Set<String>>(emptySet()) }
-    var loading by remember(rootPath, showHidden) { mutableStateOf(true) }
+    var hasStartedScan by remember(rootPath, showHidden) { mutableStateOf(false) }
+    var loading by remember(rootPath, showHidden) { mutableStateOf(false) }
     var errorMessage by remember(rootPath, showHidden) { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(rootPath, showHidden, reloadKey) {
+    LaunchedEffect(rootPath, showHidden, hasStartedScan, reloadKey) {
+        if (!hasStartedScan) return@LaunchedEffect
         loading = true
         errorMessage = null
         val result = withContext(Dispatchers.IO) {
@@ -519,16 +572,17 @@ fun DuplicateFinderScreen(
         topBar = {
             FileToolFloatingTopBar(
                 title = "Duplicate Finder",
-                subtitle = if (loading) {
-                    "Scanning $rootPath…"
-                } else {
-                    "${groups.size} groups · ${if (totalReclaimable > 0L) formatBytes(totalReclaimable) else "0 B"} reclaimable"
+                subtitle = when {
+                    loading -> "Scanning $rootPath…"
+                    !hasStartedScan -> rootPath
+                    else -> "${groups.size} groups · ${if (totalReclaimable > 0L) formatBytes(totalReclaimable) else "0 B"} reclaimable"
                 },
                 onBack = onBack,
                 actions = {
                     IconButton(
                         onClick = {
                             FileExplorerToolsEngine.invalidateToolScanCache(rootPath)
+                            hasStartedScan = true
                             reloadKey++
                         },
                         enabled = !loading
@@ -539,7 +593,7 @@ fun DuplicateFinderScreen(
             )
         },
         bottomBar = {
-            if (!loading && groups.isNotEmpty()) {
+            if (hasStartedScan && !loading && groups.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     tonalElevation = 2.dp
@@ -592,6 +646,54 @@ fun DuplicateFinderScreen(
                 .padding(innerPadding)
         ) {
             when {
+                !hasStartedScan && !loading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.size(68.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Duplicate Finder",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Scan $rootPath to find identical files by size and content hash.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = {
+                                    hasStartedScan = true
+                                    reloadKey++
+                                }
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Start scan")
+                            }
+                        }
+                    }
+                }
                 loading -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
@@ -1369,11 +1471,13 @@ fun EmptyFolderCleanerScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var emptyFolders by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
-    var scanning by remember { mutableStateOf(true) }
+    var hasStartedScan by remember(rootPath) { mutableStateOf(false) }
+    var scanning by remember(rootPath) { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(rootPath, reloadKey) {
+    LaunchedEffect(rootPath, hasStartedScan, reloadKey) {
+        if (!hasStartedScan) return@LaunchedEffect
         scanning = true
         emptyFolders = withContext(Dispatchers.IO) {
             FileExplorerToolsEngine.findEmptyFolders(rootPath, includeHidden = false)
@@ -1389,16 +1493,17 @@ fun EmptyFolderCleanerScreen(
         topBar = {
             FileToolFloatingTopBar(
                 title = "Empty Folder Cleaner",
-                subtitle = if (scanning) {
-                    "Scanning $rootPath…"
-                } else {
-                    "${emptyFolders.size} empty ${if (emptyFolders.size == 1) "folder" else "folders"}"
+                subtitle = when {
+                    scanning -> "Scanning $rootPath…"
+                    !hasStartedScan -> rootPath
+                    else -> "${emptyFolders.size} empty ${if (emptyFolders.size == 1) "folder" else "folders"}"
                 },
                 onBack = onBack,
                 actions = {
                     IconButton(
                         onClick = {
                             FileExplorerToolsEngine.invalidateToolScanCache(rootPath)
+                            hasStartedScan = true
                             reloadKey++
                         },
                         enabled = !scanning && !deleting
@@ -1409,7 +1514,7 @@ fun EmptyFolderCleanerScreen(
             )
         },
         bottomBar = {
-            if (!scanning && emptyFolders.isNotEmpty()) {
+            if (hasStartedScan && !scanning && emptyFolders.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     tonalElevation = 2.dp
@@ -1450,6 +1555,54 @@ fun EmptyFolderCleanerScreen(
                 .padding(innerPadding)
         ) {
             when {
+                !hasStartedScan && !scanning -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.size(68.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteSweep,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Empty Folder Cleaner",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Scan $rootPath to find empty directories safe to remove.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = {
+                                    hasStartedScan = true
+                                    reloadKey++
+                                }
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Start scan")
+                            }
+                        }
+                    }
+                }
                 scanning -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()

@@ -1,6 +1,10 @@
 "use strict";
 
 var vwParams = new URLSearchParams(location.search);
+var vwTheme = vwParams.get("theme");
+if (vwTheme === "dark" || vwTheme === "light") {
+  document.documentElement.dataset.vwTheme = vwTheme;
+}
 var vwName = vwParams.get("name") || "file";
 var vwExt = (vwParams.get("ext") || "").toLowerCase();
 

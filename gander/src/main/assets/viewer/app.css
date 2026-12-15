@@ -13,6 +13,8 @@
   --vw-ground: #F6F6F6;
   --vw-card: #FFFFFF;
   --vw-ink: #141414;
+  --vw-muted: #444444;
+  --vw-line: #D0D0D0;
   --vw-accent: #202020;
   --vw-accent-ink: #FFFFFF;
   --vw-error-ink: #B3261E;
@@ -238,11 +240,25 @@ body {
  * separately: night mode, issue #19, which lives in pdf.html because it is a colour
  * matrix over the finished page rather than anything a stylesheet can say.
  */
+html[data-vw-theme="dark"] {
+  --vw-ground: #101010;
+  --vw-card: #1E1E1E;
+  --vw-ink: #EDEDED;
+  --vw-muted: #C0C0C0;
+  --vw-line: #404040;
+  --vw-accent: #EEEEEE;
+  --vw-accent-ink: #161616;
+  --vw-error-ink: #F2B8B5;
+  --vw-shadow: rgba(0, 0, 0, 0.5);
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-vw-theme="light"]) {
     --vw-ground: #101010;
     --vw-card: #1E1E1E;
     --vw-ink: #EDEDED;
+    --vw-muted: #C0C0C0;
+    --vw-line: #404040;
     --vw-accent: #EEEEEE;
     --vw-accent-ink: #161616;
     --vw-error-ink: #F2B8B5;

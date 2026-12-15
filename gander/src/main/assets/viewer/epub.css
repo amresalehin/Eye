@@ -7,18 +7,25 @@
  * has no night mode of its own: see test_theme.py for the two families.
  */
 :root {
-  --epub-paper: #ffffff;
-  --epub-ink: #1E1B15;
-  --epub-quiet: #6B655A;
-  --epub-line: #E2DDD2;
+  --epub-paper: #FFFFFF;
+  --epub-ink: #141414;
+  --epub-quiet: #444444;
+  --epub-line: #D0D0D0;
+}
+
+html[data-vw-theme="dark"] {
+  --epub-paper: #101010;
+  --epub-ink: #EDEDED;
+  --epub-quiet: #C0C0C0;
+  --epub-line: #404040;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --epub-paper: #17130A;
-    --epub-ink: #E7E2D9;
-    --epub-quiet: #A8A294;
-    --epub-line: #3A362D;
+  :root:not([data-vw-theme="light"]) {
+    --epub-paper: #101010;
+    --epub-ink: #EDEDED;
+    --epub-quiet: #C0C0C0;
+    --epub-line: #404040;
   }
 }
 
@@ -50,7 +57,6 @@ body { font-family: sans-serif; }
 /* The ink a chapter inherits where the book names none of its own */
 #book {
   display: block;
-  color: #1E1B15;
   color: var(--epub-ink);
 }
 
@@ -80,7 +86,6 @@ body { font-family: sans-serif; }
   font-size: 15px;
   font-size: calc(15px * var(--epub-own, 1));
   font-weight: 500;
-  color: #af2d18;
   color: var(--vw-accent);
 }
 

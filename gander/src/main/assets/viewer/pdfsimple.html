@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="pdf-pages.css">
 <style>
   /* The surround pdf.html reads a page against, so the two views look alike around it. */
-  body { background: #48443D; }
+  body { background: var(--vw-ground); }
   /* The app zooms a double tap itself, in DoubleTapZoom.kt, as it does in pdf.html. */
   html { touch-action: manipulation; }
 
@@ -60,7 +60,7 @@
     text-align: center;
     padding: 0 calc(16px * var(--vw-zoom));
     font-size: calc(15px * var(--vw-zoom));
-    color: #5E5A52;
+    color: var(--vw-muted);
   }
 
   /* Said at the foot of a document longer than one column of pages can hold. */
@@ -68,7 +68,7 @@
     margin: calc(8px * var(--vw-zoom)) calc(16px * var(--vw-zoom)) calc(16px * var(--vw-zoom));
     text-align: center;
     font-size: calc(15px * var(--vw-zoom));
-    color: #E7E2D9;
+    color: var(--vw-muted);
   }
 
   /* Night mode, the rest of it in pdf-pages.css. The pictures come turned over from Gander. */
@@ -76,11 +76,11 @@
     box-shadow: 0 calc(-1 * var(--pg-edge)) 0 var(--pg-edge-colour),
                 0 var(--pg-edge) 0 var(--pg-edge-colour);
   }
-  html.vw-night .pg-note { color: #A39E94; }
-  html.vw-night .vw-status { background: #2D2A23; color: #E7E2D9; }
+  html.vw-night .pg-note { color: #C0C0C0; }
+  html.vw-night .vw-status { background: #1E1E1E; color: #EDEDED; }
   html.vw-night .vw-status.vw-error { border-left-color: #F2B8B5; }
   html.vw-night .vw-error-title { color: #F2B8B5; }
-  html.vw-night .vw-elsewhere-btn { background: #FFB39E; color: #650B00; }
+  html.vw-night .vw-elsewhere-btn { background: #EEEEEE; color: #161616; }
 
   /* pdf.html's, for the same reason: with no viewport meta, app.css's cards are scaled back up. */
   :root { --vw-zoom: 2.75; }

@@ -9,34 +9,34 @@
 <title>Markdown</title>
 <link rel="stylesheet" href="app.css">
 <style>
-  body { background: #ffffff; }
+  body { background: #FFFFFF; }
   #content {
     max-width: 46em;
     margin: 0 auto;
     padding: 16px 18px 48px;
     font-size: 15px;
     line-height: 1.6;
-    color: #24292f;
+    color: #141414;
     word-wrap: break-word;
   }
   #content h1, #content h2 {
-    border-bottom: 1px solid #d0d7de;
+    border-bottom: 1px solid #D0D0D0;
     padding-bottom: 0.3em;
     margin-top: 1.4em;
   }
   #content h1:first-child { margin-top: 0.2em; }
-  #content a { color: #0969da; }
+  #content a { color: #202020; text-decoration: underline; }
   #content code {
     font-family: "Roboto Mono", Menlo, monospace;
     font-size: 85%;
-    background: #f0f2f4;
+    background: #F0F0F0;
     padding: 0.2em 0.4em;
     border-radius: 5px;
   }
   /* A long line of code wraps, as a text file's lines do, rather than leaving the block to be
      scrolled sideways (#97) */
   #content pre {
-    background: #f6f8fa;
+    background: #F6F6F6;
     border-radius: 8px;
     padding: 12px;
     white-space: pre-wrap;
@@ -46,12 +46,12 @@
   #content blockquote {
     margin: 0;
     padding: 0 1em;
-    border-inline-start: 4px solid #d0d7de;
-    color: #57606a;
+    border-inline-start: 4px solid #D0D0D0;
+    color: #444444;
   }
   #content table { border-collapse: collapse; display: block; overflow-x: auto; }
-  #content th, #content td { border: 1px solid #d0d7de; padding: 5px 12px; }
-  #content th { background: #f6f8fa; }
+  #content th, #content td { border: 1px solid #D0D0D0; padding: 5px 12px; }
+  #content th { background: #F6F6F6; }
   #content img { max-width: 100%; }
   /* A to-do item's checkbox stands where its bullet would, as on GitHub (md.js markToDos). In px,
      as the list's indent is: the text size scales a checkbox's font, and an em would pull the box
@@ -62,20 +62,33 @@
   /* A picture the file offers for one theme only: on paper, the light one */
   @media print, (prefers-color-scheme: light) { #content img[data-vw-only="dark"] { display: none; } }
   @media screen and (prefers-color-scheme: dark) { #content img[data-vw-only="light"] { display: none; } }
-  #content hr { border: 0; border-top: 2px solid #d0d7de; }
+  #content hr { border: 0; border-top: 2px solid #D0D0D0; }
   /* A formula wider than the screen scrolls on its own, as a table does */
   #content .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.2em 0; }
   /* Screen only, so a page printed from a dark phone comes out black on white */
+  @media screen {
+    html[data-vw-theme="dark"] body { background: #101010; }
+    html[data-vw-theme="dark"] #content { color: #EDEDED; }
+    html[data-vw-theme="dark"] #content h1, html[data-vw-theme="dark"] #content h2 { border-color: #404040; }
+    html[data-vw-theme="dark"] #content a { color: #EEEEEE; }
+    html[data-vw-theme="dark"] #content code { background: #262626; }
+    html[data-vw-theme="dark"] #content pre { background: #1E1E1E; }
+    html[data-vw-theme="dark"] #content blockquote { border-color: #404040; color: #C0C0C0; }
+    html[data-vw-theme="dark"] #content th, html[data-vw-theme="dark"] #content td { border-color: #404040; }
+    html[data-vw-theme="dark"] #content th { background: #1E1E1E; }
+    html[data-vw-theme="dark"] #content hr { border-top-color: #404040; }
+  }
   @media screen and (prefers-color-scheme: dark) {
-    body { background: var(--vw-ground); }
-    #content { color: #e6edf3; }
-    #content h1, #content h2 { border-color: #30363d; }
-    #content a { color: #4493f8; }
-    #content code { background: #1f242c; }
-    #content pre { background: #161b22; }
-    #content blockquote { border-color: #30363d; color: #9198a1; }
-    #content th, #content td { border-color: #30363d; }
-    #content th { background: #161b22; }
+    :root:not([data-vw-theme="light"]) body { background: #101010; }
+    :root:not([data-vw-theme="light"]) #content { color: #EDEDED; }
+    :root:not([data-vw-theme="light"]) #content h1, :root:not([data-vw-theme="light"]) #content h2 { border-color: #404040; }
+    :root:not([data-vw-theme="light"]) #content a { color: #EEEEEE; }
+    :root:not([data-vw-theme="light"]) #content code { background: #262626; }
+    :root:not([data-vw-theme="light"]) #content pre { background: #1E1E1E; }
+    :root:not([data-vw-theme="light"]) #content blockquote { border-color: #404040; color: #C0C0C0; }
+    :root:not([data-vw-theme="light"]) #content th, :root:not([data-vw-theme="light"]) #content td { border-color: #404040; }
+    :root:not([data-vw-theme="light"]) #content th { background: #1E1E1E; }
+    :root:not([data-vw-theme="light"]) #content hr { border-top-color: #404040; }
   }
   /* On paper nothing scrolls, so a wide table or formula runs on to the next line */
   @media print {

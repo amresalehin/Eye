@@ -81,6 +81,7 @@ class GanderDocumentController(
     private var printLocked = false
     private var covered = false
     private var nightModeEnabled = false
+    private var currentAppDarkTheme = false
 
     private var positionKey: String? = null
     private var currentPage = 0
@@ -108,13 +109,15 @@ class GanderDocumentController(
         topBarHeightDp: Int,
         footRoomDp: Int,
         initialNightMode: Boolean? = null,
-        askedSimple: Boolean = false
+        askedSimple: Boolean = false,
+        appDarkTheme: Boolean = false
     ) {
         val web = webView ?: return
         if (destroyed) return
 
         currentUri = uri
         currentName = name
+        currentAppDarkTheme = appDarkTheme
         printLocked = false
         covered = false
         currentPage = 0
@@ -203,6 +206,7 @@ class GanderDocumentController(
                     topBarHeightDp = topBarHeightDp,
                     footRoomDp = footRoomDp,
                     initialNightMode = initialNightMode,
+                    appDarkTheme = appDarkTheme,
                     floorParams = floorParams,
                     cardOffersSimple = cardOffersSimple,
                     chromiumMajor = major
@@ -225,6 +229,7 @@ class GanderDocumentController(
         topBarHeightDp: Int,
         footRoomDp: Int,
         initialNightMode: Boolean?,
+        appDarkTheme: Boolean,
         floorParams: String,
         cardOffersSimple: Boolean,
         chromiumMajor: Int?
@@ -369,6 +374,7 @@ class GanderDocumentController(
             "?name=${Uri.encode(name)}&ext=${Uri.encode(ext)}&ranged=$ranged" +
             (if (total > 0) "&length=$total" else "") +
             "&night=${if (night) 1 else 0}" +
+            "&theme=${if (appDarkTheme) "dark" else "light"}" +
             (if (resumeAt > 1) "&resume=$resumeAt" else "") +
             (placeAt?.let { "&at=${it.chapter}.${it.past}" } ?: "") +
             (if (kind == FileKind.EPUB || kind == FileKind.XLSX) "&type=$phoneTextZoom" else "") +
@@ -432,7 +438,8 @@ class GanderDocumentController(
                         topBarHeightDp = topBarHeightDp,
                         footRoomDp = footRoomDp,
                         initialNightMode = nightModeEnabled,
-                        askedSimple = true
+                        askedSimple = true,
+                        appDarkTheme = currentAppDarkTheme
                     )
                 }
                 is PortMessage.Reflows -> Unit
@@ -493,6 +500,16 @@ class GanderDocumentController(
             webView?.clearMatches()
         }
         callbacks.onSearchCount(0, 0, true)
+    }
+
+    fun setAppTheme(dark: Boolean) {
+        if (destroyed) return
+        currentAppDarkTheme = dark
+        val mode = if (dark) "dark" else "light"
+        webView?.evaluateJavascript(
+            "document.documentElement.dataset.vwTheme = '$mode';",
+            null
+        )
     }
 
     fun setNightMode(enabled: Boolean) {

@@ -1,5 +1,7 @@
 package com.amresalehin.emregallery.ui
 
+import com.amresalehin.emregallery.ui.theme.LocalEmreGalleryDarkTheme
+
 import android.graphics.Bitmap
 import android.media.MediaPlayer
 import androidx.compose.animation.AnimatedVisibility
@@ -578,7 +580,7 @@ private fun PdfViewerContent(
             else -> formatBytes(entry.sizeBytes)
         },
         onBack = onBack,
-        backgroundColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        backgroundColor = if (LocalEmreGalleryDarkTheme.current) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainerLow,
         showChrome = showControls,
         topActions = {
             IconButton(onClick = onOpenInGander, modifier = Modifier.size(40.dp)) {

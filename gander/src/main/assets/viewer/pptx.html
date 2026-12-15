@@ -22,7 +22,7 @@
 
   /* Warm, and lightness-matched to the Blue Grey 900 it replaces: L* 20.1 against
      20.0, so a slide stands off its ground exactly as far as it did. */
-  body { background: #343029; }
+  body { background: var(--vw-ground); }
 
   /*
    * Centres a deck shorter than the screen, as pdf.html does a page, but against --vw-fit
@@ -94,9 +94,9 @@
     height: 100%;
     overflow: hidden;
     padding: 0.4em 0.6em;
-    border: 2px solid #b8b3a7;
-    background: #f7f5f0;
-    color: #5c574c;
+    border: 2px solid var(--vw-line);
+    background: var(--vw-ground);
+    color: var(--vw-muted);
     font-family: Roboto, sans-serif;
     font-weight: normal;
     font-style: normal;

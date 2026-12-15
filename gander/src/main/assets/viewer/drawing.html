@@ -13,9 +13,10 @@
      colour 7 is the ink either way, black on white and white on dark. drawing.js reads the ground
      and the ink back from here, so they are said only here. */
   html, body { height: 100%; overflow: hidden; }
-  body { background: #ffffff; color: #1E1B15; }
+  body { background: #FFFFFF; color: #141414; }
+  html[data-vw-theme="dark"] body { background: #101010; color: #EDEDED; }
   @media (prefers-color-scheme: dark) {
-    body { background: #17130A; color: #E7E2D9; }
+    :root:not([data-vw-theme="light"]) body { background: #101010; color: #EDEDED; }
   }
 
   /* The whole screen, and every touch on it the page's: moving and pinching are the drawing's,

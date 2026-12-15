@@ -202,10 +202,10 @@ internal fun DocumentViewerContent(
         }
     }
 
-    val viewerBackdropColor = if (nightMode || appDarkTheme) {
-        MaterialTheme.colorScheme.surfaceContainerLowest
-    } else {
-        MaterialTheme.colorScheme.surface
+    val viewerBackdropColor = when {
+        nightMode -> Color(0xFF101010)
+        appDarkTheme -> MaterialTheme.colorScheme.background
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
 
     FileViewerFloatingScaffold(
@@ -348,12 +348,14 @@ internal fun DocumentViewerContent(
                                         mime = entry.mimeType.ifBlank { null },
                                         topBarHeightDp = topBarClearanceDp,
                                         footRoomDp = footClearanceDp,
-                                        initialNightMode = appDarkTheme
+                                        initialNightMode = appDarkTheme,
+                                        appDarkTheme = appDarkTheme
                                     )
                                 }
                             },
                             update = { webView ->
                                 webView.setBackgroundColor(viewerBackdropColor.toArgb())
+                                controller.setAppTheme(appDarkTheme)
                             }
                         )
                     }

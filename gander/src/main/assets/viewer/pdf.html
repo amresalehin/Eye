@@ -24,7 +24,7 @@
      matched on lightness rather than picked by eye: this is L* 29.0 where the Blue Grey
      700 it replaces was 29.1, so a page sits against exactly as much contrast as it did
      before and only the temperature has moved. */
-  body { background: #48443D; }
+  body { background: var(--vw-ground); }
 
   /* Turns off Chromium's own double tap zoom, which fits the block under the finger to the
      screen and so took a page, one block as wide as the screen, in by a fifth. The app zooms a
@@ -146,13 +146,13 @@
    * The values are app.css's own night tokens, so a phone that is in dark mode sees
    * no change and the two routes agree.
    */
-  html.vw-night .vw-status { background: #2D2A23; color: #E7E2D9; }
+  html.vw-night .vw-status { background: #1E1E1E; color: #EDEDED; }
   html.vw-night .vw-status.vw-error { border-left-color: #F2B8B5; }
   html.vw-night .vw-error-title { color: #F2B8B5; }
-  html.vw-night .vw-elsewhere-btn { background: #FFB39E; color: #650B00; }
-  html.vw-night .vw-ask-input { background: #17130A; color: #E7E2D9; border-color: #6B6250; }
+  html.vw-night .vw-elsewhere-btn { background: #EEEEEE; color: #161616; }
+  html.vw-night .vw-ask-input { background: #101010; color: #EDEDED; border-color: #404040; }
   html.vw-night .vw-ask-alert { color: #F2B8B5; }
-  html.vw-night .vw-ask-btn, html.vw-night .vw-simple-btn { background: #FFB39E; color: #650B00; }
+  html.vw-night .vw-ask-btn, html.vw-night .vw-simple-btn { background: #EEEEEE; color: #161616; }
 
   /* Holds the filter and nothing else. Copied from how pdf.js hides the filters its
      own high-contrast mode builds, because that is the same engine resolving the same
@@ -488,10 +488,10 @@
     box-sizing: border-box;
     min-height: calc(48px * var(--vw-zoom));
     padding: 0 calc(10px * var(--vw-zoom));
-    border: calc(1px * var(--vw-zoom)) solid #CFC5B2;
+    border: calc(1px * var(--vw-zoom)) solid var(--vw-line);
     border-radius: calc(6px * var(--vw-zoom));
-    background: #fff;
-    color: #1E1B15;
+    background: var(--vw-card);
+    color: var(--vw-ink);
   }
   .vw-ask-btn {
     flex: 0 0 auto;
@@ -540,8 +540,9 @@
   /* A phone in dark mode darkens the card through app.css's tokens, and the field with it, or the
      field stays white on a dark card and the retry line, in the light theme's red, all but vanishes
      on it: 1.6 to 1 against the card, measured on a Galaxy S24. */
+  html[data-vw-theme="dark"] .vw-ask-input { background: #101010; color: #EDEDED; border-color: #404040; }
   @media (prefers-color-scheme: dark) {
-    .vw-ask-input { background: #17130A; color: #E7E2D9; border-color: #6B6250; }
+    :root:not([data-vw-theme="light"]) .vw-ask-input { background: #101010; color: #EDEDED; border-color: #404040; }
   }
 </style>
 </head>

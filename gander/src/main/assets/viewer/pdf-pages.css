@@ -26,10 +26,10 @@
  */
 html.vw-night {
   --pg-edge: calc(1px * var(--vw-zoom));
-  --pg-edge-colour: #474747;
+  --pg-edge-colour: #404040;
 }
-html.vw-night body { background: #000; }
+html.vw-night body { background: #101010; }
 html.vw-night .pg {
-  background: #000;
+  background: #101010;
   box-shadow: 0 calc(-1 * var(--pg-edge)) 0 var(--pg-edge-colour);
 }

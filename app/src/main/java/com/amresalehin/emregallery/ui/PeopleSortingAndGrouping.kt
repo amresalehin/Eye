@@ -1,0 +1,115 @@
+package com.amresalehin.emregallery.ui
+
+import com.amresalehin.emregallery.face.PersonSummary
+import java.util.Locale
+
+/** A stable initial key for named people; unnamed/invalid names share the final # group. */
+internal fun peopleInitialKey(person: PersonSummary): String {
+    if (!person.isNamed) return "#"
+    val first = person.displayName.trim().firstOrNull { !it.isWhitespace() } ?: return "#"
+    return if (first.isLetterOrDigit()) first.uppercaseChar().toString() else "#"
+}
+
+/** Sorts the complete filtered list before optional grouping is applied. */
+internal fun sortPeopleSummaries(
+    people: List<PersonSummary>,
+    sortBy: String,
+    sortDirection: String = if (sortBy == "count") "desc" else "asc"
+): List<PersonSummary> = when (sortBy) {
+    "initial" -> {
+        val namedPeople = people.filter { peopleInitialKey(it) != "#" }
+        val unnamedPeople = people.filter { peopleInitialKey(it) == "#" }
+        val namedComparator = if (sortDirection == "desc") {
+            compareByDescending<PersonSummary> { peopleInitialKey(it) }
+                .thenByDescending { it.displayName.trim().lowercase(Locale.getDefault()) }
+                .thenByDescending { it.faceCount }
+        } else {
+            compareBy<PersonSummary> { peopleInitialKey(it) }
+                .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
+                .thenByDescending { it.faceCount }
+        }
+        namedPeople.sortedWith(namedComparator) +
+            unnamedPeople.sortedWith(
+                compareByDescending<PersonSummary> { it.faceCount }
+                    .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
+            )
+    }
+    else -> {
+        if (sortDirection == "asc") {
+            people.sortedWith(
+                compareByDescending<PersonSummary> { it.isPinned }
+                    .thenByDescending { it.isNamed }
+                    .thenBy { it.faceCount }
+                    .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
+                    .thenBy { it.id }
+            )
+        } else {
+            people.sortedWith(
+                compareByDescending<PersonSummary> { it.isPinned }
+                    .thenByDescending { it.isNamed }
+                    .thenByDescending { it.faceCount }
+                    .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
+                    .thenBy { it.id }
+            )
+        }
+    }
+}
+
+/** Returns initial groups in the active initial-sort direction; unnamed people stay under #. */
+internal fun groupPeopleByInitial(
+    people: List<PersonSummary>,
+    sortBy: String = "count",
+    sortDirection: String = if (sortBy == "count") "desc" else "asc"
+): List<Pair<String, List<PersonSummary>>> {
+    val grouped = people.groupBy(::peopleInitialKey)
+    val namedKeys = grouped.keys.filter { it != "#" }
+    val orderedNamedKeys = if (sortBy == "initial" && sortDirection == "desc") {
+        namedKeys.sortedDescending()
+    } else {
+        namedKeys.sorted()
+    }
+    val orderedKeys = orderedNamedKeys + if ("#" in grouped) listOf("#") else emptyList()
+    return orderedKeys.mapNotNull { initial ->
+        grouped[initial]?.let { initial to it }
+    }
+}
+
+/** Group-dot anchors matching the exact full-span header indices in the People LazyGrid. */
+internal fun buildPeopleGroupFastScrollSections(
+    groups: List<Pair<String, List<PersonSummary>>>
+): List<FastScrollSection> = buildGroupedFastScrollSections(
+    groups.map { (initial, members) -> initial to members.size }
+)
+
+/** Sort-value pill anchors matching the exact cells and optional headers in the People LazyGrid. */
+internal fun buildPeopleSortPreviewSections(
+    people: List<PersonSummary>,
+    groupedByInitials: Boolean,
+    initialGroups: List<Pair<String, List<PersonSummary>>>,
+    sortBy: String
+): List<FastScrollSection> {
+    val visibleGroups = if (groupedByInitials) {
+        initialGroups
+    } else {
+        listOf("" to people)
+    }
+    val sections = ArrayList<FastScrollSection>(people.size)
+    var itemIndex = 0
+
+    visibleGroups.forEach { (initial, members) ->
+        if (groupedByInitials && initial.isNotBlank()) {
+            itemIndex++ // The full-span initial header is a LazyGrid item.
+        }
+        members.forEach { person ->
+            val label = if (sortBy == "count") {
+                val suffix = if (person.faceCount == 1) "face" else "faces"
+                "${person.faceCount} $suffix"
+            } else {
+                peopleInitialKey(person)
+            }
+            sections += FastScrollSection(itemIndex = itemIndex, label = label)
+            itemIndex++
+        }
+    }
+    return sections
+}

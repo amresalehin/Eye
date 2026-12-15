@@ -100,117 +100,6 @@ private enum class PersonDetailTab {
     YEARS
 }
 
-/** A stable initial key for named people; unnamed/invalid names share the final # group. */
-internal fun peopleInitialKey(person: PersonSummary): String {
-    if (!person.isNamed) return "#"
-    val first = person.displayName.trim().firstOrNull { !it.isWhitespace() } ?: return "#"
-    return if (first.isLetterOrDigit()) first.uppercaseChar().toString() else "#"
-}
-
-/** Sorts the complete filtered list before optional grouping is applied. */
-internal fun sortPeopleSummaries(
-    people: List<PersonSummary>,
-    sortBy: String,
-    sortDirection: String = if (sortBy == "count") "desc" else "asc"
-): List<PersonSummary> = when (sortBy) {
-    "initial" -> {
-        val namedPeople = people.filter { peopleInitialKey(it) != "#" }
-        val unnamedPeople = people.filter { peopleInitialKey(it) == "#" }
-        val namedComparator = if (sortDirection == "desc") {
-            compareByDescending<PersonSummary> { peopleInitialKey(it) }
-                .thenByDescending { it.displayName.trim().lowercase(Locale.getDefault()) }
-                .thenByDescending { it.faceCount }
-        } else {
-            compareBy<PersonSummary> { peopleInitialKey(it) }
-                .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
-                .thenByDescending { it.faceCount }
-        }
-        namedPeople.sortedWith(namedComparator) +
-            unnamedPeople.sortedWith(
-                compareByDescending<PersonSummary> { it.faceCount }
-                    .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
-            )
-    }
-    else -> {
-        if (sortDirection == "asc") {
-            people.sortedWith(
-                compareByDescending<PersonSummary> { it.isPinned }
-                    .thenByDescending { it.isNamed }
-                    .thenBy { it.faceCount }
-                    .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
-                    .thenBy { it.id }
-            )
-        } else {
-            people.sortedWith(
-                compareByDescending<PersonSummary> { it.isPinned }
-                    .thenByDescending { it.isNamed }
-                    .thenByDescending { it.faceCount }
-                    .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
-                    .thenBy { it.id }
-            )
-        }
-    }
-}
-
-/** Returns initial groups in the active initial-sort direction; unnamed people stay under #. */
-internal fun groupPeopleByInitial(
-    people: List<PersonSummary>,
-    sortBy: String = "count",
-    sortDirection: String = if (sortBy == "count") "desc" else "asc"
-): List<Pair<String, List<PersonSummary>>> {
-    val grouped = people.groupBy(::peopleInitialKey)
-    val namedKeys = grouped.keys.filter { it != "#" }
-    val orderedNamedKeys = if (sortBy == "initial" && sortDirection == "desc") {
-        namedKeys.sortedDescending()
-    } else {
-        namedKeys.sorted()
-    }
-    val orderedKeys = orderedNamedKeys + if ("#" in grouped) listOf("#") else emptyList()
-    return orderedKeys.mapNotNull { initial ->
-        grouped[initial]?.let { initial to it }
-    }
-}
-
-/** Group-dot anchors matching the exact full-span header indices in the People LazyGrid. */
-internal fun buildPeopleGroupFastScrollSections(
-    groups: List<Pair<String, List<PersonSummary>>>
-): List<FastScrollSection> = buildGroupedFastScrollSections(
-    groups.map { (initial, members) -> initial to members.size }
-)
-
-/** Sort-value pill anchors matching the exact cells and optional headers in the People LazyGrid. */
-internal fun buildPeopleSortPreviewSections(
-    people: List<PersonSummary>,
-    groupedByInitials: Boolean,
-    initialGroups: List<Pair<String, List<PersonSummary>>>,
-    sortBy: String
-): List<FastScrollSection> {
-    val visibleGroups = if (groupedByInitials) {
-        initialGroups
-    } else {
-        listOf("" to people)
-    }
-    val sections = ArrayList<FastScrollSection>(people.size)
-    var itemIndex = 0
-
-    visibleGroups.forEach { (initial, members) ->
-        if (groupedByInitials && initial.isNotBlank()) {
-            itemIndex++ // The full-span initial header is a LazyGrid item.
-        }
-        members.forEach { person ->
-            val label = if (sortBy == "count") {
-                val suffix = if (person.faceCount == 1) "face" else "faces"
-                "${person.faceCount} $suffix"
-            } else {
-                peopleInitialKey(person)
-            }
-            sections += FastScrollSection(itemIndex = itemIndex, label = label)
-            itemIndex++
-        }
-    }
-    return sections
-}
-
 @OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun PeopleScreen(
@@ -1291,248 +1180,37 @@ fun PeopleScreen(
             )
 
             // Photo Search Results when multiple people, location, or date range are active
-            if (isMainPhotoSearchActive) {
-                val mainDensity = LocalDensity.current
-                val initialMainWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(120.dp)
-                var mainContainerWidth by remember(initialMainWidth) { mutableStateOf(initialMainWidth) }
-                val mainNormStyle = normalizeHomeGridStyle(gridStyle)
-                val isMainTrueMosaic = mainNormStyle == "mosaic"
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .onSizeChanged { size ->
-                            if (size.width > 0) {
-                                mainContainerWidth = (with(mainDensity) { size.width.toDp() } - 32.dp)
-                                    .coerceAtLeast(120.dp)
-                            }
-                        }
-                ) {
-                    LazyColumn(
-                        state = mainSearchListState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        item(key = "people_search_results_header") {
-                            PeopleSearchResultsHeader(
-                                people = activeMainPeopleSummaries,
-                                locationLabel = activeMainLocation,
-                                dateRangeLabel = activeMainDateRangeLabel,
-                                resultCount = mainSearchMedia.size,
-                                onClear = {
-                                    searchQuery = ""
-                                    selectedPeopleFilterIds = emptyList()
-                                    selectedLocationFilter = null
-                                    selectedDateRangeFilter = null
-                                }
-                            )
-                        }
-
-                        if (mainSearchMedia.isEmpty()) {
-                            item(key = "people_search_empty") {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 48.dp, horizontal = 24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.SearchOff,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(44.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "No photos",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    TextButton(
-                                        onClick = {
-                                            searchQuery = ""
-                                            selectedPeopleFilterIds = emptyList()
-                                            selectedLocationFilter = null
-                                            selectedDateRangeFilter = null
-                                        }
-                                    ) {
-                                        Text("Clear filters")
-                                    }
-                                }
-                            }
-                        } else {
-                            mainSearchGroupedRows.forEach { (group, rowChunks) ->
-                                if (group.dayLabel.isNotBlank()) {
-                                    item(key = "main_search_header_${group.dayKey}", contentType = "header") {
-                                        HomeGroupHeader(
-                                            group = group,
-                                            isExpanded = true,
-                                            onToggleExpand = {}
-                                        )
-                                    }
-                                }
-                                items(
-                                    count = rowChunks.size,
-                                    key = { rIdx -> "main_search_${group.dayKey}_row_${rowChunks[rIdx].first().uri}" },
-                                    contentType = { rIdx ->
-                                        if (isMainTrueMosaic) "mosaic_quilt_${rowChunks[rIdx].size}" else "photo_row"
-                                    }
-                                ) { rowIndex ->
-                                    val openHandler: (MediaItem) -> Unit = { clicked ->
-                                        if (onOpenPersonMedia != null) {
-                                            onOpenPersonMedia(clicked, mainSearchViewerOrderedMedia)
-                                        } else {
-                                            onOpenMedia(clicked)
-                                        }
-                                    }
-                                    if (isMainTrueMosaic) {
-                                        TrueMosaicRow(
-                                            items = rowChunks[rowIndex],
-                                            containerWidth = mainContainerWidth,
-                                            columns = gridColumns.coerceIn(1, 6),
-                                            blockIndex = rowIndex,
-                                            isLastRowInGroup = (rowIndex == rowChunks.lastIndex),
-                                            onOpen = openHandler
-                                        )
-                                    } else {
-                                        JustifiedMosaicRow(
-                                            items = rowChunks[rowIndex],
-                                            containerWidth = mainContainerWidth,
-                                            rowIndex = rowIndex,
-                                            isSquare = (mainNormStyle == "square"),
-                                            onOpen = openHandler
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    val showMainSearchBackToTop by remember(mainSearchListState) {
-                        derivedStateOf {
-                            mainSearchListState.firstVisibleItemIndex > 0 ||
-                                mainSearchListState.firstVisibleItemScrollOffset > 0
-                        }
-                    }
-                    HomeFastScrollbar(
-                        listState = mainSearchListState,
-                        topContentPadding = 8.dp,
-                        bottomContentPadding = 28.dp,
-                        thumbColor = MaterialTheme.colorScheme.primary
-                    )
-                    CollectionBackToTopButton(
-                        visible = showMainSearchBackToTop,
-                        onClick = { reloadScope.launch { mainSearchListState.animateScrollToItem(0) } },
-                        bottomPadding = 20.dp
-                    )
-                }
-            } else if (sortedMatchingPeople.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(28.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Face,
-                            contentDescription = null,
-                            modifier = Modifier.size(48.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = if (searchQuery.isBlank()) "No face groups found yet" else "No matching people",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = if (searchQuery.isBlank()) "Scan photos in Index Status to identify people and group their faces." else "Try another name or clear your search.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                        if (searchQuery.isBlank()) {
-                            Button(onClick = onOpenIndexStatus) {
-                                Text("Open Index Status")
-                            }
-                        } else {
-                            TextButton(onClick = { searchQuery = "" }) {
-                                Text("Clear search")
-                            }
-                        }
-                    }
-                }
-            } else {
-                Box(Modifier.fillMaxSize()) {
-                    LazyVerticalGrid(
-                        state = peopleGridState,
-                        columns = GridCells.Fixed(3),
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        if (peopleGroupByInitials) {
-                            peopleInitialGroups.forEach { (initial, people) ->
-                                item(
-                                    key = "people_initial_header_$initial",
-                                    span = { GridItemSpan(maxLineSpan) },
-                                    contentType = "people_initial_header"
-                                ) {
-                                    Text(
-                                        text = initial,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 2.dp, bottom = 2.dp),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                gridItems(
-                                    items = people,
-                                    key = { it.id },
-                                    contentType = { "people_grid_item" }
-                                ) { person ->
-                                    PeopleGridItem(person = person) {
-                                        selectedPersonId = person.id
-                                    }
-                                }
-                            }
-                        } else {
-                            gridItems(
-                                items = sortedMatchingPeople,
-                                key = { it.id },
-                                contentType = { "people_grid_item" }
-                            ) { person ->
-                                PeopleGridItem(person = person) {
-                                    selectedPersonId = person.id
-                                }
-                            }
-                        }
-                    }
-                    val showPeopleBackToTop by remember(peopleGridState) {
-                        derivedStateOf {
-                            peopleGridState.firstVisibleItemIndex > 0 ||
-                                peopleGridState.firstVisibleItemScrollOffset > 0
-                        }
-                    }
-                    HomeFastGridScrollbar(
-                        gridState = peopleGridState,
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        sections = peopleScrollbarSections,
-                        previewSections = peopleScrollbarPreviewSections
-                    )
-                    CollectionBackToTopButton(
-                        visible = showPeopleBackToTop,
-                        onClick = { reloadScope.launch { peopleGridState.animateScrollToItem(0) } },
-                        bottomPadding = 20.dp
-                    )
-                }
-            }
+            PeopleMainBrowseContent(
+                isMainPhotoSearchActive = isMainPhotoSearchActive,
+                gridColumns = gridColumns,
+                gridStyle = gridStyle,
+                mainSearchListState = mainSearchListState,
+                activeMainPeopleSummaries = activeMainPeopleSummaries,
+                activeMainLocation = activeMainLocation,
+                activeMainDateRangeLabel = activeMainDateRangeLabel,
+                mainSearchMedia = mainSearchMedia,
+                mainSearchGroupedRows = mainSearchGroupedRows,
+                mainSearchViewerOrderedMedia = mainSearchViewerOrderedMedia,
+                sortedMatchingPeople = sortedMatchingPeople,
+                searchQuery = searchQuery,
+                peopleGridState = peopleGridState,
+                peopleGroupByInitials = peopleGroupByInitials,
+                peopleInitialGroups = peopleInitialGroups,
+                peopleScrollbarSections = peopleScrollbarSections,
+                peopleScrollbarPreviewSections = peopleScrollbarPreviewSections,
+                coroutineScope = reloadScope,
+                onOpenMedia = onOpenMedia,
+                onOpenPersonMedia = onOpenPersonMedia,
+                onOpenIndexStatus = onOpenIndexStatus,
+                onClearMainFilters = {
+                    searchQuery = ""
+                    selectedPeopleFilterIds = emptyList()
+                    selectedLocationFilter = null
+                    selectedDateRangeFilter = null
+                },
+                onClearSearchQuery = { searchQuery = "" },
+                onSelectPerson = { selectedPersonId = it }
+            )
         } else if (isBulkManagingPersonFaces && selectedPerson != null) {
             PersonBulkFaceManagerView(
                 personName = if (selectedPerson.isNamed) selectedPerson.displayName else "Person",
@@ -2690,681 +2368,97 @@ fun PeopleScreen(
         )
     }
 
-    // Rename Person Dialog
     val currentRenamePersonId = renamePersonId
     if (currentRenamePersonId != null) {
         val targetId = currentRenamePersonId
-        AlertDialog(
-            onDismissRequest = { renamePersonId = null },
-            title = { Text(if (renameValue.isBlank()) "Name this person" else "Rename person") },
-            text = {
-                OutlinedTextField(
-                    value = renameValue,
-                    onValueChange = { renameValue = it },
-                    singleLine = true,
-                    label = { Text("Name") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val cleanName = renameValue.trim()
-                        val target = targetId
-                        renamePersonId = null
-                        if (cleanName.isNotBlank()) {
-                            reloadScope.launch(Dispatchers.IO) {
-                                store.renamePerson(target, cleanName)
-                                reload()
-                            }
-                        }
-                    },
-                    enabled = renameValue.isNotBlank()
-                ) {
-                    Text("Save")
+        PeopleRenamePersonDialog(
+            renameValue = renameValue,
+            onRenameValueChange = { renameValue = it },
+            onConfirm = { cleanName ->
+                renamePersonId = null
+                if (cleanName.isNotBlank()) {
+                    reloadScope.launch(Dispatchers.IO) {
+                        store.renamePerson(targetId, cleanName)
+                        reload()
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { renamePersonId = null }) { Text("Cancel") }
-            }
+            onDismiss = { renamePersonId = null }
         )
     }
 
-    // Merge People Dialog
     val currentPersonToMerge = personToMerge
     if (currentPersonToMerge != null) {
         val sourcePerson = currentPersonToMerge
         val mergeCandidates = visiblePeople.filter { it.id != sourcePerson.id }
-
-        AlertDialog(
-            onDismissRequest = { personToMerge = null },
-            title = { Text("Merge with someone") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Select the person to combine with ${if (sourcePerson.isNamed) sourcePerson.displayName else "this person"}:",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    mergeCandidates.forEach { candidate ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selectedTargetMergeId == candidate.id) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedTargetMergeId = candidate.id }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = selectedTargetMergeId == candidate.id,
-                                    onClick = { selectedTargetMergeId = candidate.id }
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    if (candidate.isNamed) candidate.displayName else "Unnamed (${candidate.faceCount} photos)",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
+        PeopleMergePersonDialog(
+            sourcePerson = sourcePerson,
+            mergeCandidates = mergeCandidates,
+            selectedTargetMergeId = selectedTargetMergeId,
+            onSelectTarget = { selectedTargetMergeId = it },
+            onConfirmMerge = { targetMerge ->
+                val srcId = sourcePerson.id
+                selectedPersonId = targetMerge
+                personToMerge = null
+                selectedTargetMergeId = null
+                reloadScope.launch(Dispatchers.IO) {
+                    store.mergePeople(srcId, targetMerge)
+                    reload()
                 }
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val targetMerge = selectedTargetMergeId
-                        if (targetMerge != null) {
-                            val srcId = sourcePerson.id
-                            selectedPersonId = targetMerge
-                            personToMerge = null
-                            selectedTargetMergeId = null
-                            reloadScope.launch(Dispatchers.IO) {
-                                store.mergePeople(srcId, targetMerge)
-                                reload()
-                            }
-                        }
-                    },
-                    enabled = selectedTargetMergeId != null
-                ) {
-                    Text("Merge")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    personToMerge = null
-                    selectedTargetMergeId = null
-                }) {
-                    Text("Cancel")
-                }
+            onDismiss = {
+                personToMerge = null
+                selectedTargetMergeId = null
             }
         )
     }
 
-    // Single Photo Action Dialog (Set Cover / Remove Face)
     val currentSelectedMediaForAction = selectedMediaForAction
     val currentSelectedPersonId = selectedPersonId
     if (currentSelectedMediaForAction != null && currentSelectedPersonId != null) {
         val activeMedia = currentSelectedMediaForAction
         val activePersonId = currentSelectedPersonId
-
-        AlertDialog(
-            onDismissRequest = { selectedMediaForAction = null },
-            title = { Text("Photo options") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(
-                        onClick = {
-                            val pId = activePersonId
-                            val mUri = activeMedia.uri
-                            selectedMediaForAction = null
-                            reloadScope.launch(Dispatchers.IO) {
-                                store.setPersonCover(pId, mUri)
-                                reload()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Photo, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Use as representative cover")
-                    }
-                    TextButton(
-                        onClick = {
-                            val pId = activePersonId
-                            val mUri = activeMedia.uri
-                            val engId = selectedEngineId
-                            selectedMediaForAction = null
-                            reloadScope.launch(Dispatchers.IO) {
-                                val matchingFaces = store.facesForMedia(mUri, engineId = engId)
-                                    .filter { it.personId == pId }
-                                    .map { it.mediaUri to it.faceIndex }
-                                    .ifEmpty { listOf(mUri to 0) }
-                                withContext(Dispatchers.Main) {
-                                    facesToAssign = matchingFaces
-                                    assignExcludePersonId = pId
-                                    assignSourceMediaUri = mUri
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Reassign face to another person")
-                    }
-                    TextButton(
-                        onClick = {
-                            val pId = activePersonId
-                            val mUri = activeMedia.uri
-                            val engId = selectedEngineId
-                            selectedMediaForAction = null
-                            reloadScope.launch(Dispatchers.IO) {
-                                val faces = store.facesForMedia(mUri, engineId = engId)
-                                faces.filter { it.personId == pId }.forEach { face ->
-                                    store.removeFaceFromPerson(face.mediaUri, face.faceIndex, engineId = engId)
-                                }
-                                reload()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Remove face from this person")
+        PeopleSinglePhotoActionDialog(
+            onSetCover = {
+                val pId = activePersonId
+                val mUri = activeMedia.uri
+                selectedMediaForAction = null
+                reloadScope.launch(Dispatchers.IO) {
+                    store.setPersonCover(pId, mUri)
+                    reload()
+                }
+            },
+            onReassignFace = {
+                val pId = activePersonId
+                val mUri = activeMedia.uri
+                val engId = selectedEngineId
+                selectedMediaForAction = null
+                reloadScope.launch(Dispatchers.IO) {
+                    val matchingFaces = store.facesForMedia(mUri, engineId = engId)
+                        .filter { it.personId == pId }
+                        .map { it.mediaUri to it.faceIndex }
+                        .ifEmpty { listOf(mUri to 0) }
+                    withContext(Dispatchers.Main) {
+                        facesToAssign = matchingFaces
+                        assignExcludePersonId = pId
+                        assignSourceMediaUri = mUri
                     }
                 }
             },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { selectedMediaForAction = null }) { Text("Close") }
-            }
+            onRemoveFace = {
+                val pId = activePersonId
+                val mUri = activeMedia.uri
+                val engId = selectedEngineId
+                selectedMediaForAction = null
+                reloadScope.launch(Dispatchers.IO) {
+                    val faces = store.facesForMedia(mUri, engineId = engId)
+                    faces.filter { it.personId == pId }.forEach { face ->
+                        store.removeFaceFromPerson(face.mediaUri, face.faceIndex, engineId = engId)
+                    }
+                    reload()
+                }
+            },
+            onDismiss = { selectedMediaForAction = null }
         )
     }
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PeopleViewOptionsBottomSheet(
-    groupByInitials: Boolean,
-    sortBy: String,
-    sortDirection: String,
-    selectedEngineId: String,
-    engineSelectionEnabled: Boolean,
-    onEngineChange: (String) -> Unit,
-    onApply: (groupByInitials: Boolean, sortBy: String, sortDirection: String) -> Unit
-) {
-    var tempGroupByInitials by remember(groupByInitials) {
-        mutableStateOf(groupByInitials)
-    }
-    var tempSortBy by remember(sortBy) {
-        mutableStateOf(sortBy)
-    }
-    var tempSortDirection by remember(sortDirection) {
-        mutableStateOf(sortDirection)
-    }
-    val applySelections = {
-        onApply(tempGroupByInitials, tempSortBy, tempSortDirection)
-    }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
-        sheetState = sheetState,
-        onDismissRequest = applySelections,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        dragHandle = { BottomSheetDefaults.DragHandle() }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            Text(
-                text = "Face Engine",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PeopleViewOptionCard(
-                    label = "Buffalo-L",
-                    icon = Icons.Default.Face,
-                    selected = selectedEngineId == BuffaloLFaceEngine.ENGINE_ID,
-                    testTag = "people_engine_buffalo_l",
-                    enabled = engineSelectionEnabled,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onEngineChange(BuffaloLFaceEngine.ENGINE_ID) }
-                )
-                PeopleViewOptionCard(
-                    label = "YOLO5",
-                    icon = Icons.Default.AutoAwesome,
-                    selected = selectedEngineId == EnteFaceConstants.ENGINE_ID,
-                    testTag = "people_engine_ente",
-                    enabled = engineSelectionEnabled,
-                    labelMaxLines = 2,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onEngineChange(EnteFaceConstants.ENGINE_ID) }
-                )
-            }
-
-            Text(
-                text = "Group By",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PeopleViewOptionCard(
-                    label = "None",
-                    icon = Icons.Default.Block,
-                    selected = !tempGroupByInitials,
-                    testTag = "people_group_none",
-                    modifier = Modifier.weight(1f),
-                    onClick = { tempGroupByInitials = false }
-                )
-                PeopleViewOptionCard(
-                    label = "Initials",
-                    icon = Icons.Default.TextFields,
-                    selected = tempGroupByInitials,
-                    testTag = "people_group_initials",
-                    modifier = Modifier.weight(1f),
-                    onClick = { tempGroupByInitials = true }
-                )
-            }
-
-            Text(
-                text = "Sort By",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PeopleViewOptionCard(
-                    label = "Count",
-                    icon = Icons.Default.BarChart,
-                    selected = tempSortBy == "count",
-                    sortDirection = tempSortDirection,
-                    testTag = "people_sort_count",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        if (tempSortBy == "count") {
-                            tempSortDirection = if (tempSortDirection == "asc") "desc" else "asc"
-                        } else {
-                            tempSortBy = "count"
-                            tempSortDirection = "desc"
-                        }
-                    },
-                    onAscendingClick = {
-                        tempSortBy = "count"
-                        tempSortDirection = "asc"
-                    },
-                    onDescendingClick = {
-                        tempSortBy = "count"
-                        tempSortDirection = "desc"
-                    }
-                )
-                PeopleViewOptionCard(
-                    label = "Initial",
-                    icon = Icons.Default.SortByAlpha,
-                    selected = tempSortBy == "initial",
-                    sortDirection = tempSortDirection,
-                    testTag = "people_sort_initial",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        if (tempSortBy == "initial") {
-                            tempSortDirection = if (tempSortDirection == "asc") "desc" else "asc"
-                        } else {
-                            tempSortBy = "initial"
-                            tempSortDirection = "asc"
-                        }
-                    },
-                    onAscendingClick = {
-                        tempSortBy = "initial"
-                        tempSortDirection = "asc"
-                    },
-                    onDescendingClick = {
-                        tempSortBy = "initial"
-                        tempSortDirection = "desc"
-                    }
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    onClick = {
-                        tempGroupByInitials = false
-                        tempSortBy = "count"
-                        tempSortDirection = "desc"
-                    },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("people_view_options_reset")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            Icons.Default.RestartAlt,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Reset to Default",
-                            fontWeight = FontWeight.SemiBold,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PeopleViewOptionCard(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    selected: Boolean,
-    testTag: String,
-    modifier: Modifier = Modifier,
-    sortDirection: String? = null,
-    onAscendingClick: (() -> Unit)? = null,
-    onDescendingClick: (() -> Unit)? = null,
-    enabled: Boolean = true,
-    labelMaxLines: Int = 1,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = { if (enabled) onClick() },
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = if (selected) {
-            BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        },
-        modifier = modifier
-            .height(if (labelMaxLines > 1) 88.dp else 82.dp)
-            .alpha(if (enabled) 1f else 0.5f)
-            .testTag(testTag)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp),
-                    tint = if (selected) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (selected && sortDirection == null) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "Selected",
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                    if (sortDirection != null && onAscendingClick != null && onDescendingClick != null) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    if (selected) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.10f)
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)
-                                    }
-                                )
-                                .padding(horizontal = 2.dp, vertical = 2.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable(onClick = onAscendingClick),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.ArrowUpward,
-                                    contentDescription = "Ascending",
-                                    modifier = Modifier.size(14.dp),
-                                    tint = if (selected && sortDirection == "asc") {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                    }
-                                )
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable(onClick = onDescendingClick),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDownward,
-                                    contentDescription = "Descending",
-                                    modifier = Modifier.size(14.dp),
-                                    tint = if (selected && sortDirection == "desc") {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = labelMaxLines,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun PeopleGridItem(
-    person: PersonSummary,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(contentAlignment = Alignment.TopEnd) {
-            PersonAvatar(person = person, size = 108.dp)
-            if (person.isPinned) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.surface),
-                    modifier = Modifier
-                        .padding(4.dp)
-                        .size(22.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = "Pinned",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
-                }
-            }
-        }
-        if (person.isNamed && person.displayName.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = person.displayName,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Normal,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-internal fun PersonAvatar(
-    person: PersonSummary,
-    size: androidx.compose.ui.unit.Dp = 88.dp,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val targetUri = person.portraitUri ?: person.sampleUri
-    val faceIndex = person.portraitFaceIndex ?: 0
-    val parsedUri = remember(targetUri) {
-        targetUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
-    }
-    var faceBitmap by remember(
-        person.id,
-        targetUri,
-        faceIndex,
-        person.portraitBounds,
-        person.engineId
-    ) {
-        mutableStateOf(
-            parsedUri?.let { uri ->
-                FaceThumbnailHelper.peekMemoryCache(
-                    uri = uri,
-                    faceIndex = faceIndex,
-                    engineId = person.engineId,
-                    providedBounds = person.portraitBounds,
-                    cropExpansion = 0.65f,
-                    squareCrop = true
-                )
-            }
-        )
-    }
-
-    LaunchedEffect(
-        person.id,
-        targetUri,
-        faceIndex,
-        person.portraitBounds,
-        person.engineId
-    ) {
-        if (faceBitmap != null) return@LaunchedEffect
-        val uri = parsedUri ?: return@LaunchedEffect
-        faceBitmap = FaceThumbnailHelper.getFaceCropSuspending(
-            context = context,
-            uri = uri,
-            faceIndex = faceIndex,
-            engineId = person.engineId,
-            providedBounds = person.portraitBounds,
-            // Detector boxes tightly follow facial features; include the head and
-            // surrounding context in a square crop for a less zoomed avatar.
-            cropExpansion = 0.65f,
-            squareCrop = true
-        )
-    }
-
-    val currentFaceBitmap = faceBitmap
-    val currentImageBitmap = remember(currentFaceBitmap) { currentFaceBitmap?.asImageBitmap() }
-    if (currentImageBitmap != null) {
-        androidx.compose.foundation.Image(
-            bitmap = currentImageBitmap,
-            contentDescription = if (person.isNamed) person.displayName else "Person",
-            modifier = modifier
-                .size(size)
-                .clip(CircleShape),
-            contentScale = ContentScale.Crop
-        )
-    } else {
-        Surface(
-            modifier = modifier.size(size),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (person.isNamed && person.displayName.isNotBlank()) {
-                    Text(
-                        text = person.displayName.trim().take(1).uppercase(),
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = (size.value * 0.38f).sp),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                } else {
-                    Icon(
-                        Icons.Default.Face,
-                        contentDescription = null,
-                        modifier = Modifier.size(size * 0.45f),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-            }
-        }
-    }
-}
-

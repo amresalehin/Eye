@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ui
 
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.amresalehin.emregallery.face.BuffaloLFaceEngine
@@ -446,7 +448,7 @@ internal fun PersonAvatar(
                     faceIndex = faceIndex,
                     engineId = person.engineId,
                     providedBounds = person.portraitBounds,
-                    cropExpansion = 0.65f,
+                    cropExpansion = FaceThumbnailHelper.DEFAULT_AVATAR_CROP_EXPANSION,
                     squareCrop = true
                 )
             }
@@ -470,7 +472,7 @@ internal fun PersonAvatar(
             providedBounds = person.portraitBounds,
             // Detector boxes tightly follow facial features; include the head and
             // surrounding context in a square crop for a less zoomed avatar.
-            cropExpansion = 0.65f,
+            cropExpansion = FaceThumbnailHelper.DEFAULT_AVATAR_CROP_EXPANSION,
             squareCrop = true
         )
     }

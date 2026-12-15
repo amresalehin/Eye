@@ -82,7 +82,8 @@ internal fun UnknownFacesCollectionView(
     onBulkAssignFaces: (List<FaceKey>) -> Unit,
     onBulkCreatePerson: (List<FaceKey>) -> Unit,
     onDismissFaces: (List<FaceKey>) -> Unit,
-    onEditFaceBox: (StoredFace) -> Unit
+    onEditFaceBox: (StoredFace) -> Unit,
+    showHeader: Boolean = true
 ) {
     var selectionMode by remember { mutableStateOf(false) }
     var selectedKeys by remember { mutableStateOf<Set<FaceKey>>(emptySet()) }
@@ -172,52 +173,105 @@ internal fun UnknownFacesCollectionView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        PeopleFloatingTopBar(
-            title = topBarTitle,
-            leadingIcon = if (selectionMode) Icons.Default.Close else Icons.Default.ArrowBack,
-            leadingContentDescription = if (selectionMode) "Exit selection" else "Back",
-            onBack = {
-                if (selectionMode) {
-                    selectionMode = false
-                    selectedKeys = emptySet()
-                } else {
-                    onBack()
-                }
-            },
-            actions = {
-                if (filteredFaces.isNotEmpty() && !groupDuplicates) {
+        if (showHeader) {
+            PeopleFloatingTopBar(
+                title = topBarTitle,
+                leadingIcon = if (selectionMode) Icons.Default.Close else Icons.Default.ArrowBack,
+                leadingContentDescription = if (selectionMode) "Exit selection" else "Back",
+                onBack = {
                     if (selectionMode) {
-                        val allSelected = selectedKeys.size == filteredFaces.size
-                        IconButton(
-                            onClick = {
-                                selectedKeys = if (allSelected) emptySet()
-                                else filteredFaces.map { it.toFaceKey() }.toSet()
-                            },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
-                                contentDescription = if (allSelected) "Deselect all" else "Select all",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        selectionMode = false
+                        selectedKeys = emptySet()
                     } else {
-                        IconButton(
-                            onClick = { selectionMode = true },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.SelectAll,
-                                contentDescription = "Select",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
+                        onBack()
+                    }
+                },
+                actions = {
+                    if (filteredFaces.isNotEmpty() && !groupDuplicates) {
+                        if (selectionMode) {
+                            val allSelected = selectedKeys.size == filteredFaces.size
+                            IconButton(
+                                onClick = {
+                                    selectedKeys = if (allSelected) emptySet()
+                                    else filteredFaces.map { it.toFaceKey() }.toSet()
+                                },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
+                                    contentDescription = if (allSelected) "Deselect all" else "Select all",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { selectionMode = true },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SelectAll,
+                                    contentDescription = "Select",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
+            )
+        } else if (selectionMode) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            selectionMode = false
+                            selectedKeys = emptySet()
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Exit selection",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        text = "${selectedKeys.size} selected",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (filteredFaces.isNotEmpty() && !groupDuplicates) {
+                    val allSelected = selectedKeys.size == filteredFaces.size
+                    IconButton(
+                        onClick = {
+                            selectedKeys = if (allSelected) emptySet()
+                            else filteredFaces.map { it.toFaceKey() }.toSet()
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
+                            contentDescription = if (allSelected) "Deselect all" else "Select all",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
-        )
+        }
 
         if (unknownFaces.isNotEmpty()) {
             LazyRow(
@@ -228,6 +282,15 @@ internal fun UnknownFacesCollectionView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (!showHeader && !selectionMode && !groupDuplicates && filteredFaces.isNotEmpty()) {
+                    item(key = "filter_select_mode") {
+                        PeopleMinimalPill(
+                            label = "Select",
+                            leadingIcon = Icons.Default.SelectAll,
+                            onClick = { selectionMode = true }
+                        )
+                    }
+                }
                 item(key = "uf_group_toggle") {
                     PeopleMinimalPill(
                         label = "Group similar",

@@ -603,6 +603,7 @@ fun AlbumsScreen(
                                             faceIndex = person.portraitFaceIndex,
                                             engineId = person.engineId.ifBlank { selectedEngineId },
                                             contentDescription = person.displayName.takeIf { it.isNotBlank() } ?: "Person",
+                                            bounds = person.portraitBounds,
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .clip(CircleShape)

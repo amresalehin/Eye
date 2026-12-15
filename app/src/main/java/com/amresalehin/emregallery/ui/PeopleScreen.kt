@@ -89,8 +89,7 @@ import java.util.Locale
 
 private enum class PeopleSubView {
     GRID,
-    UNKNOWN_FACES,
-    REVIEW_QUEUE,
+    ORGANIZE_HUB,
     HIDDEN_PEOPLE
 }
 
@@ -176,6 +175,7 @@ fun PeopleScreen(
     var showDateRangePickerSheet by remember { mutableStateOf(false) }
 
     var activeSubView by remember(selectedEngineId) { mutableStateOf(PeopleSubView.GRID) }
+    var activeOrganizeTab by remember(selectedEngineId) { mutableStateOf(PeopleOrganizeTab.FACE) }
     var unknownFaceCount by remember(selectedEngineId, restoreVersion) { mutableIntStateOf(0) }
     var unknownFaces by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<StoredFace>>(emptyList()) }
     var namedPrototypes by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<NamedPersonPrototype>>(emptyList()) }
@@ -331,7 +331,7 @@ fun PeopleScreen(
     }
 
     LaunchedEffect(activeSubView, selectedEngineId, photoByUri, dataRefreshTick, restoreVersion) {
-        if (activeSubView != PeopleSubView.UNKNOWN_FACES) {
+        if (activeSubView != PeopleSubView.ORGANIZE_HUB) {
             if (unknownFaces.isNotEmpty()) unknownFaces = emptyList()
             return@LaunchedEffect
         }
@@ -344,7 +344,7 @@ fun PeopleScreen(
         unknownFaceCount = loadedUnknown.size
     }
 
-    val needsNamedPrototypes = activeSubView == PeopleSubView.UNKNOWN_FACES || assignTargetFace != null
+    val needsNamedPrototypes = activeSubView == PeopleSubView.ORGANIZE_HUB || assignTargetFace != null
     LaunchedEffect(needsNamedPrototypes, selectedEngineId, dataRefreshTick, restoreVersion) {
         if (!needsNamedPrototypes) return@LaunchedEffect
         val engineId = selectedEngineId
@@ -924,13 +924,23 @@ fun PeopleScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        if (selectedPersonId == null && activeSubView == PeopleSubView.UNKNOWN_FACES) {
-            UnknownFacesCollectionView(
+        if (selectedPersonId == null && activeSubView == PeopleSubView.ORGANIZE_HUB) {
+            PeopleOrganizeHubView(
+                activeTab = activeOrganizeTab,
+                onSelectTab = { activeOrganizeTab = it },
                 unknownFaces = unknownFaces,
+                unknownFaceCount = unknownFaceCount,
                 namedPrototypes = namedPrototypes,
+                pendingSuggestions = pendingSuggestions,
+                duplicateSuggestions = duplicateSuggestions,
+                allPeople = visiblePeople,
                 peopleById = peopleById,
                 engineId = selectedEngineId,
                 onBack = { activeSubView = PeopleSubView.GRID },
+                onOpenManualMerge = {
+                    mergeInitialIds = emptyList()
+                    showMergeMultipleSheet = true
+                },
                 onAssignSingleFace = { face ->
                     facesToAssign = listOf(face.toFaceKey())
                     assignTargetFace = face
@@ -985,30 +995,56 @@ fun PeopleScreen(
                 },
                 onEditFaceBox = { face ->
                     faceToEditBox = face
-                }
-            )
-        } else if (selectedPersonId == null && activeSubView == PeopleSubView.REVIEW_QUEUE) {
-            FaceReviewQueueView(
-                suggestions = pendingSuggestions,
-                peopleById = peopleById,
-                engineId = selectedEngineId,
-                onBack = { activeSubView = PeopleSubView.GRID },
-                onAccept = { suggestion ->
+                },
+                onAcceptSuggestion = { suggestion ->
                     reloadScope.launch(Dispatchers.IO) {
                         store.acceptSuggestion(suggestion.id)
                         reload()
                     }
                 },
-                onReject = { suggestion ->
+                onRejectSuggestion = { suggestion ->
                     reloadScope.launch(Dispatchers.IO) {
                         store.rejectSuggestion(suggestion.id)
                         reload()
                     }
                 },
-                onAssignOther = { suggestion ->
+                onAssignOtherSuggestion = { suggestion ->
                     facesToAssign = listOf(suggestion.mediaUri to suggestion.faceIndex)
                     assignExcludePersonId = suggestion.suggestedPersonId
                     assignSourceMediaUri = suggestion.mediaUri
+                },
+                onMergeDuplicatePair = { sourceId, targetId ->
+                    reloadScope.launch {
+                        val snapshot = withContext(Dispatchers.IO) {
+                            store.mergePeopleWithUndoSnapshot(listOf(sourceId), targetId, engineId = selectedEngineId)
+                        }
+                        reload(forceRefresh = true)
+                        if (snapshot != null) {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            val res = snackbarHostState.showSnackbar(
+                                message = "Merged",
+                                actionLabel = "Undo",
+                                duration = SnackbarDuration.Short
+                            )
+                            if (res == SnackbarResult.ActionPerformed) {
+                                withContext(Dispatchers.IO) {
+                                    val undone = snapshot.correctionHistoryId?.let {
+                                        store.undoCorrectionById(it)
+                                    } == true
+                                    if (!undone) {
+                                        store.undoMerge(snapshot)
+                                    }
+                                }
+                                reload(forceRefresh = true)
+                            }
+                        }
+                    }
+                },
+                onDismissDuplicatePair = { personAId, personBId ->
+                    reloadScope.launch(Dispatchers.IO) {
+                        store.dismissMergeSuggestion(personAId, personBId, engineId = selectedEngineId)
+                        reload()
+                    }
                 }
             )
         } else if (selectedPersonId == null && activeSubView == PeopleSubView.HIDDEN_PEOPLE) {
@@ -1168,12 +1204,12 @@ fun PeopleScreen(
                 hasPets = hasPets,
                 selectedCategory = selectedCategory,
                 onSelectCategory = { selectedCategory = it },
-                onOpenUnknownFaces = { activeSubView = PeopleSubView.UNKNOWN_FACES },
-                onOpenReviewQueue = { activeSubView = PeopleSubView.REVIEW_QUEUE },
-                onOpenDuplicateSuggestions = { showDuplicateSuggestionsSheet = true },
-                onOpenMergePeople = {
-                    mergeInitialIds = emptyList()
-                    showMergeMultipleSheet = true
+                onOpenOrganizeHub = {
+                    activeOrganizeTab = when {
+                        duplicateSuggestions.isNotEmpty() || pendingSuggestions.isNotEmpty() -> PeopleOrganizeTab.REVIEW
+                        else -> PeopleOrganizeTab.FACE
+                    }
+                    activeSubView = PeopleSubView.ORGANIZE_HUB
                 },
                 onOpenHiddenPeople = { activeSubView = PeopleSubView.HIDDEN_PEOPLE },
                 modifier = Modifier.padding(bottom = 6.dp)

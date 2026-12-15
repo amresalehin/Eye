@@ -93,7 +93,7 @@ internal fun FaceCropThumbnail(
                     faceIndex = faceIndex,
                     engineId = engineId,
                     providedBounds = bounds,
-                    cropExpansion = 0.55f,
+                    cropExpansion = FaceThumbnailHelper.DEFAULT_AVATAR_CROP_EXPANSION,
                     squareCrop = true
                 )
             }
@@ -109,7 +109,7 @@ internal fun FaceCropThumbnail(
             faceIndex = faceIndex,
             engineId = engineId,
             providedBounds = bounds,
-            cropExpansion = 0.55f,
+            cropExpansion = FaceThumbnailHelper.DEFAULT_AVATAR_CROP_EXPANSION,
             squareCrop = true
         )
     }

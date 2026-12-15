@@ -263,10 +263,7 @@ internal fun PeopleSearchFilterRow(
     hasPets: Boolean = false,
     selectedCategory: String = "all",
     onSelectCategory: (String) -> Unit = {},
-    onOpenUnknownFaces: () -> Unit = {},
-    onOpenReviewQueue: () -> Unit = {},
-    onOpenDuplicateSuggestions: () -> Unit = {},
-    onOpenMergePeople: () -> Unit = {},
+    onOpenOrganizeHub: () -> Unit = {},
     onOpenHiddenPeople: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -361,42 +358,14 @@ internal fun PeopleSearchFilterRow(
                 )
             }
 
-            if (duplicateSuggestionCount > 0) {
-                item(key = "mgmt_duplicates") {
-                    PeopleMinimalPill(
-                        label = "Same person? · $duplicateSuggestionCount",
-                        selected = true,
-                        leadingIcon = Icons.Default.CompareArrows,
-                        onClick = onOpenDuplicateSuggestions
-                    )
-                }
-            }
-
-            item(key = "mgmt_unknown") {
+            val organizeBadgeCount = unknownFaceCount + reviewCount + duplicateSuggestionCount
+            item(key = "mgmt_organize") {
                 PeopleMinimalPill(
-                    label = if (unknownFaceCount > 0) "Unknown · $unknownFaceCount" else "Unknown",
-                    leadingIcon = Icons.Default.Face,
-                    onClick = onOpenUnknownFaces
-                )
-            }
-
-            item(key = "mgmt_review") {
-                PeopleMinimalPill(
-                    label = if (reviewCount > 0) "Review · $reviewCount" else "Review",
-                    selected = reviewCount > 0,
+                    label = if (organizeBadgeCount > 0) "Manage · $organizeBadgeCount" else "Manage",
+                    selected = reviewCount > 0 || duplicateSuggestionCount > 0,
                     leadingIcon = Icons.Default.AutoAwesome,
-                    onClick = onOpenReviewQueue
+                    onClick = onOpenOrganizeHub
                 )
-            }
-
-            if (canMerge) {
-                item(key = "mgmt_merge") {
-                    PeopleMinimalPill(
-                        label = "Merge",
-                        leadingIcon = Icons.Default.MergeType,
-                        onClick = onOpenMergePeople
-                    )
-                }
             }
 
             item(key = "mgmt_hidden") {

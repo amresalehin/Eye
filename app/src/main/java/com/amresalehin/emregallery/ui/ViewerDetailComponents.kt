@@ -1363,7 +1363,7 @@ fun FaceCropThumbnail(
                     faceIndex = faceIndex,
                     engineId = engineId,
                     providedBounds = bounds,
-                    cropExpansion = 0.65f,
+                    cropExpansion = FaceThumbnailHelper.DEFAULT_AVATAR_CROP_EXPANSION,
                     squareCrop = true
                 )
             } else {
@@ -1385,7 +1385,7 @@ fun FaceCropThumbnail(
             // Match the newer People avatar framing: include the head and
             // surrounding context in a square crop instead of tightly
             // clipping to the detector's facial-feature box.
-            cropExpansion = 0.65f,
+            cropExpansion = FaceThumbnailHelper.DEFAULT_AVATAR_CROP_EXPANSION,
             squareCrop = true
         )
     }

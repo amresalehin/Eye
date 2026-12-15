@@ -106,9 +106,12 @@ internal fun calculateFaceCropRectPx(
  * visible thumbnails behind stale decode work.
  */
 object FaceThumbnailHelper {
+    /** Unified framing expansion shared by People, Albums, Search, Viewer, and management views. */
+    const val DEFAULT_AVATAR_CROP_EXPANSION = 0.65f
+
     private const val CROP_SIZE = 128
     private const val BASE_DECODE_MAX_DIMENSION = 1024
-    private const val CACHE_VERSION = 3
+    private const val CACHE_VERSION = 4
     private const val DISK_CACHE_DIRECTORY = "face-thumbnails-v3"
     private const val MAX_DISK_CACHE_BYTES = 96L * 1024L * 1024L
     private const val MAX_CONCURRENT_DECODES = 4
@@ -140,6 +143,7 @@ object FaceThumbnailHelper {
 
     private val cropLocks = ConcurrentHashMap<String, Any>()
     private val baseImageLocks = ConcurrentHashMap<String, Any>()
+    private val canonicalBoundsTagByKey = ConcurrentHashMap<String, String>()
     private val blockingDecodeSemaphore = Semaphore(MAX_CONCURRENT_DECODES)
     private val suspendDecodeSemaphore = CoroutineSemaphore(MAX_CONCURRENT_DECODES)
     private val diskCacheLock = Any()
@@ -152,6 +156,7 @@ object FaceThumbnailHelper {
     fun clearCache() {
         synchronized(memoryCache) { memoryCache.evictAll() }
         synchronized(baseImageCache) { baseImageCache.evictAll() }
+        canonicalBoundsTagByKey.clear()
     }
 
     /** Clears both in-memory bitmaps and the persisted face-crop disk cache. Returns bytes freed. */
@@ -196,6 +201,9 @@ object FaceThumbnailHelper {
                 .filter { it.contains(uri) }
                 .forEach(memoryCache::remove)
         }
+        canonicalBoundsTagByKey.keys
+            .filter { it.contains(uri) }
+            .forEach(canonicalBoundsTagByKey::remove)
 
         val directory = diskCacheDirectory
             ?: context?.applicationContext?.filesDir?.let { File(it, DISK_CACHE_DIRECTORY) }
@@ -209,20 +217,30 @@ object FaceThumbnailHelper {
         }
     }
 
+    private fun formatBoundsTag(bounds: RectF): String =
+        listOf(bounds.left, bounds.top, bounds.right, bounds.bottom)
+            .joinToString("_") { it.toBits().toString(16) }
+
+    /**
+     * Canonical cache key independent of whether the caller supplied [providedBounds] or relied
+     * on the database lookup, so People, Albums, Search, and Viewer share a single RAM and disk
+     * entry per face.
+     */
     private fun buildCacheKey(
         uriString: String,
         faceIndex: Int,
         engineId: String,
-        providedBounds: RectF?,
         cropExpansion: Float,
         squareCrop: Boolean
     ): String {
         val normalizedExpansion = cropExpansion.coerceIn(0f, 2f)
-        val boundsKey = providedBounds?.let { bounds ->
-            listOf(bounds.left, bounds.top, bounds.right, bounds.bottom)
-                .joinToString("_") { it.toBits().toString(16) }
-        } ?: "database-bounds"
-        return "$CACHE_VERSION|$engineId|$uriString|$faceIndex|$normalizedExpansion|$squareCrop|$boundsKey"
+        return "$CACHE_VERSION|$engineId|$uriString|$faceIndex|$normalizedExpansion|$squareCrop"
+    }
+
+    private fun isBoundsConsistent(cacheKey: String, providedBounds: RectF?): Boolean {
+        if (providedBounds == null) return true
+        val recorded = canonicalBoundsTagByKey[cacheKey] ?: return true
+        return recorded == formatBoundsTag(providedBounds)
     }
 
     /**
@@ -241,10 +259,10 @@ object FaceThumbnailHelper {
             uriString = uri.toString(),
             faceIndex = faceIndex,
             engineId = engineId,
-            providedBounds = providedBounds,
             cropExpansion = cropExpansion,
             squareCrop = squareCrop
         )
+        if (!isBoundsConsistent(cacheKey, providedBounds)) return null
         return synchronized(memoryCache) { memoryCache.get(cacheKey) }
     }
 
@@ -270,13 +288,15 @@ object FaceThumbnailHelper {
             uriString = uriString,
             faceIndex = faceIndex,
             engineId = engineId,
-            providedBounds = providedBounds,
             cropExpansion = normalizedExpansion,
             squareCrop = squareCrop
         )
+        val boundsConsistent = isBoundsConsistent(cacheKey, providedBounds)
 
-        synchronized(memoryCache) {
-            memoryCache.get(cacheKey)?.let { return it }
+        if (boundsConsistent) {
+            synchronized(memoryCache) {
+                memoryCache.get(cacheKey)?.let { return it }
+            }
         }
 
         val appContext = context.applicationContext
@@ -284,9 +304,12 @@ object FaceThumbnailHelper {
             currentCoroutineContext().ensureActive()
 
             val diskFile = diskCacheFile(appContext, uriString, cacheKey)
-            readDiskCache(diskFile)?.let { cached ->
-                synchronized(memoryCache) { memoryCache.put(cacheKey, cached) }
-                return@withContext cached
+            if (boundsConsistent) {
+                readDiskCache(diskFile)?.let { cached ->
+                    providedBounds?.let { canonicalBoundsTagByKey[cacheKey] = formatBoundsTag(it) }
+                    synchronized(memoryCache) { memoryCache.put(cacheKey, cached) }
+                    return@withContext cached
+                }
             }
 
             currentCoroutineContext().ensureActive()
@@ -334,20 +357,25 @@ object FaceThumbnailHelper {
             uriString = uriString,
             faceIndex = faceIndex,
             engineId = engineId,
-            providedBounds = providedBounds,
             cropExpansion = normalizedExpansion,
             squareCrop = squareCrop
         )
+        val boundsConsistent = isBoundsConsistent(cacheKey, providedBounds)
 
-        synchronized(memoryCache) {
-            memoryCache.get(cacheKey)?.let { return it }
+        if (boundsConsistent) {
+            synchronized(memoryCache) {
+                memoryCache.get(cacheKey)?.let { return it }
+            }
         }
 
         val appContext = context.applicationContext
         val diskFile = diskCacheFile(appContext, uriString, cacheKey)
-        readDiskCache(diskFile)?.let { cached ->
-            synchronized(memoryCache) { memoryCache.put(cacheKey, cached) }
-            return cached
+        if (boundsConsistent) {
+            readDiskCache(diskFile)?.let { cached ->
+                providedBounds?.let { canonicalBoundsTagByKey[cacheKey] = formatBoundsTag(it) }
+                synchronized(memoryCache) { memoryCache.put(cacheKey, cached) }
+                return cached
+            }
         }
 
         val acquired = try {
@@ -398,12 +426,15 @@ object FaceThumbnailHelper {
         val cropLock = cropLocks.computeIfAbsent(cacheKey) { Any() }
         return try {
             synchronized(cropLock) {
-                val inMemory = synchronized(memoryCache) { memoryCache.get(cacheKey) }
-                if (inMemory != null) return@synchronized inMemory
+                if (isBoundsConsistent(cacheKey, providedBounds)) {
+                    val inMemory = synchronized(memoryCache) { memoryCache.get(cacheKey) }
+                    if (inMemory != null) return@synchronized inMemory
 
-                readDiskCache(diskFile)?.let { cached ->
-                    synchronized(memoryCache) { memoryCache.put(cacheKey, cached) }
-                    return@synchronized cached
+                    readDiskCache(diskFile)?.let { cached ->
+                        providedBounds?.let { canonicalBoundsTagByKey[cacheKey] = formatBoundsTag(it) }
+                        synchronized(memoryCache) { memoryCache.put(cacheKey, cached) }
+                        return@synchronized cached
+                    }
                 }
 
                 val bounds = providedBounds
@@ -447,6 +478,7 @@ object FaceThumbnailHelper {
                 val scaled = Bitmap.createScaledBitmap(crop, CROP_SIZE, CROP_SIZE, true)
                 if (scaled !== crop) crop.recycle()
 
+                canonicalBoundsTagByKey[cacheKey] = formatBoundsTag(bounds)
                 synchronized(memoryCache) { memoryCache.put(cacheKey, scaled) }
                 onNewlyGenerated(scaled)
                 scaled

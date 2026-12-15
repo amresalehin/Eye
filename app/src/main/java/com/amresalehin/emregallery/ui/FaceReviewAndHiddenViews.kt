@@ -77,13 +77,16 @@ internal fun FaceReviewQueueView(
     onBack: () -> Unit,
     onAccept: (ReviewSuggestion) -> Unit,
     onReject: (ReviewSuggestion) -> Unit,
-    onAssignOther: (ReviewSuggestion) -> Unit
+    onAssignOther: (ReviewSuggestion) -> Unit,
+    showHeader: Boolean = true
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        PeopleFloatingTopBar(
-            title = if (suggestions.isNotEmpty()) "Review · ${suggestions.size}" else "Review",
-            onBack = onBack
-        )
+        if (showHeader) {
+            PeopleFloatingTopBar(
+                title = if (suggestions.isNotEmpty()) "Review · ${suggestions.size}" else "Review",
+                onBack = onBack
+            )
+        }
 
         if (suggestions.isEmpty()) {
             Box(

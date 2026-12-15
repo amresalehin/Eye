@@ -50,6 +50,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.amresalehin.emregallery.files.BatchRenameOptions
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.horizontalScroll
+import com.amresalehin.emregallery.files.BatchRenameCase
 import com.amresalehin.emregallery.files.BatchRenamePreviewItem
 import com.amresalehin.emregallery.files.DuplicateGroup
 import com.amresalehin.emregallery.files.FileEntry
@@ -761,11 +764,14 @@ fun BatchRenameDialog(
     var useNumbering by remember { mutableStateOf(false) }
     var startNumberText by remember { mutableStateOf("1") }
     var padDigitsText by remember { mutableStateOf("2") }
+    var useRegex by remember { mutableStateOf(false) }
+    var caseTransform by remember { mutableStateOf(BatchRenameCase.NONE) }
+    var customExtension by remember { mutableStateOf("") }
 
     val startNumber = startNumberText.toIntOrNull()?.coerceAtLeast(0) ?: 1
     val padDigits = padDigitsText.toIntOrNull()?.coerceIn(1, 6) ?: 2
 
-    val options = remember(prefix, suffix, findText, replaceText, useNumbering, startNumber, padDigits) {
+    val options = remember(prefix, suffix, findText, replaceText, useNumbering, startNumber, padDigits, useRegex, caseTransform, customExtension) {
         BatchRenameOptions(
             prefix = prefix,
             suffix = suffix,
@@ -773,7 +779,10 @@ fun BatchRenameDialog(
             replaceText = replaceText,
             useNumbering = useNumbering,
             startNumber = startNumber,
-            padDigits = padDigits
+            padDigits = padDigits,
+            useRegex = useRegex,
+            caseTransform = caseTransform,
+            customExtension = customExtension
         )
     }
 
@@ -840,7 +849,7 @@ fun BatchRenameDialog(
                         value = prefix,
                         onValueChange = { prefix = it },
                         singleLine = true,
-                        label = { Text("Prefix") },
+                        label = { Text("Prefix ({date})") },
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
@@ -871,6 +880,33 @@ fun BatchRenameDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = useRegex,
+                        onClick = { useRegex = !useRegex },
+                        label = { Text("Regex") }
+                    )
+                    BatchRenameCase.entries.forEach { mode ->
+                        FilterChip(
+                            selected = caseTransform == mode,
+                            onClick = { caseTransform = mode },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = customExtension,
+                    onValueChange = { customExtension = it },
+                    singleLine = true,
+                    label = { Text("Change extension (optional, e.g. jpg)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1328,6 +1364,34 @@ fun MultiHashPropertiesDialog(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                         if (multiHash != null) {
+                            var verifyHashInput by remember(entry.path) { mutableStateOf("") }
+                            val matchedAlgo = remember(verifyHashInput, multiHash) {
+                                multiHash.matchesChecksum(verifyHashInput)
+                            }
+                            OutlinedTextField(
+                                value = verifyHashInput,
+                                onValueChange = { verifyHashInput = it },
+                                singleLine = true,
+                                label = { Text("Paste checksum to verify") },
+                                supportingText = if (verifyHashInput.isNotBlank()) {
+                                    {
+                                        Text(
+                                            text = if (matchedAlgo != null) "Match verified ($matchedAlgo)" else "Checksum does not match",
+                                            color = if (matchedAlgo != null) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.error
+                                            }
+                                        )
+                                    }
+                                } else null,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (multiHash.crc32.isNotEmpty()) {
+                                CopyableHashRow("CRC32", multiHash.crc32, copiedLabel == "CRC32") {
+                                    copyText("CRC32", multiHash.crc32)
+                                }
+                            }
                             CopyableHashRow("MD5", multiHash.md5, copiedLabel == "MD5") {
                                 copyText("MD5", multiHash.md5)
                             }
@@ -1358,7 +1422,7 @@ fun MultiHashPropertiesDialog(
                                 } else {
                                     Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Compute MD5 / SHA-1 / 256 / 512")
+                                    Text("Compute CRC32 / MD5 / SHA-1 / 256 / 512")
                                 }
                             }
                         }

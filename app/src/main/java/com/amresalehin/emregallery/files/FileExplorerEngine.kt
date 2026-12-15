@@ -9,20 +9,21 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
-import android.webkit.MimeTypeMap
-import androidx.core.content.FileProvider
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -30,8 +31,9 @@ import kotlin.coroutines.coroutineContext
 
 /**
  * Core filesystem engine backing the Files main screen.
- * Designed around standard java.io.File operations enabled by MANAGE_EXTERNAL_STORAGE,
- * with safe conflict resolution, Zip-Slip protection, recursive search, and MediaStore sync.
+ * Designed around java.io.File operations enabled by MANAGE_EXTERNAL_STORAGE,
+ * with atomic writes, interactive conflict resolution, cancellable progress reporting,
+ * Zip-Slip protection, indexed wildcard/regex/filtered search, and MediaStore sync.
  */
 object FileExplorerEngine {
 
@@ -39,27 +41,54 @@ object FileExplorerEngine {
     private const val KEY_BOOKMARKS = "custom_bookmarks_paths"
     private const val MAX_SEARCH_RESULTS = 500
     private const val MAX_CATEGORY_RESULTS = 600
+    private const val MAX_SCANNER_AFFECTED_PATHS = 250
     private const val LARGE_FILE_THRESHOLD_BYTES = 50L * 1024L * 1024L // 50 MB
     private const val RECENT_WINDOW_MILLIS = 7L * 24L * 60L * 60L * 1000L // 7 days
+    private const val SEARCH_INDEX_TTL_MS = 90_000L
+    private const val SEARCH_INDEX_MAX_ENTRIES = 60_000
     const val MAX_TEXT_EDITOR_BYTES = 512L * 1024L // 512 KB safe inline editor cap
 
+    // Aligned with FileExplorerHardening.RICH_MIME_TYPES (includes all camera RAW & modern image formats)
     private val IMAGE_EXTENSIONS = setOf(
-        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif", "dng", "raw", "svg", "tif", "tiff"
+        "jpg", "jpeg", "jpe", "jfif", "png", "webp", "gif", "bmp", "dib",
+        "heic", "heif", "avif", "jxl", "svg", "svgz", "ico", "cur", "tif", "tiff",
+        "psd", "tga", "exr", "hdr", "jp2", "j2k",
+        "dng", "raw", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "iiq"
     )
     private val VIDEO_EXTENSIONS = setOf(
-        "mp4", "mkv", "webm", "mov", "avi", "3gp", "m4v", "ts", "flv", "wmv", "mpeg", "mpg"
+        "mp4", "mkv", "webm", "mov", "qt", "avi", "3gp", "3g2", "m4v", "ts", "m2ts", "mts",
+        "flv", "f4v", "wmv", "asf", "mpeg", "mpg", "mpe", "vob", "ogv", "rm", "rmvb"
     )
     private val AUDIO_EXTENSIONS = setOf(
-        "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "amr", "mid", "midi"
+        "mp3", "m4a", "m4b", "aac", "flac", "wav", "wave", "ogg", "oga", "opus",
+        "wma", "amr", "awb", "aiff", "aif", "aifc", "mid", "midi", "alac", "ape", "wv", "dsf", "ac3", "dts", "mka", "caf"
     )
     private val DOCUMENT_EXTENSIONS = setOf(
-        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
-        "txt", "md", "rtf", "csv", "tsv", "json", "xml", "html", "htm", "epub", "log"
+        "pdf", "doc", "docx", "dotx", "xls", "xlsx", "xlsm", "ppt", "pptx", "pptm",
+        "odt", "ods", "odp", "odg", "txt", "md", "markdown", "rtf", "csv", "tsv",
+        "json", "xml", "html", "htm", "epub", "mobi", "azw", "azw3", "djvu", "log"
     )
     private val ARCHIVE_EXTENSIONS = setOf(
-        "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "jar", "iso"
+        "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "jar", "iso", "cbz", "zst"
     )
     private val APK_EXTENSIONS = setOf("apk", "apks", "xapk", "aab")
+
+    private data class CachedSearchIndex(
+        val rootPath: String,
+        val includeHidden: Boolean,
+        val builtAtMillis: Long,
+        val entries: List<FileEntry>
+    )
+
+    private val searchIndexCache = ConcurrentHashMap<String, CachedSearchIndex>()
+
+    fun invalidateSearchIndex(rootPath: String? = null) {
+        if (rootPath == null) {
+            searchIndexCache.clear()
+        } else {
+            searchIndexCache.keys.removeAll { it.startsWith(rootPath) || rootPath.startsWith(it.substringBefore("|")) }
+        }
+    }
 
     fun primaryStorageRootPath(): String =
         Environment.getExternalStorageDirectory().absolutePath
@@ -84,6 +113,7 @@ object FileExplorerEngine {
             )
         }
 
+        // API 30+: authoritative StorageManager volume enumeration
         runCatching {
             val storageManager = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
             if (storageManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -104,6 +134,40 @@ object FileExplorerEngine {
                             )
                         )
                     }
+                }
+            }
+        }
+
+        // API 26–29 fallback (and secondary mount discovery): derive removable SD / USB roots from getExternalFilesDirs
+        runCatching {
+            context.getExternalFilesDirs(null)?.forEach { appDir ->
+                if (appDir == null) return@forEach
+                val abs = appDir.absolutePath
+                val androidIdx = abs.indexOf("/Android/data/")
+                if (androidIdx > 0) {
+                    val volumeRoot = File(abs.substring(0, androidIdx))
+                    val path = volumeRoot.absolutePath
+                    if (volumeRoot.exists() && volumeRoot.isDirectory && seenPaths.add(path)) {
+                        val (total, free) = readStorageStats(path)
+                        volumes.add(
+                            StorageVolumeInfo(
+                                name = volumeRoot.name.ifBlank { "SD Card / USB" },
+                                rootPath = path,
+                                totalBytes = total,
+                                freeBytes = free,
+                                isRemovable = true
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Append user-mounted SAF tree roots (SD cards, USB OTG, or restricted folders)
+        runCatching {
+            SafStorageBridge.loadMountedVolumes(context).forEach { safVol ->
+                if (seenPaths.add(safVol.rootPath)) {
+                    volumes.add(safVol)
                 }
             }
         }
@@ -162,19 +226,24 @@ object FileExplorerEngine {
     fun listDirectory(
         directoryPath: String,
         showHidden: Boolean,
-        sortOrder: FileSortOrder
+        sortOrder: FileSortOrder,
+        computeFolderSizes: Boolean = false
     ): List<FileEntry> {
         val dir = File(directoryPath)
         if (!dir.exists() || !dir.isDirectory) return emptyList()
         val children = dir.listFiles() ?: return emptyList()
         val entries = children.asSequence()
             .filter { showHidden || !it.name.startsWith(".") }
-            .map { toFileEntry(it, computeChildCount = true) }
+            .map { toFileEntry(it, computeChildCount = true, computeFolderSize = computeFolderSizes) }
             .toList()
         return sortEntries(entries, sortOrder)
     }
 
-    fun toFileEntry(file: File, computeChildCount: Boolean = false): FileEntry {
+    fun toFileEntry(
+        file: File,
+        computeChildCount: Boolean = false,
+        computeFolderSize: Boolean = false
+    ): FileEntry {
         val isDir = file.isDirectory
         val name = file.name.ifBlank { file.absolutePath }
         val ext = if (isDir) "" else name.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -185,11 +254,16 @@ object FileExplorerEngine {
         } else {
             0
         }
+        val sizeBytes = if (isDir) {
+            if (computeFolderSize) computeShallowOrRecursiveFolderSize(file) else 0L
+        } else {
+            runCatching { file.length() }.getOrDefault(0L)
+        }
         return FileEntry(
             path = file.absolutePath,
             name = name,
             isDirectory = isDir,
-            sizeBytes = if (isDir) 0L else runCatching { file.length() }.getOrDefault(0L),
+            sizeBytes = sizeBytes,
             lastModifiedMillis = runCatching { file.lastModified() }.getOrDefault(0L),
             extension = ext,
             mimeType = mime,
@@ -199,6 +273,32 @@ object FileExplorerEngine {
             canWrite = runCatching { file.canWrite() }.getOrDefault(false),
             category = category
         )
+    }
+
+    private fun computeShallowOrRecursiveFolderSize(dir: File, maxFilesToWalk: Int = 5_000): Long {
+        var total = 0L
+        var count = 0
+        val visited = HashSet<String>()
+        val stack = ArrayDeque<File>()
+        if (FileExplorerHardening.isSafeToTraverse(dir, visited)) {
+            stack.addLast(dir)
+        }
+        while (stack.isNotEmpty() && count < maxFilesToWalk) {
+            val cur = stack.removeFirst()
+            val children = cur.listFiles() ?: continue
+            for (child in children) {
+                if (child.isDirectory) {
+                    if (!shouldSkipSystemDir(child) && FileExplorerHardening.isSafeToTraverse(child, visited)) {
+                        stack.addLast(child)
+                    }
+                } else {
+                    total += runCatching { child.length() }.getOrDefault(0L)
+                    count++
+                    if (count >= maxFilesToWalk) break
+                }
+            }
+        }
+        return total
     }
 
     fun classifyCategory(extension: String): FileCategory {
@@ -327,42 +427,194 @@ object FileExplorerEngine {
         }
     }
 
-    suspend fun searchRecursive(
+    /**
+     * Evaluates Solid-Explorer-grade query expressions against a filename:
+     * - Regex mode when [useRegex] is true (case-insensitive).
+     * - Otherwise supports OR (`|`), negation (`!term`), and wildcards (`*` and `?`),
+     *   with plain substring matching for tokens without wildcards.
+     */
+    fun matchesSearchQuery(name: String, rawQuery: String, useRegex: Boolean = false): Boolean {
+        val trimmed = rawQuery.trim()
+        if (trimmed.isEmpty()) return true
+        if (useRegex) {
+            return runCatching {
+                Regex(trimmed, RegexOption.IGNORE_CASE).containsMatchIn(name)
+            }.getOrDefault(false)
+        }
+
+        // Split OR branches on '|'
+        val orBranches = trimmed.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+        if (orBranches.isEmpty()) return true
+
+        val lowerName = name.lowercase(Locale.ROOT)
+        return orBranches.any { branch ->
+            val tokens = branch.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (tokens.isEmpty()) return@any true
+            tokens.all { token ->
+                val negated = token.startsWith("!") && token.length > 1
+                val expr = (if (negated) token.substring(1) else token).lowercase(Locale.ROOT)
+                val matched = if (expr.contains('*') || expr.contains('?')) {
+                    globToRegex(expr).matches(lowerName)
+                } else {
+                    lowerName.contains(expr)
+                }
+                if (negated) !matched else matched
+            }
+        }
+    }
+
+    private fun globToRegex(glob: String): Regex {
+        val sb = StringBuilder(glob.length + 8)
+        sb.append('^')
+        for (ch in glob) {
+            when (ch) {
+                '*' -> sb.append(".*")
+                '?' -> sb.append('.')
+                '.', '(', ')', '+', '|', '^', '$', '@', '%', '[', ']', '{', '}', '\\' -> {
+                    sb.append('\\').append(ch)
+                }
+                else -> sb.append(ch)
+            }
+        }
+        sb.append('$')
+        return Regex(sb.toString(), RegexOption.IGNORE_CASE)
+    }
+
+    fun matchesSearchFilter(entry: FileEntry, filter: FileSearchFilter): Boolean {
+        if (!filter.showHidden && entry.isHidden) return false
+        if (filter.category != null && filter.category != FileCategory.ALL) {
+            if (entry.isDirectory) return false
+            val matchesCat = when (filter.category) {
+                FileCategory.LARGE_FILES -> entry.sizeBytes >= LARGE_FILE_THRESHOLD_BYTES
+                FileCategory.RECENT -> (System.currentTimeMillis() - entry.lastModifiedMillis) <= RECENT_WINDOW_MILLIS
+                else -> entry.category == filter.category
+            }
+            if (!matchesCat) return false
+        }
+        if (filter.minSizeBytes != null) {
+            if (entry.isDirectory || entry.sizeBytes < filter.minSizeBytes) return false
+        }
+        if (filter.maxSizeBytes != null) {
+            if (entry.isDirectory || entry.sizeBytes > filter.maxSizeBytes) return false
+        }
+        if (filter.modifiedAfterMillis != null && entry.lastModifiedMillis < filter.modifiedAfterMillis) {
+            return false
+        }
+        if (filter.modifiedBeforeMillis != null && entry.lastModifiedMillis > filter.modifiedBeforeMillis) {
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Indexed + live-fallback search supporting Solid Explorer query operators (`*`, `?`, `|`, `!`),
+     * regex mode, and combinable size/date/category filters (even with an empty query string).
+     */
+    suspend fun searchAdvanced(
         rootPath: String,
         query: String,
-        showHidden: Boolean,
+        filter: FileSearchFilter,
         maxResults: Int = MAX_SEARCH_RESULTS
     ): List<FileEntry> {
-        val cleanQuery = query.trim().lowercase(Locale.ROOT)
-        if (cleanQuery.isBlank()) return emptyList()
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty() && !filter.hasActiveConstraints) return emptyList()
         val root = File(rootPath)
         if (!root.exists() || !root.isDirectory) return emptyList()
 
+        if (!filter.includeSubfolders) {
+            val children = root.listFiles().orEmpty()
+            return children.asSequence()
+                .filter { filter.showHidden || !it.name.startsWith(".") }
+                .map { toFileEntry(it, computeChildCount = false) }
+                .filter { matchesSearchFilter(it, filter) && matchesSearchQuery(it.name, cleanQuery, filter.useRegex) }
+                .take(maxResults)
+                .sortedWith(
+                    compareByDescending<FileEntry> { it.isDirectory }
+                        .thenByDescending { it.lastModifiedMillis }
+                )
+                .toList()
+        }
+
+        // Fast-path: query warm in-memory index if fresh
+        val cacheKey = "$rootPath|${filter.showHidden}"
+        val now = System.currentTimeMillis()
+        val cached = searchIndexCache[cacheKey]
+        if (cached != null && (now - cached.builtAtMillis) <= SEARCH_INDEX_TTL_MS) {
+            val results = ArrayList<FileEntry>()
+            for (entry in cached.entries) {
+                coroutineContext.ensureActive()
+                if (matchesSearchFilter(entry, filter) && matchesSearchQuery(entry.name, cleanQuery, filter.useRegex)) {
+                    results.add(entry)
+                    if (results.size >= maxResults) break
+                }
+            }
+            return results.sortedWith(
+                compareByDescending<FileEntry> { it.isDirectory }
+                    .thenByDescending { it.lastModifiedMillis }
+            )
+        }
+
+        // Live walk + populate warm index for instant follow-up filter tweaks
         val results = mutableListOf<FileEntry>()
+        val indexedAll = ArrayList<FileEntry>(1024)
+        var indexTruncated = false
         val visited = HashSet<String>()
         val stack = ArrayDeque<File>()
         if (FileExplorerHardening.isSafeToTraverse(root, visited)) {
             stack.addLast(root)
         }
 
-        while (stack.isNotEmpty() && results.size < maxResults) {
+        while (stack.isNotEmpty()) {
             coroutineContext.ensureActive()
             val current = stack.removeFirst()
             val children = current.listFiles() ?: continue
             for (child in children) {
-                if (!showHidden && child.name.startsWith(".")) continue
-                if (child.name.lowercase(Locale.ROOT).contains(cleanQuery)) {
-                    results.add(toFileEntry(child, computeChildCount = false))
-                    if (results.size >= maxResults) break
+                if (!filter.showHidden && child.name.startsWith(".")) continue
+                val entry = toFileEntry(child, computeChildCount = false)
+                if (indexedAll.size < SEARCH_INDEX_MAX_ENTRIES) {
+                    indexedAll.add(entry)
+                } else {
+                    indexTruncated = true
+                }
+                if (results.size < maxResults &&
+                    matchesSearchFilter(entry, filter) &&
+                    matchesSearchQuery(entry.name, cleanQuery, filter.useRegex)
+                ) {
+                    results.add(entry)
                 }
                 if (child.isDirectory && !shouldSkipSystemDir(child) && FileExplorerHardening.isSafeToTraverse(child, visited)) {
                     stack.addLast(child)
                 }
             }
+            if (results.size >= maxResults && indexTruncated) break
         }
+
+        if (!indexTruncated) {
+            searchIndexCache[cacheKey] = CachedSearchIndex(
+                rootPath = rootPath,
+                includeHidden = filter.showHidden,
+                builtAtMillis = System.currentTimeMillis(),
+                entries = indexedAll
+            )
+        }
+
         return results.sortedWith(
             compareByDescending<FileEntry> { it.isDirectory }
                 .thenByDescending { it.lastModifiedMillis }
+        )
+    }
+
+    suspend fun searchRecursive(
+        rootPath: String,
+        query: String,
+        showHidden: Boolean,
+        maxResults: Int = MAX_SEARCH_RESULTS
+    ): List<FileEntry> {
+        return searchAdvanced(
+            rootPath = rootPath,
+            query = query,
+            filter = FileSearchFilter(includeSubfolders = true, showHidden = showHidden),
+            maxResults = maxResults
         )
     }
 
@@ -424,10 +676,14 @@ object FileExplorerEngine {
             return FileOperationResult(0, 1, it.message ?: "Invalid folder name")
         }
         val target = File(parentPath, cleanName)
+        if (!FileExplorerHardening.isWithinRoot(target.absolutePath, parentPath)) {
+            return FileOperationResult(0, 1, "Blocked unsafe path outside parent folder")
+        }
         if (target.exists()) {
             return FileOperationResult(0, 1, "\"$cleanName\" already exists")
         }
         return if (target.mkdirs()) {
+            invalidateSearchIndex(parentPath)
             FileOperationResult(1, 0, "Created folder \"$cleanName\"", listOf(target.absolutePath))
         } else {
             FileOperationResult(0, 1, "Could not create folder \"$cleanName\"")
@@ -440,11 +696,15 @@ object FileExplorerEngine {
             return FileOperationResult(0, 1, it.message ?: "Invalid file name")
         }
         val target = File(parentPath, cleanName)
+        if (!FileExplorerHardening.isWithinRoot(target.absolutePath, parentPath)) {
+            return FileOperationResult(0, 1, "Blocked unsafe path outside parent folder")
+        }
         if (target.exists()) {
             return FileOperationResult(0, 1, "\"$cleanName\" already exists")
         }
         return runCatching {
-            target.writeText(initialContent, Charsets.UTF_8)
+            writeTextAtomically(target, initialContent)
+            invalidateSearchIndex(parentPath)
             FileOperationResult(1, 0, "Created \"$cleanName\"", listOf(target.absolutePath))
         }.getOrElse {
             FileOperationResult(0, 1, "Could not create \"$cleanName\": ${it.message}")
@@ -462,12 +722,15 @@ object FileExplorerEngine {
         }
         val parent = source.parentFile ?: return FileOperationResult(0, 1, "Cannot rename root directory")
         val target = File(parent, cleanName)
+        if (!FileExplorerHardening.isWithinRoot(target.absolutePath, parent.absolutePath)) {
+            return FileOperationResult(0, 1, "Blocked unsafe rename target")
+        }
         val isCaseOnlyRename = source.name.equals(cleanName, ignoreCase = true) && source.name != cleanName
         if (!isCaseOnlyRename && target.exists() && target.absolutePath != source.absolutePath) {
             return FileOperationResult(0, 1, "\"$cleanName\" already exists")
         }
         val renamed = if (isCaseOnlyRename) {
-            val temp = resolveNonConflictingTarget(parent, ".eye_rename_tmp_${System.nanoTime()}")
+            val temp = resolveNonConflictingTarget(parent, ".eye_rename_tmp_${System.nanoTime()}", isDirectory = source.isDirectory)
             if (source.renameTo(temp)) {
                 if (temp.renameTo(target)) true else {
                     temp.renameTo(source)
@@ -478,123 +741,274 @@ object FileExplorerEngine {
             source.renameTo(target)
         }
         return if (renamed) {
+            invalidateSearchIndex(parent.absolutePath)
             FileOperationResult(1, 0, "Renamed to \"$cleanName\"", listOf(source.absolutePath, target.absolutePath))
         } else {
             FileOperationResult(0, 1, "Failed to rename \"${source.name}\"")
         }
     }
 
-    fun deletePaths(paths: List<String>): FileOperationResult {
+    fun deletePaths(paths: List<String>): FileOperationResult = runBlocking {
+        deletePathsSuspend(paths)
+    }
+
+    suspend fun deletePathsSuspend(
+        paths: List<String>,
+        onProgress: ((currentItem: String, completed: Int, total: Int) -> Unit)? = null
+    ): FileOperationResult {
         var success = 0
         var failure = 0
         val affected = mutableListOf<String>()
-        for (path in paths) {
+        val total = paths.size
+        for ((idx, path) in paths.withIndex()) {
+            coroutineContext.ensureActive()
             val file = File(path)
+            onProgress?.invoke(file.name.ifBlank { path }, idx, total)
             if (!file.exists()) {
                 failure++
                 continue
             }
+            val childPaths = collectAffectedFilePaths(file)
             val deleted = runCatching {
                 if (file.isDirectory) file.deleteRecursively() else file.delete()
             }.getOrDefault(false)
             if (deleted) {
                 success++
-                affected.add(path)
+                affected.addAll(childPaths)
+                invalidateSearchIndex(file.parent)
             } else {
                 failure++
             }
         }
+        onProgress?.invoke("", total, total)
         val msg = when {
             failure == 0 -> "Deleted $success ${if (success == 1) "item" else "items"}"
             success == 0 -> "Failed to delete selected items"
             else -> "Deleted $success, failed $failure"
         }
-        return FileOperationResult(success, failure, msg, affected)
+        return FileOperationResult(success, failure, msg, affected.take(MAX_SCANNER_AFFECTED_PATHS))
     }
 
-    fun pasteClipboard(clipboard: FileClipboard, destinationDirPath: String): FileOperationResult {
+    fun pasteClipboard(clipboard: FileClipboard, destinationDirPath: String): FileOperationResult = runBlocking {
+        pasteClipboardSuspend(
+            clipboard = clipboard,
+            destinationDirPath = destinationDirPath,
+            defaultPolicy = ConflictPolicy.RENAME
+        )
+    }
+
+    suspend fun pasteClipboardSuspend(
+        clipboard: FileClipboard,
+        destinationDirPath: String,
+        defaultPolicy: ConflictPolicy = ConflictPolicy.ASK,
+        onProgress: ((currentItem: String, completedItems: Int, totalItems: Int, bytesDone: Long, totalBytes: Long) -> Unit)? = null,
+        onConflict: (suspend (FileConflictInfo) -> ConflictDecision)? = null
+    ): FileOperationResult {
         val destDir = File(destinationDirPath)
         if (!destDir.exists() || !destDir.isDirectory) {
             return FileOperationResult(0, clipboard.sourcePaths.size, "Destination folder is unavailable")
         }
         var success = 0
         var failure = 0
+        var skipped = 0
         val affected = mutableListOf<String>()
+        val totalItems = clipboard.sourcePaths.size
+        val totalBytes = clipboard.sourcePaths.sumOf { computeTotalSizeBytes(File(it)) }
+        var bytesDone = 0L
 
-        for (srcPath in clipboard.sourcePaths) {
+        var stickyPolicy: ConflictPolicy? = if (defaultPolicy != ConflictPolicy.ASK) defaultPolicy else null
+
+        for ((index, srcPath) in clipboard.sourcePaths.withIndex()) {
+            coroutineContext.ensureActive()
             val src = File(srcPath)
             if (!src.exists()) {
                 failure++
                 continue
             }
-            // Prevent copying/moving a folder into itself or a descendant.
+            onProgress?.invoke(src.name, index, totalItems, bytesDone, totalBytes)
+
             val canonicalSrc = runCatching { src.canonicalPath }.getOrDefault(src.absolutePath)
             val canonicalDest = runCatching { destDir.canonicalPath }.getOrDefault(destDir.absolutePath)
+
+            // Prevent copying/moving a folder into itself or a descendant.
             if (src.isDirectory && (canonicalDest == canonicalSrc || canonicalDest.startsWith("$canonicalSrc${File.separator}"))) {
                 failure++
                 continue
             }
-            val target = resolveNonConflictingTarget(destDir, src.name)
+
+            val srcParentCanonical = runCatching { src.parentFile?.canonicalPath }.getOrNull()
+            // Moving an item into its own parent directory is a safe no-op.
+            if (clipboard.operation == ClipboardOperation.MOVE && srcParentCanonical == canonicalDest) {
+                success++
+                continue
+            }
+
+            val rawTarget = File(destDir, src.name)
+            if (!FileExplorerHardening.isWithinRoot(rawTarget.absolutePath, destDir.absolutePath)) {
+                failure++
+                continue
+            }
+
+            var resolvedTarget = rawTarget
+            var mergeDirectory = false
+
+            if (rawTarget.exists()) {
+                val effectivePolicy = stickyPolicy ?: if (onConflict != null) {
+                    val info = FileConflictInfo(
+                        sourcePath = src.absolutePath,
+                        sourceName = src.name,
+                        sourceSizeBytes = if (src.isDirectory) 0L else runCatching { src.length() }.getOrDefault(0L),
+                        sourceModifiedMillis = runCatching { src.lastModified() }.getOrDefault(0L),
+                        sourceIsDirectory = src.isDirectory,
+                        destinationPath = rawTarget.absolutePath,
+                        destinationSizeBytes = if (rawTarget.isDirectory) 0L else runCatching { rawTarget.length() }.getOrDefault(0L),
+                        destinationModifiedMillis = runCatching { rawTarget.lastModified() }.getOrDefault(0L),
+                        destinationIsDirectory = rawTarget.isDirectory
+                    )
+                    val decision = onConflict(info)
+                    if (decision.applyToAll) {
+                        stickyPolicy = decision.policy
+                    }
+                    decision.policy
+                } else {
+                    ConflictPolicy.RENAME
+                }
+
+                when (effectivePolicy) {
+                    ConflictPolicy.SKIP -> {
+                        skipped++
+                        continue
+                    }
+                    ConflictPolicy.RENAME, ConflictPolicy.ASK -> {
+                        resolvedTarget = resolveNonConflictingTarget(destDir, src.name, isDirectory = src.isDirectory)
+                    }
+                    ConflictPolicy.OVERWRITE -> {
+                        if (rawTarget.canonicalPath == canonicalSrc) {
+                            resolvedTarget = resolveNonConflictingTarget(destDir, src.name, isDirectory = src.isDirectory)
+                        } else {
+                            val deletedOld = if (rawTarget.isDirectory) rawTarget.deleteRecursively() else rawTarget.delete()
+                            if (!deletedOld && rawTarget.exists()) {
+                                failure++
+                                continue
+                            }
+                            resolvedTarget = rawTarget
+                        }
+                    }
+                    ConflictPolicy.MERGE -> {
+                        if (src.isDirectory && rawTarget.isDirectory) {
+                            mergeDirectory = true
+                            resolvedTarget = rawTarget
+                        } else if (rawTarget.canonicalPath == canonicalSrc) {
+                            resolvedTarget = resolveNonConflictingTarget(destDir, src.name, isDirectory = src.isDirectory)
+                        } else {
+                            if (rawTarget.isDirectory) rawTarget.deleteRecursively() else rawTarget.delete()
+                            resolvedTarget = rawTarget
+                        }
+                    }
+                }
+            }
+
+            val onBytesChunk: (Long) -> Unit = { delta ->
+                bytesDone += delta
+                onProgress?.invoke(src.name, index, totalItems, bytesDone, totalBytes)
+            }
+
             val ok = when (clipboard.operation) {
-                ClipboardOperation.COPY -> copyRecursivelySafe(src, target)
-                ClipboardOperation.MOVE -> moveRecursivelySafe(src, target)
+                ClipboardOperation.COPY -> copyRecursivelySafeSuspend(
+                    source = src,
+                    target = resolvedTarget,
+                    mergeExistingDir = mergeDirectory,
+                    onBytesCopied = onBytesChunk
+                )
+                ClipboardOperation.MOVE -> moveRecursivelySafeSuspend(
+                    source = src,
+                    target = resolvedTarget,
+                    mergeExistingDir = mergeDirectory,
+                    onBytesCopied = onBytesChunk
+                )
             }
             if (ok) {
                 success++
-                affected.add(target.absolutePath)
+                affected.addAll(collectAffectedFilePaths(resolvedTarget))
                 if (clipboard.operation == ClipboardOperation.MOVE) {
                     affected.add(src.absolutePath)
+                    invalidateSearchIndex(src.parent)
                 }
+                invalidateSearchIndex(destDir.absolutePath)
             } else {
                 failure++
             }
         }
+        onProgress?.invoke("", totalItems, totalItems, totalBytes, totalBytes)
 
         val verb = if (clipboard.operation == ClipboardOperation.COPY) "Copied" else "Moved"
         val msg = when {
-            failure == 0 -> "$verb $success ${if (success == 1) "item" else "items"}"
+            failure == 0 && skipped == 0 -> "$verb $success ${if (success == 1) "item" else "items"}"
+            failure == 0 && skipped > 0 -> "$verb $success, skipped $skipped"
+            success == 0 && skipped > 0 && failure == 0 -> "Skipped $skipped ${if (skipped == 1) "item" else "items"}"
             success == 0 -> "Could not ${verb.lowercase(Locale.ROOT)} items"
-            else -> "$verb $success, failed $failure"
+            else -> "$verb $success, failed $failure" + if (skipped > 0) ", skipped $skipped" else ""
         }
-        return FileOperationResult(success, failure, msg, affected)
+        return FileOperationResult(success, failure, msg, affected.take(MAX_SCANNER_AFFECTED_PATHS))
     }
 
-    fun compressToZip(sourcePaths: List<String>, destinationZipPath: String): FileOperationResult {
+    fun compressToZip(sourcePaths: List<String>, destinationZipPath: String): FileOperationResult = runBlocking {
+        compressToZipSuspend(sourcePaths, destinationZipPath)
+    }
+
+    suspend fun compressToZipSuspend(
+        sourcePaths: List<String>,
+        destinationZipPath: String,
+        onProgress: ((currentItem: String, completedItems: Int, totalItems: Int) -> Unit)? = null
+    ): FileOperationResult {
         if (sourcePaths.isEmpty()) {
             return FileOperationResult(0, 1, "No items selected to compress")
         }
         val rawTarget = File(destinationZipPath)
+        val parentDir = rawTarget.parentFile ?: return FileOperationResult(0, 1, "Invalid target")
         val zipFile = if (rawTarget.exists()) {
-            resolveNonConflictingTarget(rawTarget.parentFile ?: return FileOperationResult(0, 1, "Invalid target"), rawTarget.name)
+            resolveNonConflictingTarget(parentDir, rawTarget.name, isDirectory = false)
         } else {
             rawTarget
         }
-        val excludedZipCanonical = runCatching { zipFile.canonicalPath }.getOrDefault(zipFile.absolutePath)
+        val tempZip = File(parentDir, ".eye_zip_tmp_${System.nanoTime()}.zip")
+        val excludedCanonical = setOf(
+            runCatching { zipFile.canonicalPath }.getOrDefault(zipFile.absolutePath),
+            runCatching { tempZip.canonicalPath }.getOrDefault(tempZip.absolutePath)
+        )
         val visited = HashSet<String>()
         return runCatching {
-            ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
-                for (srcPath in sourcePaths) {
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(tempZip))).use { zos ->
+                for ((idx, srcPath) in sourcePaths.withIndex()) {
+                    coroutineContext.ensureActive()
                     val src = File(srcPath)
                     if (!src.exists()) continue
-                    addFileToZip(zos, src, src.name, excludedZipCanonical, visited)
+                    onProgress?.invoke(src.name, idx, sourcePaths.size)
+                    addFileToZipSuspend(zos, src, src.name, excludedCanonical, visited)
                 }
             }
+            if (!tempZip.renameTo(zipFile)) {
+                error("Could not finalize archive file")
+            }
+            invalidateSearchIndex(parentDir.absolutePath)
+            onProgress?.invoke(zipFile.name, sourcePaths.size, sourcePaths.size)
             FileOperationResult(1, 0, "Created ${zipFile.name}", listOf(zipFile.absolutePath))
         }.getOrElse {
-            runCatching { zipFile.delete() }
+            runCatching { tempZip.delete() }
             FileOperationResult(0, 1, "Compression failed: ${it.message}")
         }
     }
 
-    private fun addFileToZip(
+    private suspend fun addFileToZipSuspend(
         zos: ZipOutputStream,
         file: File,
         entryName: String,
-        excludedZipCanonical: String,
+        excludedCanonical: Set<String>,
         visited: MutableSet<String>
     ) {
+        coroutineContext.ensureActive()
         val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
-        if (canonical == excludedZipCanonical) return
+        if (canonical in excludedCanonical) return
         if (file.isDirectory) {
             if (!FileExplorerHardening.isSafeToTraverse(file, visited)) return
             val dirEntryName = if (entryName.endsWith("/")) entryName else "$entryName/"
@@ -602,34 +1016,50 @@ object FileExplorerEngine {
             zos.closeEntry()
             val children = file.listFiles().orEmpty()
             for (child in children) {
-                addFileToZip(zos, child, "$dirEntryName${child.name}", excludedZipCanonical, visited)
+                addFileToZipSuspend(zos, child, "$dirEntryName${child.name}", excludedCanonical, visited)
             }
         } else {
             zos.putNextEntry(ZipEntry(entryName))
             BufferedInputStream(FileInputStream(file)).use { bis ->
-                bis.copyTo(zos, bufferSize = 16 * 1024)
+                val buf = ByteArray(16 * 1024)
+                var read = bis.read(buf)
+                while (read > 0) {
+                    coroutineContext.ensureActive()
+                    zos.write(buf, 0, read)
+                    read = bis.read(buf)
+                }
             }
             zos.closeEntry()
         }
     }
 
-    fun extractZip(zipPath: String, destinationParentPath: String): FileOperationResult {
+    fun extractZip(zipPath: String, destinationParentPath: String): FileOperationResult = runBlocking {
+        extractZipSuspend(zipPath, destinationParentPath)
+    }
+
+    suspend fun extractZipSuspend(
+        zipPath: String,
+        destinationParentPath: String,
+        onProgress: ((currentItem: String, extractedCount: Int) -> Unit)? = null
+    ): FileOperationResult {
         val zipFile = File(zipPath)
         if (!zipFile.exists() || !zipFile.isFile) {
             return FileOperationResult(0, 1, "Archive not found")
         }
         val baseName = zipFile.nameWithoutExtension.ifBlank { "extracted" }
-        val targetDir = resolveNonConflictingTarget(File(destinationParentPath), baseName)
+        val targetDir = resolveNonConflictingTarget(File(destinationParentPath), baseName, isDirectory = true)
         if (!targetDir.mkdirs()) {
             return FileOperationResult(0, 1, "Could not create extraction folder")
         }
         val canonicalTarget = targetDir.canonicalPath
         var extractedCount = 0
+        val affected = mutableListOf(targetDir.absolutePath)
 
         return runCatching {
             ZipInputStream(BufferedInputStream(FileInputStream(zipFile))).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
+                    coroutineContext.ensureActive()
                     val outFile = File(targetDir, entry.name)
                     val canonicalOut = outFile.canonicalPath
                     // Guard against Zip-Slip path traversal
@@ -641,21 +1071,34 @@ object FileExplorerEngine {
                     } else {
                         outFile.parentFile?.mkdirs()
                         BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
-                            zis.copyTo(bos, bufferSize = 16 * 1024)
+                            val buf = ByteArray(16 * 1024)
+                            var read = zis.read(buf)
+                            while (read > 0) {
+                                coroutineContext.ensureActive()
+                                bos.write(buf, 0, read)
+                                read = zis.read(buf)
+                            }
                         }
                         extractedCount++
+                        if (affected.size < MAX_SCANNER_AFFECTED_PATHS) {
+                            affected.add(outFile.absolutePath)
+                        }
+                        onProgress?.invoke(outFile.name, extractedCount)
                     }
                     zis.closeEntry()
                     entry = zis.nextEntry
                 }
             }
+            invalidateSearchIndex(destinationParentPath)
             FileOperationResult(
                 successCount = extractedCount.coerceAtLeast(1),
                 failureCount = 0,
                 message = "Extracted to \"${targetDir.name}\" ($extractedCount files)",
-                affectedPaths = listOf(targetDir.absolutePath)
+                affectedPaths = affected
             )
         }.getOrElse {
+            // Clean up partially extracted targetDir on failure/Zip-Slip/cancellation
+            runCatching { targetDir.deleteRecursively() }
             FileOperationResult(0, 1, "Extraction failed: ${it.message}")
         }
     }
@@ -710,6 +1153,25 @@ object FileExplorerEngine {
         )
     }
 
+    fun inspectMultipleProperties(entries: List<FileEntry>): Triple<Long, Int, Int> {
+        var totalBytes = 0L
+        var fileCount = 0
+        var folderCount = 0
+        for (entry in entries) {
+            if (entry.isDirectory) {
+                folderCount++
+                val info = inspectProperties(entry, includeSha256 = false)
+                totalBytes += info.recursiveSizeBytes
+                fileCount += info.fileCount
+                folderCount += info.folderCount
+            } else {
+                fileCount++
+                totalBytes += entry.sizeBytes
+            }
+        }
+        return Triple(totalBytes, fileCount, folderCount)
+    }
+
     fun computeSha256(file: File): String? {
         return runCatching {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -736,7 +1198,32 @@ object FileExplorerEngine {
 
     fun writeTextFile(path: String, content: String): Result<Unit> = runCatching {
         val file = File(path)
-        file.writeText(content, Charsets.UTF_8)
+        writeTextAtomically(file, content)
+    }
+
+    private fun writeTextAtomically(target: File, content: String) {
+        val parent = target.parentFile ?: error("Invalid parent directory")
+        if (!parent.exists()) parent.mkdirs()
+        val temp = File(parent, ".eye_tmp_${System.nanoTime()}_${target.name}")
+        try {
+            FileOutputStream(temp).use { fos ->
+                fos.write(content.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            if (!temp.renameTo(target)) {
+                // Fallback if target cannot be atomically replaced on some FUSE mounts
+                if (target.exists() && !target.delete()) {
+                    error("Could not replace existing file \"${target.name}\"")
+                }
+                if (!temp.renameTo(target)) {
+                    error("Could not commit write for \"${target.name}\"")
+                }
+            }
+        } catch (t: Throwable) {
+            runCatching { temp.delete() }
+            throw t
+        }
     }
 
     fun toMediaItem(entry: FileEntry): MediaItem {
@@ -823,10 +1310,14 @@ object FileExplorerEngine {
         }
     }
 
-    fun resolveNonConflictingTarget(destDir: File, originalName: String): File {
+    fun resolveNonConflictingTarget(
+        destDir: File,
+        originalName: String,
+        isDirectory: Boolean = false
+    ): File {
         var candidate = File(destDir, originalName)
         if (!candidate.exists()) return candidate
-        val dotIndex = originalName.lastIndexOf('.')
+        val dotIndex = if (isDirectory) -1 else originalName.lastIndexOf('.')
         val hasExtension = dotIndex > 0
         val base = if (hasExtension) originalName.substring(0, dotIndex) else originalName
         val ext = if (hasExtension) originalName.substring(dotIndex) else ""
@@ -838,41 +1329,134 @@ object FileExplorerEngine {
         return candidate
     }
 
-    private fun copyRecursivelySafe(
+    private fun computeTotalSizeBytes(file: File): Long {
+        if (!file.exists()) return 0L
+        if (!file.isDirectory) return runCatching { file.length() }.getOrDefault(0L)
+        var total = 0L
+        val visited = HashSet<String>()
+        val stack = ArrayDeque<File>()
+        if (FileExplorerHardening.isSafeToTraverse(file, visited)) {
+            stack.addLast(file)
+        }
+        while (stack.isNotEmpty()) {
+            val cur = stack.removeFirst()
+            cur.listFiles()?.forEach { child ->
+                if (child.isDirectory) {
+                    if (FileExplorerHardening.isSafeToTraverse(child, visited)) stack.addLast(child)
+                } else {
+                    total += runCatching { child.length() }.getOrDefault(0L)
+                }
+            }
+        }
+        return total
+    }
+
+    private fun collectAffectedFilePaths(root: File): List<String> {
+        if (!root.exists()) return listOf(root.absolutePath)
+        if (!root.isDirectory) return listOf(root.absolutePath)
+        val out = mutableListOf(root.absolutePath)
+        val visited = HashSet<String>()
+        val stack = ArrayDeque<File>()
+        if (FileExplorerHardening.isSafeToTraverse(root, visited)) {
+            stack.addLast(root)
+        }
+        while (stack.isNotEmpty() && out.size < MAX_SCANNER_AFFECTED_PATHS) {
+            val cur = stack.removeFirst()
+            cur.listFiles()?.forEach { child ->
+                if (out.size >= MAX_SCANNER_AFFECTED_PATHS) return@forEach
+                if (child.isDirectory) {
+                    if (FileExplorerHardening.isSafeToTraverse(child, visited)) stack.addLast(child)
+                } else {
+                    out.add(child.absolutePath)
+                }
+            }
+        }
+        return out
+    }
+
+    private suspend fun copyRecursivelySafeSuspend(
         source: File,
         target: File,
-        visited: MutableSet<String> = HashSet()
+        visited: MutableSet<String> = HashSet(),
+        mergeExistingDir: Boolean = false,
+        onBytesCopied: ((Long) -> Unit)? = null
     ): Boolean {
+        coroutineContext.ensureActive()
+        val isSymlink = runCatching { Files.isSymbolicLink(source.toPath()) }.getOrDefault(false)
+        if (isSymlink) {
+            // Skip symbolic links safely without deleting source or looping
+            return true
+        }
         return runCatching {
             if (source.isDirectory) {
-                if (!FileExplorerHardening.isSafeToTraverse(source, visited)) return true
+                // Fail explicitly on unreadable directories so moveRecursivelySafe NEVER deletes uncopied data
+                if (!source.canRead()) return false
+                val children = source.listFiles() ?: return false
+                if (!FileExplorerHardening.isSafeToTraverse(source, visited)) {
+                    // Already visited cycle/duplicate canonical path -> fail to prevent silent data loss on move
+                    return false
+                }
                 if (!target.exists() && !target.mkdirs()) return false
-                val children = source.listFiles().orEmpty()
                 for (child in children) {
-                    if (!copyRecursivelySafe(child, File(target, child.name), visited)) return false
+                    coroutineContext.ensureActive()
+                    val childTarget = File(target, child.name)
+                    if (!copyRecursivelySafeSuspend(child, childTarget, visited, mergeExistingDir, onBytesCopied)) {
+                        return false
+                    }
                 }
                 true
             } else {
-                source.inputStream().use { input ->
-                    target.outputStream().use { output ->
-                        input.copyTo(output, bufferSize = 32 * 1024)
+                val parent = target.parentFile ?: return false
+                if (!parent.exists() && !parent.mkdirs()) return false
+                val tempTarget = File(parent, ".eye_copy_tmp_${System.nanoTime()}_${target.name}")
+                try {
+                    FileInputStream(source).use { input ->
+                        FileOutputStream(tempTarget).use { output ->
+                            val buf = ByteArray(32 * 1024)
+                            var read = input.read(buf)
+                            while (read > 0) {
+                                coroutineContext.ensureActive()
+                                output.write(buf, 0, read)
+                                onBytesCopied?.invoke(read.toLong())
+                                read = input.read(buf)
+                            }
+                            output.flush()
+                            runCatching { output.fd.sync() }
+                        }
                     }
+                    runCatching { tempTarget.setLastModified(source.lastModified()) }
+                    if (target.exists() && !target.delete()) {
+                        runCatching { tempTarget.delete() }
+                        return false
+                    }
+                    if (!tempTarget.renameTo(target)) {
+                        runCatching { tempTarget.delete() }
+                        return false
+                    }
+                    true
+                } catch (t: Throwable) {
+                    runCatching { tempTarget.delete() }
+                    throw t
                 }
-                target.setLastModified(source.lastModified())
-                true
             }
         }.getOrDefault(false)
     }
 
-    private fun moveRecursivelySafe(source: File, target: File): Boolean {
-        if (source.renameTo(target)) return true
-        return if (copyRecursivelySafe(source, target)) {
+    private suspend fun moveRecursivelySafeSuspend(
+        source: File,
+        target: File,
+        mergeExistingDir: Boolean = false,
+        onBytesCopied: ((Long) -> Unit)? = null
+    ): Boolean {
+        coroutineContext.ensureActive()
+        if (!mergeExistingDir && source.renameTo(target)) {
+            onBytesCopied?.invoke(computeTotalSizeBytes(target))
+            return true
+        }
+        return if (copyRecursivelySafeSuspend(source, target, mergeExistingDir = mergeExistingDir, onBytesCopied = onBytesCopied)) {
             if (source.isDirectory) source.deleteRecursively() else source.delete()
         } else {
             false
         }
     }
-
-    private fun sanitizeName(raw: String): String =
-        raw.trim().replace("/", "").replace("\\", "")
 }

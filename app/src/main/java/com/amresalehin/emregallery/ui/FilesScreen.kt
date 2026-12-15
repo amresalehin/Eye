@@ -1,7 +1,10 @@
 package com.amresalehin.emregallery.ui
 
+import android.app.Activity
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,6 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -88,36 +92,38 @@ fun FilesScreen(
     val hasAllFiles = remember(isVisible, resumeTick) { hasAllFilesAccess() }
 
     val initialRoot = remember { FileExplorerEngine.primaryStorageRootPath() }
+    val restoredTabs = remember { FilesPreferencesStore.loadSavedTabs(context, initialRoot) }
     var storageVolumes by remember { mutableStateOf<List<StorageVolumeInfo>>(emptyList()) }
-    var tabs by remember {
-        mutableStateOf(
-            listOf(
-                FileExplorerTab(
-                    id = "tab_main",
-                    volumeRoot = initialRoot,
-                    currentPath = initialRoot,
-                    isOnLanding = true
-                )
-            )
-        )
-    }
-    var activeTabId by remember { mutableStateOf("tab_main") }
+    var tabs by remember { mutableStateOf(restoredTabs.first) }
+    var activeTabId by remember { mutableStateOf(restoredTabs.second) }
     val activeTab = remember(tabs, activeTabId) {
         tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
     }
     val activeVolumeRoot = activeTab.volumeRoot
     val currentPath = activeTab.currentPath
     val activeCategory = activeTab.activeCategory
+    val isCurrentSaf = remember(currentPath) { SafStorageBridge.isSafPath(currentPath) }
+
+    LaunchedEffect(tabs, activeTabId) {
+        FilesPreferencesStore.saveTabs(context, tabs, activeTabId)
+    }
 
     fun updateActiveTab(transform: (FileExplorerTab) -> FileExplorerTab) {
         tabs = tabs.map { if (it.id == activeTab.id) transform(it) else it }
     }
 
     fun navigateToPath(targetPath: String, newVolumeRoot: String? = null) {
-        val resolvedRoot = newVolumeRoot ?: storageVolumes
-            .firstOrNull { FileExplorerHardening.isWithinRoot(targetPath, it.rootPath) }
-            ?.rootPath
-            ?: activeVolumeRoot
+        val resolvedRoot = when {
+            newVolumeRoot != null -> newVolumeRoot
+            SafStorageBridge.isSafPath(targetPath) -> {
+                val (treeUri, _) = SafStorageBridge.decodeSafPath(targetPath)
+                storageVolumes.firstOrNull { it.safTreeUri == treeUri }?.rootPath ?: activeVolumeRoot
+            }
+            else -> storageVolumes
+                .firstOrNull { !SafStorageBridge.isSafPath(it.rootPath) && FileExplorerHardening.isWithinRoot(targetPath, it.rootPath) }
+                ?.rootPath
+                ?: activeVolumeRoot
+        }
         updateActiveTab {
             it.copy(
                 volumeRoot = resolvedRoot,
@@ -126,31 +132,99 @@ fun FilesScreen(
                 isOnLanding = false
             )
         }
-        FilesPreferencesStore.recordRecentDirectory(context, targetPath)
+        if (!SafStorageBridge.isSafPath(targetPath)) {
+            FilesPreferencesStore.recordRecentDirectory(context, targetPath)
+        }
     }
 
     var customBookmarks by remember { mutableStateOf<List<QuickBookmark>>(emptyList()) }
+    var recentDirectories by remember { mutableStateOf<List<String>>(emptyList()) }
     var trashCount by remember { mutableIntStateOf(0) }
     var entries by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    var folderSizesMap by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var isLoading by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var refreshNonce by remember { mutableIntStateOf(0) }
 
-    // Persisted display preferences
-    var sortOrder by remember { mutableStateOf(FilesPreferencesStore.loadSortOrder(context)) }
-    var groupBy by remember { mutableStateOf(FilesPreferencesStore.loadGroupBy(context)) }
-    var viewMode by remember { mutableStateOf(FilesPreferencesStore.loadViewMode(context)) }
-    var gridColumns by remember { mutableIntStateOf(FilesPreferencesStore.loadGridColumns(context)) }
-    var showHidden by remember { mutableStateOf(FilesPreferencesStore.loadShowHidden(context)) }
+    // Persisted global display preferences + per-folder overrides
+    var globalSortOrder by remember { mutableStateOf(FilesPreferencesStore.loadSortOrder(context)) }
+    var globalGroupBy by remember { mutableStateOf(FilesPreferencesStore.loadGroupBy(context)) }
+    var globalViewMode by remember { mutableStateOf(FilesPreferencesStore.loadViewMode(context)) }
+    var globalGridColumns by remember { mutableIntStateOf(FilesPreferencesStore.loadGridColumns(context)) }
+    var globalShowHidden by remember { mutableStateOf(FilesPreferencesStore.loadShowHidden(context)) }
+    var showFolderSizes by remember { mutableStateOf(FilesPreferencesStore.loadShowFolderSizes(context)) }
+    var folderOverrides by remember { mutableStateOf(FilesPreferencesStore.loadAllFolderOverrides(context)) }
+    var applySortToFolderOnly by remember { mutableStateOf(false) }
 
-    // Search state
+    // Search state (Solid-Explorer-grade filters + wildcards/regex/boolean)
     var isSearchActive by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var searchRecursiveEnabled by remember { mutableStateOf(true) }
+    var searchFilter by remember { mutableStateOf(FileSearchFilter()) }
+
+    val isOnLanding = activeTab.isOnLanding && activeCategory == null && !isSearchActive
+    val currentFolderOverride = remember(folderOverrides, currentPath, isOnLanding, activeCategory) {
+        if (!isOnLanding && activeCategory == null) folderOverrides[currentPath] else null
+    }
+    val sortOrder = currentFolderOverride?.sortOrder ?: globalSortOrder
+    val groupBy = currentFolderOverride?.groupBy ?: globalGroupBy
+    val viewMode = currentFolderOverride?.viewMode ?: globalViewMode
+    val gridColumns = currentFolderOverride?.gridColumns ?: globalGridColumns
+    val showHidden = currentFolderOverride?.showHidden ?: globalShowHidden
+
+    fun saveDisplayOverrideOrGlobal(
+        newSort: FileSortOrder? = null,
+        newGroup: FileGroupBy? = null,
+        newView: FileViewMode? = null,
+        newCols: Int? = null,
+        newHidden: Boolean? = null
+    ) {
+        if (applySortToFolderOnly && !isOnLanding && activeCategory == null) {
+            val base = folderOverrides[currentPath] ?: FolderDisplayOverride()
+            val updated = base.copy(
+                sortOrder = newSort ?: base.sortOrder,
+                groupBy = newGroup ?: base.groupBy,
+                viewMode = newView ?: base.viewMode,
+                gridColumns = newCols ?: base.gridColumns,
+                showHidden = newHidden ?: base.showHidden
+            )
+            FilesPreferencesStore.saveFolderOverride(context, currentPath, updated)
+            folderOverrides = folderOverrides + (currentPath to updated)
+        } else {
+            newSort?.let { globalSortOrder = it; FilesPreferencesStore.saveSortOrder(context, it) }
+            newGroup?.let { globalGroupBy = it; FilesPreferencesStore.saveGroupBy(context, it) }
+            newView?.let { globalViewMode = it; FilesPreferencesStore.saveViewMode(context, it) }
+            newCols?.let { globalGridColumns = it; FilesPreferencesStore.saveGridColumns(context, it) }
+            newHidden?.let { globalShowHidden = it; FilesPreferencesStore.saveShowHidden(context, it) }
+        }
+    }
 
     // Multi-select & clipboard
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var lastSelectedAnchorPath by remember { mutableStateOf<String?>(null) }
     var clipboard by remember { mutableStateOf<FileClipboard?>(null) }
+
+    // Background Transfer Engine state
+    val transferState by FileTransferManager.state.collectAsState()
+
+    // SAF folder / SD / USB OTG mount launcher
+    val safTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val treeUri = result.data?.data
+            if (treeUri != null) {
+                val mounted = SafStorageBridge.persistTreeUri(context, treeUri)
+                if (mounted != null) {
+                    onShowMessage("Mounted ${mounted.displayName}")
+                    refreshNonce++
+                    navigateToPath(mounted.rootSafPath, mounted.rootSafPath)
+                } else {
+                    onShowMessage("Could not mount selected folder")
+                }
+            }
+        }
+    }
 
     // Standard dialogs
     var showSortSheet by remember { mutableStateOf(false) }
@@ -162,6 +236,8 @@ fun FilesScreen(
     var batchRenameTargets by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var deleteTargets by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var compressTargets by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    var multiPropertiesTargets by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    var passphraseTarget by remember { mutableStateOf<Pair<FileEntry, Boolean>?>(null) }
 
     // Properties & multi-hash state
     var propertiesTarget by remember { mutableStateOf<FileEntry?>(null) }
@@ -182,11 +258,13 @@ fun FilesScreen(
     var showStorageAnalyzer by remember { mutableStateOf(false) }
     var showDuplicateFinder by remember { mutableStateOf(false) }
     var showRecycleBin by remember { mutableStateOf(false) }
+    var showEmptyFolderCleaner by remember { mutableStateOf(false) }
+    var showInstalledApps by remember { mutableStateOf(false) }
+    var showStorageAccessSheet by remember { mutableStateOf(false) }
 
     var isBusyOperation by remember { mutableStateOf(false) }
 
     val isSelectionMode = selectedPaths.isNotEmpty()
-    val isOnLanding = activeTab.isOnLanding && activeCategory == null && !isSearchActive
     val hasOpenViewerOrSheet = pdfViewerTarget != null ||
         audioPlayerTarget != null ||
         zipBrowserTarget != null ||
@@ -195,7 +273,10 @@ fun FilesScreen(
         textEditorTarget != null ||
         showStorageAnalyzer ||
         showDuplicateFinder ||
-        showRecycleBin
+        showRecycleBin ||
+        showEmptyFolderCleaner ||
+        showInstalledApps ||
+        showStorageAccessSheet
 
     LaunchedEffect(isVisible, isSelectionMode) {
         if (isVisible) {
@@ -203,7 +284,7 @@ fun FilesScreen(
         }
     }
 
-    // Refresh volumes, bookmarks, and trash count
+    // Refresh volumes, bookmarks, recent directories, and trash count
     LaunchedEffect(isVisible, refreshNonce, resumeTick) {
         if (!isVisible) return@LaunchedEffect
         val (loadedVolumes, loadedBookmarks, trashed) = withContext(Dispatchers.IO) {
@@ -213,16 +294,20 @@ fun FilesScreen(
                 FileExplorerToolsEngine.listTrash(context).size
             )
         }
+        val loadedRecent = withContext(Dispatchers.IO) {
+            FilesPreferencesStore.loadRecentDirectories(context)
+        }
         storageVolumes = loadedVolumes
         customBookmarks = loadedBookmarks
+        recentDirectories = loadedRecent
         trashCount = trashed
         if (loadedVolumes.isNotEmpty() && loadedVolumes.none { it.rootPath == activeVolumeRoot }) {
             val fallback = loadedVolumes.first().rootPath
-            updateActiveTab { it.copy(volumeRoot = fallback, currentPath = fallback) }
+            updateActiveTab { it.copy(volumeRoot = fallback, currentPath = fallback, isOnLanding = true) }
         }
     }
 
-    // Load directory / category / search results
+    // Load directory / category / search results (supports SAF + advanced search)
     LaunchedEffect(
         isVisible,
         isOnLanding,
@@ -234,12 +319,14 @@ fun FilesScreen(
         isSearchActive,
         searchQuery,
         searchRecursiveEnabled,
+        searchFilter,
         refreshNonce,
         resumeTick
     ) {
         if (!isVisible) return@LaunchedEffect
         if (isOnLanding) {
             entries = emptyList()
+            folderSizesMap = emptyMap()
             selectedPaths = emptySet()
             isLoading = false
             isRefreshing = false
@@ -248,21 +335,30 @@ fun FilesScreen(
         isLoading = true
         val loaded = withContext(Dispatchers.IO) {
             when {
-                isSearchActive && searchQuery.isNotBlank() -> {
+                isSearchActive && (searchQuery.isNotBlank() || searchFilter.isActive) -> {
                     delay(180)
                     val searchRoot = if (activeTab.isOnLanding) activeVolumeRoot else currentPath
-                    val raw = if (searchRecursiveEnabled || activeTab.isOnLanding) {
-                        FileExplorerEngine.searchRecursive(searchRoot, searchQuery, showHidden)
-                    } else {
+                    if (SafStorageBridge.isSafPath(searchRoot)) {
                         val q = searchQuery.trim().lowercase(Locale.ROOT)
-                        FileExplorerEngine.listDirectory(currentPath, showHidden, sortOrder)
-                            .filter { it.name.lowercase(Locale.ROOT).contains(q) }
+                        SafStorageBridge.listSafDirectory(context, searchRoot, showHidden, sortOrder)
+                            .filter { q.isBlank() || it.name.lowercase(Locale.ROOT).contains(q) }
+                    } else {
+                        val effectiveFilter = searchFilter.copy(
+                            query = searchQuery,
+                            recursive = searchRecursiveEnabled || activeTab.isOnLanding,
+                            includeHidden = showHidden
+                        )
+                        val raw = FileExplorerEngine.searchAdvanced(context, searchRoot, effectiveFilter)
+                        FileExplorerEngine.sortEntries(raw, sortOrder)
                     }
-                    FileExplorerEngine.sortEntries(raw, sortOrder)
                 }
                 activeCategory != null -> {
-                    val scanned = FileExplorerEngine.scanCategoryFiles(activeVolumeRoot, activeCategory, showHidden)
+                    val rootForCat = if (SafStorageBridge.isSafPath(activeVolumeRoot)) initialRoot else activeVolumeRoot
+                    val scanned = FileExplorerEngine.scanCategoryFiles(rootForCat, activeCategory, showHidden)
                     FileExplorerEngine.sortEntries(scanned, sortOrder)
+                }
+                SafStorageBridge.isSafPath(currentPath) -> {
+                    SafStorageBridge.listSafDirectory(context, currentPath, showHidden, sortOrder)
                 }
                 else -> {
                     FileExplorerEngine.listDirectory(currentPath, showHidden, sortOrder)
@@ -270,9 +366,29 @@ fun FilesScreen(
             }
         }
         entries = loaded
+        folderSizesMap = emptyMap()
         selectedPaths = selectedPaths.intersect(loaded.mapTo(HashSet()) { it.path })
         isLoading = false
         isRefreshing = false
+    }
+
+    // Optional inline folder size calculation (when enabled in Sort & View sheet)
+    LaunchedEffect(entries, showFolderSizes, isCurrentSaf) {
+        if (!showFolderSizes || isCurrentSaf) {
+            folderSizesMap = emptyMap()
+            return@LaunchedEffect
+        }
+        val dirs = entries.filter { it.isDirectory }.take(40)
+        if (dirs.isEmpty()) return@LaunchedEffect
+        val computed = withContext(Dispatchers.IO) {
+            val map = LinkedHashMap<String, Long>()
+            for (dir in dirs) {
+                val info = FileExplorerEngine.inspectProperties(dir, includeSha256 = false)
+                map[dir.path] = info.sizeBytes
+            }
+            map
+        }
+        folderSizesMap = computed
     }
 
     val groupedEntries = remember(entries, groupBy) {
@@ -305,11 +421,20 @@ fun FilesScreen(
         }
         if (!activeTab.isOnLanding) {
             if (currentPath != activeVolumeRoot) {
-                val parent = File(currentPath).parentFile
-                if (parent != null && FileExplorerHardening.isWithinRoot(parent.absolutePath, activeVolumeRoot)) {
-                    navigateToPath(parent.absolutePath, activeVolumeRoot)
+                if (SafStorageBridge.isSafPath(currentPath)) {
+                    val parent = SafStorageBridge.parentSafPath(currentPath)
+                    if (parent != null) {
+                        navigateToPath(parent, activeVolumeRoot)
+                    } else {
+                        navigateToPath(activeVolumeRoot, activeVolumeRoot)
+                    }
                 } else {
-                    navigateToPath(activeVolumeRoot, activeVolumeRoot)
+                    val parent = File(currentPath).parentFile
+                    if (parent != null && FileExplorerHardening.isWithinRoot(parent.absolutePath, activeVolumeRoot)) {
+                        navigateToPath(parent.absolutePath, activeVolumeRoot)
+                    } else {
+                        navigateToPath(activeVolumeRoot, activeVolumeRoot)
+                    }
                 }
             } else {
                 updateActiveTab { it.copy(isOnLanding = true) }
@@ -324,6 +449,16 @@ fun FilesScreen(
             isSearchActive = false
             searchQuery = ""
             navigateToPath(entry.path)
+            return
+        }
+        if (SafStorageBridge.isSafPath(entry.path)) {
+            if (!SafStorageBridge.openSafDocumentWithSystemApp(context, entry)) {
+                onShowMessage("No app found to open ${entry.name}")
+            }
+            return
+        }
+        if (entry.name.lowercase(Locale.ROOT).endsWith(FileExplorerToolsEngine.ENCRYPTED_EXTENSION)) {
+            passphraseTarget = entry to true
             return
         }
         when (FileExplorerHardening.resolveOpenStrategy(entry)) {
@@ -387,7 +522,24 @@ fun FilesScreen(
     }
 
     fun toggleSelection(path: String) {
-        selectedPaths = if (path in selectedPaths) selectedPaths - path else selectedPaths + path
+        val next = if (path in selectedPaths) selectedPaths - path else selectedPaths + path
+        selectedPaths = next
+        lastSelectedAnchorPath = if (next.isEmpty()) null else path
+    }
+
+    fun selectRangeOrToggle(path: String) {
+        val anchor = lastSelectedAnchorPath
+        if (selectedPaths.isNotEmpty() && anchor != null && anchor != path) {
+            val anchorIdx = entries.indexOfFirst { it.path == anchor }
+            val targetIdx = entries.indexOfFirst { it.path == path }
+            if (anchorIdx >= 0 && targetIdx >= 0) {
+                val range = if (anchorIdx <= targetIdx) anchorIdx..targetIdx else targetIdx..anchorIdx
+                selectedPaths = selectedPaths + entries.subList(range.first, range.last + 1).map { it.path }
+                lastSelectedAnchorPath = path
+                return
+            }
+        }
+        toggleSelection(path)
     }
 
     fun openNewTab(path: String? = null, volumeRoot: String = activeVolumeRoot) {
@@ -445,6 +597,9 @@ fun FilesScreen(
             showStorageAnalyzer -> showStorageAnalyzer = false
             showDuplicateFinder -> showDuplicateFinder = false
             showRecycleBin -> showRecycleBin = false
+            showEmptyFolderCleaner -> showEmptyFolderCleaner = false
+            showInstalledApps -> showInstalledApps = false
+            showStorageAccessSheet -> showStorageAccessSheet = false
             showTabSwitcher -> showTabSwitcher = false
             isSelectionMode -> selectedPaths = emptySet()
             isSearchActive -> {
@@ -461,6 +616,10 @@ fun FilesScreen(
             activeCategory != null -> activeCategory.label
             isOnLanding -> "Files"
             currentPath == activeVolumeRoot -> storageVolumes.firstOrNull { it.rootPath == activeVolumeRoot }?.name ?: "Internal storage"
+            SafStorageBridge.isSafPath(currentPath) -> {
+                val (_, docId) = SafStorageBridge.decodeSafPath(currentPath)
+                docId.substringAfterLast('/').substringAfterLast(':').ifBlank { "SAF Folder" }
+            }
             else -> File(currentPath).name.ifBlank { "Files" }
         }
     }
@@ -505,12 +664,14 @@ fun FilesScreen(
                 },
                 onSearchQueryChange = { searchQuery = it },
                 onToggleSearchRecursive = { searchRecursiveEnabled = !searchRecursiveEnabled },
-                onOpenViewOptions = { showSortSheet = true },
+                onOpenViewOptions = {
+                    applySortToFolderOnly = currentFolderOverride != null
+                    showSortSheet = true
+                },
                 onOpenTabs = { showTabSwitcher = true },
                 onToggleHidden = {
                     val next = !showHidden
-                    showHidden = next
-                    FilesPreferencesStore.saveShowHidden(context, next)
+                    saveDisplayOverrideOrGlobal(newHidden = next)
                 },
                 onRefresh = { triggerRefresh() },
                 onNewFolder = { createDialogIsFolder = true },
@@ -565,8 +726,26 @@ fun FilesScreen(
                 }
             }
 
+            // Advanced Search Filter Bar (when search is active)
+            if (isSearchActive) {
+                FileAdvancedSearchFilterBar(
+                    filter = searchFilter,
+                    onFilterChange = { searchFilter = it },
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                )
+            }
+
+            // Background Transfer Queue Progress Banner
+            if (transferState.activeJob != null) {
+                FileTransferProgressBanner(
+                    transferState = transferState,
+                    onCancel = { FileTransferManager.cancelActiveJob() },
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                )
+            }
+
             // Breadcrumb bar (only inside storage paths, not on landing page)
-            if (!isOnLanding && activeCategory == null) {
+            if (!isOnLanding && activeCategory == null && !isCurrentSaf) {
                 PathBreadcrumbBar(
                     rootPath = activeVolumeRoot,
                     rootLabel = storageVolumes.firstOrNull { it.rootPath == activeVolumeRoot }?.name ?: "Internal",
@@ -579,22 +758,22 @@ fun FilesScreen(
                 )
             }
 
-            // Persistent clipboard paste banner
+            // Persistent clipboard paste banner (routed through background FileTransferManager with conflict resolution)
             val activeClipboard = clipboard
-            if (activeClipboard != null && !isOnLanding && activeCategory == null) {
+            if (activeClipboard != null && !isOnLanding && activeCategory == null && !isCurrentSaf) {
                 ClipboardBanner(
                     clipboard = activeClipboard,
                     isBusy = isBusyOperation,
                     onPasteHere = {
-                        scope.launch {
-                            isBusyOperation = true
-                            val result = withContext(Dispatchers.IO) {
-                                FileExplorerEngine.pasteClipboard(activeClipboard, currentPath)
-                            }
-                            isBusyOperation = false
-                            if (result.successCount > 0) {
-                                clipboard = null
-                            }
+                        val dest = currentPath
+                        val clip = activeClipboard
+                        clipboard = null
+                        FileTransferManager.enqueuePaste(
+                            context = context,
+                            clipboard = clip,
+                            destinationDirPath = dest,
+                            defaultPolicy = ConflictPolicy.ASK
+                        ) { result ->
                             onShowMessage(result.message)
                             triggerRefresh(result.affectedPaths)
                         }
@@ -623,6 +802,36 @@ fun FilesScreen(
                     else -> "Tap + to create a new folder or text file"
                 }
 
+                val dispatchSingleAction: (FileEntry, SingleFileAction) -> Unit = { entry, action ->
+                    handleSingleFileAction(
+                        action = action,
+                        entry = entry,
+                        context = context,
+                        scope = scope,
+                        fallbackDirPath = currentPath,
+                        onOpen = { openEntry(entry) },
+                        onInspectHex = { hexViewerTarget = entry },
+                        onOpenInNewTab = { openNewTab(path = entry.path) },
+                        onRename = { renameTarget = entry },
+                        onCopy = { clipboard = FileClipboard(ClipboardOperation.COPY, listOf(entry.path)) },
+                        onMove = { clipboard = FileClipboard(ClipboardOperation.MOVE, listOf(entry.path)) },
+                        onCompress = { compressTargets = listOf(entry) },
+                        onEncryptDecrypt = { isDecrypt -> passphraseTarget = entry to isDecrypt },
+                        onExtractFinished = { res ->
+                            onShowMessage(res.message)
+                            triggerRefresh(res.affectedPaths)
+                        },
+                        onDelete = { deleteTargets = listOf(entry) },
+                        onProperties = { propertiesTarget = entry },
+                        onBookmarkToggled = { added ->
+                            customBookmarks = FileExplorerEngine.loadCustomBookmarks(context)
+                            onShowMessage(if (added) "Pinned \"${entry.name}\"" else "Removed bookmark")
+                        },
+                        onMessage = onShowMessage,
+                        onBusyChange = { isBusyOperation = it }
+                    )
+                }
+
                 if (isOnLanding) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -638,17 +847,23 @@ fun FilesScreen(
                             FilesRootDashboard(
                                 volumes = storageVolumes,
                                 customBookmarks = customBookmarks,
+                                recentDirectories = recentDirectories,
                                 trashCount = trashCount,
                                 onSelectVolume = { vol -> navigateToPath(vol.rootPath, vol.rootPath) },
                                 onSelectCategory = { cat -> updateActiveTab { it.copy(activeCategory = cat) } },
                                 onSelectBookmark = { bm -> navigateToPath(bm.path) },
+                                onSelectRecentDir = { dirPath -> navigateToPath(dirPath) },
                                 onOpenAnalyzer = { showStorageAnalyzer = true },
                                 onOpenDuplicates = { showDuplicateFinder = true },
-                                onOpenTrash = { showRecycleBin = true }
+                                onOpenTrash = { showRecycleBin = true },
+                                onOpenEmptyCleaner = { showEmptyFolderCleaner = true },
+                                onOpenAppManager = { showInstalledApps = true },
+                                onOpenStorageAccess = { showStorageAccessSheet = true }
                             )
                         }
                     }
-                } else if (viewMode == FileViewMode.LIST) {
+                } else if (viewMode == FileViewMode.LIST || viewMode == FileViewMode.COMPACT) {
+                    val isCompact = viewMode == FileViewMode.COMPACT
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
@@ -657,7 +872,7 @@ fun FilesScreen(
                             top = 6.dp,
                             bottom = bottomContentPadding + 76.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(if (isCompact) 3.dp else 6.dp)
                     ) {
                         if (!isLoading && entries.isEmpty()) {
                             item(key = "empty_state") {
@@ -679,38 +894,14 @@ fun FilesScreen(
                                         selected = entry.path in selectedPaths,
                                         selectionMode = isSelectionMode,
                                         showParentPath = isSearchActive || activeCategory != null,
+                                        compact = isCompact,
+                                        folderSizeBytes = folderSizesMap[entry.path],
                                         onClick = {
                                             if (isSelectionMode) toggleSelection(entry.path) else openEntry(entry)
                                         },
-                                        onLongClick = { toggleSelection(entry.path) },
-                                        onAction = { action ->
-                                            handleSingleFileAction(
-                                                action = action,
-                                                entry = entry,
-                                                context = context,
-                                                scope = scope,
-                                                fallbackDirPath = currentPath,
-                                                onOpen = { openEntry(entry) },
-                                                onInspectHex = { hexViewerTarget = entry },
-                                                onOpenInNewTab = { openNewTab(path = entry.path) },
-                                                onRename = { renameTarget = entry },
-                                                onCopy = { clipboard = FileClipboard(ClipboardOperation.COPY, listOf(entry.path)) },
-                                                onMove = { clipboard = FileClipboard(ClipboardOperation.MOVE, listOf(entry.path)) },
-                                                onCompress = { compressTargets = listOf(entry) },
-                                                onExtractFinished = { res ->
-                                                    onShowMessage(res.message)
-                                                    triggerRefresh(res.affectedPaths)
-                                                },
-                                                onDelete = { deleteTargets = listOf(entry) },
-                                                onProperties = { propertiesTarget = entry },
-                                                onBookmarkToggled = { added ->
-                                                    customBookmarks = FileExplorerEngine.loadCustomBookmarks(context)
-                                                    onShowMessage(if (added) "Pinned \"${entry.name}\"" else "Removed bookmark")
-                                                },
-                                                onMessage = onShowMessage,
-                                                onBusyChange = { isBusyOperation = it }
-                                            )
-                                        }
+                                        onLongClick = { selectRangeOrToggle(entry.path) },
+                                        onIconTap = { toggleSelection(entry.path) },
+                                        onAction = { action -> dispatchSingleAction(entry, action) }
                                     )
                                 }
                             }
@@ -757,7 +948,8 @@ fun FilesScreen(
                                         onClick = {
                                             if (isSelectionMode) toggleSelection(entry.path) else openEntry(entry)
                                         },
-                                        onLongClick = { toggleSelection(entry.path) }
+                                        onLongClick = { selectRangeOrToggle(entry.path) },
+                                        onAction = { action -> dispatchSingleAction(entry, action) }
                                     )
                                 }
                             }
@@ -866,6 +1058,15 @@ fun FilesScreen(
                 },
                 onDelete = {
                     deleteTargets = selectedEntries
+                },
+                onInvertSelection = {
+                    val allPaths = entries.mapTo(HashSet()) { it.path }
+                    selectedPaths = allPaths - selectedPaths
+                },
+                onMultiProperties = {
+                    if (selectedEntries.isNotEmpty()) {
+                        multiPropertiesTargets = selectedEntries
+                    }
                 }
             )
         }
@@ -880,27 +1081,27 @@ fun FilesScreen(
             viewMode = viewMode,
             gridColumns = gridColumns,
             showHidden = showHidden,
-            onSortOrderChange = {
-                sortOrder = it
-                FilesPreferencesStore.saveSortOrder(context, it)
+            onSortOrderChange = { saveDisplayOverrideOrGlobal(newSort = it) },
+            onGroupByChange = { saveDisplayOverrideOrGlobal(newGroup = it) },
+            onViewModeChange = { saveDisplayOverrideOrGlobal(newView = it) },
+            onGridColumnsChange = { saveDisplayOverrideOrGlobal(newCols = it) },
+            onShowHiddenChange = { saveDisplayOverrideOrGlobal(newHidden = it) },
+            onDismiss = { showSortSheet = false },
+            showFolderSizes = showFolderSizes,
+            onShowFolderSizesChange = {
+                showFolderSizes = it
+                FilesPreferencesStore.saveShowFolderSizes(context, it)
             },
-            onGroupByChange = {
-                groupBy = it
-                FilesPreferencesStore.saveGroupBy(context, it)
-            },
-            onViewModeChange = {
-                viewMode = it
-                FilesPreferencesStore.saveViewMode(context, it)
-            },
-            onGridColumnsChange = {
-                gridColumns = it
-                FilesPreferencesStore.saveGridColumns(context, it)
-            },
-            onShowHiddenChange = {
-                showHidden = it
-                FilesPreferencesStore.saveShowHidden(context, it)
-            },
-            onDismiss = { showSortSheet = false }
+            isPerFolderScopeAvailable = !isOnLanding && activeCategory == null,
+            applyToFolderOnly = applySortToFolderOnly,
+            hasFolderOverride = currentFolderOverride != null,
+            onApplyToFolderOnlyChange = { applySortToFolderOnly = it },
+            onClearFolderOverride = {
+                FilesPreferencesStore.clearFolderOverride(context, currentPath)
+                folderOverrides = folderOverrides - currentPath
+                applySortToFolderOnly = false
+                onShowMessage("Reset folder view to global defaults")
+            }
         )
     }
 
@@ -927,7 +1128,13 @@ fun FilesScreen(
                 createDialogIsFolder = null
                 scope.launch {
                     val result = withContext(Dispatchers.IO) {
-                        if (isFolder) {
+                        if (SafStorageBridge.isSafPath(currentPath)) {
+                            if (isFolder) {
+                                SafStorageBridge.createSafFolder(context, currentPath, name)
+                            } else {
+                                FileOperationResult(0, 1, "Creating text files directly inside SAF mounts is not supported")
+                            }
+                        } else if (isFolder) {
                             FileExplorerEngine.createFolder(currentPath, name)
                         } else {
                             FileExplorerEngine.createTextFile(currentPath, name)
@@ -997,13 +1204,12 @@ fun FilesScreen(
                 }
                 compressTargets = emptyList()
                 selectedPaths = emptySet()
-                scope.launch {
-                    isBusyOperation = true
-                    val destZip = File(currentPath, safeZipName).absolutePath
-                    val result = withContext(Dispatchers.IO) {
-                        FileExplorerEngine.compressToZip(targets.map { it.path }, destZip)
-                    }
-                    isBusyOperation = false
+                val destZip = File(currentPath, safeZipName).absolutePath
+                FileTransferManager.enqueueCompressZip(
+                    context = context,
+                    sourcePaths = targets.map { it.path },
+                    destinationZipPath = destZip
+                ) { result ->
                     onShowMessage(result.message)
                     triggerRefresh(result.affectedPaths)
                 }
@@ -1018,27 +1224,49 @@ fun FilesScreen(
             onMoveToRecycleBin = {
                 deleteTargets = emptyList()
                 selectedPaths = emptySet()
-                scope.launch {
-                    isBusyOperation = true
-                    val res = withContext(Dispatchers.IO) {
-                        FileExplorerToolsEngine.moveToTrash(context, targets.map { it.path })
+                val safTargets = targets.filter { SafStorageBridge.isSafPath(it.path) }
+                val localTargets = targets.filterNot { SafStorageBridge.isSafPath(it.path) }
+                if (safTargets.isNotEmpty()) {
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            SafStorageBridge.deleteSafPaths(context, safTargets.map { it.path })
+                        }
+                        onShowMessage(res.message)
+                        triggerRefresh(res.affectedPaths)
                     }
-                    isBusyOperation = false
-                    onShowMessage(res.message)
-                    triggerRefresh(res.affectedPaths)
+                }
+                if (localTargets.isNotEmpty()) {
+                    FileTransferManager.enqueueMoveToTrash(
+                        context = context,
+                        paths = localTargets.map { it.path }
+                    ) { res ->
+                        onShowMessage(res.message)
+                        triggerRefresh(res.affectedPaths)
+                    }
                 }
             },
             onDeletePermanently = {
                 deleteTargets = emptyList()
                 selectedPaths = emptySet()
-                scope.launch {
-                    isBusyOperation = true
-                    val res = withContext(Dispatchers.IO) {
-                        FileExplorerEngine.deletePaths(targets.map { it.path })
+                val safTargets = targets.filter { SafStorageBridge.isSafPath(it.path) }
+                val localTargets = targets.filterNot { SafStorageBridge.isSafPath(it.path) }
+                if (safTargets.isNotEmpty()) {
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            SafStorageBridge.deleteSafPaths(context, safTargets.map { it.path })
+                        }
+                        onShowMessage(res.message)
+                        triggerRefresh(res.affectedPaths)
                     }
-                    isBusyOperation = false
-                    onShowMessage(res.message)
-                    triggerRefresh(res.affectedPaths)
+                }
+                if (localTargets.isNotEmpty()) {
+                    FileTransferManager.enqueueDelete(
+                        context = context,
+                        paths = localTargets.map { it.path }
+                    ) { res ->
+                        onShowMessage(res.message)
+                        triggerRefresh(res.affectedPaths)
+                    }
                 }
             },
             onDismiss = { deleteTargets = emptyList() }
@@ -1241,10 +1469,92 @@ fun FilesScreen(
             onDismiss = { showRecycleBin = false }
         )
     }
+
+    // Interactive Conflict Resolution Dialog driven by FileTransferManager
+    transferState.pendingConflict?.let { conflict ->
+        FileConflictResolutionDialog(
+            conflict = conflict,
+            onDecision = { decision -> FileTransferManager.resolveConflict(decision) }
+        )
+    }
+
+    if (multiPropertiesTargets.isNotEmpty()) {
+        MultiItemPropertiesDialog(
+            entries = multiPropertiesTargets,
+            onDismiss = { multiPropertiesTargets = emptyList() }
+        )
+    }
+
+    if (showEmptyFolderCleaner) {
+        val scanRoot = if (isOnLanding || isCurrentSaf) initialRoot else currentPath
+        EmptyFolderCleanerSheet(
+            rootPath = scanRoot,
+            onCleanComplete = { msg ->
+                onShowMessage(msg)
+                triggerRefresh()
+            },
+            onDismiss = { showEmptyFolderCleaner = false }
+        )
+    }
+
+    if (showInstalledApps) {
+        val backupDir = File(initialRoot, "Download/APK_Backups").absolutePath
+        InstalledAppsBackupSheet(
+            backupDestinationDir = backupDir,
+            onBackupComplete = { msg ->
+                onShowMessage(msg)
+                triggerRefresh()
+            },
+            onDismiss = { showInstalledApps = false }
+        )
+    }
+
+    if (showStorageAccessSheet) {
+        StorageAccessStatusSheet(
+            onRequestMountSaf = {
+                showStorageAccessSheet = false
+                safTreeLauncher.launch(SafStorageBridge.buildOpenTreeIntent())
+            },
+            onOpenSafRoot = { root ->
+                showStorageAccessSheet = false
+                navigateToPath(root.rootSafPath, root.rootSafPath)
+            },
+            onUnmountSafRoot = { root ->
+                SafStorageBridge.unmountTreeUri(context, root.treeUri)
+                onShowMessage("Unmounted ${root.displayName}")
+                refreshNonce++
+            },
+            onDismiss = { showStorageAccessSheet = false }
+        )
+    }
+
+    passphraseTarget?.let { (entry, isDecrypt) ->
+        FilePassphraseDialog(
+            entry = entry,
+            isDecrypt = isDecrypt,
+            onConfirm = { passphrase ->
+                passphraseTarget = null
+                scope.launch {
+                    isBusyOperation = true
+                    val res = withContext(Dispatchers.IO) {
+                        if (isDecrypt) {
+                            FileExplorerToolsEngine.decryptFileWithPassphrase(entry.path, passphrase)
+                        } else {
+                            FileExplorerToolsEngine.encryptFileWithPassphrase(entry.path, passphrase)
+                        }
+                    }
+                    isBusyOperation = false
+                    onShowMessage(res.message)
+                    triggerRefresh(res.affectedPaths)
+                }
+            },
+            onDismiss = { passphraseTarget = null }
+        )
+    }
 }
 
 private enum class SingleFileAction {
-    OPEN, OPEN_WITH, OPEN_IN_NEW_TAB, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, SHARE, BOOKMARK, PROPERTIES, DELETE
+    OPEN, OPEN_WITH, OPEN_IN_NEW_TAB, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, ENCRYPT_DECRYPT, SHARE, BOOKMARK, PROPERTIES, DELETE
 }
 
 private fun handleSingleFileAction(
@@ -1260,6 +1570,7 @@ private fun handleSingleFileAction(
     onCopy: () -> Unit,
     onMove: () -> Unit,
     onCompress: () -> Unit,
+    onEncryptDecrypt: (Boolean) -> Unit,
     onExtractFinished: (FileOperationResult) -> Unit,
     onDelete: () -> Unit,
     onProperties: () -> Unit,
@@ -1286,20 +1597,30 @@ private fun handleSingleFileAction(
             onMessage("Cut \"${entry.name}\" — navigate & tap Paste")
         }
         SingleFileAction.COMPRESS -> onCompress()
+        SingleFileAction.ENCRYPT_DECRYPT -> {
+            val isEncrypted = entry.name.lowercase(Locale.ROOT).endsWith(FileExplorerToolsEngine.ENCRYPTED_EXTENSION)
+            onEncryptDecrypt(isEncrypted)
+        }
         SingleFileAction.EXTRACT -> {
             val destParent = File(entry.path).parent ?: fallbackDirPath
-            scope.launch {
-                onBusyChange(true)
-                val lower = entry.name.lowercase(Locale.ROOT)
-                val res = withContext(Dispatchers.IO) {
-                    if (lower.endsWith(".tar") || lower.endsWith(".gz") || lower.endsWith(".tgz") || lower.endsWith(".tar.gz")) {
+            val lower = entry.name.lowercase(Locale.ROOT)
+            if (lower.endsWith(".tar") || lower.endsWith(".gz") || lower.endsWith(".tgz") || lower.endsWith(".tar.gz")) {
+                scope.launch {
+                    onBusyChange(true)
+                    val res = withContext(Dispatchers.IO) {
                         FileExplorerToolsEngine.extractTarOrGzip(entry.path, destParent)
-                    } else {
-                        FileExplorerEngine.extractZip(entry.path, destParent)
                     }
+                    onBusyChange(false)
+                    onExtractFinished(res)
                 }
-                onBusyChange(false)
-                onExtractFinished(res)
+            } else {
+                FileTransferManager.enqueueExtractZip(
+                    context = context,
+                    zipPath = entry.path,
+                    destinationParentPath = destParent
+                ) { res ->
+                    onExtractFinished(res)
+                }
             }
         }
         SingleFileAction.SHARE -> {
@@ -1498,13 +1819,18 @@ private fun FilesGroupHeader(
 private fun FilesRootDashboard(
     volumes: List<StorageVolumeInfo>,
     customBookmarks: List<QuickBookmark>,
+    recentDirectories: List<String>,
     trashCount: Int,
     onSelectVolume: (StorageVolumeInfo) -> Unit,
     onSelectCategory: (FileCategory) -> Unit,
     onSelectBookmark: (QuickBookmark) -> Unit,
+    onSelectRecentDir: (String) -> Unit,
     onOpenAnalyzer: () -> Unit,
     onOpenDuplicates: () -> Unit,
-    onOpenTrash: () -> Unit
+    onOpenTrash: () -> Unit,
+    onOpenEmptyCleaner: () -> Unit,
+    onOpenAppManager: () -> Unit,
+    onOpenStorageAccess: () -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
@@ -1600,6 +1926,57 @@ private fun FilesRootDashboard(
             onOpenTrash = onOpenTrash
         )
 
+        // Extended Power Tools & Storage Reach Strip
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AssistChip(
+                onClick = onOpenStorageAccess,
+                label = { Text("SAF & Access", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                modifier = Modifier.weight(1f)
+            )
+            AssistChip(
+                onClick = onOpenAppManager,
+                label = { Text("App APK", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                modifier = Modifier.weight(1f)
+            )
+            AssistChip(
+                onClick = onOpenEmptyCleaner,
+                label = { Text("Clean Empty", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Recently visited folders strip
+        if (recentDirectories.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Recent folders",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(recentDirectories.take(8), key = { it }) { dirPath ->
+                        val label = File(dirPath).name.ifBlank { dirPath }
+                        SuggestionChip(
+                            onClick = { onSelectRecentDir(dirPath) },
+                            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            icon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        )
+                    }
+                }
+            }
+        }
+
         // Smart Categories as 2-column Tiles matching AlbumsScreen's CollectionTile design
         val categories = remember {
             listOf(
@@ -1681,6 +2058,119 @@ private fun FilesRootDashboard(
     }
 }
 
+@Composable
+private fun FileItemOptionsMenu(
+    entry: FileEntry,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onAction: (SingleFileAction) -> Unit
+) {
+    val isExtractableArchive = remember(entry.name, entry.isDirectory) {
+        if (entry.isDirectory) false else {
+            val l = entry.name.lowercase(Locale.ROOT)
+            l.endsWith(".zip") || l.endsWith(".tar") || l.endsWith(".gz") || l.endsWith(".tgz") || l.endsWith(".tar.gz")
+        }
+    }
+    val isEncrypted = remember(entry.name, entry.isDirectory) {
+        !entry.isDirectory && entry.name.lowercase(Locale.ROOT).endsWith(FileExplorerToolsEngine.ENCRYPTED_EXTENSION)
+    }
+    val isSaf = remember(entry.path) { SafStorageBridge.isSafPath(entry.path) }
+
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss
+    ) {
+        DropdownMenuItem(
+            text = { Text("Open") },
+            leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+            onClick = { onDismiss(); onAction(SingleFileAction.OPEN) }
+        )
+        if (entry.isDirectory) {
+            DropdownMenuItem(
+                text = { Text("Open in new tab") },
+                leadingIcon = { Icon(Icons.Default.Layers, contentDescription = null) },
+                onClick = { onDismiss(); onAction(SingleFileAction.OPEN_IN_NEW_TAB) }
+            )
+        } else {
+            DropdownMenuItem(
+                text = { Text("Open with…") },
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
+                onClick = { onDismiss(); onAction(SingleFileAction.OPEN_WITH) }
+            )
+            if (!isSaf) {
+                DropdownMenuItem(
+                    text = { Text("Inspect as Hex") },
+                    leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                    onClick = { onDismiss(); onAction(SingleFileAction.INSPECT_HEX) }
+                )
+            }
+        }
+        if (!isSaf) {
+            DropdownMenuItem(
+                text = { Text("Rename") },
+                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                onClick = { onDismiss(); onAction(SingleFileAction.RENAME) }
+            )
+            DropdownMenuItem(
+                text = { Text("Copy") },
+                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                onClick = { onDismiss(); onAction(SingleFileAction.COPY) }
+            )
+            DropdownMenuItem(
+                text = { Text("Move") },
+                leadingIcon = { Icon(Icons.Default.DriveFileMove, contentDescription = null) },
+                onClick = { onDismiss(); onAction(SingleFileAction.MOVE) }
+            )
+            DropdownMenuItem(
+                text = { Text("Compress to ZIP") },
+                leadingIcon = { Icon(Icons.Default.Archive, contentDescription = null) },
+                onClick = { onDismiss(); onAction(SingleFileAction.COMPRESS) }
+            )
+            if (isExtractableArchive) {
+                DropdownMenuItem(
+                    text = { Text("Extract here") },
+                    leadingIcon = { Icon(Icons.Default.Unarchive, contentDescription = null) },
+                    onClick = { onDismiss(); onAction(SingleFileAction.EXTRACT) }
+                )
+            }
+            if (!entry.isDirectory) {
+                DropdownMenuItem(
+                    text = { Text(if (isEncrypted) "Decrypt (.emreenc)" else "Encrypt (AES-256)") },
+                    leadingIcon = {
+                        Icon(
+                            if (isEncrypted) Icons.Default.LockOpen else Icons.Default.Lock,
+                            contentDescription = null
+                        )
+                    },
+                    onClick = { onDismiss(); onAction(SingleFileAction.ENCRYPT_DECRYPT) }
+                )
+                DropdownMenuItem(
+                    text = { Text("Share") },
+                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                    onClick = { onDismiss(); onAction(SingleFileAction.SHARE) }
+                )
+            } else {
+                DropdownMenuItem(
+                    text = { Text("Pin / Unpin folder") },
+                    leadingIcon = { Icon(Icons.Default.BookmarkAdd, contentDescription = null) },
+                    onClick = { onDismiss(); onAction(SingleFileAction.BOOKMARK) }
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Properties & Hashes") },
+                leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                onClick = { onDismiss(); onAction(SingleFileAction.PROPERTIES) }
+            )
+        }
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            onClick = { onDismiss(); onAction(SingleFileAction.DELETE) }
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileListRow(
@@ -1688,28 +2178,34 @@ private fun FileListRow(
     selected: Boolean,
     selectionMode: Boolean,
     showParentPath: Boolean,
+    compact: Boolean = false,
+    folderSizeBytes: Long? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onIconTap: () -> Unit,
     onAction: (SingleFileAction) -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val dateFormatter = remember { SimpleDateFormat("d MMM yyyy", Locale.ENGLISH) }
-    val isExtractableArchive = remember(entry.name, entry.isDirectory) {
-        if (entry.isDirectory) false else {
-            val l = entry.name.lowercase(Locale.ROOT)
-            l.endsWith(".zip") || l.endsWith(".tar") || l.endsWith(".gz") || l.endsWith(".tgz") || l.endsWith(".tar.gz")
-        }
-    }
 
-    val subtitle = remember(entry, showParentPath) {
+    val subtitle = remember(entry, showParentPath, folderSizeBytes) {
         val primary = if (entry.isDirectory) {
-            "${entry.childCount} ${if (entry.childCount == 1) "item" else "items"}"
+            val countStr = if (entry.childCount >= 0) {
+                "${entry.childCount} ${if (entry.childCount == 1) "item" else "items"}"
+            } else {
+                "Folder"
+            }
+            if (folderSizeBytes != null && folderSizeBytes > 0L) {
+                "$countStr · ${formatBytes(folderSizeBytes)}"
+            } else {
+                countStr
+            }
         } else {
             val sizeStr = if (entry.sizeBytes == 0L) "0 B" else formatBytes(entry.sizeBytes)
             val dateStr = if (entry.lastModifiedMillis > 0L) dateFormatter.format(Date(entry.lastModifiedMillis)) else ""
             listOf(sizeStr, dateStr).filter { it.isNotBlank() }.joinToString(" · ")
         }
-        if (showParentPath) {
+        if (showParentPath && !SafStorageBridge.isSafPath(entry.path)) {
             val parent = File(entry.path).parent?.substringAfterLast('/') ?: ""
             if (parent.isNotBlank()) "$primary · $parent" else primary
         } else {
@@ -1717,23 +2213,33 @@ private fun FileListRow(
         }
     }
 
+    val cornerRadius = if (compact) 12.dp else 16.dp
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(cornerRadius),
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
         border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)) else null,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(cornerRadius))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(
+                    horizontal = if (compact) 10.dp else 12.dp,
+                    vertical = if (compact) 6.dp else 10.dp
+                ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
         ) {
-            FileLeadingThumbnail(entry = entry, size = 44.dp)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onIconTap)
+            ) {
+                FileLeadingThumbnail(entry = entry, size = if (compact) 32.dp else 44.dp)
+            }
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -1742,22 +2248,24 @@ private fun FileListRow(
                 ) {
                     Text(
                         text = entry.name,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                         fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (entry.isHidden) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (!entry.isDirectory && !entry.isImage && !entry.isVideo && entry.extension.isNotBlank()) {
+                    if (!compact && !entry.isDirectory && !entry.isImage && !entry.isVideo && entry.extension.isNotBlank()) {
                         val (_, tint, _) = resolveFileVisualStyle(entry)
                         FileExtensionBadge(extension = entry.extension, tint = tint)
                     }
                 }
-                Spacer(Modifier.height(2.dp))
+                if (!compact) {
+                    Spacer(Modifier.height(2.dp))
+                }
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1774,94 +2282,21 @@ private fun FileListRow(
                 Box {
                     IconButton(
                         onClick = { menuExpanded = true },
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(if (compact) 30.dp else 36.dp)
                     ) {
                         Icon(
                             Icons.Default.MoreVert,
                             contentDescription = "File options",
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(if (compact) 18.dp else 20.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    DropdownMenu(
+                    FileItemOptionsMenu(
+                        entry = entry,
                         expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Open") },
-                            leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
-                            onClick = { menuExpanded = false; onAction(SingleFileAction.OPEN) }
-                        )
-                        if (entry.isDirectory) {
-                            DropdownMenuItem(
-                                text = { Text("Open in new tab") },
-                                leadingIcon = { Icon(Icons.Default.Layers, contentDescription = null) },
-                                onClick = { menuExpanded = false; onAction(SingleFileAction.OPEN_IN_NEW_TAB) }
-                            )
-                        } else {
-                            DropdownMenuItem(
-                                text = { Text("Open with…") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
-                                onClick = { menuExpanded = false; onAction(SingleFileAction.OPEN_WITH) }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Inspect as Hex") },
-                                leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
-                                onClick = { menuExpanded = false; onAction(SingleFileAction.INSPECT_HEX) }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Rename") },
-                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                            onClick = { menuExpanded = false; onAction(SingleFileAction.RENAME) }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Copy") },
-                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
-                            onClick = { menuExpanded = false; onAction(SingleFileAction.COPY) }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Move") },
-                            leadingIcon = { Icon(Icons.Default.DriveFileMove, contentDescription = null) },
-                            onClick = { menuExpanded = false; onAction(SingleFileAction.MOVE) }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Compress to ZIP") },
-                            leadingIcon = { Icon(Icons.Default.Archive, contentDescription = null) },
-                            onClick = { menuExpanded = false; onAction(SingleFileAction.COMPRESS) }
-                        )
-                        if (isExtractableArchive) {
-                            DropdownMenuItem(
-                                text = { Text("Extract here") },
-                                leadingIcon = { Icon(Icons.Default.Unarchive, contentDescription = null) },
-                                onClick = { menuExpanded = false; onAction(SingleFileAction.EXTRACT) }
-                            )
-                        }
-                        if (!entry.isDirectory) {
-                            DropdownMenuItem(
-                                text = { Text("Share") },
-                                leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
-                                onClick = { menuExpanded = false; onAction(SingleFileAction.SHARE) }
-                            )
-                        } else {
-                            DropdownMenuItem(
-                                text = { Text("Pin / Unpin folder") },
-                                leadingIcon = { Icon(Icons.Default.BookmarkAdd, contentDescription = null) },
-                                onClick = { menuExpanded = false; onAction(SingleFileAction.BOOKMARK) }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Properties & Hashes") },
-                            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
-                            onClick = { menuExpanded = false; onAction(SingleFileAction.PROPERTIES) }
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                            onClick = { menuExpanded = false; onAction(SingleFileAction.DELETE) }
-                        )
-                    }
+                        onDismiss = { menuExpanded = false },
+                        onAction = onAction
+                    )
                 }
             }
         }
@@ -1875,8 +2310,11 @@ private fun FileGridCard(
     selected: Boolean,
     selectionMode: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    onAction: (SingleFileAction) -> Unit
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1903,6 +2341,26 @@ private fun FileGridCard(
                         tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.align(Alignment.TopEnd).size(20.dp)
                     )
+                } else {
+                    Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.MoreVert,
+                                contentDescription = "File options",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FileItemOptionsMenu(
+                            entry = entry,
+                            expanded = menuExpanded,
+                            onDismiss = { menuExpanded = false },
+                            onAction = onAction
+                        )
+                    }
                 }
             }
             Text(
@@ -1913,7 +2371,13 @@ private fun FileGridCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (entry.isDirectory) "${entry.childCount} items" else if (entry.sizeBytes == 0L) "0 B" else formatBytes(entry.sizeBytes),
+                text = if (entry.isDirectory) {
+                    if (entry.childCount >= 0) "${entry.childCount} items" else "Folder"
+                } else if (entry.sizeBytes == 0L) {
+                    "0 B"
+                } else {
+                    formatBytes(entry.sizeBytes)
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1

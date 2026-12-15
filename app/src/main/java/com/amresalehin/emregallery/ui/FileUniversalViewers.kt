@@ -62,6 +62,7 @@ import com.amresalehin.emregallery.files.AudioFileMetadata
 import com.amresalehin.emregallery.files.FileEntry
 import com.amresalehin.emregallery.files.FileExplorerToolsEngine
 import com.amresalehin.emregallery.files.HexChunk
+import com.amresalehin.emregallery.files.PdfDocumentSession
 import com.amresalehin.emregallery.files.UniversalFilePreviewEngine
 import com.amresalehin.emregallery.files.ZipEntryInfo
 import kotlinx.coroutines.Dispatchers
@@ -92,16 +93,27 @@ fun PdfViewerDialog(
     var panX by remember(entry.path, currentPage) { mutableFloatStateOf(0f) }
     var panY by remember(entry.path, currentPage) { mutableFloatStateOf(0f) }
 
+    var pdfSession by remember(entry.path) { mutableStateOf<PdfDocumentSession?>(null) }
+
+    DisposableEffect(entry.path) {
+        onDispose {
+            runCatching { pdfSession?.close() }
+            pdfSession = null
+        }
+    }
+
     LaunchedEffect(entry.path) {
         loadingDoc = true
         errorMessage = null
-        val countResult = withContext(Dispatchers.IO) {
-            runCatching { UniversalFilePreviewEngine.getPdfPageCount(entry.path) }
+        val opened = withContext(Dispatchers.IO) {
+            PdfDocumentSession.open(entry.path)
         }
-        countResult.onSuccess { count ->
-            pageCount = count
+        opened.onSuccess { session ->
+            runCatching { pdfSession?.close() }
+            pdfSession = session
+            pageCount = session.pageCount
             currentPage = 0
-            if (count <= 0) {
+            if (session.pageCount <= 0) {
                 errorMessage = "This PDF has no renderable pages or could not be opened."
             }
         }.onFailure { err ->
@@ -110,11 +122,13 @@ fun PdfViewerDialog(
         loadingDoc = false
     }
 
-    LaunchedEffect(entry.path, currentPage, pageCount) {
+    val renderBucketWidth = if (zoom > 1.5f) 2200 else 1280
+    LaunchedEffect(pdfSession, currentPage, pageCount, renderBucketWidth) {
+        val session = pdfSession ?: return@LaunchedEffect
         if (pageCount <= 0 || currentPage !in 0 until pageCount) return@LaunchedEffect
         loadingPage = true
         val bmpResult = withContext(Dispatchers.IO) {
-            runCatching { UniversalFilePreviewEngine.renderPdfPage(entry.path, currentPage) }
+            runCatching { session.renderPage(currentPage, targetWidthPx = renderBucketWidth) }
         }
         bmpResult.onSuccess { bmp ->
             if (bmp != null) {
@@ -380,8 +394,18 @@ fun AudioPlayerBottomSheet(
 
     DisposableEffect(entry.path) {
         val mp = MediaPlayer()
-        val preparedOk = runCatching {
+        var disposed = false
+        val startedAsync = runCatching {
             mp.setDataSource(entry.path)
+            mp.setOnPreparedListener { readyMp ->
+                if (disposed) {
+                    runCatching { readyMp.release() }
+                    return@setOnPreparedListener
+                }
+                durationMs = readyMp.duration.toLong().coerceAtLeast(0L)
+                isPrepared = true
+                mediaPlayer = readyMp
+            }
             mp.setOnCompletionListener {
                 isPlaying = false
                 positionMs = 0L
@@ -390,23 +414,22 @@ fun AudioPlayerBottomSheet(
             }
             mp.setOnErrorListener { _, _, _ ->
                 isPlaying = false
+                isPrepared = false
                 errorMessage = "Audio playback error."
                 true
             }
-            mp.prepare()
-            durationMs = mp.duration.toLong().coerceAtLeast(0L)
-            isPrepared = true
-            mediaPlayer = mp
+            mp.prepareAsync()
         }.onFailure { err ->
             errorMessage = err.message ?: "Unable to play this audio file."
             runCatching { mp.release() }
         }.isSuccess
 
         onDispose {
+            disposed = true
             isPlaying = false
             isPrepared = false
             mediaPlayer = null
-            if (preparedOk) {
+            if (startedAsync) {
                 runCatching {
                     if (mp.isPlaying) mp.stop()
                 }
@@ -1255,6 +1278,21 @@ fun EnhancedTextCodeEditorDialog(
     val hasChanges = content != initialText
     val isJson = entry.extension.equals("json", ignoreCase = true) ||
         entry.name.endsWith(".json", ignoreCase = true)
+    val isCsv = entry.extension.equals("csv", ignoreCase = true) ||
+        entry.extension.equals("tsv", ignoreCase = true)
+    var showCsvTable by remember(entry.path) { mutableStateOf(isCsv) }
+    val csvRows = remember(content, isCsv, showCsvTable) {
+        if (isCsv && showCsvTable) {
+            val normalized = if (entry.extension.equals("tsv", ignoreCase = true)) {
+                content.replace('	', ',')
+            } else {
+                content
+            }
+            UniversalFilePreviewEngine.parseCsvPreview(normalized, maxRows = 120)
+        } else {
+            emptyList()
+        }
+    }
     val lineCount = remember(content) {
         if (content.isEmpty()) 0 else content.count { it == '\n' } + 1
     }
@@ -1346,21 +1384,23 @@ fun EnhancedTextCodeEditorDialog(
                         IconButton(onClick = { showSearchBar = !showSearchBar }) {
                             Icon(Icons.Default.Search, contentDescription = "Find in file")
                         }
+                        if (isCsv) {
+                            IconButton(onClick = { showCsvTable = !showCsvTable }) {
+                                Icon(
+                                    imageVector = if (showCsvTable) Icons.Default.Edit else Icons.Default.GridView,
+                                    contentDescription = if (showCsvTable) "Edit raw text" else "Table preview"
+                                )
+                            }
+                        }
                         if (isJson && entry.canWrite) {
                             IconButton(
                                 onClick = {
                                     formatError = null
-                                    val trimmed = content.trim()
-                                    runCatching {
-                                        when {
-                                            trimmed.startsWith("[") -> JSONArray(trimmed).toString(2)
-                                            else -> JSONObject(trimmed).toString(2)
+                                    UniversalFilePreviewEngine.prettyFormatJson(content)
+                                        .onSuccess { pretty -> content = pretty }
+                                        .onFailure { err ->
+                                            formatError = "Invalid JSON: ${err.message ?: "parse error"}"
                                         }
-                                    }.onSuccess { pretty ->
-                                        content = pretty
-                                    }.onFailure { err ->
-                                        formatError = "Invalid JSON: ${err.message ?: "parse error"}"
-                                    }
                                 }
                             ) {
                                 Icon(Icons.Default.AutoAwesome, contentDescription = "Pretty format JSON")
@@ -1466,6 +1506,51 @@ fun EnhancedTextCodeEditorDialog(
                     }
                 }
 
+                if (isCsv && showCsvTable && csvRows.isNotEmpty()) {
+                    val hScroll = rememberScrollState()
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .horizontalScroll(hScroll)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        itemsIndexed(csvRows) { rowIndex, cols ->
+                            val isHeader = rowIndex == 0
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isHeader) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else if (rowIndex % 2 == 0) {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    cols.forEach { cell ->
+                                        Text(
+                                            text = cell,
+                                            style = if (isHeader) {
+                                                MaterialTheme.typography.labelMedium
+                                            } else {
+                                                MaterialTheme.typography.bodySmall
+                                            },
+                                            fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.width(140.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
                 OutlinedTextField(
                     value = content,
                     onValueChange = {
@@ -1484,6 +1569,7 @@ fun EnhancedTextCodeEditorDialog(
                         .fillMaxSize()
                         .padding(12.dp)
                 )
+                }
             }
         }
     }

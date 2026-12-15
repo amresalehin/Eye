@@ -347,7 +347,14 @@ fun FileSortAndViewSheet(
     onViewModeChange: (FileViewMode) -> Unit,
     onGridColumnsChange: (Int) -> Unit,
     onShowHiddenChange: (Boolean) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    showFolderSizes: Boolean = false,
+    onShowFolderSizesChange: (Boolean) -> Unit = {},
+    isPerFolderScopeAvailable: Boolean = false,
+    applyToFolderOnly: Boolean = false,
+    hasFolderOverride: Boolean = false,
+    onApplyToFolderOnlyChange: (Boolean) -> Unit = {},
+    onClearFolderOverride: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -367,6 +374,54 @@ fun FileSortAndViewSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            if (isPerFolderScopeAvailable) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (applyToFolderOnly || hasFolderOverride) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Apply to this folder only",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (hasFolderOverride) "Custom folder settings active" else "Uses global explorer defaults",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = applyToFolderOnly,
+                                onCheckedChange = onApplyToFolderOnlyChange
+                            )
+                        }
+                        if (hasFolderOverride) {
+                            TextButton(
+                                onClick = onClearFolderOverride,
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Text("Reset folder to global defaults")
+                            }
+                        }
+                    }
+                }
+            }
+
             // 1. View section
             Text(
                 text = "View",
@@ -377,9 +432,10 @@ fun FileSortAndViewSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val isList = viewMode == FileViewMode.LIST
+                val isCompact = viewMode == FileViewMode.COMPACT
                 val isGrid = viewMode == FileViewMode.GRID
                 Surface(
                     onClick = { onViewModeChange(FileViewMode.LIST) },
@@ -415,6 +471,39 @@ fun FileSortAndViewSheet(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = "Selected",
                                 modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = { onViewModeChange(FileViewMode.COMPACT) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isCompact) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    border = if (isCompact) BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(58.dp)
+                        .testTag("files_view_option_compact")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Compact",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            maxLines = 1
+                        )
+                        if (isCompact) {
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Selected",
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -773,6 +862,40 @@ fun FileSortAndViewSheet(
                         Switch(
                             checked = showHidden,
                             onCheckedChange = onShowHiddenChange
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = { onShowFolderSizesChange(!showFolderSizes) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Show Folder Sizes Inline",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Calculate subfolder sizes in list view",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = showFolderSizes,
+                            onCheckedChange = onShowFolderSizesChange
                         )
                     }
                 }

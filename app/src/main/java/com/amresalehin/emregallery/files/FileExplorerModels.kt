@@ -45,8 +45,19 @@ data class FileEntryGroup(
 
 enum class FileViewMode {
     LIST,
+    COMPACT,
     GRID
 }
+
+@Immutable
+data class FolderDisplayOverride(
+    val viewMode: FileViewMode? = null,
+    val gridColumns: Int? = null,
+    val sortOrder: FileSortOrder? = null,
+    val groupBy: FileGroupBy? = null,
+    val showHidden: Boolean? = null,
+    val showFolderSizes: Boolean? = null
+)
 
 enum class ClipboardOperation {
     COPY,
@@ -59,19 +70,107 @@ data class FileClipboard(
     val sourcePaths: List<String>
 )
 
+enum class ConflictPolicy {
+    ASK,
+    OVERWRITE,
+    SKIP,
+    RENAME,
+    MERGE
+}
+
+@Immutable
+data class ConflictDecision(
+    val policy: ConflictPolicy,
+    val applyToAll: Boolean = false
+)
+
+@Immutable
+data class FileConflictInfo(
+    val sourcePath: String,
+    val sourceName: String,
+    val sourceSizeBytes: Long,
+    val sourceModifiedMillis: Long,
+    val sourceIsDirectory: Boolean,
+    val destinationPath: String,
+    val destinationSizeBytes: Long,
+    val destinationModifiedMillis: Long,
+    val destinationIsDirectory: Boolean
+)
+
+@Immutable
+data class FileSearchFilter(
+    val useRegex: Boolean = false,
+    val minSizeBytes: Long? = null,
+    val maxSizeBytes: Long? = null,
+    val modifiedAfterMillis: Long? = null,
+    val modifiedBeforeMillis: Long? = null,
+    val category: FileCategory? = null,
+    val includeSubfolders: Boolean = true,
+    val showHidden: Boolean = false
+) {
+    val hasActiveConstraints: Boolean
+        get() = useRegex ||
+            minSizeBytes != null ||
+            maxSizeBytes != null ||
+            modifiedAfterMillis != null ||
+            modifiedBeforeMillis != null ||
+            (category != null && category != FileCategory.ALL)
+}
+
+enum class FileTransferKind(val label: String) {
+    COPY("Copying"),
+    MOVE("Moving"),
+    DELETE("Deleting"),
+    TRASH("Moving to Recycle Bin"),
+    COMPRESS("Compressing"),
+    EXTRACT("Extracting")
+}
+
+@Immutable
+data class FileTransferProgress(
+    val jobId: String,
+    val kind: FileTransferKind,
+    val label: String,
+    val currentItemName: String = "",
+    val completedItems: Int = 0,
+    val totalItems: Int = 0,
+    val bytesTransferred: Long = 0L,
+    val totalBytes: Long = 0L,
+    val isCancellable: Boolean = true
+) {
+    val fraction: Float
+        get() = when {
+            totalBytes > 0L -> (bytesTransferred.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
+            totalItems > 0 -> (completedItems.toFloat() / totalItems.toFloat()).coerceIn(0f, 1f)
+            else -> 0f
+        }
+}
+
+@Immutable
+data class TransferQueueState(
+    val activeJob: FileTransferProgress? = null,
+    val queuedCount: Int = 0,
+    val pendingConflict: FileConflictInfo? = null,
+    val lastCompletedResult: FileOperationResult? = null
+)
+
 @Immutable
 data class StorageVolumeInfo(
     val name: String,
     val rootPath: String,
     val totalBytes: Long,
     val freeBytes: Long,
-    val isRemovable: Boolean = false
+    val isRemovable: Boolean = false,
+    val safTreeUri: String? = null
 ) {
     val usedBytes: Long
         get() = (totalBytes - freeBytes).coerceAtLeast(0L)
 
     val usedFraction: Float
         get() = if (totalBytes > 0L) (usedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
+
+    val isSafVolume: Boolean
+        get() = !safTreeUri.isNullOrBlank()
 }
 
 @Immutable

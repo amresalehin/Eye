@@ -180,4 +180,147 @@ class FileExplorerEngineTest {
         val initialGroups = FileExplorerEngine.groupEntries(entries, FileGroupBy.INITIAL, now)
         assertEquals(listOf("D", "A", "#"), initialGroups.map { it.title })
     }
+
+    @Test
+    fun dottedFolderConflictResolutionAndSameParentMoveNoOp() {
+        val root = tempFolder.newFolder("dotted_folder_ops")
+        val existing = File(root, "backup.v1").apply { mkdir() }
+        val nonConflicting = FileExplorerEngine.resolveNonConflictingTarget(
+            parentDir = root,
+            desiredName = "backup.v1",
+            isDirectory = true
+        )
+        assertEquals("backup.v1 (1)", nonConflicting.name)
+
+        val file = File(existing, "data.txt").apply { writeText("payload") }
+        val sameParentMove = FileExplorerEngine.pasteClipboard(
+            FileClipboard(ClipboardOperation.MOVE, listOf(file.absolutePath)),
+            existing.absolutePath
+        )
+        assertEquals(0, sameParentMove.failureCount)
+        assertTrue(file.exists())
+        assertFalse(File(existing, "data (1).txt").exists())
+    }
+
+    @Test
+    fun conflictResolutionSupportsOverwriteSkipRenameAndMerge() = runBlocking {
+        val root = tempFolder.newFolder("conflict_ops")
+        val srcDir = File(root, "src").apply { mkdir() }
+        val dstDir = File(root, "dst").apply { mkdir() }
+
+        val srcFile = File(srcDir, "report.txt").apply { writeText("NEW") }
+        val dstFile = File(dstDir, "report.txt").apply { writeText("OLD") }
+
+        // SKIP leaves destination untouched
+        FileExplorerEngine.pasteClipboardSuspend(
+            clipboard = FileClipboard(ClipboardOperation.COPY, listOf(srcFile.absolutePath)),
+            destinationDirPath = dstDir.absolutePath,
+            conflictPolicy = ConflictPolicy.SKIP
+        )
+        assertEquals("OLD", dstFile.readText())
+
+        // OVERWRITE replaces destination atomically
+        FileExplorerEngine.pasteClipboardSuspend(
+            clipboard = FileClipboard(ClipboardOperation.COPY, listOf(srcFile.absolutePath)),
+            destinationDirPath = dstDir.absolutePath,
+            conflictPolicy = ConflictPolicy.OVERWRITE
+        )
+        assertEquals("NEW", dstFile.readText())
+
+        // MERGE combines folders without deleting existing destination files
+        val srcFolder = File(srcDir, "Album").apply { mkdir() }
+        File(srcFolder, "new.txt").writeText("from-src")
+        val dstFolder = File(dstDir, "Album").apply { mkdir() }
+        File(dstFolder, "existing.txt").writeText("from-dst")
+
+        FileExplorerEngine.pasteClipboardSuspend(
+            clipboard = FileClipboard(ClipboardOperation.COPY, listOf(srcFolder.absolutePath)),
+            destinationDirPath = dstDir.absolutePath,
+            conflictPolicy = ConflictPolicy.MERGE
+        )
+        assertEquals("from-dst", File(dstFolder, "existing.txt").readText())
+        assertEquals("from-src", File(dstFolder, "new.txt").readText())
+    }
+
+    @Test
+    fun advancedSearchSupportsWildcardsBooleanNegationRegexAndFilters() = runBlocking {
+        val root = tempFolder.newFolder("adv_search")
+        File(root, "invoice_2025.pdf").writeText("1234567890")
+        File(root, "invoice_2026.pdf").writeText("12345678901234567890")
+        File(root, "receipt_2026.jpg").writeText("img")
+        File(root, "notes.txt").writeText("hello")
+
+        // Wildcard + negation
+        val wildcard = FileExplorerEngine.searchAdvanced(
+            context = null,
+            rootPath = root.absolutePath,
+            filter = FileSearchFilter(query = "invoice_*.pdf !2025")
+        )
+        assertEquals(listOf("invoice_2026.pdf"), wildcard.map { it.name })
+
+        // OR operator
+        val orQuery = FileExplorerEngine.searchAdvanced(
+            context = null,
+            rootPath = root.absolutePath,
+            filter = FileSearchFilter(query = "*.jpg | *.txt")
+        )
+        assertEquals(setOf("receipt_2026.jpg", "notes.txt"), orQuery.map { it.name }.toSet())
+
+        // Regex + minimum size
+        val regexSize = FileExplorerEngine.searchAdvanced(
+            context = null,
+            rootPath = root.absolutePath,
+            filter = FileSearchFilter(query = "^invoice_\\d{4}\\.pdf$", useRegex = true, minSizeBytes = 15L)
+        )
+        assertEquals(listOf("invoice_2026.pdf"), regexSize.map { it.name })
+    }
+
+    @Test
+    fun batchRenameRegexCaseTransformCrc32AndAesEncryptionRoundTrip() = runBlocking {
+        val root = tempFolder.newFolder("power_tools")
+        val f1 = File(root, "IMG_001.JPG").apply { writeText("photo-bytes-1") }
+        val entry = FileEntry(
+            path = f1.absolutePath,
+            name = f1.name,
+            isDirectory = false,
+            sizeBytes = f1.length(),
+            lastModifiedMillis = f1.lastModified(),
+            extension = "jpg",
+            mimeType = "image/jpeg"
+        )
+
+        val previews = FileExplorerToolsEngine.previewBatchRename(
+            entries = listOf(entry),
+            options = BatchRenameOptions(
+                findText = "IMG_(\\d+)",
+                replaceText = "trip_$1",
+                useRegex = true,
+                caseTransform = BatchRenameCase.LOWERCASE,
+                newExtension = "jpeg"
+            )
+        )
+        assertEquals("trip_001.jpeg", previews.first().newName)
+
+        // Multi-hash includes CRC32 and matchesChecksum works case-insensitively
+        val hashes = FileExplorerToolsEngine.computeAllHashes(f1)
+        assertEquals(8, hashes.crc32.length)
+        assertEquals("CRC32", hashes.matchesChecksum(hashes.crc32.lowercase()))
+        assertEquals("SHA-256", hashes.matchesChecksum(hashes.sha256.uppercase()))
+
+        // Portable AES-256-GCM encrypt & decrypt round-trip
+        val encRes = FileExplorerToolsEngine.encryptFileWithPassphrase(f1.absolutePath, "strong-pass-123")
+        assertEquals(1, encRes.successCount)
+        val encFile = File("${f1.absolutePath}${FileExplorerToolsEngine.ENCRYPTED_EXTENSION}")
+        assertTrue(encFile.exists())
+
+        // Wrong passphrase must fail
+        val badDec = FileExplorerToolsEngine.decryptFileWithPassphrase(encFile.absolutePath, "wrong-pass")
+        assertEquals(1, badDec.failureCount)
+
+        // Correct passphrase restores original bytes
+        val goodDec = FileExplorerToolsEngine.decryptFileWithPassphrase(encFile.absolutePath, "strong-pass-123")
+        assertEquals(1, goodDec.successCount)
+        val restored = File(goodDec.affectedPaths.first())
+        assertEquals("photo-bytes-1", restored.readText())
+    }
 }

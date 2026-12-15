@@ -38,6 +38,8 @@ import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
@@ -771,7 +773,9 @@ fun FilesSelectionFloatingBar(
     onCompressZip: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onInvertSelection: (() -> Unit)? = null,
+    onMultiProperties: (() -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(28.dp),
@@ -828,6 +832,21 @@ fun FilesSelectionFloatingBar(
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurface
                     )
+                }
+                if (onInvertSelection != null) {
+                    IconButton(
+                        onClick = onInvertSelection,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("files_selection_invert_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CompareArrows,
+                            contentDescription = "Invert selection",
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
 
@@ -887,6 +906,21 @@ fun FilesSelectionFloatingBar(
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurface
                     )
+                }
+                if (onMultiProperties != null) {
+                    IconButton(
+                        onClick = onMultiProperties,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("files_selection_properties_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = "Selection properties",
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onShare,

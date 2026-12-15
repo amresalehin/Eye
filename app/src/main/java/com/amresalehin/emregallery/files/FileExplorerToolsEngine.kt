@@ -17,8 +17,21 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.PriorityQueue
 import java.util.UUID
+import android.content.pm.ApplicationInfo
+import android.os.Environment
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.zip.CRC32
 import java.util.zip.GZIPInputStream
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 import kotlin.coroutines.coroutineContext
 
 @Immutable
@@ -56,6 +69,13 @@ data class StorageAnalysisReport(
     val largestFolders: List<Pair<String, Long>>
 )
 
+enum class BatchRenameCase(val label: String) {
+    NONE("Keep case"),
+    LOWER("lowercase"),
+    UPPER("UPPERCASE"),
+    TITLE("Title Case")
+}
+
 @Immutable
 data class BatchRenameOptions(
     val prefix: String = "",
@@ -64,7 +84,21 @@ data class BatchRenameOptions(
     val replaceText: String = "",
     val useNumbering: Boolean = false,
     val startNumber: Int = 1,
-    val padDigits: Int = 3
+    val padDigits: Int = 3,
+    val useRegex: Boolean = false,
+    val caseTransform: BatchRenameCase = BatchRenameCase.NONE,
+    val customExtension: String = ""
+)
+
+@Immutable
+data class InstalledAppItem(
+    val appName: String,
+    val packageName: String,
+    val versionName: String,
+    val isSystemApp: Boolean,
+    val apkSizeBytes: Long,
+    val sourceApkPath: String,
+    val splitApkPaths: List<String> = emptyList()
 )
 
 @Immutable
@@ -79,8 +113,22 @@ data class MultiHashResult(
     val md5: String,
     val sha1: String,
     val sha256: String,
-    val sha512: String
-)
+    val sha512: String,
+    val crc32: String = ""
+) {
+    fun matchesChecksum(rawInput: String): String? {
+        val clean = rawInput.trim().lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return null
+        return when (clean) {
+            md5.lowercase(Locale.ROOT) -> "MD5"
+            sha1.lowercase(Locale.ROOT) -> "SHA-1"
+            sha256.lowercase(Locale.ROOT) -> "SHA-256"
+            sha512.lowercase(Locale.ROOT) -> "SHA-512"
+            crc32.lowercase(Locale.ROOT) -> if (crc32.isNotEmpty()) "CRC32" else null
+            else -> null
+        }
+    }
+}
 
 @Immutable
 data class ApkInfo(
@@ -688,22 +736,52 @@ object FileExplorerToolsEngine {
         val digits = options.padDigits.coerceIn(1, 10)
         val sourcePathsLower = entries.map { it.path.lowercase(Locale.ROOT) }.toSet()
 
+        val dateFmt = SimpleDateFormat("yyyyMMdd", Locale.US)
+        val compiledRegex = if (options.useRegex && options.findText.isNotEmpty()) {
+            runCatching { Regex(options.findText) }.getOrNull()
+        } else {
+            null
+        }
+        val cleanExtOverride = options.customExtension.trim().trimStart('.')
+
         val rawCandidates = entries.mapIndexed { index, entry ->
-            val (baseName, extWithDot) = splitNameAndExtension(entry.name, entry.isDirectory)
-            val replaced = if (options.findText.isNotEmpty()) {
-                baseName.replace(options.findText, options.replaceText)
-            } else {
-                baseName
+            val (baseName, originalExtWithDot) = splitNameAndExtension(entry.name, entry.isDirectory)
+            val dateToken = dateFmt.format(Date(entry.lastModifiedMillis.takeIf { it > 0L } ?: System.currentTimeMillis()))
+            val resolvedPrefix = options.prefix.replace("{date}", dateToken)
+            val resolvedSuffix = options.suffix.replace("{date}", dateToken)
+            val resolvedReplace = options.replaceText.replace("{date}", dateToken)
+
+            val replaced = when {
+                options.findText.isEmpty() -> baseName
+                options.useRegex -> if (compiledRegex != null) {
+                    runCatching { baseName.replace(compiledRegex, resolvedReplace) }.getOrDefault(baseName)
+                } else {
+                    baseName
+                }
+                else -> baseName.replace(options.findText, resolvedReplace)
             }
-            val withAffixes = "${options.prefix}$replaced${options.suffix}"
+            val withAffixes = "$resolvedPrefix$replaced$resolvedSuffix"
             val withNumbering = if (options.useNumbering) {
                 val num = (options.startNumber + index).toString().padStart(digits, '0')
                 if (withAffixes.isEmpty()) num else "${withAffixes}_$num"
             } else {
                 withAffixes
             }
-            val sanitizedBase = sanitizeName(withNumbering)
-            val candidateName = "$sanitizedBase$extWithDot".trim()
+            val caseAdjusted = when (options.caseTransform) {
+                BatchRenameCase.NONE -> withNumbering
+                BatchRenameCase.LOWER -> withNumbering.lowercase(Locale.ROOT)
+                BatchRenameCase.UPPER -> withNumbering.uppercase(Locale.ROOT)
+                BatchRenameCase.TITLE -> withNumbering.split(Regex("(?<=[\s_\-.])")).joinToString("") { part ->
+                    part.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString() }
+                }
+            }
+            val finalExtWithDot = if (!entry.isDirectory && cleanExtOverride.isNotEmpty()) {
+                ".$cleanExtOverride"
+            } else {
+                originalExtWithDot
+            }
+            val sanitizedBase = sanitizeName(caseAdjusted)
+            val candidateName = "$sanitizedBase$finalExtWithDot".trim()
             val parentPath = File(entry.path).parent ?: ""
             Triple(entry, candidateName, parentPath)
         }
@@ -811,6 +889,7 @@ object FileExplorerToolsEngine {
             val sha1 = MessageDigest.getInstance("SHA-1")
             val sha256 = MessageDigest.getInstance("SHA-256")
             val sha512 = MessageDigest.getInstance("SHA-512")
+            val crc32 = CRC32()
 
             BufferedInputStream(FileInputStream(file)).use { bis ->
                 val buf = ByteArray(32 * 1024)
@@ -820,6 +899,7 @@ object FileExplorerToolsEngine {
                     sha1.update(buf, 0, read)
                     sha256.update(buf, 0, read)
                     sha512.update(buf, 0, read)
+                    crc32.update(buf, 0, read)
                     read = bis.read(buf)
                 }
             }
@@ -828,7 +908,8 @@ object FileExplorerToolsEngine {
                 md5 = md5.digest().toHexString(),
                 sha1 = sha1.digest().toHexString(),
                 sha256 = sha256.digest().toHexString(),
-                sha512 = sha512.digest().toHexString()
+                sha512 = sha512.digest().toHexString(),
+                crc32 = String.format(Locale.US, "%08x", crc32.value)
             )
         }.getOrNull()
     }
@@ -1101,11 +1182,24 @@ object FileExplorerToolsEngine {
     // -------------------------------------------------------------------------
 
     private fun ensureTrashDir(context: Context): File {
-        val dir = File(context.filesDir, TRASH_DIR_NAME)
-        if (!dir.exists()) {
-            dir.mkdirs()
+        // Prefer hidden .eye_trash on external storage so moving files to Trash is O(1) renameTo
+        // rather than a slow cross-mount copy+delete into app-private /data/data.
+        val externalRoot = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
+        if (externalRoot != null && externalRoot.exists() && externalRoot.canWrite()) {
+            val externalTrash = File(externalRoot, ".eye_trash")
+            if (externalTrash.exists() || externalTrash.mkdirs()) {
+                val nomedia = File(externalTrash, ".nomedia")
+                if (!nomedia.exists()) {
+                    runCatching { nomedia.createNewFile() }
+                }
+                return externalTrash
+            }
         }
-        return dir
+        val fallback = File(context.filesDir, TRASH_DIR_NAME)
+        if (!fallback.exists()) {
+            fallback.mkdirs()
+        }
+        return fallback
     }
 
     private fun readTrashManifestLocked(trashDir: File): List<TrashedFileItem> {
@@ -1190,8 +1284,9 @@ object FileExplorerToolsEngine {
     private fun copyRecursivelySafe(source: File, target: File): Boolean {
         return runCatching {
             if (source.isDirectory) {
+                if (!source.canRead()) return false
+                val children = source.listFiles() ?: return false
                 if (!target.exists() && !target.mkdirs()) return false
-                val children = source.listFiles().orEmpty()
                 for (child in children) {
                     if (!copyRecursivelySafe(child, File(target, child.name))) return false
                 }
@@ -1240,4 +1335,219 @@ object FileExplorerToolsEngine {
 
     private fun ByteArray.toHexString(): String =
         joinToString("") { "%02x".format(Locale.US, it) }
+
+    // -------------------------------------------------------------------------
+    // Empty Folder Cleaner
+    // -------------------------------------------------------------------------
+
+    suspend fun findEmptyFolders(rootPath: String, includeHidden: Boolean = false): List<FileEntry> {
+        val root = File(rootPath)
+        if (!root.exists() || !root.isDirectory) return emptyList()
+        val emptyDirs = mutableListOf<FileEntry>()
+        val visited = HashSet<String>()
+        val stack = ArrayDeque<File>()
+        if (FileExplorerHardening.isSafeToTraverse(root, visited)) {
+            stack.addLast(root)
+        }
+        while (stack.isNotEmpty()) {
+            coroutineContext.ensureActive()
+            val cur = stack.removeFirst()
+            val children = cur.listFiles() ?: continue
+            if (cur.absolutePath != root.absolutePath && children.isEmpty()) {
+                emptyDirs.add(FileExplorerEngine.toFileEntry(cur, computeChildCount = false))
+                continue
+            }
+            for (child in children) {
+                if (!child.isDirectory) continue
+                if (!includeHidden && child.name.startsWith(".")) continue
+                if (shouldSkipSystemDir(child)) continue
+                if (FileExplorerHardening.isSafeToTraverse(child, visited)) {
+                    stack.addLast(child)
+                }
+            }
+        }
+        return emptyDirs.sortedBy { it.path.lowercase(Locale.ROOT) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Installed Apps Browser & APK / Split-Bundle Backup
+    // -------------------------------------------------------------------------
+
+    fun listInstalledApps(context: Context, includeSystemApps: Boolean = false): List<InstalledAppItem> {
+        val pm = context.packageManager
+        val apps = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledApplications(0)
+            }
+        }.getOrDefault(emptyList())
+
+        return apps.mapNotNull { appInfo ->
+            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            if (!includeSystemApps && isSystem) return@mapNotNull null
+            val sourcePath = appInfo.publicSourceDir ?: appInfo.sourceDir ?: return@mapNotNull null
+            val sourceFile = File(sourcePath)
+            if (!sourceFile.exists()) return@mapNotNull null
+            val splitPaths = appInfo.splitPublicSourceDirs?.toList()
+                ?: appInfo.splitSourceDirs?.toList()
+                ?: emptyList()
+            val totalSize = runCatching { sourceFile.length() }.getOrDefault(0L) +
+                splitPaths.sumOf { runCatching { File(it).length() }.getOrDefault(0L) }
+            val label = runCatching { appInfo.loadLabel(pm).toString() }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: appInfo.packageName
+            val versionName = runCatching {
+                val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(appInfo.packageName, PackageManager.PackageInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(appInfo.packageName, 0)
+                }
+                pInfo.versionName ?: ""
+            }.getOrDefault("")
+
+            InstalledAppItem(
+                appName = label,
+                packageName = appInfo.packageName,
+                versionName = versionName,
+                isSystemApp = isSystem,
+                apkSizeBytes = totalSize,
+                sourceApkPath = sourcePath,
+                splitApkPaths = splitPaths
+            )
+        }.sortedBy { it.appName.lowercase(Locale.ROOT) }
+    }
+
+    fun backupInstalledAppApk(app: InstalledAppItem, destinationDirPath: String): FileOperationResult {
+        val destDir = File(destinationDirPath)
+        if (!destDir.exists() && !destDir.mkdirs()) {
+            return FileOperationResult(0, 1, "Backup folder is unavailable")
+        }
+        val safeBase = sanitizeName("${app.appName}_${app.versionName.ifBlank { "apk" }}")
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val sourceFile = File(app.sourceApkPath)
+        if (!sourceFile.exists()) {
+            return FileOperationResult(0, 1, "Source APK is inaccessible")
+        }
+
+        return runCatching {
+            if (app.splitApkPaths.isEmpty()) {
+                val target = FileExplorerEngine.resolveNonConflictingTarget(destDir, "$safeBase.apk", isDirectory = false)
+                sourceFile.inputStream().use { input ->
+                    target.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 32 * 1024)
+                    }
+                }
+                FileOperationResult(1, 0, "Backed up ${target.name}", listOf(target.absolutePath))
+            } else {
+                val target = FileExplorerEngine.resolveNonConflictingTarget(destDir, "$safeBase.apks", isDirectory = false)
+                ZipOutputStream(BufferedOutputStream(FileOutputStream(target))).use { zos ->
+                    val allApks = listOf(sourceFile) + app.splitApkPaths.map { File(it) }.filter { it.exists() }
+                    for (apk in allApks) {
+                        zos.putNextEntry(ZipEntry(apk.name))
+                        BufferedInputStream(FileInputStream(apk)).use { bis ->
+                            bis.copyTo(zos, bufferSize = 32 * 1024)
+                        }
+                        zos.closeEntry()
+                    }
+                }
+                FileOperationResult(1, 0, "Backed up split bundle ${target.name}", listOf(target.absolutePath))
+            }
+        }.getOrElse {
+            FileOperationResult(0, 1, "APK backup failed: ${it.message}")
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Portable AES-256-GCM File Encryption / Decryption (.emreenc)
+    const val ENCRYPTED_EXTENSION = ".emreenc"
+    // -------------------------------------------------------------------------
+
+    private val ENC_MAGIC = byteArrayOf('E'.code.toByte(), 'M'.code.toByte(), 'R'.code.toByte(), 'E'.code.toByte(), 'E'.code.toByte(), '1'.code.toByte())
+    private const val ENC_SALT_BYTES = 16
+    private const val ENC_IV_BYTES = 12
+    private const val ENC_PBKDF2_ITERATIONS = 100_000
+
+    fun encryptFileWithPassphrase(sourcePath: String, passphrase: String): FileOperationResult {
+        if (passphrase.length < 4) {
+            return FileOperationResult(0, 1, "Passphrase must be at least 4 characters")
+        }
+        val source = File(sourcePath)
+        if (!source.exists() || !source.isFile) {
+            return FileOperationResult(0, 1, "Source file not found")
+        }
+        val parent = source.parentFile ?: return FileOperationResult(0, 1, "Invalid parent folder")
+        val target = FileExplorerEngine.resolveNonConflictingTarget(parent, "${source.name}.emreenc", isDirectory = false)
+        return runCatching {
+            val rng = SecureRandom()
+            val salt = ByteArray(ENC_SALT_BYTES).also { rng.nextBytes(it) }
+            val iv = ByteArray(ENC_IV_BYTES).also { rng.nextBytes(it) }
+            val key = deriveAesKey(passphrase, salt)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+            val plaintext = source.readBytes()
+            val ciphertext = cipher.doFinal(plaintext)
+            FileOutputStream(target).use { fos ->
+                fos.write(ENC_MAGIC)
+                fos.write(salt)
+                fos.write(iv)
+                fos.write(ciphertext)
+                fos.flush()
+            }
+            FileOperationResult(1, 0, "Encrypted to ${target.name}", listOf(target.absolutePath))
+        }.getOrElse {
+            runCatching { target.delete() }
+            FileOperationResult(0, 1, "Encryption failed: ${it.message}")
+        }
+    }
+
+    fun decryptFileWithPassphrase(sourcePath: String, passphrase: String): FileOperationResult {
+        if (passphrase.isEmpty()) {
+            return FileOperationResult(0, 1, "Passphrase is required")
+        }
+        val source = File(sourcePath)
+        if (!source.exists() || !source.isFile) {
+            return FileOperationResult(0, 1, "Encrypted file not found")
+        }
+        val parent = source.parentFile ?: return FileOperationResult(0, 1, "Invalid parent folder")
+        val rawName = if (source.name.endsWith(".emreenc", ignoreCase = true)) {
+            source.name.dropLast(".emreenc".length).ifBlank { "decrypted_file" }
+        } else {
+            "${source.name}.decrypted"
+        }
+        val target = FileExplorerEngine.resolveNonConflictingTarget(parent, rawName, isDirectory = false)
+        return runCatching {
+            val allBytes = source.readBytes()
+            val headerLen = ENC_MAGIC.size + ENC_SALT_BYTES + ENC_IV_BYTES
+            if (allBytes.size <= headerLen) error("File is not a valid encrypted archive")
+            for (i in ENC_MAGIC.indices) {
+                if (allBytes[i] != ENC_MAGIC[i]) error("Unsupported encrypted file format")
+            }
+            val salt = allBytes.copyOfRange(ENC_MAGIC.size, ENC_MAGIC.size + ENC_SALT_BYTES)
+            val iv = allBytes.copyOfRange(ENC_MAGIC.size + ENC_SALT_BYTES, headerLen)
+            val ciphertext = allBytes.copyOfRange(headerLen, allBytes.size)
+            val key = deriveAesKey(passphrase, salt)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            val plaintext = cipher.doFinal(ciphertext)
+            FileOutputStream(target).use { fos ->
+                fos.write(plaintext)
+                fos.flush()
+            }
+            FileOperationResult(1, 0, "Decrypted to ${target.name}", listOf(target.absolutePath))
+        }.getOrElse {
+            runCatching { target.delete() }
+            FileOperationResult(0, 1, "Decryption failed (wrong passphrase or corrupted file)")
+        }
+    }
+
+    private fun deriveAesKey(passphrase: String, salt: ByteArray): SecretKeySpec {
+        val spec = PBEKeySpec(passphrase.toCharArray(), salt, ENC_PBKDF2_ITERATIONS, 256)
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val keyBytes = factory.generateSecret(spec).encoded
+        return SecretKeySpec(keyBytes, "AES")
+    }
+
 }

@@ -771,7 +771,7 @@ object FileExplorerToolsEngine {
                 BatchRenameCase.NONE -> withNumbering
                 BatchRenameCase.LOWER -> withNumbering.lowercase(Locale.ROOT)
                 BatchRenameCase.UPPER -> withNumbering.uppercase(Locale.ROOT)
-                BatchRenameCase.TITLE -> withNumbering.split(Regex("(?<=[\s_\-.])")).joinToString("") { part ->
+                BatchRenameCase.TITLE -> withNumbering.split(Regex("(?<=[\\s_\\-.])")).joinToString("") { part ->
                     part.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString() }
                 }
             }

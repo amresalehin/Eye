@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
+import android.provider.Settings
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking

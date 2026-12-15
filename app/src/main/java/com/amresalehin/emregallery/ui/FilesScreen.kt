@@ -116,7 +116,7 @@ fun FilesScreen(
         val resolvedRoot = when {
             newVolumeRoot != null -> newVolumeRoot
             SafStorageBridge.isSafPath(targetPath) -> {
-                val (treeUri, _) = SafStorageBridge.decodeSafPath(targetPath)
+                val treeUri = SafStorageBridge.decodeSafPath(targetPath)?.first
                 storageVolumes.firstOrNull { it.safTreeUri == treeUri }?.rootPath ?: activeVolumeRoot
             }
             else -> storageVolumes
@@ -216,9 +216,11 @@ fun FilesScreen(
             if (treeUri != null) {
                 val mounted = SafStorageBridge.persistTreeUri(context, treeUri)
                 if (mounted != null) {
-                    onShowMessage("Mounted ${mounted.displayName}")
+                    onShowMessage("Mounted ${mounted.label}")
                     refreshNonce++
-                    navigateToPath(mounted.rootSafPath, mounted.rootSafPath)
+                    SafStorageBridge.rootSafPath(mounted)?.let { safRootPath ->
+                        navigateToPath(safRootPath, safRootPath)
+                    }
                 } else {
                     onShowMessage("Could not mount selected folder")
                 }
@@ -335,7 +337,7 @@ fun FilesScreen(
         isLoading = true
         val loaded = withContext(Dispatchers.IO) {
             when {
-                isSearchActive && (searchQuery.isNotBlank() || searchFilter.isActive) -> {
+                isSearchActive && (searchQuery.isNotBlank() || searchFilter.hasActiveConstraints) -> {
                     delay(180)
                     val searchRoot = if (activeTab.isOnLanding) activeVolumeRoot else currentPath
                     if (SafStorageBridge.isSafPath(searchRoot)) {
@@ -344,11 +346,10 @@ fun FilesScreen(
                             .filter { q.isBlank() || it.name.lowercase(Locale.ROOT).contains(q) }
                     } else {
                         val effectiveFilter = searchFilter.copy(
-                            query = searchQuery,
-                            recursive = searchRecursiveEnabled || activeTab.isOnLanding,
-                            includeHidden = showHidden
+                            includeSubfolders = searchRecursiveEnabled || activeTab.isOnLanding,
+                            showHidden = showHidden
                         )
-                        val raw = FileExplorerEngine.searchAdvanced(context, searchRoot, effectiveFilter)
+                        val raw = FileExplorerEngine.searchAdvanced(searchRoot, searchQuery, effectiveFilter)
                         FileExplorerEngine.sortEntries(raw, sortOrder)
                     }
                 }
@@ -384,7 +385,7 @@ fun FilesScreen(
             val map = LinkedHashMap<String, Long>()
             for (dir in dirs) {
                 val info = FileExplorerEngine.inspectProperties(dir, includeSha256 = false)
-                map[dir.path] = info.sizeBytes
+                map[dir.path] = info.recursiveSizeBytes
             }
             map
         }
@@ -617,7 +618,7 @@ fun FilesScreen(
             isOnLanding -> "Files"
             currentPath == activeVolumeRoot -> storageVolumes.firstOrNull { it.rootPath == activeVolumeRoot }?.name ?: "Internal storage"
             SafStorageBridge.isSafPath(currentPath) -> {
-                val (_, docId) = SafStorageBridge.decodeSafPath(currentPath)
+                val docId = SafStorageBridge.decodeSafPath(currentPath)?.second.orEmpty()
                 docId.substringAfterLast('/').substringAfterLast(':').ifBlank { "SAF Folder" }
             }
             else -> File(currentPath).name.ifBlank { "Files" }
@@ -1474,7 +1475,8 @@ fun FilesScreen(
     transferState.pendingConflict?.let { conflict ->
         FileConflictResolutionDialog(
             conflict = conflict,
-            onDecision = { decision -> FileTransferManager.resolveConflict(decision) }
+            onDecision = { decision -> FileTransferManager.resolveConflict(decision) },
+            onCancelTransfer = { FileTransferManager.cancelActiveJob() }
         )
     }
 
@@ -1517,11 +1519,13 @@ fun FilesScreen(
             },
             onOpenSafRoot = { root ->
                 showStorageAccessSheet = false
-                navigateToPath(root.rootSafPath, root.rootSafPath)
+                SafStorageBridge.rootSafPath(root)?.let { safRootPath ->
+                    navigateToPath(safRootPath, safRootPath)
+                }
             },
             onUnmountSafRoot = { root ->
                 SafStorageBridge.unmountTreeUri(context, root.treeUri)
-                onShowMessage("Unmounted ${root.displayName}")
+                onShowMessage("Unmounted ${root.label}")
                 refreshNonce++
             },
             onDismiss = { showStorageAccessSheet = false }

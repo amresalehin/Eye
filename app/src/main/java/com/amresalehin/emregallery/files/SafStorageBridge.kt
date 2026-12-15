@@ -42,6 +42,11 @@ object SafStorageBridge {
     fun encodeSafPath(treeUri: String, documentId: String): String =
         "$SAF_PATH_PREFIX$treeUri||$documentId"
 
+    fun rootSafPath(root: SafMountedRoot): String? = runCatching {
+        val treeDocId = DocumentsContract.getTreeDocumentId(Uri.parse(root.treeUri))
+        encodeSafPath(root.treeUri, treeDocId)
+    }.getOrNull()
+
     fun decodeSafPath(safPath: String): Pair<String, String>? {
         if (!isSafPath(safPath)) return null
         val payload = safPath.removePrefix(SAF_PATH_PREFIX)

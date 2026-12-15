@@ -325,4 +325,41 @@ class FileExplorerEngineTest {
         val restored = File(goodDec.affectedPaths.first())
         assertEquals("photo-bytes-1", restored.readText())
     }
+
+    @Test
+    fun storageToolsReuseOneInventoryUntilExplicitInvalidation() = runBlocking {
+        val root = tempFolder.newFolder("shared_storage_tools")
+        val duplicateBytes = ByteArray(2_048) { (it % 251).toByte() }
+        File(root, "one.bin").writeBytes(duplicateBytes)
+        File(root, "two.bin").writeBytes(duplicateBytes)
+        val emptyFolder = File(root, "empty").apply { mkdir() }
+
+        FileExplorerToolsEngine.invalidateToolScanCache(root.absolutePath)
+
+        val report = FileExplorerToolsEngine.analyzeStorage(root.absolutePath, showHidden = false)
+        assertEquals(2, report.totalScannedFiles)
+        assertEquals(duplicateBytes.size.toLong() * 2L, report.totalScannedBytes)
+
+        val emptyFolders = FileExplorerToolsEngine.findEmptyFolders(
+            root.absolutePath,
+            includeHidden = false
+        )
+        assertEquals(listOf(emptyFolder.absolutePath), emptyFolders.map { it.path })
+
+        // A new file does not cause a second tool to silently walk the tree again.
+        File(root, "added-later.txt").writeText("new")
+        val cachedReport = FileExplorerToolsEngine.analyzeStorage(root.absolutePath, showHidden = false)
+        assertEquals(2, cachedReport.totalScannedFiles)
+
+        val duplicates = FileExplorerToolsEngine.findDuplicates(root.absolutePath, showHidden = false)
+        assertEquals(1, duplicates.size)
+        assertEquals(duplicateBytes.size.toLong(), duplicates.single().sizeBytes)
+        assertEquals(1, duplicates.single().files.size - 1)
+
+        FileExplorerToolsEngine.invalidateToolScanCache(root.absolutePath)
+        val refreshedReport = FileExplorerToolsEngine.analyzeStorage(root.absolutePath, showHidden = false)
+        assertEquals(3, refreshedReport.totalScannedFiles)
+        assertEquals(1, FileExplorerToolsEngine.findDuplicates(root.absolutePath, showHidden = false).size)
+    }
+
 }

@@ -107,7 +107,8 @@ class GanderDocumentController(
         mime: String?,
         topBarHeightDp: Int,
         footRoomDp: Int,
-        initialNightMode: Boolean? = null
+        initialNightMode: Boolean? = null,
+        askedSimple: Boolean = false
     ) {
         val web = webView ?: return
         if (destroyed) return
@@ -153,10 +154,10 @@ class GanderDocumentController(
 
             var cardOffersSimple = false
             if (resolvedKind == FileKind.PDF) {
-                val route = pdfRoute(major, lockedWebView, Build.VERSION.SDK_INT, asked = false)
+                val route = pdfRoute(major, lockedWebView, Build.VERSION.SDK_INT, asked = askedSimple)
                 if (route == PdfRoute.SIMPLE) {
                     resolvedKind = FileKind.PDF_SIMPLE
-                } else if (route == PdfRoute.UPDATE_CARD) {
+                } else if (route == PdfRoute.CARD) {
                     cardOffersSimple = pdfCardOffersSimple(major, lockedWebView, Build.VERSION.SDK_INT)
                 }
             }
@@ -268,7 +269,7 @@ class GanderDocumentController(
         }
 
         if (kind == FileKind.PDF_SIMPLE) {
-            simplePdf?.stop()
+            simplePdf?.close()
             simplePdf = SimplePdf(
                 appContext,
                 uri,
@@ -430,7 +431,8 @@ class GanderDocumentController(
                         mime = "application/pdf",
                         topBarHeightDp = topBarHeightDp,
                         footRoomDp = footRoomDp,
-                        initialNightMode = nightModeEnabled
+                        initialNightMode = nightModeEnabled,
+                        askedSimple = true
                     )
                 }
                 is PortMessage.Reflows -> Unit
@@ -570,7 +572,7 @@ class GanderDocumentController(
         }
 
         channel.close()
-        simplePdf?.stop()
+        simplePdf?.close()
         simplePdf = null
         doubleTapZoom = null
 

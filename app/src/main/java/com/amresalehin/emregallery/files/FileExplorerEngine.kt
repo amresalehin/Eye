@@ -235,7 +235,7 @@ object FileExplorerEngine {
         val children = dir.listFiles() ?: return emptyList()
         val entries = children.asSequence()
             .filter { showHidden || !it.name.startsWith(".") }
-            .map { toFileEntry(it, computeChildCount = true, computeFolderSize = computeFolderSizes) }
+            .map { toFileEntry(it, computeChildCount = false, computeFolderSize = computeFolderSizes) }
             .toList()
         return sortEntries(entries, sortOrder)
     }
@@ -253,7 +253,7 @@ object FileExplorerEngine {
         val childCount = if (isDir && computeChildCount) {
             runCatching { file.list()?.size ?: 0 }.getOrDefault(0)
         } else {
-            0
+            -1
         }
         val sizeBytes = if (isDir) {
             if (computeFolderSize) computeShallowOrRecursiveFolderSize(file) else 0L
@@ -321,14 +321,18 @@ object FileExplorerEngine {
     }
 
     fun sortEntries(entries: List<FileEntry>, sortOrder: FileSortOrder): List<FileEntry> {
+        // Compare names without allocating a lowercased copy on every comparator call.
+        val byName = Comparator<FileEntry> { left, right ->
+            String.CASE_INSENSITIVE_ORDER.compare(left.name, right.name)
+        }
         val baseComparator = when (sortOrder.field) {
-            FileSortField.NAME -> compareBy<FileEntry> { it.name.lowercase(Locale.ROOT) }
-            FileSortField.DATE_MODIFIED -> compareBy<FileEntry> { it.lastModifiedMillis }
-                .thenBy { it.name.lowercase(Locale.ROOT) }
-            FileSortField.SIZE -> compareBy<FileEntry> { it.sizeBytes }
-                .thenBy { it.name.lowercase(Locale.ROOT) }
-            FileSortField.TYPE -> compareBy<FileEntry> { it.extension.lowercase(Locale.ROOT) }
-                .thenBy { it.name.lowercase(Locale.ROOT) }
+            FileSortField.NAME -> byName
+            FileSortField.DATE_MODIFIED -> compareBy<FileEntry> { it.lastModifiedMillis }.then(byName)
+            FileSortField.SIZE -> compareBy<FileEntry> { it.sizeBytes }.then(byName)
+            FileSortField.TYPE -> Comparator { left, right ->
+                val typeOrder = String.CASE_INSENSITIVE_ORDER.compare(left.extension, right.extension)
+                if (typeOrder != 0) typeOrder else byName.compare(left, right)
+            }
         }
         val directed = if (sortOrder.ascending) baseComparator else baseComparator.reversed()
         val finalComparator = if (sortOrder.foldersFirst) {
@@ -434,35 +438,61 @@ object FileExplorerEngine {
      * - Otherwise supports OR (`|`), negation (`!term`), and wildcards (`*` and `?`),
      *   with plain substring matching for tokens without wildcards.
      */
-    fun matchesSearchQuery(name: String, rawQuery: String, useRegex: Boolean = false): Boolean {
+    private data class CompiledSearchToken(
+        val expression: String,
+        val negated: Boolean,
+        val globRegex: Regex?
+    )
+
+    /**
+     * Compile regex/glob operators once per search instead of once per filesystem entry.
+     */
+    private fun compileSearchPredicate(rawQuery: String, useRegex: Boolean): (String) -> Boolean {
         val trimmed = rawQuery.trim()
-        if (trimmed.isEmpty()) return true
+        if (trimmed.isEmpty()) return { true }
+
         if (useRegex) {
-            return runCatching {
-                Regex(trimmed, RegexOption.IGNORE_CASE).containsMatchIn(name)
-            }.getOrDefault(false)
+            val pattern = runCatching { Regex(trimmed, RegexOption.IGNORE_CASE) }.getOrNull()
+                ?: return { false }
+            return { name -> pattern.containsMatchIn(name) }
         }
 
-        // Split OR branches on '|'
-        val orBranches = trimmed.split('|').map { it.trim() }.filter { it.isNotEmpty() }
-        if (orBranches.isEmpty()) return true
-
-        val lowerName = name.lowercase(Locale.ROOT)
-        return orBranches.any { branch ->
-            val tokens = branch.split(Regex("\\s+")).filter { it.isNotEmpty() }
-            if (tokens.isEmpty()) return@any true
-            tokens.all { token ->
-                val negated = token.startsWith("!") && token.length > 1
-                val expr = (if (negated) token.substring(1) else token).lowercase(Locale.ROOT)
-                val matched = if (expr.contains('*') || expr.contains('?')) {
-                    globToRegex(expr).matches(lowerName)
-                } else {
-                    lowerName.contains(expr)
+        val branches = trimmed.split('|').mapNotNull { branch ->
+            val tokens = branch.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (tokens.isEmpty()) {
+                null
+            } else {
+                tokens.map { token ->
+                    val negated = token.startsWith("!") && token.length > 1
+                    val expression = (if (negated) token.substring(1) else token).lowercase(Locale.ROOT)
+                    CompiledSearchToken(
+                        expression = expression,
+                        negated = negated,
+                        globRegex = if (expression.contains('*') || expression.contains('?')) {
+                            globToRegex(expression)
+                        } else {
+                            null
+                        }
+                    )
                 }
-                if (negated) !matched else matched
+            }
+        }
+        if (branches.isEmpty()) return { true }
+
+        return { name ->
+            val lowerName = name.lowercase(Locale.ROOT)
+            branches.any { tokens ->
+                tokens.all { token ->
+                    val matched = token.globRegex?.matches(lowerName)
+                        ?: lowerName.contains(token.expression)
+                    if (token.negated) !matched else matched
+                }
             }
         }
     }
+
+    fun matchesSearchQuery(name: String, rawQuery: String, useRegex: Boolean = false): Boolean =
+        compileSearchPredicate(rawQuery, useRegex)(name)
 
     private fun globToRegex(glob: String): Regex {
         val sb = StringBuilder(glob.length + 8)
@@ -521,13 +551,14 @@ object FileExplorerEngine {
         if (cleanQuery.isEmpty() && !filter.hasActiveConstraints) return emptyList()
         val root = File(rootPath)
         if (!root.exists() || !root.isDirectory) return emptyList()
+        val matchesName = compileSearchPredicate(cleanQuery, filter.useRegex)
 
         if (!filter.includeSubfolders) {
             val children = root.listFiles().orEmpty()
             return children.asSequence()
                 .filter { filter.showHidden || !it.name.startsWith(".") }
                 .map { toFileEntry(it, computeChildCount = false) }
-                .filter { matchesSearchFilter(it, filter) && matchesSearchQuery(it.name, cleanQuery, filter.useRegex) }
+                .filter { matchesSearchFilter(it, filter) && matchesName(it.name) }
                 .take(maxResults)
                 .sortedWith(
                     compareByDescending<FileEntry> { it.isDirectory }
@@ -544,7 +575,7 @@ object FileExplorerEngine {
             val results = ArrayList<FileEntry>()
             for (entry in cached.entries) {
                 coroutineContext.ensureActive()
-                if (matchesSearchFilter(entry, filter) && matchesSearchQuery(entry.name, cleanQuery, filter.useRegex)) {
+                if (matchesSearchFilter(entry, filter) && matchesName(entry.name)) {
                     results.add(entry)
                     if (results.size >= maxResults) break
                 }
@@ -565,11 +596,13 @@ object FileExplorerEngine {
             stack.addLast(root)
         }
 
+        var visitedEntries = 0
         while (stack.isNotEmpty()) {
             coroutineContext.ensureActive()
             val current = stack.removeFirst()
             val children = current.listFiles() ?: continue
             for (child in children) {
+                if ((visitedEntries++ and 31) == 0) coroutineContext.ensureActive()
                 if (!filter.showHidden && child.name.startsWith(".")) continue
                 val entry = toFileEntry(child, computeChildCount = false)
                 if (indexedAll.size < SEARCH_INDEX_MAX_ENTRIES) {
@@ -579,7 +612,7 @@ object FileExplorerEngine {
                 }
                 if (results.size < maxResults &&
                     matchesSearchFilter(entry, filter) &&
-                    matchesSearchQuery(entry.name, cleanQuery, filter.useRegex)
+                    matchesName(entry.name)
                 ) {
                     results.add(entry)
                 }

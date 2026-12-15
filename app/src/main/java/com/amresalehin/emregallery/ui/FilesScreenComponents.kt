@@ -630,6 +630,14 @@ fun FilesTabSwitcherSheet(
     }
 }
 
+private data class FilesQuickToolTile(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit,
+    val testTag: String
+)
+
 @Composable
 fun FilesQuickToolsRow(
     trashCount: Int,
@@ -644,12 +652,12 @@ fun FilesQuickToolsRow(
     val tileBackground = MaterialTheme.colorScheme.surfaceContainerHigh
     val tileTint = MaterialTheme.colorScheme.onSurface
     val tools = listOf(
-        Triple("Analyzer", "Storage map", Icons.Default.BarChart, onOpenAnalyzer, "files_tool_analyzer"),
-        Triple("Duplicate", "Find copies", Icons.Default.Layers, onOpenDuplicates, "files_tool_duplicates"),
-        Triple("Bin", if (trashCount > 0) "$trashCount items" else "Empty", Icons.Default.DeleteOutline, onOpenTrash, "files_tool_trash"),
-        Triple("SAF", "Storage access", Icons.Default.Shield, onOpenStorageAccess, "files_tool_saf"),
-        Triple("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager"),
-        Triple("Clean", "Empty folders", Icons.Default.DeleteSweep, onOpenEmptyCleaner, "files_tool_clean")
+        FilesQuickToolTile("Analyzer", "Storage map", Icons.Default.BarChart, onOpenAnalyzer, "files_tool_analyzer"),
+        FilesQuickToolTile("Duplicate", "Find copies", Icons.Default.Layers, onOpenDuplicates, "files_tool_duplicates"),
+        FilesQuickToolTile("Bin", if (trashCount > 0) "$trashCount items" else "Empty", Icons.Default.DeleteOutline, onOpenTrash, "files_tool_trash"),
+        FilesQuickToolTile("SAF", "Storage access", Icons.Default.Shield, onOpenStorageAccess, "files_tool_saf"),
+        FilesQuickToolTile("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager"),
+        FilesQuickToolTile("Clean", "Empty folders", Icons.Default.DeleteSweep, onOpenEmptyCleaner, "files_tool_clean")
     )
 
     Column(
@@ -663,17 +671,17 @@ fun FilesQuickToolsRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                rowTools.forEach { (title, subtitle, icon, onClick, tag) ->
+                rowTools.forEach { tool ->
                     CollectionTile(
-                        title = title,
-                        count = subtitle,
-                        icon = icon,
+                        title = tool.title,
+                        count = tool.subtitle,
+                        icon = tool.icon,
                         iconTint = tileTint,
                         iconBg = tileBackground,
-                        onClick = onClick,
+                        onClick = tool.onClick,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag(tag)
+                            .testTag(tool.testTag)
                     )
                 }
                 if (rowTools.size == 1) Spacer(Modifier.weight(1f))

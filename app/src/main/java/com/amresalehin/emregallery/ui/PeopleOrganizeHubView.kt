@@ -17,8 +17,8 @@ import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -457,7 +457,7 @@ private fun DigiKamReviewTabView(
                             }
                             IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(36.dp)) {
                                 Icon(
-                                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                                     contentDescription = if (expanded) "Collapse group" else "Expand group"
                                 )
                             }
@@ -567,7 +567,7 @@ private fun DigiKamReviewTabView(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(top = if (duplicatePairs.isNotEmpty() || pendingSuggestions.isNotEmpty()) 4.dp else 0.dp)
+                    modifier = Modifier.padding(top = if (duplicatePairs.isNotEmpty() || reviewSuggestionGroups.isNotEmpty()) 4.dp else 0.dp)
                 )
             }
 

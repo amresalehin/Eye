@@ -103,6 +103,7 @@ fun FilesScreen(
     val currentPath = activeTab.currentPath
     val activeCategory = activeTab.activeCategory
     val isCurrentSaf = remember(currentPath) { SafStorageBridge.isSafPath(currentPath) }
+    val toolScanRoot = if (SafStorageBridge.isSafPath(activeVolumeRoot)) initialRoot else activeVolumeRoot
 
     LaunchedEffect(tabs, activeTabId) {
         FilesPreferencesStore.saveTabs(context, tabs, activeTabId)
@@ -180,12 +181,12 @@ fun FilesScreen(
 
     // Warm the shared file-tool snapshot while the Files landing screen is visible.
     // The dashboard stays responsive; tool sheets can immediately reuse this one traversal.
-    LaunchedEffect(isVisible, isOnLanding, activeVolumeRoot, showHidden, refreshNonce, resumeTick) {
+    LaunchedEffect(isVisible, isOnLanding, toolScanRoot, showHidden, refreshNonce, resumeTick) {
         if (!isVisible || !isOnLanding || SafStorageBridge.isSafPath(activeVolumeRoot)) {
             return@LaunchedEffect
         }
         withContext(Dispatchers.IO) {
-            FileExplorerToolsEngine.prewarmStorageTools(activeVolumeRoot, showHidden)
+            FileExplorerToolsEngine.prewarmStorageTools(toolScanRoot, showHidden)
             FileExplorerToolsEngine.listInstalledApps(context, includeSystemApps = false)
         }
     }
@@ -1415,7 +1416,7 @@ fun FilesScreen(
     // Power Tool Sheets
     if (showStorageAnalyzer) {
         StorageAnalyzerBottomSheet(
-            rootPath = currentPath,
+            rootPath = toolScanRoot,
             showHidden = showHidden,
             onJumpToPath = { targetPath ->
                 showStorageAnalyzer = false
@@ -1433,7 +1434,7 @@ fun FilesScreen(
 
     if (showDuplicateFinder) {
         DuplicateFinderBottomSheet(
-            rootPath = currentPath,
+            rootPath = toolScanRoot,
             showHidden = showHidden,
             onDeletePaths = { paths ->
                 showDuplicateFinder = false
@@ -1507,7 +1508,7 @@ fun FilesScreen(
     }
 
     if (showEmptyFolderCleaner) {
-        val scanRoot = if (isOnLanding || isCurrentSaf) initialRoot else currentPath
+        val scanRoot = toolScanRoot
         EmptyFolderCleanerSheet(
             rootPath = scanRoot,
             onCleanComplete = { msg ->

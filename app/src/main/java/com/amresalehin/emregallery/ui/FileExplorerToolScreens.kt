@@ -1,10 +1,12 @@
 package com.amresalehin.emregallery.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -56,6 +58,78 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@Composable
+private fun FileToolFloatingTopBar(
+    title: String,
+    subtitle: String? = null,
+    onBack: () -> Unit,
+    actions: @Composable RowScope.() -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 4.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 6.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                actions()
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StorageAnalyzerScreen(
@@ -91,33 +165,10 @@ fun StorageAnalyzerScreen(
             .testTag("files_tool_screen_analyzer"),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                title = {
-                    Column {
-                        Text(
-                            text = "Storage Analyzer",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = rootPath,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
+            FileToolFloatingTopBar(
+                title = "Storage Analyzer",
+                subtitle = rootPath,
+                onBack = onBack,
                 actions = {
                     IconButton(
                         onClick = {
@@ -466,35 +517,14 @@ fun DuplicateFinderScreen(
             .testTag("files_tool_screen_duplicates"),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
+            FileToolFloatingTopBar(
+                title = "Duplicate Finder",
+                subtitle = if (loading) {
+                    "Scanning $rootPath…"
+                } else {
+                    "${groups.size} groups · ${if (totalReclaimable > 0L) formatBytes(totalReclaimable) else "0 B"} reclaimable"
                 },
-                title = {
-                    Column {
-                        Text(
-                            text = "Duplicate Finder",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (loading) {
-                                "Scanning $rootPath…"
-                            } else {
-                                "${groups.size} groups · ${if (totalReclaimable > 0L) formatBytes(totalReclaimable) else "0 B"} reclaimable"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
+                onBack = onBack,
                 actions = {
                     IconButton(
                         onClick = {
@@ -840,36 +870,20 @@ fun FilesRecycleBinScreen(
             .testTag("files_tool_screen_bin"),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
+            FileToolFloatingTopBar(
+                title = "Recycle Bin",
+                subtitle = if (loading) {
+                    "Loading…"
+                } else {
+                    "${items.size} items · ${if (totalTrashBytes > 0L) formatBytes(totalTrashBytes) else "0 B"}"
                 },
-                title = {
-                    Column {
-                        Text(
-                            text = "Recycle Bin",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (loading) {
-                                "Loading…"
-                            } else {
-                                "${items.size} items · ${if (totalTrashBytes > 0L) formatBytes(totalTrashBytes) else "0 B"}"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
+                onBack = onBack,
                 actions = {
                     if (items.isNotEmpty()) {
-                        TextButton(onClick = { showEmptyConfirm = true }) {
+                        TextButton(
+                            onClick = { showEmptyConfirm = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
                             Text("Empty Bin", color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -1038,29 +1052,10 @@ fun StorageAccessScreen(
             .testTag("files_tool_screen_saf"),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                title = {
-                    Column {
-                        Text(
-                            text = "Storage Access & SAF",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "${mountedRoots.size} mounted ${if (mountedRoots.size == 1) "root" else "roots"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+            FileToolFloatingTopBar(
+                title = "Storage Access & SAF",
+                subtitle = "${mountedRoots.size} mounted ${if (mountedRoots.size == 1) "root" else "roots"}",
+                onBack = onBack
             )
         }
     ) { innerPadding ->
@@ -1238,29 +1233,10 @@ fun AppManagerScreen(
             .testTag("files_tool_screen_app_manager"),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                title = {
-                    Column {
-                        Text(
-                            text = "App Manager",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (loading) "Loading apps…" else "${filtered.size} apps · APK backup",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+            FileToolFloatingTopBar(
+                title = "App Manager",
+                subtitle = if (loading) "Loading apps…" else "${filtered.size} apps · APK backup",
+                onBack = onBack
             )
         }
     ) { innerPadding ->
@@ -1411,35 +1387,14 @@ fun EmptyFolderCleanerScreen(
             .testTag("files_tool_screen_clean"),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
+            FileToolFloatingTopBar(
+                title = "Empty Folder Cleaner",
+                subtitle = if (scanning) {
+                    "Scanning $rootPath…"
+                } else {
+                    "${emptyFolders.size} empty ${if (emptyFolders.size == 1) "folder" else "folders"}"
                 },
-                title = {
-                    Column {
-                        Text(
-                            text = "Empty Folder Cleaner",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (scanning) {
-                                "Scanning $rootPath…"
-                            } else {
-                                "${emptyFolders.size} empty ${if (emptyFolders.size == 1) "folder" else "folders"}"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
+                onBack = onBack,
                 actions = {
                     IconButton(
                         onClick = {

@@ -776,10 +776,12 @@ fun ZipArchiveBrowserDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        ConfigureFullscreenDialogWindow(hideSystemBars = false)
+        ConfigureFullscreenDialogWindow(hideSystemBars = true)
         Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 TopAppBar(
+                    windowInsets = WindowInsets(0, 0, 0, 0),
                     title = {
                         Column {
                             Text(
@@ -1172,10 +1174,12 @@ fun HexBinaryViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        ConfigureFullscreenDialogWindow(hideSystemBars = false)
+        ConfigureFullscreenDialogWindow(hideSystemBars = true)
         Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 TopAppBar(
+                    windowInsets = WindowInsets(0, 0, 0, 0),
                     title = {
                         Column {
                             Text(
@@ -1216,7 +1220,6 @@ fun HexBinaryViewerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1384,10 +1387,12 @@ fun EnhancedTextCodeEditorDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        ConfigureFullscreenDialogWindow(hideSystemBars = false)
+        ConfigureFullscreenDialogWindow(hideSystemBars = true)
         Scaffold(
+            contentWindowInsets = WindowInsets.ime,
             topBar = {
                 TopAppBar(
+                    windowInsets = WindowInsets(0, 0, 0, 0),
                     title = {
                         Column {
                             Row(

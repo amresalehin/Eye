@@ -195,7 +195,7 @@ object SafStorageBridge {
                             lastModifiedMillis = lastMod,
                             extension = ext,
                             mimeType = resolvedMime,
-                            childCount = 0,
+                            childCount = -1,
                             isHidden = name.startsWith("."),
                             canRead = true,
                             canWrite = canWrite,

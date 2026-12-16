@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Check
@@ -644,13 +645,17 @@ private data class FilesQuickToolTile(
 fun FilesQuickToolsRow(
     onOpenDuplicates: () -> Unit,
     onOpenAppManager: () -> Unit,
+    onOpenTree: () -> Unit,
+    onOpenConvert: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tileBackground = MaterialTheme.colorScheme.surfaceContainerHigh
     val tileTint = MaterialTheme.colorScheme.onSurface
     val tools = listOf(
         FilesQuickToolTile("Duplicate", "Find copies", Icons.Default.Layers, onOpenDuplicates, "files_tool_duplicates"),
-        FilesQuickToolTile("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager")
+        FilesQuickToolTile("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager"),
+        FilesQuickToolTile("Tree", "Disk space analyzer", Icons.Default.AutoAwesomeMosaic, onOpenTree, "files_tool_tree"),
+        FilesQuickToolTile("Convert", "Format converter", Icons.Default.CompareArrows, onOpenConvert, "files_tool_convert")
     )
 
     Column(

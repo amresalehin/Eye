@@ -18,7 +18,9 @@ enum class FileExplorerToolScreen(val title: String) {
     DUPLICATES("Duplicate Finder"),
     BIN("Recycle Bin"),
     SAF("Storage Access & SAF"),
-    APP_MANAGER("App Manager")
+    APP_MANAGER("App Manager"),
+    TREE("Tree"),
+    CONVERT("Convert")
 }
 
 enum class FileSortField(val label: String) {

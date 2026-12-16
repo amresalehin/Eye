@@ -201,6 +201,7 @@ fun FilesScreen(
         val forceSync = forceSqliteSyncNonce > 0
         if (lastToolCacheResumeTick != resumeTick) {
             FileExplorerToolsEngine.invalidateToolScanCache()
+        DiskTreeEngine.invalidateCache()
             lastToolCacheResumeTick = resumeTick
         }
         // Serve persisted SQLite category counts immediately before any background refresh.
@@ -300,6 +301,8 @@ fun FilesScreen(
 
     // Dedicated full-screen power tool destination
     var activeToolScreen by remember { mutableStateOf<FileExplorerToolScreen?>(null) }
+    var treeInitialRoot by remember { mutableStateOf<String?>(null) }
+    var convertInitialPaths by remember { mutableStateOf<List<String>>(emptyList()) }
 
     var isBusyOperation by remember { mutableStateOf(false) }
 
@@ -974,6 +977,14 @@ fun FilesScreen(
                         onOpenDocumentView = { onOpenFileInViewer(entry, FileViewerMode.DOCUMENT) },
                         onInspectHex = { onOpenFileInViewer(entry, FileViewerMode.HEX) },
                         onOpenInNewTab = { openNewTab(path = entry.path) },
+                        onAnalyzeTree = {
+                            treeInitialRoot = entry.path
+                            activeToolScreen = FileExplorerToolScreen.TREE
+                        },
+                        onConvertFile = {
+                            convertInitialPaths = listOf(entry.path)
+                            activeToolScreen = FileExplorerToolScreen.CONVERT
+                        },
                         onRename = { renameTarget = entry },
                         onCopy = { clipboard = FileClipboard(ClipboardOperation.COPY, listOf(entry.path)) },
                         onMove = { clipboard = FileClipboard(ClipboardOperation.MOVE, listOf(entry.path)) },
@@ -1024,7 +1035,15 @@ fun FilesScreen(
                                     onOpenDuplicates = { activeToolScreen = FileExplorerToolScreen.DUPLICATES },
                                     onOpenTrash = { activeToolScreen = FileExplorerToolScreen.BIN },
                                     onOpenAppManager = { activeToolScreen = FileExplorerToolScreen.APP_MANAGER },
-                                    onOpenStorageAccess = { activeToolScreen = FileExplorerToolScreen.SAF }
+                                    onOpenStorageAccess = { activeToolScreen = FileExplorerToolScreen.SAF },
+                                    onOpenTree = {
+                                        treeInitialRoot = null
+                                        activeToolScreen = FileExplorerToolScreen.TREE
+                                    },
+                                    onOpenConvert = {
+                                        convertInitialPaths = emptyList()
+                                        activeToolScreen = FileExplorerToolScreen.CONVERT
+                                    }
                                 )
                             }
                         }
@@ -1391,6 +1410,54 @@ fun FilesScreen(
                     onBack = { activeToolScreen = null }
                 )
             }
+            FileExplorerToolScreen.TREE -> {
+                DiskTreeScreen(
+                    rootPath = treeInitialRoot ?: toolScanRoot,
+                    volumes = storageVolumes,
+                    showHidden = showHidden,
+                    onOpenEntry = { entry ->
+                        activeToolScreen = null
+                        openEntry(entry)
+                    },
+                    onJumpToFolder = { targetPath ->
+                        activeToolScreen = null
+                        val targetFile = File(targetPath)
+                        val destDir = if (targetFile.isDirectory) targetFile.absolutePath else (targetFile.parent ?: toolScanRoot)
+                        navigateToPath(destDir)
+                    },
+                    onConvertPaths = { paths ->
+                        convertInitialPaths = paths
+                        activeToolScreen = FileExplorerToolScreen.CONVERT
+                    },
+                    onRefreshExplorer = { affected -> triggerRefresh(affected) },
+                    onMessage = onShowMessage,
+                    onBack = {
+                        treeInitialRoot = null
+                        activeToolScreen = null
+                    }
+                )
+            }
+            FileExplorerToolScreen.CONVERT -> {
+                FileConverterScreen(
+                    rootPath = toolScanRoot,
+                    initialPaths = convertInitialPaths,
+                    showHidden = showHidden,
+                    onOpenEntry = { entry ->
+                        activeToolScreen = null
+                        openEntry(entry)
+                    },
+                    onJumpToFolder = { targetPath ->
+                        activeToolScreen = null
+                        navigateToPath(targetPath)
+                    },
+                    onRefreshExplorer = { affected -> triggerRefresh(affected) },
+                    onMessage = onShowMessage,
+                    onBack = {
+                        convertInitialPaths = emptyList()
+                        activeToolScreen = null
+                    }
+                )
+            }
             null -> Unit
         }
 
@@ -1667,7 +1734,7 @@ fun FilesScreen(
 }
 
 private enum class SingleFileAction {
-    OPEN, OPEN_IN_GANDER, OPEN_WITH, OPEN_IN_NEW_TAB, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, ENCRYPT_DECRYPT, SHARE, BOOKMARK, PROPERTIES, DELETE
+    OPEN, OPEN_IN_GANDER, OPEN_WITH, OPEN_IN_NEW_TAB, ANALYZE_TREE, CONVERT, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, ENCRYPT_DECRYPT, SHARE, BOOKMARK, PROPERTIES, DELETE
 }
 
 private fun handleSingleFileAction(
@@ -1680,6 +1747,8 @@ private fun handleSingleFileAction(
     onOpenDocumentView: () -> Unit,
     onInspectHex: () -> Unit,
     onOpenInNewTab: () -> Unit,
+    onAnalyzeTree: () -> Unit,
+    onConvertFile: () -> Unit,
     onRename: () -> Unit,
     onCopy: () -> Unit,
     onMove: () -> Unit,
@@ -1701,6 +1770,8 @@ private fun handleSingleFileAction(
             }
         }
         SingleFileAction.OPEN_IN_NEW_TAB -> onOpenInNewTab()
+        SingleFileAction.ANALYZE_TREE -> onAnalyzeTree()
+        SingleFileAction.CONVERT -> onConvertFile()
         SingleFileAction.INSPECT_HEX -> onInspectHex()
         SingleFileAction.RENAME -> onRename()
         SingleFileAction.COPY -> {
@@ -1946,7 +2017,9 @@ private fun FilesRootDashboard(
     onOpenDuplicates: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenAppManager: () -> Unit,
-    onOpenStorageAccess: () -> Unit
+    onOpenStorageAccess: () -> Unit,
+    onOpenTree: () -> Unit,
+    onOpenConvert: () -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
@@ -2187,7 +2260,9 @@ private fun FilesRootDashboard(
             )
             FilesQuickToolsRow(
                 onOpenDuplicates = onOpenDuplicates,
-                onOpenAppManager = onOpenAppManager
+                onOpenAppManager = onOpenAppManager,
+                onOpenTree = onOpenTree,
+                onOpenConvert = onOpenConvert
             )
         }
     }
@@ -2226,6 +2301,13 @@ private fun FileItemOptionsMenu(
                 leadingIcon = { Icon(Icons.Default.Layers, contentDescription = null) },
                 onClick = { onDismiss(); onAction(SingleFileAction.OPEN_IN_NEW_TAB) }
             )
+            if (!isSaf) {
+                DropdownMenuItem(
+                    text = { Text("Analyze in Tree") },
+                    leadingIcon = { Icon(Icons.Default.AutoAwesomeMosaic, contentDescription = null) },
+                    onClick = { onDismiss(); onAction(SingleFileAction.ANALYZE_TREE) }
+                )
+            }
         } else {
             DropdownMenuItem(
                 text = { Text("Document View") },
@@ -2238,6 +2320,11 @@ private fun FileItemOptionsMenu(
                 onClick = { onDismiss(); onAction(SingleFileAction.OPEN_WITH) }
             )
             if (!isSaf) {
+                DropdownMenuItem(
+                    text = { Text("Convert format") },
+                    leadingIcon = { Icon(Icons.Default.CompareArrows, contentDescription = null) },
+                    onClick = { onDismiss(); onAction(SingleFileAction.CONVERT) }
+                )
                 DropdownMenuItem(
                     text = { Text("Inspect as Hex") },
                     leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },

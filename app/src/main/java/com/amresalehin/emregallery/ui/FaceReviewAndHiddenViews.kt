@@ -420,6 +420,7 @@ internal fun AmbiguousMatchesReviewSheet(
     matches: List<AmbiguousFaceMatch>,
     peopleById: Map<String, PersonSummary>,
     engineId: String,
+    isLoading: Boolean = false,
     onDismiss: () -> Unit,
     onSelectPerson: (StoredFace, String) -> Unit,
     onDismissFace: (StoredFace) -> Unit,
@@ -452,7 +453,16 @@ internal fun AmbiguousMatchesReviewSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            if (visibleMatches.isEmpty()) {
+            if (isLoading && visibleMatches.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                }
+            } else if (visibleMatches.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

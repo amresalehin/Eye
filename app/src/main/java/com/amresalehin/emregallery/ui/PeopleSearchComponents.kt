@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -266,11 +267,14 @@ internal fun PeopleSearchFilterRow(
     onSelectCategory: (String) -> Unit = {},
     onOpenOrganizeHub: () -> Unit = {},
     onOpenHiddenPeople: () -> Unit = {},
+    hasExtraActiveFilter: Boolean = false,
+    extraPills: (LazyListScope.() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val hasActiveFilter = selectedPeople.isNotEmpty() ||
         !selectedLocation.isNullOrBlank() ||
-        !selectedDateRangeLabel.isNullOrBlank()
+        !selectedDateRangeLabel.isNullOrBlank() ||
+        hasExtraActiveFilter
 
     val peopleChipLabel = when {
         selectedPeople.isEmpty() -> if (isPersonDetailMode) "With" else "Together"
@@ -289,7 +293,7 @@ internal fun PeopleSearchFilterRow(
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
         item(key = "chip_people_together") {
@@ -331,6 +335,8 @@ internal fun PeopleSearchFilterRow(
                 )
             }
         }
+
+        extraPills?.invoke(this)
 
         if (showManagementShortcuts && hasPets) {
             item(key = "cat_people") {

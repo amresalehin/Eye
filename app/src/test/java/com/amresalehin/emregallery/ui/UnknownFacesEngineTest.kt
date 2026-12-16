@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.ui
 
+import com.amresalehin.emregallery.face.DuplicatePersonSuggestion
 import com.amresalehin.emregallery.face.NamedPersonPrototype
+import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.face.ReviewSuggestion
 import com.amresalehin.emregallery.face.StoredFace
 import org.junit.Assert.assertEquals
@@ -196,5 +198,60 @@ class UnknownFacesEngineTest {
         assertEquals(1, matches.size)
         assertEquals("content://media/amb", matches.first().face.mediaUri)
         assertEquals(2, matches.first().candidates.size)
+    }
+
+    @Test
+    fun groupDuplicateSuggestionsBySimilarity_clustersConnectedPeopleUnderBestAnchor() {
+        val people = listOf(
+            PersonSummary(id = "p_named", displayName = "Alice", faceCount = 12, sampleUri = null, isNamed = true),
+            PersonSummary(id = "p_u1", displayName = "", faceCount = 20, sampleUri = null, isNamed = false),
+            PersonSummary(id = "p_u2", displayName = "", faceCount = 5, sampleUri = null, isNamed = false),
+            PersonSummary(id = "p_b1", displayName = "Bob", faceCount = 8, sampleUri = null, isNamed = true),
+            PersonSummary(id = "p_b2", displayName = "", faceCount = 3, sampleUri = null, isNamed = false)
+        ).associateBy { it.id }
+
+        val suggestions = listOf(
+            DuplicatePersonSuggestion("p_named", "p_u1", distance = 0.18f, similarityPercent = 82),
+            DuplicatePersonSuggestion("p_u1", "p_u2", distance = 0.25f, similarityPercent = 75),
+            DuplicatePersonSuggestion("p_b1", "p_b2", distance = 0.38f, similarityPercent = 62)
+        )
+
+        val groups = UnknownFacesEngine.groupDuplicateSuggestionsBySimilarity(suggestions, people)
+        assertEquals(2, groups.size)
+
+        // Highest similarity group first, anchored by named person "Alice"
+        assertEquals("p_named", groups[0].target.id)
+        assertEquals(listOf("p_u1", "p_u2"), groups[0].candidates.map { it.person.id })
+        assertEquals(82, groups[0].bestSimilarityPercent)
+        assertEquals(SimilarityTier.HIGH, groups[0].tier)
+
+        assertEquals("p_b1", groups[1].target.id)
+        assertEquals(listOf("p_b2"), groups[1].candidates.map { it.person.id })
+        assertEquals(SimilarityTier.MEDIUM, groups[1].tier)
+    }
+
+    @Test
+    fun buildSimilaritySections_ordersTiersHighToLow() {
+        val people = listOf(
+            PersonSummary(id = "p1", displayName = "Alice", faceCount = 10, sampleUri = null, isNamed = true),
+            PersonSummary(id = "p2", displayName = "", faceCount = 4, sampleUri = null, isNamed = false)
+        ).associateBy { it.id }
+
+        val mergeGroups = UnknownFacesEngine.groupDuplicateSuggestionsBySimilarity(
+            listOf(DuplicatePersonSuggestion("p1", "p2", distance = 0.44f, similarityPercent = 56)),
+            people
+        )
+        val identityGroups = UnknownFacesEngine.groupReviewSuggestions(
+            listOf(
+                reviewSuggestion("hi", "p1", floatArrayOf(1f, 0f, 0f, 0f), distance = 0.20f),
+                reviewSuggestion("med", "p1", floatArrayOf(0f, 1f, 0f, 0f), distance = 0.34f)
+            )
+        )
+
+        val sections = UnknownFacesEngine.buildSimilaritySections(mergeGroups, identityGroups)
+        assertEquals(listOf(SimilarityTier.HIGH, SimilarityTier.MEDIUM, SimilarityTier.LOW), sections.map { it.tier })
+        assertEquals(1, sections[0].identityGroups.size)
+        assertEquals(1, sections[1].identityGroups.size)
+        assertEquals(1, sections[2].mergeGroups.size)
     }
 }

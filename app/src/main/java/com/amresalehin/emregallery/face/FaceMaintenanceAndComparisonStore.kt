@@ -564,26 +564,28 @@ internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterS
     ): Map<Pair<String, Int>, Set<String>> {
         if (engineId.isBlank() || faces.isEmpty()) return emptyMap()
 
-        val sourceToFace = faces.distinct().associate { face ->
-            "${engineId}#${face.first}#${face.second}" to face
-        }
-        if (sourceToFace.isEmpty()) return emptyMap()
-
+        val requestedFaces = faces as? Set<Pair<String, Int>> ?: faces.toHashSet()
+        val prefix = "${engineId}#"
         val result = LinkedHashMap<Pair<String, Int>, MutableSet<String>>()
         val db = store.readableDatabase
-        for (batch in sourceToFace.keys.toList().chunked(400)) {
-            val placeholders = batch.joinToString(",") { "?" }
-            val args = arrayOf(engineId) + batch.toTypedArray()
-            db.rawQuery(
-                """SELECT source_id, target_id FROM face_feedback
-                   WHERE engine_id=? AND feedback_type='REJECTED_MATCH'
-                     AND source_id IN ($placeholders)""".trimIndent(),
-                args
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val face = sourceToFace[cursor.getString(0)] ?: continue
-                    result.getOrPut(face) { linkedSetOf() }.add(cursor.getString(1))
-                }
+        // Single-pass scan over REJECTED_MATCH rows (typically tiny) avoids chunking thousands of
+        // unknown face keys into repeated SQL IN (...) clauses when opening the Unknown tab.
+        db.rawQuery(
+            """SELECT source_id, target_id FROM face_feedback
+               WHERE engine_id=? AND feedback_type='REJECTED_MATCH'""".trimIndent(),
+            arrayOf(engineId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val sourceId = cursor.getString(0) ?: continue
+                if (!sourceId.startsWith(prefix)) continue
+                val sep = sourceId.lastIndexOf('#')
+                if (sep <= prefix.length) continue
+                val mediaUri = sourceId.substring(prefix.length, sep)
+                val faceIndex = sourceId.substring(sep + 1).toIntOrNull() ?: continue
+                val face = mediaUri to faceIndex
+                if (face !in requestedFaces) continue
+                val targetId = cursor.getString(1) ?: continue
+                result.getOrPut(face) { linkedSetOf() }.add(targetId)
             }
         }
         return result.mapValues { it.value.toSet() }

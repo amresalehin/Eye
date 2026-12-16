@@ -304,6 +304,12 @@ class FaceClusterStore(context: Context) :
     ): List<StoredFace> =
         queryStore.getUnknownFaces(engineId, availableUris, includeEmbeddings)
 
+    fun getFaceEmbeddings(
+        faces: Collection<Pair<String, Int>>,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+    ): Map<Pair<String, Int>, FloatArray> =
+        queryStore.getFaceEmbeddings(faces, engineId)
+
     fun setPersonHidden(personId: String, isHidden: Boolean) =
         identityStore.setPersonHidden(personId, isHidden)
 

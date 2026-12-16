@@ -180,6 +180,7 @@ fun PeopleScreen(
     val historyListState = rememberLazyListState()
     var unknownFaceCount by remember(selectedEngineId, restoreVersion) { mutableIntStateOf(0) }
     var unknownFaces by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<StoredFace>>(emptyList()) }
+    var isLoadingUnknownFaces by remember(selectedEngineId, restoreVersion) { mutableStateOf(false) }
     var rejectedUnknownIdentityMatches by remember(selectedEngineId, restoreVersion) {
         mutableStateOf<Map<FaceKey, Set<String>>>(emptyMap())
     }
@@ -297,7 +298,11 @@ fun PeopleScreen(
                                     duplicateSuggestions
                                 } else {
                                     runCatching {
-                                        store.findDuplicatePersonSuggestions(engineId = engineId)
+                                        store.findDuplicatePersonSuggestions(
+                                            engineId = engineId,
+                                            maxCosineDistance = 0.48f,
+                                            limit = 60
+                                        )
                                     }.getOrDefault(duplicateSuggestions)
                                 }
                                 uCount to dups
@@ -336,25 +341,36 @@ fun PeopleScreen(
     }
 
     val needsUnknownFaces = activeTab == PeopleTab.REVIEW && isReviewUnknownSegmentActive
-    LaunchedEffect(needsUnknownFaces, selectedEngineId, photoByUri, dataRefreshTick, restoreVersion) {
-        if (!needsUnknownFaces) {
-            if (unknownFaces.isNotEmpty()) unknownFaces = emptyList()
-            return@LaunchedEffect
+    LaunchedEffect(activeTab) {
+        if (activeTab != PeopleTab.REVIEW && unknownFaces.isNotEmpty()) {
+            unknownFaces = emptyList()
         }
+    }
+    LaunchedEffect(needsUnknownFaces, selectedEngineId, photoByUri, dataRefreshTick, restoreVersion) {
+        if (!needsUnknownFaces) return@LaunchedEffect
         val engineId = selectedEngineId
         val availableUris = photoByUri.keys
-        val loadedUnknown = withContext(Dispatchers.IO) {
-            store.getUnknownFaces(engineId = engineId, availableUris = availableUris)
+        isLoadingUnknownFaces = true
+        try {
+            // Stage 1: Metadata-only load (no 2KB embedding BLOBs) for instant Unknown grid open.
+            val (loadedUnknown, loadedRejectedMatches) = withContext(Dispatchers.IO) {
+                val faces = store.getUnknownFaces(
+                    engineId = engineId,
+                    availableUris = availableUris,
+                    includeEmbeddings = false
+                )
+                val rejected = store.getRejectedUnknownFaceIdentityMatches(
+                    faces = faces.map { it.mediaUri to it.faceIndex },
+                    engineId = engineId
+                )
+                faces to rejected
+            }
+            unknownFaces = loadedUnknown
+            rejectedUnknownIdentityMatches = loadedRejectedMatches
+            unknownFaceCount = loadedUnknown.size
+        } finally {
+            isLoadingUnknownFaces = false
         }
-        val loadedRejectedMatches = withContext(Dispatchers.IO) {
-            store.getRejectedUnknownFaceIdentityMatches(
-                faces = loadedUnknown.map { it.mediaUri to it.faceIndex },
-                engineId = engineId
-            )
-        }
-        unknownFaces = loadedUnknown
-        rejectedUnknownIdentityMatches = loadedRejectedMatches
-        unknownFaceCount = loadedUnknown.size
     }
 
     val needsNamedPrototypes = needsUnknownFaces || assignTargetFace != null
@@ -1015,6 +1031,7 @@ fun PeopleScreen(
                 duplicateSuggestions = duplicateSuggestions,
                 unknownFaces = unknownFaces,
                 unknownFaceCount = unknownFaceCount,
+                isLoadingUnknownFaces = isLoadingUnknownFaces,
                 namedPrototypes = namedPrototypes,
                 rejectedPersonIdsByFace = rejectedUnknownIdentityMatches,
                 allPeople = visiblePeople,
@@ -1079,10 +1096,49 @@ fun PeopleScreen(
                         }
                     }
                 },
+                onMergeDuplicateGroup = { sourceIds, targetId ->
+                    if (sourceIds.isNotEmpty()) {
+                        reloadScope.launch {
+                            val snapshot = withContext(Dispatchers.IO) {
+                                store.mergePeopleWithUndoSnapshot(sourceIds, targetId, engineId = selectedEngineId)
+                            }
+                            reload(forceRefresh = true)
+                            if (snapshot != null) {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                val res = snackbarHostState.showSnackbar(
+                                    message = if (sourceIds.size > 1) "Merged ${sourceIds.size + 1} groups" else "Merged",
+                                    actionLabel = "Undo",
+                                    duration = SnackbarDuration.Short
+                                )
+                                if (res == SnackbarResult.ActionPerformed) {
+                                    withContext(Dispatchers.IO) {
+                                        val undone = snapshot.correctionHistoryId?.let {
+                                            store.undoCorrectionById(it)
+                                        } == true
+                                        if (!undone) {
+                                            store.undoMerge(snapshot)
+                                        }
+                                    }
+                                    reload(forceRefresh = true)
+                                }
+                            }
+                        }
+                    }
+                },
                 onDismissDuplicatePair = { personAId, personBId ->
                     reloadScope.launch(Dispatchers.IO) {
                         store.dismissMergeSuggestion(personAId, personBId, engineId = selectedEngineId)
                         reload()
+                    }
+                },
+                onDismissDuplicatePairs = { pairs ->
+                    if (pairs.isNotEmpty()) {
+                        reloadScope.launch(Dispatchers.IO) {
+                            pairs.distinct().forEach { (a, b) ->
+                                store.dismissMergeSuggestion(a, b, engineId = selectedEngineId)
+                            }
+                            reload()
+                        }
                     }
                 },
                 onAssignSingleFace = { face ->
@@ -1159,6 +1215,23 @@ fun PeopleScreen(
                     }
                 },
                 onEditFaceBox = { face -> faceToEditBox = face },
+                onLoadUnknownEmbeddings = { keys ->
+                    val engId = selectedEngineId
+                    withContext(Dispatchers.IO) {
+                        store.getFaceEmbeddings(faces = keys, engineId = engId)
+                    }
+                },
+                onLoadAllUnknownFacesWithEmbeddings = {
+                    val engId = selectedEngineId
+                    val uris = photoByUri.keys
+                    withContext(Dispatchers.IO) {
+                        store.getUnknownFaces(
+                            engineId = engId,
+                            availableUris = uris,
+                            includeEmbeddings = true
+                        )
+                    }
+                },
                 onUnknownSegmentActiveChanged = { isReviewUnknownSegmentActive = it },
                 suggestionsListState = reviewSuggestionsListState,
                 bottomContentPadding = PEOPLE_FLOATING_BAR_CLEARANCE
@@ -1219,6 +1292,8 @@ fun PeopleScreen(
         } else if (selectedPersonId == null && activeTab == PeopleTab.HISTORY) {
             PeopleHistoryView(
                 entries = correctionHistory,
+                peopleById = peopleById,
+                engineId = selectedEngineId,
                 onBack = onBack,
                 onUndoEntry = { entry ->
                     reloadScope.launch {
@@ -1662,7 +1737,56 @@ fun PeopleScreen(
                     detailCoPersonIds = emptyList()
                     detailLocationFilter = null
                     detailDateRangeFilter = null
+                    personDetailTab = PersonDetailTab.ALL
+                    selectedDetailYear = null
                 },
+                hasExtraActiveFilter = personDetailTab != PersonDetailTab.ALL,
+                extraPills = if (detailBaseMedia.size > 3) {
+                    {
+                        item(key = "tab_highlights") {
+                            val isHighlights = personDetailTab == PersonDetailTab.HIGHLIGHTS
+                            PeopleMinimalPill(
+                                label = "Highlights",
+                                selected = isHighlights,
+                                leadingIcon = Icons.Default.AutoAwesome,
+                                onClick = {
+                                    personDetailTab = if (isHighlights) PersonDetailTab.ALL else PersonDetailTab.HIGHLIGHTS
+                                    selectedDetailYear = null
+                                },
+                                onClear = if (isHighlights) {
+                                    {
+                                        personDetailTab = PersonDetailTab.ALL
+                                        selectedDetailYear = null
+                                    }
+                                } else null
+                            )
+                        }
+                        if (detailYearGroups.size > 1) {
+                            rowItems(detailYearGroups, key = { "yr_${it.year}" }) { group ->
+                                val isYearSelected = personDetailTab == PersonDetailTab.YEARS && selectedDetailYear == group.year
+                                PeopleMinimalPill(
+                                    label = group.label,
+                                    selected = isYearSelected,
+                                    onClick = {
+                                        if (isYearSelected) {
+                                            personDetailTab = PersonDetailTab.ALL
+                                            selectedDetailYear = null
+                                        } else {
+                                            personDetailTab = PersonDetailTab.YEARS
+                                            selectedDetailYear = group.year
+                                        }
+                                    },
+                                    onClear = if (isYearSelected) {
+                                        {
+                                            personDetailTab = PersonDetailTab.ALL
+                                            selectedDetailYear = null
+                                        }
+                                    } else null
+                                )
+                            }
+                        }
+                    }
+                } else null,
                 modifier = Modifier.padding(bottom = 4.dp)
             )
 
@@ -1800,56 +1924,6 @@ fun PeopleScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                }
-                            }
-
-                            if (detailBaseMedia.size > 3) {
-                                LazyRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    item(key = "tab_all") {
-                                        PeopleMinimalPill(
-                                            label = "All",
-                                            selected = personDetailTab == PersonDetailTab.ALL,
-                                            onClick = {
-                                                personDetailTab = PersonDetailTab.ALL
-                                                selectedDetailYear = null
-                                            }
-                                        )
-                                    }
-                                    item(key = "tab_highlights") {
-                                        PeopleMinimalPill(
-                                            label = "Highlights",
-                                            selected = personDetailTab == PersonDetailTab.HIGHLIGHTS,
-                                            leadingIcon = Icons.Default.AutoAwesome,
-                                            onClick = {
-                                                personDetailTab = PersonDetailTab.HIGHLIGHTS
-                                                selectedDetailYear = null
-                                            }
-                                        )
-                                    }
-                                    if (detailYearGroups.size > 1) {
-                                        rowItems(detailYearGroups, key = { "yr_${it.year}" }) { group ->
-                                            val isYearSelected = personDetailTab == PersonDetailTab.YEARS && selectedDetailYear == group.year
-                                            PeopleMinimalPill(
-                                                label = group.label,
-                                                selected = isYearSelected,
-                                                onClick = {
-                                                    if (isYearSelected) {
-                                                        personDetailTab = PersonDetailTab.ALL
-                                                        selectedDetailYear = null
-                                                    } else {
-                                                        personDetailTab = PersonDetailTab.YEARS
-                                                        selectedDetailYear = group.year
-                                                    }
-                                                }
-                                            )
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -2251,9 +2325,24 @@ fun PeopleScreen(
             value = if (targetFaceForSheet == null || namedPrototypes.isEmpty()) {
                 emptyList()
             } else {
+                val faceWithEmbedding = if (targetFaceForSheet.embedding.isNotEmpty()) {
+                    targetFaceForSheet
+                } else {
+                    val fetched = withContext(Dispatchers.IO) {
+                        store.getFaceEmbeddings(
+                            faces = listOf(targetFaceForSheet.toFaceKey()),
+                            engineId = selectedEngineId
+                        )[targetFaceForSheet.toFaceKey()]
+                    }
+                    if (fetched != null && fetched.isNotEmpty()) {
+                        targetFaceForSheet.copy(embedding = fetched)
+                    } else {
+                        targetFaceForSheet
+                    }
+                }
                 withContext(Dispatchers.Default) {
                     UnknownFacesEngine.suggestIdentitiesForFace(
-                        face = targetFaceForSheet,
+                        face = faceWithEmbedding,
                         namedPrototypes = namedPrototypes.filter { it.personId != assignExcludePersonId },
                         maxSuggestions = 3
                     )

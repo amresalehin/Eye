@@ -1,7 +1,9 @@
 package com.amresalehin.emregallery.ui
 
+import com.amresalehin.emregallery.face.DuplicatePersonSuggestion
 import com.amresalehin.emregallery.face.FaceVectorMath
 import com.amresalehin.emregallery.face.NamedPersonPrototype
+import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.face.ReviewSuggestion
 import com.amresalehin.emregallery.face.StoredFace
 import kotlin.math.roundToInt
@@ -86,6 +88,44 @@ data class ReviewSuggestionGroup(
 /**
  * An unknown face whose embedding is close to 2+ distinct named people (ambiguous identity match).
  */
+enum class SimilarityTier(val label: String, val shortLabel: String) {
+    HIGH("Very similar · 75%+", "75%+"),
+    MEDIUM("Similar · 60–74%", "60–74%"),
+    LOW("Possible matches · <60%", "<60%");
+
+    companion object {
+        fun fromPercent(percent: Int): SimilarityTier = when {
+            percent >= 75 -> HIGH
+            percent >= 60 -> MEDIUM
+            else -> LOW
+        }
+    }
+}
+
+data class DuplicateMergeCandidate(
+    val person: PersonSummary,
+    val similarityPercent: Int,
+    val distance: Float,
+    val linkedPairIds: List<Pair<String, String>>
+)
+
+data class DuplicateMergeGroup(
+    val id: String,
+    val target: PersonSummary,
+    val candidates: List<DuplicateMergeCandidate>,
+    val bestSimilarityPercent: Int,
+    val averageSimilarityPercent: Int,
+    val tier: SimilarityTier
+)
+
+data class SuggestionSimilaritySection(
+    val tier: SimilarityTier,
+    val mergeGroups: List<DuplicateMergeGroup>,
+    val identityGroups: List<ReviewSuggestionGroup>
+) {
+    val totalCount: Int get() = mergeGroups.size + identityGroups.size
+}
+
 data class AmbiguousFaceMatch(
     val face: StoredFace,
     val candidates: List<IdentitySuggestion>
@@ -476,5 +516,132 @@ object UnknownFacesEngine {
             compareBy<AmbiguousFaceMatch> { it.margin }
                 .thenBy { it.candidates.first().distance }
         )
+    }
+
+    /**
+     * Groups pairwise duplicate person suggestions into connected similarity components so that
+     * multiple clusters of the same person appear together under a single anchor target instead
+     * of fragmented 1-on-1 cards.
+     */
+    fun groupDuplicateSuggestionsBySimilarity(
+        suggestions: List<DuplicatePersonSuggestion>,
+        peopleById: Map<String, PersonSummary>
+    ): List<DuplicateMergeGroup> {
+        if (suggestions.isEmpty() || peopleById.isEmpty()) return emptyList()
+
+        val validPairs = suggestions.filter { sug ->
+            sug.personAId != sug.personBId &&
+                sug.personAId in peopleById &&
+                sug.personBId in peopleById
+        }
+        if (validPairs.isEmpty()) return emptyList()
+
+        // Union-Find over involved person IDs to form similarity components.
+        val parent = HashMap<String, String>()
+        fun find(id: String): String {
+            var cur = parent.getOrPut(id) { id }
+            while (cur != parent[cur]) {
+                val next = parent[cur] ?: cur
+                parent[cur] = parent[next] ?: next
+                cur = next
+            }
+            return cur
+        }
+        fun union(a: String, b: String) {
+            val ra = find(a)
+            val rb = find(b)
+            if (ra != rb) parent[rb] = ra
+        }
+
+        val edgesByPerson = HashMap<String, MutableList<DuplicatePersonSuggestion>>()
+        for (pair in validPairs) {
+            union(pair.personAId, pair.personBId)
+            edgesByPerson.getOrPut(pair.personAId) { mutableListOf() }.add(pair)
+            edgesByPerson.getOrPut(pair.personBId) { mutableListOf() }.add(pair)
+        }
+
+        val components = LinkedHashMap<String, MutableList<String>>()
+        for (personId in parent.keys) {
+            components.getOrPut(find(personId)) { mutableListOf() }.add(personId)
+        }
+
+        val groups = ArrayList<DuplicateMergeGroup>(components.size)
+        for ((_, memberIds) in components) {
+            val members = memberIds.mapNotNull { peopleById[it] }
+            if (members.size < 2) continue
+
+            // Anchor preference: named person first, then most faces, then deterministic ID.
+            val target = members.sortedWith(
+                compareByDescending<PersonSummary> { it.isNamed }
+                    .thenByDescending { it.faceCount }
+                    .thenBy { it.id }
+            ).first()
+
+            val candidates = members
+                .filter { it.id != target.id }
+                .map { candidate ->
+                    val incident = edgesByPerson[candidate.id].orEmpty()
+                        .filter { e ->
+                            val other = if (e.personAId == candidate.id) e.personBId else e.personAId
+                            other in memberIds
+                        }
+                    val bestEdge = incident.minByOrNull { it.distance }
+                    val bestDist = bestEdge?.distance ?: 1f
+                    val bestPct = bestEdge?.similarityPercent
+                        ?: ((1f - bestDist).coerceIn(0f, 1f) * 100f).roundToInt()
+                    val linkedPairs = incident.map { it.personAId to it.personBId }
+                        .ifEmpty { listOf(target.id to candidate.id) }
+                    DuplicateMergeCandidate(
+                        person = candidate,
+                        similarityPercent = bestPct,
+                        distance = bestDist,
+                        linkedPairIds = linkedPairs
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<DuplicateMergeCandidate> { it.similarityPercent }
+                        .thenByDescending { it.person.faceCount }
+                        .thenBy { it.person.id }
+                )
+
+            if (candidates.isEmpty()) continue
+            val bestSim = candidates.maxOf { it.similarityPercent }
+            val avgSim = candidates.map { it.similarityPercent }.average().roundToInt()
+            groups.add(
+                DuplicateMergeGroup(
+                    id = "merge_${target.id}_${candidates.first().person.id}",
+                    target = target,
+                    candidates = candidates,
+                    bestSimilarityPercent = bestSim,
+                    averageSimilarityPercent = avgSim,
+                    tier = SimilarityTier.fromPercent(bestSim)
+                )
+            )
+        }
+
+        return groups.sortedWith(
+            compareByDescending<DuplicateMergeGroup> { it.bestSimilarityPercent }
+                .thenByDescending { it.candidates.size }
+                .thenBy { it.target.displayName.lowercase() }
+                .thenBy { it.id }
+        )
+    }
+
+    /**
+     * Organizes both duplicate merge groups and pending identity-match groups into
+     * descending similarity tiers (Very similar 75%+, Similar 60-74%, Possible <60%).
+     */
+    fun buildSimilaritySections(
+        mergeGroups: List<DuplicateMergeGroup>,
+        identityGroups: List<ReviewSuggestionGroup>
+    ): List<SuggestionSimilaritySection> {
+        val mergesByTier = mergeGroups.groupBy { it.tier }
+        val identitiesByTier = identityGroups.groupBy { SimilarityTier.fromPercent(it.bestSimilarityPercent) }
+        return SimilarityTier.entries.mapNotNull { tier ->
+            val m = mergesByTier[tier].orEmpty()
+            val id = identitiesByTier[tier].orEmpty()
+            if (m.isEmpty() && id.isEmpty()) null
+            else SuggestionSimilaritySection(tier = tier, mergeGroups = m, identityGroups = id)
+        }
     }
 }

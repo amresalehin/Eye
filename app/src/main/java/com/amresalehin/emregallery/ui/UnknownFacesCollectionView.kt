@@ -64,6 +64,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -74,6 +75,7 @@ import kotlinx.coroutines.launch
 internal fun UnknownFacesCollectionView(
     modifier: Modifier = Modifier,
     unknownFaces: List<StoredFace>,
+    isLoading: Boolean = false,
     namedPrototypes: List<NamedPersonPrototype>,
     peopleById: Map<String, PersonSummary>,
     engineId: String,
@@ -86,6 +88,8 @@ internal fun UnknownFacesCollectionView(
     onEditFaceBox: (StoredFace) -> Unit,
     rejectedPersonIdsByFace: Map<FaceKey, Set<String>> = emptyMap(),
     onRejectGroupSuggestion: (List<FaceKey>, String) -> Unit = { _, _ -> },
+    onLoadEmbeddings: suspend (List<FaceKey>) -> Map<FaceKey, FloatArray> = { emptyMap() },
+    onLoadAllFacesWithEmbeddings: suspend () -> List<StoredFace> = { unknownFaces },
     showHeader: Boolean = true,
     bottomContentPadding: Dp = 16.dp
 ) {
@@ -106,69 +110,114 @@ internal fun UnknownFacesCollectionView(
         )
     }
 
-    // Single background cosine-distance pass powering both per-face chips and ambiguous matches.
-    val allSuggestionsByFaceKey by produceState<Map<FaceKey, List<IdentitySuggestion>>>(
-        initialValue = emptyMap(),
-        key1 = unknownFaces,
-        key2 = namedPrototypes
-    ) {
-        value = if (namedPrototypes.isEmpty() || unknownFaces.isEmpty()) {
-            emptyMap()
-        } else {
-            withContext(Dispatchers.Default) {
-                val maxCandidates = if (namedPrototypes.size >= 2) 3 else 2
-                unknownFaces.associate { face ->
-                    face.toFaceKey() to UnknownFacesEngine.suggestIdentitiesForFace(
-                        face = face,
-                        namedPrototypes = namedPrototypes,
-                        maxSuggestions = maxCandidates
-                    )
-                }
+    val unknownGridState = rememberLazyGridState()
+
+    // Viewport-only lazy identity suggestions so opening Unknown never blocks on scoring thousands of faces.
+    val suggestionsByFaceKey = remember(engineId, namedPrototypes) {
+        mutableStateMapOf<FaceKey, List<IdentitySuggestion>>()
+    }
+
+    LaunchedEffect(unknownGridState, filteredFaces, namedPrototypes, groupDuplicates) {
+        if (groupDuplicates || namedPrototypes.isEmpty() || filteredFaces.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            val visible = unknownGridState.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) 0..minOf(23, filteredFaces.lastIndex)
+            else {
+                val first = (visible.first().index - 6).coerceAtLeast(0)
+                val last = (visible.last().index + 12).coerceAtMost(filteredFaces.lastIndex)
+                first..last
             }
         }
+            .distinctUntilChanged()
+            .collect { range ->
+                val toScore = ArrayList<StoredFace>()
+                for (i in range) {
+                    if (i !in filteredFaces.indices) continue
+                    val face = filteredFaces[i]
+                    if (face.toFaceKey() !in suggestionsByFaceKey) {
+                        toScore.add(face)
+                    }
+                }
+                if (toScore.isEmpty()) return@collect
+
+                val missingKeys = toScore.filter { it.embedding.isEmpty() }.map { it.toFaceKey() }
+                val fetchedEmbeddings = if (missingKeys.isNotEmpty()) {
+                    onLoadEmbeddings(missingKeys)
+                } else {
+                    emptyMap()
+                }
+                val computed = withContext(Dispatchers.Default) {
+                    toScore.associate { face ->
+                        val key = face.toFaceKey()
+                        val emb = if (face.embedding.isNotEmpty()) face.embedding else fetchedEmbeddings[key]
+                        val scored = if (emb != null && emb.isNotEmpty()) {
+                            UnknownFacesEngine.suggestIdentitiesForFace(
+                                face = if (face.embedding.isNotEmpty()) face else face.copy(embedding = emb),
+                                namedPrototypes = namedPrototypes,
+                                maxSuggestions = 2
+                            )
+                        } else {
+                            emptyList()
+                        }
+                        key to scored
+                    }
+                }
+                suggestionsByFaceKey.putAll(computed)
+            }
     }
 
-    val suggestionsByFaceKey = remember(allSuggestionsByFaceKey, filteredFaces) {
-        if (allSuggestionsByFaceKey.isEmpty() || filteredFaces.isEmpty()) emptyMap()
-        else filteredFaces.associate { face ->
-            val key = face.toFaceKey()
-            key to allSuggestionsByFaceKey[key].orEmpty().take(2)
+    // On-demand full embedding cache for "Group similar" and "Ambiguous" actions only.
+    var facesWithEmbeddings by remember(engineId, unknownFaces) {
+        mutableStateOf<List<StoredFace>?>(
+            if (unknownFaces.isNotEmpty() && unknownFaces.all { it.embedding.isNotEmpty() }) unknownFaces else null
+        )
+    }
+    var isGroupingDuplicates by remember { mutableStateOf(false) }
+    var duplicateGroups by remember { mutableStateOf<List<UnknownFaceGroup>>(emptyList()) }
+
+    LaunchedEffect(groupDuplicates, filteredFaces, namedPrototypes, facesWithEmbeddings) {
+        if (!groupDuplicates || filteredFaces.isEmpty()) {
+            duplicateGroups = emptyList()
+            isGroupingDuplicates = false
+            return@LaunchedEffect
         }
-    }
-
-    val duplicateGroups by produceState<List<UnknownFaceGroup>>(
-        initialValue = emptyList(),
-        key1 = filteredFaces,
-        key2 = namedPrototypes,
-        key3 = groupDuplicates
-    ) {
-        value = if (!groupDuplicates || filteredFaces.isEmpty()) {
-            emptyList()
-        } else {
-            withContext(Dispatchers.Default) {
+        isGroupingDuplicates = true
+        try {
+            val allWithEmb = facesWithEmbeddings ?: onLoadAllFacesWithEmbeddings().also { facesWithEmbeddings = it }
+            val filteredWithEmb = UnknownFacesEngine.filterUnknownFaces(
+                faces = allWithEmb,
+                qualityFilter = qualityFilter,
+                confidenceFilter = confidenceFilter
+            )
+            duplicateGroups = withContext(Dispatchers.Default) {
                 UnknownFacesEngine.groupDuplicateUnknownFaces(
-                    faces = filteredFaces,
+                    faces = filteredWithEmb,
                     namedPrototypes = namedPrototypes
                 )
             }
+        } finally {
+            isGroupingDuplicates = false
         }
     }
 
-    val ambiguousMatches = remember(unknownFaces, allSuggestionsByFaceKey, namedPrototypes.size) {
-        if (unknownFaces.isEmpty() || namedPrototypes.size < 2 || allSuggestionsByFaceKey.isEmpty()) {
-            emptyList()
-        } else {
-            unknownFaces.mapNotNull { face ->
-                val candidates = allSuggestionsByFaceKey[face.toFaceKey()].orEmpty()
-                if (candidates.size >= 2 &&
-                    (candidates[1].distance - candidates[0].distance) <= UnknownFacesEngine.DEFAULT_AMBIGUOUS_MAX_MARGIN
-                ) {
-                    AmbiguousFaceMatch(face = face, candidates = candidates)
-                } else null
-            }.sortedWith(
-                compareBy<AmbiguousFaceMatch> { it.margin }
-                    .thenBy { it.candidates.first().distance }
-            )
+    var ambiguousMatches by remember(engineId, unknownFaces, namedPrototypes) {
+        mutableStateOf<List<AmbiguousFaceMatch>>(emptyList())
+    }
+    var isLoadingAmbiguous by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showAmbiguousSheet, unknownFaces, namedPrototypes) {
+        if (!showAmbiguousSheet || unknownFaces.isEmpty() || namedPrototypes.size < 2) return@LaunchedEffect
+        isLoadingAmbiguous = true
+        try {
+            val allWithEmb = facesWithEmbeddings ?: onLoadAllFacesWithEmbeddings().also { facesWithEmbeddings = it }
+            ambiguousMatches = withContext(Dispatchers.Default) {
+                UnknownFacesEngine.findAmbiguousIdentityMatches(
+                    unknownFaces = allWithEmb,
+                    namedPrototypes = namedPrototypes
+                )
+            }
+        } finally {
+            isLoadingAmbiguous = false
         }
     }
 
@@ -294,7 +343,7 @@ internal fun UnknownFacesCollectionView(
                     .fillMaxWidth()
                     .padding(bottom = 6.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (!showHeader && !selectionMode && !groupDuplicates && filteredFaces.isNotEmpty()) {
@@ -319,10 +368,10 @@ internal fun UnknownFacesCollectionView(
                     )
                 }
 
-                if (ambiguousMatches.isNotEmpty()) {
+                if (namedPrototypes.size >= 2) {
                     item(key = "uf_ambiguous") {
                         PeopleMinimalPill(
-                            label = "Ambiguous · ${ambiguousMatches.size}",
+                            label = if (ambiguousMatches.isNotEmpty()) "Ambiguous · ${ambiguousMatches.size}" else "Ambiguous",
                             selected = showAmbiguousSheet,
                             leadingIcon = Icons.Default.CompareArrows,
                             onClick = { showAmbiguousSheet = true }
@@ -394,7 +443,17 @@ internal fun UnknownFacesCollectionView(
             }
         }
 
-        if (unknownFaces.isEmpty()) {
+        if (isLoading && unknownFaces.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(bottom = bottomContentPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+            }
+        } else if (unknownFaces.isEmpty()) {
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -451,6 +510,16 @@ internal fun UnknownFacesCollectionView(
                         Text("Reset")
                     }
                 }
+            }
+        } else if (groupDuplicates && isGroupingDuplicates && duplicateGroups.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(bottom = bottomContentPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
             }
         } else if (groupDuplicates) {
             val unknownGroupListState = rememberLazyListState()
@@ -684,7 +753,6 @@ internal fun UnknownFacesCollectionView(
             )
             }
         } else {
-            val unknownGridState = rememberLazyGridState()
             val unknownGridScope = rememberCoroutineScope()
             val showUnknownGridBackToTop by remember(unknownGridState) {
                 derivedStateOf {
@@ -884,6 +952,7 @@ internal fun UnknownFacesCollectionView(
             matches = ambiguousMatches,
             peopleById = peopleById,
             engineId = engineId,
+            isLoading = isLoadingAmbiguous,
             onDismiss = { showAmbiguousSheet = false },
             onSelectPerson = { face, personId ->
                 onQuickAssignFaces(listOf(face.toFaceKey()), personId)

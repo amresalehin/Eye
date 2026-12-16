@@ -67,7 +67,7 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
         val out = mutableListOf<CorrectionHistoryEntry>()
         val statusClause = if (includeReverted) "" else "AND status='${CorrectionHistoryEntry.STATUS_APPLIED}'"
         store.readableDatabase.rawQuery(
-            """SELECT id, engine_id, action_type, summary, status, created_at, reverted_at
+            """SELECT id, engine_id, action_type, summary, status, created_at, reverted_at, payload_json
                FROM correction_history
                WHERE engine_id=? $statusClause
                ORDER BY created_at DESC, rowid DESC
@@ -75,14 +75,17 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
             arrayOf(engineId, limit.coerceIn(1, 200).toString())
         ).use { c ->
             while (c.moveToNext()) {
+                val actionType = CorrectionActionType.fromWire(c.getString(2))
+                val payloadJson = if (c.isNull(7)) null else c.getString(7)
                 out += CorrectionHistoryEntry(
                     id = c.getString(0),
                     engineId = c.getString(1),
-                    actionType = CorrectionActionType.fromWire(c.getString(2)),
+                    actionType = actionType,
                     summary = c.getString(3),
                     status = c.getString(4),
                     createdAt = c.getLong(5),
-                    revertedAt = if (c.isNull(6)) null else c.getLong(6)
+                    revertedAt = if (c.isNull(6)) null else c.getLong(6),
+                    visual = CorrectionHistoryCodec.extractVisual(actionType, payloadJson)
                 )
             }
         }

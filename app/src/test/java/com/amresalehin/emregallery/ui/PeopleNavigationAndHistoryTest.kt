@@ -1,7 +1,14 @@
 package com.amresalehin.emregallery.ui
 
 import com.amresalehin.emregallery.face.CorrectionActionType
+import com.amresalehin.emregallery.face.AssignFacesUndoPayload
+import com.amresalehin.emregallery.face.CorrectionHistoryCodec
 import com.amresalehin.emregallery.face.CorrectionHistoryEntry
+import com.amresalehin.emregallery.face.DismissFacesUndoPayload
+import com.amresalehin.emregallery.face.FaceBoxUndoPayload
+import com.amresalehin.emregallery.face.PrivacyUndoPayload
+import com.amresalehin.emregallery.face.RenameUndoPayload
+import com.amresalehin.emregallery.face.StoredFace
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -71,5 +78,62 @@ class PeopleNavigationAndHistoryTest {
         assertEquals("Dismiss", historyActionLabel(CorrectionActionType.DISMISS_FACES))
         assertEquals("Privacy", historyActionLabel(CorrectionActionType.UPDATE_PRIVACY))
         assertEquals("Face box", historyActionLabel(CorrectionActionType.UPDATE_FACE_BOX))
+    }
+
+    @Test
+    fun extractVisualBuildsActionPreviewsForHistory() {
+        val renameJson = CorrectionHistoryCodec.encodeRenamePayload(
+            RenameUndoPayload(personId = "p1", previousName = "", newName = "Alex")
+        )
+        val renameVisual = CorrectionHistoryCodec.extractVisual(CorrectionActionType.RENAME_PERSON, renameJson)
+        assertEquals("p1", renameVisual?.primaryPersonId)
+        assertEquals("Unnamed", renameVisual?.previousLabel)
+        assertEquals("Alex", renameVisual?.newLabel)
+
+        val sampleFace = StoredFace(
+            mediaUri = "content://media/1",
+            faceIndex = 0,
+            clusterId = "c1",
+            embedding = FloatArray(0),
+            personId = "p_old",
+            boxLeft = 0.1f,
+            boxTop = 0.1f,
+            boxRight = 0.5f,
+            boxBottom = 0.5f
+        )
+        val assignJson = CorrectionHistoryCodec.encodeAssignFacesPayload(
+            AssignFacesUndoPayload(targetPersonId = "p_new", engineId = "buffalo_l", previousFaces = listOf(sampleFace))
+        )
+        val assignVisual = CorrectionHistoryCodec.extractVisual(CorrectionActionType.ASSIGN_FACES, assignJson)
+        assertEquals("p_new", assignVisual?.primaryPersonId)
+        assertEquals(1, assignVisual?.faceRefs?.size)
+        assertEquals("content://media/1", assignVisual?.faceRefs?.first()?.mediaUri)
+
+        val privacyJson = CorrectionHistoryCodec.encodePrivacyPayload(
+            PrivacyUndoPayload(
+                personId = "p1",
+                prevAllowRecognition = true,
+                prevAllowMemories = true,
+                prevAllowSearch = true,
+                newAllowRecognition = false,
+                newAllowMemories = true,
+                newAllowSearch = false
+            )
+        )
+        val privacyVisual = CorrectionHistoryCodec.extractVisual(CorrectionActionType.UPDATE_PRIVACY, privacyJson)
+        assertEquals(listOf("Recognition off", "Search off"), privacyVisual?.detailChips)
+
+        val dismissJson = CorrectionHistoryCodec.encodeDismissFacesPayload(
+            DismissFacesUndoPayload(engineId = "buffalo_l", dismissedFaces = listOf(sampleFace))
+        )
+        val dismissVisual = CorrectionHistoryCodec.extractVisual(CorrectionActionType.DISMISS_FACES, dismissJson)
+        assertEquals(1, dismissVisual?.totalFaceCount)
+
+        val boxJson = CorrectionHistoryCodec.encodeFaceBoxPayload(
+            FaceBoxUndoPayload("content://media/2", 1, "buffalo_l", 0.2f, 0.2f, 0.6f, 0.6f)
+        )
+        val boxVisual = CorrectionHistoryCodec.extractVisual(CorrectionActionType.UPDATE_FACE_BOX, boxJson)
+        assertEquals("content://media/2", boxVisual?.faceRefs?.single()?.mediaUri)
+        assertEquals(1, boxVisual?.faceRefs?.single()?.faceIndex)
     }
 }

@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.ui
 
+import android.graphics.RectF
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,12 +21,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterCenterFocus
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MergeType
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -46,13 +50,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import com.amresalehin.emregallery.face.CorrectionActionType
 import com.amresalehin.emregallery.face.CorrectionHistoryEntry
+import com.amresalehin.emregallery.face.CorrectionHistoryFaceRef
+import com.amresalehin.emregallery.face.CorrectionHistoryVisual
+import com.amresalehin.emregallery.face.PersonSummary
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -111,12 +122,18 @@ internal fun formatHistoryRelativeTime(
     }
 }
 
+private fun CorrectionHistoryFaceRef.toBoundsRect(): RectF? =
+    if (boxRight > boxLeft && boxBottom > boxTop) RectF(boxLeft, boxTop, boxRight, boxBottom) else null
+
 /**
- * Dedicated History tab screen showing recoverable face/person management actions.
+ * Dedicated History tab screen showing recoverable face/person management actions
+ * with inline visual previews of affected faces, avatars, and before/after changes.
  */
 @Composable
 internal fun PeopleHistoryView(
     entries: List<CorrectionHistoryEntry>,
+    peopleById: Map<String, PersonSummary> = emptyMap(),
+    engineId: String = BuffaloLFaceEngine.ENGINE_ID,
     onBack: () -> Unit,
     onUndoEntry: (CorrectionHistoryEntry) -> Unit,
     onClearHistory: () -> Unit,
@@ -170,7 +187,7 @@ internal fun PeopleHistoryView(
                     .fillMaxWidth()
                     .padding(bottom = 6.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items(HistoryFilter.entries, key = { it.name }) { filter ->
@@ -228,7 +245,7 @@ internal fun PeopleHistoryView(
                         top = 6.dp,
                         bottom = bottomContentPadding
                     ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(visibleEntries, key = { it.id }) { entry ->
                         val isUndone = entry.isReverted || entry.revertedAt != null
@@ -249,70 +266,85 @@ internal fun PeopleHistoryView(
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isUndone) {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    } else {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    },
-                                    modifier = Modifier.size(38.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = historyActionIcon(entry.actionType),
-                                            contentDescription = null,
-                                            tint = if (isUndone) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isUndone) {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        } else {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = historyActionIcon(entry.actionType),
+                                                contentDescription = null,
+                                                tint = if (isUndone) {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                                },
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = entry.summary.ifBlank { historyActionLabel(entry.actionType) },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isUndone) {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             } else {
-                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                                MaterialTheme.colorScheme.onSurface
                                             },
-                                            modifier = Modifier.size(18.dp)
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = metaLine,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                }
 
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = entry.summary.ifBlank { historyActionLabel(entry.actionType) },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (isUndone) {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = metaLine,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                if (!isUndone) {
-                                    OutlinedButton(
-                                        onClick = { onUndoEntry(entry) },
-                                        shape = CircleShape,
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(34.dp)
-                                    ) {
-                                        Text("Undo", style = MaterialTheme.typography.labelMedium)
+                                    if (!isUndone) {
+                                        OutlinedButton(
+                                            onClick = { onUndoEntry(entry) },
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(34.dp)
+                                        ) {
+                                            Text("Undo", style = MaterialTheme.typography.labelMedium)
+                                        }
                                     }
+                                }
+
+                                entry.visual?.let { visual ->
+                                    HistoryActionVisualStrip(
+                                        actionType = entry.actionType,
+                                        visual = visual,
+                                        peopleById = peopleById,
+                                        engineId = entry.engineId.ifBlank { engineId },
+                                        isUndone = isUndone
+                                    )
                                 }
                             }
                         }
@@ -369,6 +401,259 @@ internal fun PeopleHistoryView(
                     Text("Clear")
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun HistoryActionVisualStrip(
+    actionType: CorrectionActionType,
+    visual: CorrectionHistoryVisual,
+    peopleById: Map<String, PersonSummary>,
+    engineId: String,
+    isUndone: Boolean
+) {
+    val contentAlpha = if (isUndone) 0.58f else 1f
+    val primaryPerson = visual.primaryPersonId?.let { peopleById[it] }
+    val secondaryPerson = visual.secondaryPersonIds.firstOrNull()?.let { peopleById[it] }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(contentAlpha)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            when (actionType) {
+                CorrectionActionType.MERGE_PEOPLE,
+                CorrectionActionType.ASSIGN_FACES -> {
+                    HistoryFaceStrip(
+                        faceRefs = visual.faceRefs,
+                        totalCount = visual.totalFaceCount,
+                        engineId = engineId,
+                        maxShown = 3
+                    )
+                    HistoryArrowIcon()
+                    HistoryPersonBadge(
+                        person = primaryPerson,
+                        fallbackLabel = if (actionType == CorrectionActionType.MERGE_PEOPLE) "Merged" else "Person"
+                    )
+                }
+
+                CorrectionActionType.SPLIT_FACES -> {
+                    if (secondaryPerson != null) {
+                        HistoryPersonBadge(person = secondaryPerson, fallbackLabel = "Original")
+                        HistoryArrowIcon()
+                    }
+                    HistoryFaceStrip(
+                        faceRefs = visual.faceRefs,
+                        totalCount = visual.totalFaceCount,
+                        engineId = engineId,
+                        maxShown = 3
+                    )
+                    if (primaryPerson != null) {
+                        HistoryArrowIcon()
+                        HistoryPersonBadge(person = primaryPerson, fallbackLabel = "New")
+                    }
+                }
+
+                CorrectionActionType.RENAME_PERSON -> {
+                    HistoryPersonBadge(person = primaryPerson, fallbackLabel = null)
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HistoryTagPill(
+                            text = visual.previousLabel.orEmpty().ifBlank { "Unnamed" },
+                            strikeThrough = !isUndone
+                        )
+                        HistoryArrowIcon()
+                        HistoryTagPill(
+                            text = visual.newLabel.orEmpty().ifBlank { "Unnamed" },
+                            highlighted = !isUndone
+                        )
+                    }
+                }
+
+                CorrectionActionType.DISMISS_FACES -> {
+                    HistoryFaceStrip(
+                        faceRefs = visual.faceRefs,
+                        totalCount = visual.totalFaceCount,
+                        engineId = engineId,
+                        maxShown = 4,
+                        dimmed = true
+                    )
+                    HistoryTagPill(
+                        text = if (visual.totalFaceCount <= 1) "Removed" else "${visual.totalFaceCount} removed"
+                    )
+                }
+
+                CorrectionActionType.UPDATE_PRIVACY -> {
+                    HistoryPersonBadge(person = primaryPerson, fallbackLabel = null)
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items(visual.detailChips) { chip ->
+                            HistoryTagPill(text = chip, highlighted = !isUndone)
+                        }
+                    }
+                }
+
+                CorrectionActionType.UPDATE_FACE_BOX -> {
+                    HistoryFaceStrip(
+                        faceRefs = visual.faceRefs,
+                        totalCount = visual.totalFaceCount,
+                        engineId = engineId,
+                        maxShown = 1
+                    )
+                    HistoryTagPill(text = "Crop adjusted")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryFaceStrip(
+    faceRefs: List<CorrectionHistoryFaceRef>,
+    totalCount: Int,
+    engineId: String,
+    maxShown: Int = 3,
+    dimmed: Boolean = false
+) {
+    if (faceRefs.isEmpty()) return
+    val shown = faceRefs.take(maxShown)
+    val overflow = (totalCount - shown.size).coerceAtLeast(0)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        shown.forEach { ref ->
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+            ) {
+                FaceCropThumbnail(
+                    mediaUri = ref.mediaUri,
+                    faceIndex = ref.faceIndex,
+                    engineId = engineId,
+                    bounds = ref.toBoundsRect(),
+                    size = 36.dp,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = if (dimmed) Modifier.alpha(0.65f) else Modifier
+                )
+            }
+        }
+        if (overflow > 0) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "+$overflow",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryPersonBadge(
+    person: PersonSummary?,
+    fallbackLabel: String?
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (person != null) {
+            PersonAvatar(person = person, size = 36.dp)
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+        val label = person?.takeIf { it.isNamed }?.displayName ?: fallbackLabel
+        if (!label.isNullOrBlank()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun HistoryArrowIcon() {
+    Icon(
+        imageVector = Icons.Default.ArrowForward,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(15.dp)
+    )
+}
+
+@Composable
+private fun HistoryTagPill(
+    text: String,
+    highlighted: Boolean = false,
+    strikeThrough: Boolean = false
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (highlighted) {
+            MaterialTheme.colorScheme.inverseSurface
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        },
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+            textDecoration = if (strikeThrough) TextDecoration.LineThrough else TextDecoration.None,
+            color = if (highlighted) {
+                MaterialTheme.colorScheme.inverseOnSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
     }
 }

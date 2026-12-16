@@ -19,6 +19,26 @@ enum class CorrectionActionType(val wireValue: String) {
     }
 }
 
+data class CorrectionHistoryFaceRef(
+    val mediaUri: String,
+    val faceIndex: Int,
+    val boxLeft: Float = 0f,
+    val boxTop: Float = 0f,
+    val boxRight: Float = 0f,
+    val boxBottom: Float = 0f
+)
+
+data class CorrectionHistoryVisual(
+    val primaryPersonId: String? = null,
+    val secondaryPersonIds: List<String> = emptyList(),
+    val sourcePersonNames: List<String> = emptyList(),
+    val faceRefs: List<CorrectionHistoryFaceRef> = emptyList(),
+    val totalFaceCount: Int = 0,
+    val previousLabel: String? = null,
+    val newLabel: String? = null,
+    val detailChips: List<String> = emptyList()
+)
+
 data class CorrectionHistoryEntry(
     val id: String,
     val engineId: String,
@@ -26,7 +46,8 @@ data class CorrectionHistoryEntry(
     val summary: String,
     val status: String = STATUS_APPLIED,
     val createdAt: Long = System.currentTimeMillis(),
-    val revertedAt: Long? = null
+    val revertedAt: Long? = null,
+    val visual: CorrectionHistoryVisual? = null
 ) {
     val isApplied: Boolean get() = status == STATUS_APPLIED
     val isReverted: Boolean get() = status == STATUS_REVERTED
@@ -332,5 +353,153 @@ object CorrectionHistoryCodec {
             engineId = obj.optString("engineId", BuffaloLFaceEngine.ENGINE_ID),
             modelVersion = obj.optString("modelVersion", BuffaloLFaceEngine.MODEL_VERSION)
         )
+    }
+
+    /**
+     * Extracts lightweight visual preview metadata (face crops, person IDs, before/after labels)
+     * from a persisted correction payload so History cards can show what happened at a glance.
+     */
+    fun extractVisual(
+        actionType: CorrectionActionType,
+        payloadJson: String?
+    ): CorrectionHistoryVisual? {
+        if (payloadJson.isNullOrBlank()) return null
+        return runCatching {
+            when (actionType) {
+                CorrectionActionType.MERGE_PEOPLE -> {
+                    val snap = decodeMergeSnapshot(payloadJson)
+                    val seen = HashSet<Pair<String, Int>>()
+                    val refs = mutableListOf<CorrectionHistoryFaceRef>()
+                    for (face in snap.movedFaces) {
+                        val key = face.mediaUri to face.faceIndex
+                        if (seen.add(key)) {
+                            refs += CorrectionHistoryFaceRef(
+                                mediaUri = face.mediaUri,
+                                faceIndex = face.faceIndex,
+                                boxLeft = face.boxLeft,
+                                boxTop = face.boxTop,
+                                boxRight = face.boxRight,
+                                boxBottom = face.boxBottom
+                            )
+                            if (refs.size >= 4) break
+                        }
+                    }
+                    if (refs.size < 4) {
+                        for (person in snap.removedPeople) {
+                            val uri = person.coverMediaUri ?: continue
+                            val idx = person.coverFaceIndex ?: 0
+                            if (seen.add(uri to idx)) {
+                                refs += CorrectionHistoryFaceRef(mediaUri = uri, faceIndex = idx)
+                                if (refs.size >= 4) break
+                            }
+                        }
+                    }
+                    CorrectionHistoryVisual(
+                        primaryPersonId = snap.targetPersonId,
+                        secondaryPersonIds = snap.removedPeople.map { it.id },
+                        sourcePersonNames = snap.removedPeople.map { it.name.trim().ifBlank { "Unnamed" } },
+                        faceRefs = refs,
+                        totalFaceCount = maxOf(snap.movedFaces.size, refs.size)
+                    )
+                }
+                CorrectionActionType.RENAME_PERSON -> {
+                    val p = decodeRenamePayload(payloadJson)
+                    CorrectionHistoryVisual(
+                        primaryPersonId = p.personId,
+                        previousLabel = p.previousName.trim().ifBlank { "Unnamed" },
+                        newLabel = p.newName.trim().ifBlank { "Unnamed" }
+                    )
+                }
+                CorrectionActionType.ASSIGN_FACES -> {
+                    val p = decodeAssignFacesPayload(payloadJson)
+                    val refs = p.previousFaces.take(4).map { face ->
+                        CorrectionHistoryFaceRef(
+                            mediaUri = face.mediaUri,
+                            faceIndex = face.faceIndex,
+                            boxLeft = face.boxLeft,
+                            boxTop = face.boxTop,
+                            boxRight = face.boxRight,
+                            boxBottom = face.boxBottom
+                        )
+                    }
+                    CorrectionHistoryVisual(
+                        primaryPersonId = p.targetPersonId,
+                        secondaryPersonIds = p.previousFaces.mapNotNull { it.personId }.distinct().take(2),
+                        faceRefs = refs,
+                        totalFaceCount = p.previousFaces.size
+                    )
+                }
+                CorrectionActionType.SPLIT_FACES -> {
+                    val p = decodeSplitFacesPayload(payloadJson)
+                    val refs = p.previousFaces.take(4).map { face ->
+                        CorrectionHistoryFaceRef(
+                            mediaUri = face.mediaUri,
+                            faceIndex = face.faceIndex,
+                            boxLeft = face.boxLeft,
+                            boxTop = face.boxTop,
+                            boxRight = face.boxRight,
+                            boxBottom = face.boxBottom
+                        )
+                    }
+                    CorrectionHistoryVisual(
+                        primaryPersonId = p.createdPersonId,
+                        secondaryPersonIds = p.previousFaces.mapNotNull { it.personId }.distinct().take(2),
+                        faceRefs = refs,
+                        totalFaceCount = p.previousFaces.size
+                    )
+                }
+                CorrectionActionType.DISMISS_FACES -> {
+                    val p = decodeDismissFacesPayload(payloadJson)
+                    val refs = p.dismissedFaces.take(4).map { face ->
+                        CorrectionHistoryFaceRef(
+                            mediaUri = face.mediaUri,
+                            faceIndex = face.faceIndex,
+                            boxLeft = face.boxLeft,
+                            boxTop = face.boxTop,
+                            boxRight = face.boxRight,
+                            boxBottom = face.boxBottom
+                        )
+                    }
+                    CorrectionHistoryVisual(
+                        faceRefs = refs,
+                        totalFaceCount = p.dismissedFaces.size
+                    )
+                }
+                CorrectionActionType.UPDATE_PRIVACY -> {
+                    val p = decodePrivacyPayload(payloadJson)
+                    val chips = buildList {
+                        if (p.prevAllowRecognition != p.newAllowRecognition) {
+                            add(if (p.newAllowRecognition) "Recognition on" else "Recognition off")
+                        }
+                        if (p.prevAllowMemories != p.newAllowMemories) {
+                            add(if (p.newAllowMemories) "Memories on" else "Memories off")
+                        }
+                        if (p.prevAllowSearch != p.newAllowSearch) {
+                            add(if (p.newAllowSearch) "Search on" else "Search off")
+                        }
+                    }
+                    CorrectionHistoryVisual(
+                        primaryPersonId = p.personId,
+                        detailChips = chips
+                    )
+                }
+                CorrectionActionType.UPDATE_FACE_BOX -> {
+                    val p = decodeFaceBoxPayload(payloadJson)
+                    CorrectionHistoryVisual(
+                        faceRefs = listOf(
+                            CorrectionHistoryFaceRef(
+                                mediaUri = p.mediaUri,
+                                faceIndex = p.faceIndex,
+                                boxLeft = p.prevLeft,
+                                boxTop = p.prevTop,
+                                boxRight = p.prevRight,
+                                boxBottom = p.prevBottom
+                            )
+                        ),
+                        totalFaceCount = 1
+                    )
+                }
+            }
+        }.getOrNull()
     }
 }

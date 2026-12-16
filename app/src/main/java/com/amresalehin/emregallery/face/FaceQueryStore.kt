@@ -181,6 +181,47 @@ internal class FaceQueryStore(private val store: FaceClusterStore) {
         return result
     }
 
+    /**
+     * Loads face embedding vectors only for the requested `(mediaUri, faceIndex)` keys.
+     * Used by the Unknown tab to keep initial load instantaneous (metadata-only) and score
+     * visible faces or on-demand actions without deserializing the entire faces table.
+     */
+    fun getFaceEmbeddings(
+        faces: Collection<Pair<String, Int>>,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+    ): Map<Pair<String, Int>, FloatArray> {
+        if (faces.isEmpty() || engineId.isBlank()) return emptyMap()
+        val uniqueUris = faces.map { it.first }.distinct()
+        val requestedKeys = faces as? Set<Pair<String, Int>> ?: faces.toHashSet()
+        val result = HashMap<Pair<String, Int>, FloatArray>(requestedKeys.size)
+        val db = store.readableDatabase
+        for (batch in uniqueUris.chunked(250)) {
+            val placeholders = batch.joinToString(",") { "?" }
+            val args = arrayOf(engineId) + batch.toTypedArray()
+            db.rawQuery(
+                """SELECT media_uri, face_index, embedding
+                   FROM faces
+                   WHERE engine_id = ?
+                     AND embedding IS NOT NULL
+                     AND media_uri IN ($placeholders)""".trimIndent(),
+                args
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val uri = cursor.getString(0) ?: continue
+                    val idx = cursor.getInt(1)
+                    val key = uri to idx
+                    if (key !in requestedKeys) continue
+                    val blob = cursor.getBlob(2) ?: continue
+                    val vec = FaceVectorMath.bytesToFloats(blob)
+                    if (vec.isNotEmpty()) {
+                        result[key] = vec
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     fun personSummaries(
         includeHidden: Boolean = false,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID

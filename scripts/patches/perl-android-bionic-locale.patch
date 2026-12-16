@@ -12,28 +12,3 @@
  
 +#endif /* !defined(__BIONIC__) */
        default:  /* The other possible items are all in LC_TIME. */
-
-@@ -6491 +6491 @@
--#  if defined(USE_LOCALE_MEASUREMENT)
-+#  if defined(USE_LOCALE_MEASUREMENT) && ! defined(__BIONIC__)
-@@ -6507 +6507 @@
--#  if defined(USE_LOCALE_ADDRESS) || defined(USE_LOCALE_PAPER)
-+#  if (defined(USE_LOCALE_ADDRESS) || defined(USE_LOCALE_PAPER)) && ! defined(__BIONIC__)
-@@ -7120 +7120 @@
--#  if ! defined(HAS_SOME_LANGINFO) || ! LC_ADDRESS_AVAIL_
-+#  if ! defined(__BIONIC__) && (! defined(HAS_SOME_LANGINFO) || ! LC_ADDRESS_AVAIL_)
-@@ -7142 +7142 @@
--#  if ! defined(HAS_SOME_LANGINFO) || ! LC_IDENTIFICATION_AVAIL_
-+#  if ! defined(__BIONIC__) && (! defined(HAS_SOME_LANGINFO) || ! LC_IDENTIFICATION_AVAIL_)
-@@ -7170 +7170 @@
--#  if ! defined(HAS_SOME_LANGINFO) || ! LC_MEASUREMENT_AVAIL_
-+#  if ! defined(__BIONIC__) && (! defined(HAS_SOME_LANGINFO) || ! LC_MEASUREMENT_AVAIL_)
-@@ -7178 +7178 @@
--#  if ! defined(HAS_SOME_LANGINFO) || ! LC_NAME_AVAIL_
-+#  if ! defined(__BIONIC__) && (! defined(HAS_SOME_LANGINFO) || ! LC_NAME_AVAIL_)
-@@ -7190 +7190 @@
--#  if ! defined(HAS_SOME_LANGINFO) || ! LC_PAPER_AVAIL_
-+#  if ! defined(__BIONIC__) && (! defined(HAS_SOME_LANGINFO) || ! LC_PAPER_AVAIL_)
-@@ -7203 +7203 @@
--#  if ! defined(HAS_SOME_LANGINFO) || ! LC_TELEPHONE_AVAIL_
-+#  if ! defined(__BIONIC__) && (! defined(HAS_SOME_LANGINFO) || ! LC_TELEPHONE_AVAIL_)

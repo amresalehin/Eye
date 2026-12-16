@@ -62,6 +62,12 @@ fun SettingsScreen(
         FuzzySearchMatcher.matches("Sidecar", query) ||
         FuzzySearchMatcher.matches("GPS", query)
 
+    val aboutQueryMatch = query.isBlank() ||
+        FuzzySearchMatcher.matches("Version", query) ||
+        FuzzySearchMatcher.matches("GitHub", query) ||
+        FuzzySearchMatcher.matches("Creator", query) ||
+        FuzzySearchMatcher.matches("Amre", query)
+
 
     val entries = listOf(
         "Theme" to Icons.Default.Palette,
@@ -78,7 +84,8 @@ fun SettingsScreen(
             (it.first == "View Options" && viewOptionsQueryMatch) ||
             (it.first == "Storage & Clear Data" && storageQueryMatch) ||
             (it.first == "Backup & Restore" && backupQueryMatch) ||
-            (it.first == "Metadata & Sidecars" && metadataQueryMatch)
+            (it.first == "Metadata & Sidecars" && metadataQueryMatch) ||
+            (it.first == "About" && aboutQueryMatch)
     }
 
     Box(Modifier.fillMaxSize()) {

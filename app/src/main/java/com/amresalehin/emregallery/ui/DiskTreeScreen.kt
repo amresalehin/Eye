@@ -306,6 +306,10 @@ fun DiskTreeScreen(
                 title = "Tree",
                 subtitle = topSubtitle,
                 onBack = onBack,
+                searchQuery = fileQuery,
+                onSearchQueryChange = { fileQuery = it },
+                searchPlaceholder = if (fileUseRegex) "Regex filter…" else "Filter files (*.mp4, IMG_*, name)…",
+                searchEnabled = viewMode == DiskTreeViewMode.FILES && activeSnapshot != null && !loading,
                 actions = {
                     if (activeSnapshot != null) {
                         IconButton(
@@ -830,56 +834,6 @@ private fun TreeFilesViewContent(
     onOpenFile: (DiskTreeNode) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Search Bar supporting wildcards (*.mp4) & Regex
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-                .height(44.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = if (useRegex) "Regex filter…" else "Filter files (*.mp4, IMG_*, name)…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = onQueryChange,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
-        }
-
         // Quick Filters: Size thresholds, Duplicates, Regex, Extension chip
         Row(
             modifier = Modifier

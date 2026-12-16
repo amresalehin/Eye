@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.ui
 
+import com.amresalehin.emregallery.face.PersonMediaIndex
 import com.amresalehin.emregallery.face.PersonSummary
 import java.util.Locale
 
@@ -102,7 +103,7 @@ internal fun buildPeopleSortPreviewSections(
         }
         members.forEach { person ->
             val label = if (sortBy == "count") {
-                val suffix = if (person.faceCount == 1) "face" else "faces"
+                val suffix = if (person.faceCount == 1) "photo" else "photos"
                 "${person.faceCount} $suffix"
             } else {
                 peopleInitialKey(person)
@@ -112,4 +113,49 @@ internal fun buildPeopleSortPreviewSections(
         }
     }
     return sections
+}
+
+/**
+ * Projects raw person summaries onto the currently visible gallery media so PeopleScreen,
+ * AlbumsScreen's People card, the fast-scroll indicator, and Individual Person screens all
+ * agree on both which people appear and their exact unique visible photo count.
+ */
+internal fun resolveVisiblePeopleSummaries(
+    allPeople: List<PersonSummary>,
+    personMediaIndex: Map<String, PersonMediaIndex>,
+    availableUris: Set<String>,
+    hasLoadedMediaIndex: Boolean
+): List<PersonSummary> {
+    if (allPeople.isEmpty()) return emptyList()
+    return allPeople.mapNotNull { person ->
+        val index = personMediaIndex[person.id]
+        val photoCount = when {
+            index != null -> {
+                if (availableUris.isEmpty()) index.mediaUris.size
+                else index.mediaUris.count { it in availableUris }
+            }
+            !hasLoadedMediaIndex && personMediaIndex.isEmpty() -> person.faceCount
+            else -> 0
+        }
+        if (photoCount <= 0 && !person.isNamed) {
+            null
+        } else {
+            val resolvedSampleUri = when {
+                person.sampleUri != null && (availableUris.isEmpty() || person.sampleUri in availableUris) ->
+                    person.sampleUri
+                else -> index?.mediaUris?.firstOrNull { availableUris.isEmpty() || it in availableUris }
+                    ?: person.sampleUri
+            }
+            val keepPortrait = person.portraitUri == null ||
+                availableUris.isEmpty() ||
+                person.portraitUri in availableUris
+            person.copy(
+                faceCount = photoCount,
+                sampleUri = resolvedSampleUri,
+                portraitUri = if (keepPortrait) person.portraitUri else null,
+                portraitFaceIndex = if (keepPortrait) person.portraitFaceIndex else null,
+                portraitBounds = if (keepPortrait) person.portraitBounds else null
+            )
+        }
+    }
 }

@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.ui
 
+import com.amresalehin.emregallery.face.PersonMediaIndex
 import com.amresalehin.emregallery.face.PersonSummary
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -140,7 +141,7 @@ class PeopleScreenGroupingTest {
         )
 
         assertEquals(listOf(1, 2, 4), sections.map { it.itemIndex })
-        assertEquals(listOf("9 faces", "3 faces", "6 faces"), sections.map { it.label })
+        assertEquals(listOf("9 photos", "3 photos", "6 photos"), sections.map { it.label })
     }
 
     @Test
@@ -175,5 +176,36 @@ class PeopleScreenGroupingTest {
 
         val asc = sortPeopleSummaries(people, sortBy = "count", sortDirection = "asc")
         assertEquals(listOf("p1", "n1", "n2", "u2", "u1"), asc.map { it.id })
+    }
+
+    @Test
+    fun resolveVisiblePeopleKeepsSmallUnnamedGroupsAndUsesUniqueVisiblePhotoCount() {
+        val people = listOf(
+            person("p1", "Alice", count = 12, named = true),
+            person("p2", "", count = 1, named = false),
+            person("p3", "", count = 2, named = false),
+            person("p4", "", count = 5, named = false)
+        )
+        val mediaIndex = mapOf(
+            // 5 detections across only 3 unique visible photos (plus 1 stale URI not in availableUris)
+            "p1" to PersonMediaIndex(faceCount = 5, mediaUris = linkedSetOf("u1", "u2", "u3", "stale")),
+            "p2" to PersonMediaIndex(faceCount = 1, mediaUris = linkedSetOf("u4")),
+            "p3" to PersonMediaIndex(faceCount = 4, mediaUris = linkedSetOf("u5", "u6"))
+            // p4 has no visible media URIs
+        )
+        val availableUris = setOf("u1", "u2", "u3", "u4", "u5", "u6")
+
+        val resolved = resolveVisiblePeopleSummaries(
+            allPeople = people,
+            personMediaIndex = mediaIndex,
+            availableUris = availableUris,
+            hasLoadedMediaIndex = true
+        )
+
+        // All people with >=1 visible photo remain visible (including 1- and 2-photo unnamed people),
+        // while unnamed 0-visible-photo people are filtered out.
+        assertEquals(listOf("p1", "p2", "p3"), resolved.map { it.id })
+        // Each person's count matches exact unique visible photo count (Individual People screen count).
+        assertEquals(listOf(3, 1, 2), resolved.map { it.faceCount })
     }
 }

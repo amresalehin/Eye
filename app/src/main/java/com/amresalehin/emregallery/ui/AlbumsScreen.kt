@@ -123,35 +123,84 @@ fun AlbumsScreen(
         else customAlbums.sortedByDescending { it.id in pinnedAlbums }
     }
 
+    val standardVisibleUris = remember(media, hidden, inBin, archive, hiddenFolders) {
+        GalleryMediaFilter.filterStandardVisible(
+            media = media,
+            hidden = hidden,
+            inBin = inBin,
+            archive = archive,
+            hiddenFolders = hiddenFolders
+        ).mapTo(HashSet()) { it.uri }
+    }
+    val visibleMediaSignature = remember(standardVisibleUris) { standardVisibleUris.hashCode() }
     var lastAppliedFaceVersion by remember(selectedEngineId, restoreVersion) { mutableLongStateOf(-1L) }
+    var lastAppliedMediaSignature by remember(selectedEngineId, restoreVersion) { mutableIntStateOf(Int.MIN_VALUE) }
 
     // Face database reads and update subscriptions are needed only while Albums is visible.
-    LaunchedEffect(isVisible, selectedEngineId, restoreVersion) {
+    LaunchedEffect(isVisible, selectedEngineId, restoreVersion, visibleMediaSignature) {
         if (!isVisible) return@LaunchedEffect
         suspend fun refreshPeople() {
             val v = FaceStoreEvents.currentVersion()
+            val sig = visibleMediaSignature
+            val uris = standardVisibleUris
             detectedPeople = withContext(Dispatchers.IO) {
-                faceStore.loadVisiblePeopleCached(engineId = selectedEngineId)
+                val rawPeople = faceStore.loadVisiblePeopleCached(engineId = selectedEngineId)
+                if (uris.isEmpty()) {
+                    rawPeople
+                } else {
+                    val mediaIndex = faceStore.personMediaIndex(selectedEngineId, uris)
+                    sortPeopleSummaries(
+                        resolveVisiblePeopleSummaries(
+                            allPeople = rawPeople,
+                            personMediaIndex = mediaIndex,
+                            availableUris = uris,
+                            hasLoadedMediaIndex = true
+                        ),
+                        sortBy = "count",
+                        sortDirection = "desc"
+                    )
+                }
             }
             lastAppliedFaceVersion = v
+            lastAppliedMediaSignature = sig
         }
         val currentVersion = FaceStoreEvents.currentVersion()
-        val cached = faceStore.getCachedVisiblePeople(selectedEngineId)
-        if (cached != null) {
-            detectedPeople = cached
-            lastAppliedFaceVersion = currentVersion
+        val cachedSnapshot = faceStore.getCachedPeopleScreenSnapshot(selectedEngineId)
+        if (cachedSnapshot != null &&
+            cachedSnapshot.mediaSignature == visibleMediaSignature &&
+            standardVisibleUris.isNotEmpty()
+        ) {
+            detectedPeople = sortPeopleSummaries(
+                resolveVisiblePeopleSummaries(
+                    allPeople = cachedSnapshot.people,
+                    personMediaIndex = cachedSnapshot.mediaIndex,
+                    availableUris = standardVisibleUris,
+                    hasLoadedMediaIndex = true
+                ),
+                sortBy = "count",
+                sortDirection = "desc"
+            )
+            lastAppliedFaceVersion = cachedSnapshot.version
+            lastAppliedMediaSignature = cachedSnapshot.mediaSignature
+        } else if (detectedPeople.isEmpty()) {
+            faceStore.getCachedVisiblePeople(selectedEngineId)?.let { cached ->
+                detectedPeople = cached
+            }
         }
         kotlinx.coroutines.coroutineScope {
             launch {
                 FaceStoreEvents.versionFlow
                     .debounce(150L)
                     .collectLatest { version ->
-                        if (version != lastAppliedFaceVersion) {
+                        if (version != lastAppliedFaceVersion || visibleMediaSignature != lastAppliedMediaSignature) {
                             refreshPeople()
                         }
                     }
             }
-            if (lastAppliedFaceVersion != currentVersion || !faceStore.isVisiblePeopleCacheFresh(selectedEngineId)) {
+            if (lastAppliedFaceVersion != currentVersion ||
+                lastAppliedMediaSignature != visibleMediaSignature ||
+                !faceStore.isVisiblePeopleCacheFresh(selectedEngineId)
+            ) {
                 refreshPeople()
             }
         }

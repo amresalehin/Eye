@@ -212,7 +212,6 @@ fun PeopleScreen(
     var placeByUri by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var isLoadingLocations by remember { mutableStateOf(false) }
 
-    var showAllPeople by remember { mutableStateOf(false) }
     var peopleSortBy by remember { mutableStateOf("count") }
     var peopleSortDirection by remember { mutableStateOf("desc") }
     var peopleGroupByInitials by remember { mutableStateOf(false) }
@@ -513,17 +512,14 @@ fun PeopleScreen(
         }
     }
 
-    val minimumGroupFaces = FaceRecognitionSettings.minGroupFaces(context, selectedEngineId)
-    val visiblePeople = remember(allPeople, personMediaIndex, photoByUri, minimumGroupFaces, selectedEngineId, showAllPeople) {
-        allPeople.mapNotNull { person ->
-            val index = personMediaIndex[person.id]
-            val count = index?.faceCount ?: if (personMediaIndex.isEmpty()) person.faceCount else 0
-            if (!showAllPeople && count < minimumGroupFaces && !person.isNamed) null
-            else person.copy(
-                faceCount = count,
-                sampleUri = person.sampleUri?.takeIf { it in photoByUri } ?: index?.mediaUris?.firstOrNull()
-            )
-        }.sortedWith(compareByDescending<PersonSummary> { it.faceCount }
+    val hasLoadedMediaIndex = lastAppliedMediaSignature != Int.MIN_VALUE
+    val visiblePeople = remember(allPeople, personMediaIndex, photoByUri, hasLoadedMediaIndex) {
+        resolveVisiblePeopleSummaries(
+            allPeople = allPeople,
+            personMediaIndex = personMediaIndex,
+            availableUris = photoByUri.keys,
+            hasLoadedMediaIndex = hasLoadedMediaIndex
+        ).sortedWith(compareByDescending<PersonSummary> { it.faceCount }
             .thenBy { it.displayName.lowercase(Locale.getDefault()) })
     }
 

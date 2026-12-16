@@ -149,7 +149,7 @@ internal class FaceIndexingStatusStore(private val store: FaceClusterStore) {
         } finally {
             db.endTransaction()
         }
-        runCatching { FaceThumbnailHelper.invalidate(mediaUri, store.appContext) }
+        runCatching { com.amresalehin.emregallery.data.FaceThumbnailFetcher.invalidate(mediaUri, store.appContext) }
         store.cache.clearPeopleMemoryCache()
         FaceStoreEvents.notifyMediaUpdated(mediaUri)
     }

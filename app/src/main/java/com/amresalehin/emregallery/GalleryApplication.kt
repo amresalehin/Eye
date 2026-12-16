@@ -97,6 +97,8 @@ class GalleryApplication : Application() {
                     .build()
             }
             .components {
+                add(com.amresalehin.emregallery.data.FaceThumbnailKeyer())
+                add(com.amresalehin.emregallery.data.FaceThumbnailFetcher.Factory(this@GalleryApplication))
                 add(com.amresalehin.emregallery.files.FilePreviewKeyer())
                 add(com.amresalehin.emregallery.files.FileExplorerThumbnailFetcher.Factory(this@GalleryApplication))
                 add(com.amresalehin.emregallery.data.VaultMediaFetcher.Factory(this@GalleryApplication))
@@ -164,7 +166,7 @@ class GalleryApplication : Application() {
             when {
                 level >= TRIM_MEMORY_MODERATE || level == TRIM_MEMORY_RUNNING_CRITICAL -> {
                     coilCache?.clear()
-                    com.amresalehin.emregallery.face.FaceThumbnailHelper.clearCache()
+                    com.amresalehin.emregallery.data.FaceThumbnailFetcher.clearMetadataCache()
                     com.amresalehin.emregallery.semantic.SemanticEmbeddingStore.trimCacheIfInitialized()
                     com.amresalehin.emregallery.semantic.MediaKnowledgeStore.trimCacheIfInitialized()
                     com.amresalehin.emregallery.files.FileExplorerEngine.trimMemoryCache()
@@ -178,7 +180,7 @@ class GalleryApplication : Application() {
                 }
                 level >= TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_RUNNING_LOW -> {
                     coilCache?.trimMemory(level)
-                    com.amresalehin.emregallery.face.FaceThumbnailHelper.trimMemory(level)
+                    com.amresalehin.emregallery.data.FaceThumbnailFetcher.trimMemory(level)
                 }
             }
         }
@@ -188,7 +190,7 @@ class GalleryApplication : Application() {
         super.onLowMemory()
         runCatching {
             Coil.imageLoader(this).memoryCache?.clear()
-            com.amresalehin.emregallery.face.FaceThumbnailHelper.clearCache()
+            com.amresalehin.emregallery.data.FaceThumbnailFetcher.clearMetadataCache()
             com.amresalehin.emregallery.semantic.SemanticEmbeddingStore.trimCacheIfInitialized()
             com.amresalehin.emregallery.semantic.MediaKnowledgeStore.trimCacheIfInitialized()
             CoroutineScope(Dispatchers.IO).launch {

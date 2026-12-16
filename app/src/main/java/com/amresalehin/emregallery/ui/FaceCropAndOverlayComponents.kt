@@ -52,7 +52,7 @@ import com.amresalehin.emregallery.face.CorrectionHistoryEntry
 import com.amresalehin.emregallery.face.DuplicatePersonSuggestion
 import com.amresalehin.emregallery.face.FaceClusterSummary
 import com.amresalehin.emregallery.face.FaceImageDecoder
-import com.amresalehin.emregallery.face.FaceThumbnailHelper
+import coil.compose.AsyncImage
 import com.amresalehin.emregallery.face.NamedPersonPrototype
 import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.face.ReviewSuggestion
@@ -87,60 +87,61 @@ internal fun FaceCropThumbnail(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val parsedUri = remember(mediaUri) { runCatching { Uri.parse(mediaUri) }.getOrNull() }
-    var bitmap by remember(mediaUri, faceIndex, engineId, bounds) {
-        mutableStateOf(
-            parsedUri?.let { uri ->
-                FaceThumbnailHelper.peekMemoryCache(
-                    uri = uri,
-                    faceIndex = faceIndex,
-                    engineId = engineId,
-                    providedBounds = bounds,
-                    cropExpansion = FaceThumbnailHelper.DEFAULT_AVATAR_CROP_EXPANSION,
-                    squareCrop = true
-                )
-            }
-        )
+    val hasValidUri = mediaUri.isNotBlank()
+    val request = remember(mediaUri, faceIndex, engineId, bounds, context) {
+        if (hasValidUri) {
+            ThumbnailUtils.buildFaceThumbnailRequest(
+                context = context,
+                mediaUri = mediaUri,
+                faceIndex = faceIndex,
+                engineId = engineId,
+                bounds = bounds
+            )
+        } else {
+            null
+        }
     }
-
-    LaunchedEffect(mediaUri, faceIndex, engineId, bounds) {
-        if (bitmap != null) return@LaunchedEffect
-        val uri = parsedUri ?: return@LaunchedEffect
-        bitmap = FaceThumbnailHelper.getFaceCropSuspending(
-            context = context,
-            uri = uri,
-            faceIndex = faceIndex,
-            engineId = engineId,
-            providedBounds = bounds,
-            cropExpansion = FaceThumbnailHelper.DEFAULT_AVATAR_CROP_EXPANSION,
-            squareCrop = true
+    var loaded by remember(request) {
+        mutableStateOf(
+            hasValidUri && ThumbnailUtils.isFaceThumbnailInMemoryCache(
+                context = context,
+                mediaUri = mediaUri,
+                faceIndex = faceIndex,
+                engineId = engineId
+            )
         )
     }
 
     val sizedModifier = if (size != null) modifier.size(size) else modifier.aspectRatio(1f)
-    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
-
-    if (imageBitmap != null) {
-        Image(
-            bitmap = imageBitmap,
-            contentDescription = "Face",
-            contentScale = ContentScale.Crop,
-            modifier = sizedModifier.clip(shape)
-        )
-    } else {
-        Surface(
-            modifier = sizedModifier,
-            shape = shape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Default.Face,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp)
-                )
+    Box(
+        modifier = sizedModifier.clip(shape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!loaded) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                shape = shape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Face,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
+        }
+        if (request != null) {
+            AsyncImage(
+                model = request,
+                contentDescription = "Face",
+                contentScale = ContentScale.Crop,
+                onSuccess = { loaded = true },
+                onError = { loaded = false },
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }

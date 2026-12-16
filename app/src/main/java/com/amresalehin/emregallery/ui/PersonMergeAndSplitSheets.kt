@@ -52,7 +52,6 @@ import com.amresalehin.emregallery.face.CorrectionHistoryEntry
 import com.amresalehin.emregallery.face.DuplicatePersonSuggestion
 import com.amresalehin.emregallery.face.FaceClusterSummary
 import com.amresalehin.emregallery.face.FaceImageDecoder
-import com.amresalehin.emregallery.face.FaceThumbnailHelper
 import com.amresalehin.emregallery.face.NamedPersonPrototype
 import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.face.ReviewSuggestion

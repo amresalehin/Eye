@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import coil.Coil
@@ -12,25 +13,107 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
+import com.amresalehin.emregallery.data.FaceThumbnailFetcher
+import com.amresalehin.emregallery.data.FaceThumbnailRequest
+import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import kotlin.math.max
 
 /**
  * Common thumbnail and image caching utilities for Emre Gallery.
- * Unifies cache keys across all screens (Home, Albums, Favourites, Bin, Archive, Search)
- * so thumbnails are cached once, shared instantly across screens, and used as instantaneous
- * zero-latency placeholders when expanding the fullscreen media viewer.
+ * Unifies cache keys across all screens (Home, Albums, People, Favourites, Bin, Archive, Search)
+ * so thumbnails and face crops are cached once in Coil's shared ImageLoader, shared instantly
+ * across screens, and used as zero-latency placeholders when expanding the fullscreen media viewer.
  */
 object ThumbnailUtils {
     const val THUMBNAIL_DIMENSION = 420
+    const val FACE_THUMBNAIL_DIMENSION = FaceThumbnailFetcher.CROP_SIZE
     const val PARAM_IS_PREFETCH = "emre_is_prefetch"
 
     fun mediaThumbnailKey(uri: String): String = "${uri}_thumb"
     fun previewThumbnailKey(uri: String): String = "${uri}_thumb_preview"
 
+    fun faceThumbnailKey(
+        mediaUri: String,
+        faceIndex: Int,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+        cropExpansion: Float = FaceThumbnailFetcher.DEFAULT_AVATAR_CROP_EXPANSION,
+        squareCrop: Boolean = true
+    ): String = FaceThumbnailFetcher.buildCacheKey(
+        uriString = mediaUri,
+        faceIndex = faceIndex,
+        engineId = engineId,
+        cropExpansion = cropExpansion,
+        squareCrop = squareCrop
+    )
+
     fun isThumbnailInMemoryCache(context: Context, uri: String): Boolean {
         if (uri.isBlank()) return false
         val cache = Coil.imageLoader(context.applicationContext).memoryCache ?: return false
         return cache[MemoryCache.Key(mediaThumbnailKey(uri))] != null
+    }
+
+    fun isFaceThumbnailInMemoryCache(
+        context: Context,
+        mediaUri: String,
+        faceIndex: Int,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+        cropExpansion: Float = FaceThumbnailFetcher.DEFAULT_AVATAR_CROP_EXPANSION,
+        squareCrop: Boolean = true
+    ): Boolean {
+        if (mediaUri.isBlank()) return false
+        val cache = Coil.imageLoader(context.applicationContext).memoryCache ?: return false
+        val key = faceThumbnailKey(
+            mediaUri = mediaUri,
+            faceIndex = faceIndex,
+            engineId = engineId,
+            cropExpansion = cropExpansion,
+            squareCrop = squareCrop
+        )
+        return cache[MemoryCache.Key(key)] != null
+    }
+
+    /**
+     * Builds a Coil [ImageRequest] for a face crop using the app's unified Coil pipeline
+     * (shared RAM cache, shared DiskCache, and [PreparedThumbnailCache]-backed fetching).
+     */
+    fun buildFaceThumbnailRequest(
+        context: Context,
+        mediaUri: String,
+        faceIndex: Int,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+        bounds: RectF? = null,
+        cropExpansion: Float = FaceThumbnailFetcher.DEFAULT_AVATAR_CROP_EXPANSION,
+        squareCrop: Boolean = true,
+        sizePx: Int = FACE_THUMBNAIL_DIMENSION
+    ): ImageRequest {
+        val requestCacheKey = faceThumbnailKey(
+            mediaUri = mediaUri,
+            faceIndex = faceIndex,
+            engineId = engineId,
+            cropExpansion = cropExpansion,
+            squareCrop = squareCrop
+        )
+        val model = FaceThumbnailRequest.from(
+            mediaUri = mediaUri,
+            faceIndex = faceIndex,
+            engineId = engineId,
+            bounds = bounds,
+            cropExpansion = cropExpansion,
+            squareCrop = squareCrop
+        )
+        return ImageRequest.Builder(context.applicationContext)
+            .data(model)
+            .size(sizePx, sizePx)
+            .precision(Precision.INEXACT)
+            .crossfade(false)
+            .placeholderMemoryCacheKey(requestCacheKey)
+            .diskCacheKey(requestCacheKey)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .memoryCacheKey(requestCacheKey)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .allowHardware(true)
+            .allowRgb565(true)
+            .build()
     }
 
     /**

@@ -466,7 +466,7 @@ object IntelligenceBackupManager {
                     runCatching { com.amresalehin.emregallery.ui.ConstellationViewModel.clearCachedState() }
                     runCatching { com.amresalehin.emregallery.data.SearchEngine.clearDiscoveryCache() }
                     runCatching { com.amresalehin.emregallery.ui.PhotoMapBackgroundIndexer.resetForRestore() }
-                    runCatching { com.amresalehin.emregallery.face.FaceThumbnailHelper.clearCache() }
+                    runCatching { com.amresalehin.emregallery.data.FaceThumbnailFetcher.clearAll(appCtx) }
                     runCatching { AiStoreEvents.notifyMediaUpdated() }
                     runCatching { com.amresalehin.emregallery.face.FaceStoreEvents.notifyAllUpdated() }
                     runCatching { com.amresalehin.emregallery.semantic.SemanticStoreEvents.notifyUpdated() }

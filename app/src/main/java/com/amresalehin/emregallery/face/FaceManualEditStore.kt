@@ -518,7 +518,7 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
                     )
                 )
             }
-            runCatching { FaceThumbnailHelper.invalidate(mediaUri, store.appContext) }
+            runCatching { com.amresalehin.emregallery.data.FaceThumbnailFetcher.invalidate(mediaUri, store.appContext) }
             store.cache.clearPeopleMemoryCache()
             FaceStoreEvents.scheduleNotifyAllUpdated()
         }

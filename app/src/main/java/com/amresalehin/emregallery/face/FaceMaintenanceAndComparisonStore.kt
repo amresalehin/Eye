@@ -146,7 +146,7 @@ internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterS
             db.endTransaction()
         }
         for (uri in uniqueUris) {
-            runCatching { FaceThumbnailHelper.invalidate(uri, store.appContext) }
+            runCatching { com.amresalehin.emregallery.data.FaceThumbnailFetcher.invalidate(uri, store.appContext) }
         }
         store.cache.clearPeopleMemoryCache()
         FaceStoreEvents.notifyAllUpdated()

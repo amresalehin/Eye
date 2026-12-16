@@ -30,7 +30,6 @@ import coil.request.ImageRequest
 import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import com.amresalehin.emregallery.face.EnteFaceConstants
 import com.amresalehin.emregallery.face.FaceEngineRegistry
-import com.amresalehin.emregallery.face.FaceThumbnailHelper
 import com.amresalehin.emregallery.face.PersonSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -433,86 +432,76 @@ internal fun PersonAvatar(
     val context = LocalContext.current
     val targetUri = person.portraitUri ?: person.sampleUri
     val faceIndex = person.portraitFaceIndex ?: 0
-    val parsedUri = remember(targetUri) {
-        targetUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
-    }
-    var faceBitmap by remember(
+    val validUri = targetUri?.takeIf { it.isNotBlank() }
+    val request = remember(
         person.id,
-        targetUri,
+        validUri,
         faceIndex,
         person.portraitBounds,
-        person.engineId
+        person.engineId,
+        context
     ) {
+        validUri?.let { uri ->
+            ThumbnailUtils.buildFaceThumbnailRequest(
+                context = context,
+                mediaUri = uri,
+                faceIndex = faceIndex,
+                engineId = person.engineId,
+                bounds = person.portraitBounds
+            )
+        }
+    }
+    var loaded by remember(request) {
         mutableStateOf(
-            parsedUri?.let { uri ->
-                FaceThumbnailHelper.peekMemoryCache(
-                    uri = uri,
-                    faceIndex = faceIndex,
-                    engineId = person.engineId,
-                    providedBounds = person.portraitBounds,
-                    cropExpansion = FaceThumbnailHelper.DEFAULT_AVATAR_CROP_EXPANSION,
-                    squareCrop = true
-                )
-            }
+            validUri != null && ThumbnailUtils.isFaceThumbnailInMemoryCache(
+                context = context,
+                mediaUri = validUri,
+                faceIndex = faceIndex,
+                engineId = person.engineId
+            )
         )
     }
 
-    LaunchedEffect(
-        person.id,
-        targetUri,
-        faceIndex,
-        person.portraitBounds,
-        person.engineId
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape),
+        contentAlignment = Alignment.Center
     ) {
-        if (faceBitmap != null) return@LaunchedEffect
-        val uri = parsedUri ?: return@LaunchedEffect
-        faceBitmap = FaceThumbnailHelper.getFaceCropSuspending(
-            context = context,
-            uri = uri,
-            faceIndex = faceIndex,
-            engineId = person.engineId,
-            providedBounds = person.portraitBounds,
-            // Detector boxes tightly follow facial features; include the head and
-            // surrounding context in a square crop for a less zoomed avatar.
-            cropExpansion = FaceThumbnailHelper.DEFAULT_AVATAR_CROP_EXPANSION,
-            squareCrop = true
-        )
-    }
-
-    val currentFaceBitmap = faceBitmap
-    val currentImageBitmap = remember(currentFaceBitmap) { currentFaceBitmap?.asImageBitmap() }
-    if (currentImageBitmap != null) {
-        androidx.compose.foundation.Image(
-            bitmap = currentImageBitmap,
-            contentDescription = if (person.isNamed) person.displayName else "Person",
-            modifier = modifier
-                .size(size)
-                .clip(CircleShape),
-            contentScale = ContentScale.Crop
-        )
-    } else {
-        Surface(
-            modifier = modifier.size(size),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (person.isNamed && person.displayName.isNotBlank()) {
-                    Text(
-                        text = person.displayName.trim().take(1).uppercase(),
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = (size.value * 0.38f).sp),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                } else {
-                    Icon(
-                        Icons.Default.Face,
-                        contentDescription = null,
-                        modifier = Modifier.size(size * 0.45f),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+        if (!loaded) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (person.isNamed && person.displayName.isNotBlank()) {
+                        Text(
+                            text = person.displayName.trim().take(1).uppercase(),
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = (size.value * 0.38f).sp),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.Face,
+                            contentDescription = null,
+                            modifier = Modifier.size(size * 0.45f),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                 }
             }
+        }
+        if (request != null) {
+            AsyncImage(
+                model = request,
+                contentDescription = if (person.isNamed) person.displayName else "Person",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                onSuccess = { loaded = true },
+                onError = { loaded = false }
+            )
         }
     }
 }

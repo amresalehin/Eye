@@ -1,8 +1,11 @@
-package com.amresalehin.emregallery.face
+package com.amresalehin.emregallery.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FaceThumbnailCropTest {
@@ -85,5 +88,45 @@ class FaceThumbnailCropTest {
                 square = true
             )
         )
+    }
+
+    @Test
+    fun alignOriginalDimensionsSwapsWhenThumbnailIsExifRotated() {
+        val aligned = alignOriginalDimensionsToThumbnail(
+            rawWidth = 4000,
+            rawHeight = 3000,
+            thumbWidth = 315,
+            thumbHeight = 420
+        )
+        assertEquals(3000 to 4000, aligned)
+    }
+
+    @Test
+    fun alignOriginalDimensionsPreservesMatchingOrientationAndSquares() {
+        assertEquals(
+            4000 to 3000,
+            alignOriginalDimensionsToThumbnail(4000, 3000, 420, 315)
+        )
+        assertEquals(
+            3000 to 3000,
+            alignOriginalDimensionsToThumbnail(3000, 3000, 420, 420)
+        )
+        assertNull(alignOriginalDimensionsToThumbnail(0, 3000, 420, 315))
+    }
+
+    @Test
+    fun thumbnailAspectCompatibilityAcceptsProportionalAndRejectsCenterCropped() {
+        assertTrue(isThumbnailAspectCompatible(4000, 3000, 420, 315))
+        assertTrue(isThumbnailAspectCompatible(3000, 4000, 315, 420))
+        assertFalse(isThumbnailAspectCompatible(4000, 3000, 420, 420))
+    }
+
+    @Test
+    fun cacheKeyChangesOnUriInvalidation() {
+        val uri = "content://media/external/images/media/42"
+        val before = FaceThumbnailFetcher.buildCacheKey(uri, faceIndex = 0)
+        FaceThumbnailFetcher.invalidate(uri)
+        val after = FaceThumbnailFetcher.buildCacheKey(uri, faceIndex = 0)
+        assertNotEquals(before, after)
     }
 }

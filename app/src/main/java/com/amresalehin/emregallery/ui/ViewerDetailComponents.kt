@@ -58,7 +58,7 @@ import com.amresalehin.emregallery.face.DetectedMediaFace
 import com.amresalehin.emregallery.face.EnteFaceConstants
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceProcessingCoordinator
-import com.amresalehin.emregallery.face.FaceThumbnailHelper
+import coil.compose.AsyncImage
 import com.amresalehin.emregallery.ocr.OcrLanguageResult
 import com.amresalehin.emregallery.ocr.PpOcrV5Engine
 import com.amresalehin.emregallery.ocr.PpOcrV5ModelManager
@@ -1352,76 +1352,69 @@ fun FaceCropThumbnail(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val parsedUri = remember(mediaUri) {
-        mediaUri?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    val validUri = mediaUri?.takeIf { it.isNotBlank() }
+    val request = remember(engineId, validUri, faceIndex, bounds, context) {
+        if (validUri != null && faceIndex != null) {
+            ThumbnailUtils.buildFaceThumbnailRequest(
+                context = context,
+                mediaUri = validUri,
+                faceIndex = faceIndex,
+                engineId = engineId,
+                bounds = bounds
+            )
+        } else {
+            null
+        }
     }
-    var faceCrop by remember(engineId, mediaUri, faceIndex, bounds) {
+    var loaded by remember(request) {
         mutableStateOf(
-            if (parsedUri != null && faceIndex != null) {
-                FaceThumbnailHelper.peekMemoryCache(
-                    uri = parsedUri,
-                    faceIndex = faceIndex,
-                    engineId = engineId,
-                    providedBounds = bounds,
-                    cropExpansion = FaceThumbnailHelper.DEFAULT_AVATAR_CROP_EXPANSION,
-                    squareCrop = true
-                )
-            } else {
-                null
-            }
+            validUri != null && faceIndex != null && ThumbnailUtils.isFaceThumbnailInMemoryCache(
+                context = context,
+                mediaUri = validUri,
+                faceIndex = faceIndex,
+                engineId = engineId
+            )
         )
     }
 
-    LaunchedEffect(engineId, mediaUri, faceIndex, bounds) {
-        if (faceCrop != null) return@LaunchedEffect
-        val uri = parsedUri ?: return@LaunchedEffect
-        if (faceIndex == null) return@LaunchedEffect
-        faceCrop = FaceThumbnailHelper.getFaceCropSuspending(
-            context = context,
-            uri = uri,
-            faceIndex = faceIndex,
-            engineId = engineId,
-            providedBounds = bounds,
-            // Match the newer People avatar framing: include the head and
-            // surrounding context in a square crop instead of tightly
-            // clipping to the detector's facial-feature box.
-            cropExpansion = FaceThumbnailHelper.DEFAULT_AVATAR_CROP_EXPANSION,
-            squareCrop = true
-        )
-    }
-
-    val currentFaceCrop = faceCrop
-    val currentImageBitmap = remember(currentFaceCrop) { currentFaceCrop?.asImageBitmap() }
-    if (currentImageBitmap != null) {
-        Image(
-            bitmap = currentImageBitmap,
-            contentDescription = contentDescription,
-            modifier = modifier,
-            contentScale = ContentScale.Crop
-        )
-    } else {
-        Surface(
-            modifier = modifier,
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (!fallbackText.isNullOrBlank()) {
-                    Text(
-                        text = fallbackText.take(1).uppercase(),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Person,
-                        contentDescription = contentDescription,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(24.dp)
-                    )
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        if (!loaded) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (!fallbackText.isNullOrBlank()) {
+                        Text(
+                            text = fallbackText.take(1).uppercase(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = contentDescription,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
+        }
+        if (request != null) {
+            AsyncImage(
+                model = request,
+                contentDescription = contentDescription,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                onSuccess = { loaded = true },
+                onError = { loaded = false }
+            )
         }
     }
 }

@@ -10,7 +10,6 @@ import com.amresalehin.emregallery.IndexingForegroundService
 import com.amresalehin.emregallery.backup.IntelligenceBackupManager
 import com.amresalehin.emregallery.face.EnteFaceModelManager
 import com.amresalehin.emregallery.face.FaceProcessingCoordinator
-import com.amresalehin.emregallery.face.FaceThumbnailHelper
 import com.amresalehin.emregallery.ocr.OcrSyncEvents
 import com.amresalehin.emregallery.ocr.PpOcrV5ModelManager
 import com.amresalehin.emregallery.ocr.TesseractModel
@@ -174,7 +173,8 @@ object AppStorageCleanupManager {
     private const val VAULT_PLAYBACK_TMP_DIR = "vault_playback_tmp"
     private const val BACKUP_STAGING_DIR = "emre_backup_staging"
     private const val BROWSER_BLOB_DIR = "browser_blob_captures"
-    private const val RETIRED_FACE_THUMBNAIL_DIR = "face-thumbnails-v3"
+    private const val RETIRED_FACE_THUMBNAIL_DIR_V3 = "face-thumbnails-v3"
+    private const val RETIRED_FACE_THUMBNAIL_DIR_V4 = "face-thumbnails-v4"
     private const val BUFFALO_FACE_MODEL_DIR = "face-models/buffalo_l"
     private const val RETIRED_LOCAL_VLM_DIR = "models/local_vlm"
     private const val EXIF_CACHE_DB = ExifMetadataCache.DB_NAME
@@ -229,7 +229,8 @@ object AppStorageCleanupManager {
         // Retired legacy cache/model directories if still present.
         listOf(
             File(appContext.filesDir, RETIRED_LOCAL_VLM_DIR),
-            File(appContext.filesDir, RETIRED_FACE_THUMBNAIL_DIR)
+            File(appContext.filesDir, RETIRED_FACE_THUMBNAIL_DIR_V3),
+            File(appContext.filesDir, RETIRED_FACE_THUMBNAIL_DIR_V4)
         ).forEach { retiredDir ->
             if (retiredDir.exists()) {
                 val stats = measurePath(retiredDir)
@@ -404,7 +405,6 @@ object AppStorageCleanupManager {
         val coilDir = File(context.cacheDir, COIL_DISK_CACHE_DIR)
         val coilBefore = measurePath(coilDir)
         val preparedBefore = measurePath(PreparedThumbnailCache.cacheDirectory(context))
-        val faceBefore = measurePath(FaceThumbnailHelper.cacheDirectory(context))
 
         val clearedViaCoil = runCatching {
             val loader = Coil.imageLoader(context)
@@ -429,19 +429,16 @@ object AppStorageCleanupManager {
         }
 
         runCatching { PreparedThumbnailCache.clearAll(context) }
-        runCatching { FaceThumbnailHelper.clearDiskCache(context) }
+        runCatching { FaceThumbnailFetcher.clearAll(context) }
 
         val coilAfter = measurePath(coilDir)
         val preparedAfter = measurePath(PreparedThumbnailCache.cacheDirectory(context))
-        val faceAfter = measurePath(FaceThumbnailHelper.cacheDirectory(context))
 
         return StorageCleanupResult(
             bytesFreed = (coilBefore.first - coilAfter.first).coerceAtLeast(0L) +
-                (preparedBefore.first - preparedAfter.first).coerceAtLeast(0L) +
-                (faceBefore.first - faceAfter.first).coerceAtLeast(0L),
+                (preparedBefore.first - preparedAfter.first).coerceAtLeast(0L),
             filesRemoved = (coilBefore.second - coilAfter.second).coerceAtLeast(0) +
-                (preparedBefore.second - preparedAfter.second).coerceAtLeast(0) +
-                (faceBefore.second - faceAfter.second).coerceAtLeast(0)
+                (preparedBefore.second - preparedAfter.second).coerceAtLeast(0)
         )
     }
 
@@ -620,7 +617,8 @@ object AppStorageCleanupManager {
         targets += File(context.cacheDir, VAULT_PLAYBACK_TMP_DIR)
         targets += File(context.filesDir, BROWSER_BLOB_DIR)
         targets += File(context.filesDir, RETIRED_LOCAL_VLM_DIR)
-        targets += File(context.filesDir, RETIRED_FACE_THUMBNAIL_DIR)
+        targets += File(context.filesDir, RETIRED_FACE_THUMBNAIL_DIR_V3)
+        targets += File(context.filesDir, RETIRED_FACE_THUMBNAIL_DIR_V4)
         targets += PreparedThumbnailCache.legacyCacheDirectory(context)
 
         val cacheRoots = LinkedHashSet<File>()
@@ -644,8 +642,7 @@ object AppStorageCleanupManager {
     private fun measureImageAndThumbnailCaches(context: Context): Pair<Long, Int> {
         val targets = listOf(
             File(context.cacheDir, COIL_DISK_CACHE_DIR),
-            PreparedThumbnailCache.cacheDirectory(context),
-            FaceThumbnailHelper.cacheDirectory(context)
+            PreparedThumbnailCache.cacheDirectory(context)
         )
         return measurePaths(targets)
     }

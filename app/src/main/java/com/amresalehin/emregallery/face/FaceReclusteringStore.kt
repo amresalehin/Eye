@@ -559,7 +559,7 @@ internal class FaceReclusteringStore(private val store: FaceClusterStore) {
         } finally {
             db.endTransaction()
         }
-        runCatching { FaceThumbnailHelper.clearDiskCache(store.appContext) }
+        runCatching { com.amresalehin.emregallery.data.FaceThumbnailFetcher.clearAll(store.appContext) }
         store.cache.clearPeopleMemoryCache()
         FaceStoreEvents.notifyAllUpdated()
     }

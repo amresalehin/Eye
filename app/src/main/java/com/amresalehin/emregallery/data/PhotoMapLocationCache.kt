@@ -333,7 +333,7 @@ class PhotoMapLocationCache(context: Context) :
             val dbFile = appCtx.getDatabasePath(DB_NAME)
             val walFile = File("${dbFile.path}-wal")
             val shmFile = File("${dbFile.path}-shm")
-            if (sharedInstance == null && !dbFile.exists() && !walFile.exists() && !shmFile.exists()) return
+            if (!dbFile.exists() && !walFile.exists() && !shmFile.exists()) return
             getInstance(appCtx).clearAll()
         }
 

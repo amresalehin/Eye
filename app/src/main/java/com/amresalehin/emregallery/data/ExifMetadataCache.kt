@@ -319,7 +319,7 @@ class ExifMetadataCache(context: Context) :
             val dbFile = appCtx.getDatabasePath(DB_NAME)
             val walFile = java.io.File("${dbFile.path}-wal")
             val shmFile = java.io.File("${dbFile.path}-shm")
-            if (instance == null && !dbFile.exists() && !walFile.exists() && !shmFile.exists()) return
+            if (!dbFile.exists() && !walFile.exists() && !shmFile.exists()) return
             getInstance(appCtx).clearAll()
         }
 

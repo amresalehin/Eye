@@ -325,6 +325,62 @@ jobs:
             echo "Gradle produced $DEBUG_APK ($(stat -c '%s' "$DEBUG_APK") bytes)"
           fi
 
+      - name: Install and launch APK on Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PATH=$(find app/build/outputs/apk/optimized -maxdepth 1 -name '*.apk' -print -quit)
+          if [ -z "$APK_PATH" ] || [ ! -s "$APK_PATH" ]; then
+            echo "Optimized APK missing before emulator installation"
+            exit 1
+          fi
+
+          # Verify the exact distributable on a real Android package manager.
+          # Use an API 35 arm64 emulator so the check matches the published ABI/minSdk.
+          echo "Preparing Android emulator for package-manager installation test"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Android sdkmanager was not found"
+            exit 1
+          fi
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "system-images;android-35;google_apis;arm64-v8a"
+          set -o pipefail
+
+          echo "no" | "$ANDROID_HOME/cmdline-tools/$(basename "$(dirname "$(dirname "$SDKMANAGER")")")/bin/avdmanager" create avd \
+            --force --name eye-install-check --package "system-images;android-35;google_apis;arm64-v8a" --device pixel_2
+          "$ANDROID_HOME/emulator/emulator" -avd eye-install-check -no-window -no-audio -no-boot-anim \
+            -gpu swiftshader_indirect -accel off -memory 4096 > /tmp/eye-emulator.log 2>&1 &
+          EMULATOR_PID=$!
+          cleanup() {
+            adb emu kill >/dev/null 2>&1 || true
+            kill "$EMULATOR_PID" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          adb wait-for-device
+          for attempt in $(seq 1 90); do
+            BOOT_COMPLETED=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+            if [ "$BOOT_COMPLETED" = "1" ]; then break; fi
+            sleep 5
+          done
+          if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" != "1" ]; then
+            cat /tmp/eye-emulator.log
+            echo "Android emulator did not finish booting"
+            exit 1
+          fi
+
+          adb install --no-streaming -r "$APK_PATH"
+          adb shell pm path com.amresalehin.emregallery
+          adb shell monkey -p com.amresalehin.emregallery 1
+          sleep 5
+          if ! adb shell pidof com.amresalehin.emregallery >/dev/null; then
+            adb logcat -d -t 1500
+            echo "APK installed but launcher process did not remain alive"
+            exit 1
+          fi
+          echo "Optimized APK installed and launched successfully on Android API 35 arm64."
+
       - name: Verify APK
         shell: bash
         env:

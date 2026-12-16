@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -2686,18 +2687,64 @@ private fun FileGridThumbnail(
         }
     } else {
         val (icon, tint, containerColor) = resolveFileVisualStyle(entry)
+        val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+        val supportsRichPreview = !entry.isDirectory &&
+            FileExplorerThumbnailFetcher.isSupportedExtension(entry.extension)
+        val isApk = entry.extension.equals("apk", ignoreCase = true)
+        var hasLoadedPreview by remember(entry.path, entry.lastModifiedMillis, entry.sizeBytes) {
+            mutableStateOf(false)
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(containerColor),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.fillMaxSize(if (gridColumns >= 4) 0.50f else 0.42f)
-            )
+            if (!hasLoadedPreview) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.fillMaxSize(if (gridColumns >= 4) 0.50f else 0.42f)
+                )
+            }
+            if (supportsRichPreview) {
+                val previewRequest = remember(
+                    context,
+                    entry.path,
+                    entry.extension,
+                    entry.lastModifiedMillis,
+                    entry.sizeBytes,
+                    decodeSizePx,
+                    isDarkTheme
+                ) {
+                    ImageRequest.Builder(context)
+                        .data(
+                            FilePreviewRequest(
+                                path = entry.path,
+                                extension = entry.extension,
+                                lastModifiedMillis = entry.lastModifiedMillis,
+                                sizeBytes = entry.sizeBytes,
+                                isDarkTheme = isDarkTheme
+                            )
+                        )
+                        .size(decodeSizePx)
+                        .build()
+                }
+                AsyncImage(
+                    model = previewRequest,
+                    contentDescription = entry.name,
+                    contentScale = if (isApk) ContentScale.Fit else ContentScale.Crop,
+                    onSuccess = { hasLoadedPreview = true },
+                    onError = { hasLoadedPreview = false },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (isApk) Modifier.padding(if (gridColumns >= 4) 10.dp else 18.dp)
+                            else Modifier
+                        )
+                )
+            }
             if (!entry.isDirectory && entry.extension.isNotBlank() && gridColumns <= 4) {
                 Box(
                     modifier = Modifier
@@ -2759,18 +2806,61 @@ private fun FileLeadingThumbnail(
         }
     } else {
         val (icon, tint, containerColor) = resolveFileVisualStyle(entry)
+        val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+        val supportsRichPreview = !entry.isDirectory &&
+            FileExplorerThumbnailFetcher.isSupportedExtension(entry.extension)
+        val isApk = entry.extension.equals("apk", ignoreCase = true)
+        var hasLoadedPreview by remember(entry.path, entry.lastModifiedMillis, entry.sizeBytes) {
+            mutableStateOf(false)
+        }
         Surface(
             shape = RoundedCornerShape(cornerRadius),
             color = containerColor,
             modifier = Modifier.size(size)
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(size * 0.54f)
-                )
+                if (!hasLoadedPreview) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(size * 0.54f)
+                    )
+                }
+                if (supportsRichPreview) {
+                    val previewRequest = remember(
+                        context,
+                        entry.path,
+                        entry.extension,
+                        entry.lastModifiedMillis,
+                        entry.sizeBytes,
+                        decodeSizePx,
+                        isDarkTheme
+                    ) {
+                        ImageRequest.Builder(context)
+                            .data(
+                                FilePreviewRequest(
+                                    path = entry.path,
+                                    extension = entry.extension,
+                                    lastModifiedMillis = entry.lastModifiedMillis,
+                                    sizeBytes = entry.sizeBytes,
+                                    isDarkTheme = isDarkTheme
+                                )
+                            )
+                            .size(decodeSizePx)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = previewRequest,
+                        contentDescription = entry.name,
+                        contentScale = if (isApk) ContentScale.Fit else ContentScale.Crop,
+                        onSuccess = { hasLoadedPreview = true },
+                        onError = { hasLoadedPreview = false },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (isApk) Modifier.padding(6.dp) else Modifier)
+                    )
+                }
             }
         }
     }

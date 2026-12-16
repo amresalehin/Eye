@@ -97,6 +97,8 @@ class GalleryApplication : Application() {
                     .build()
             }
             .components {
+                add(com.amresalehin.emregallery.files.FilePreviewKeyer())
+                add(com.amresalehin.emregallery.files.FileExplorerThumbnailFetcher.Factory(this@GalleryApplication))
                 add(com.amresalehin.emregallery.data.VaultMediaFetcher.Factory(this@GalleryApplication))
                 add(MediaStoreThumbnailFetcher.Factory(this@GalleryApplication))
                 add(VideoFrameDecoder.Factory())

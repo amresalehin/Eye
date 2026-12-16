@@ -1972,8 +1972,21 @@ private fun FilesRootDashboard(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
 
-        // Full-width tappable storage overview card(s) that open the volume root
-        if (volumes.isNotEmpty()) {
+        // Storage volumes, Recycle Bin, and SAF Storage Access grouped together at the top
+        val mountedSafCount = remember(volumes) {
+            volumes.count { SafStorageBridge.isSafPath(it.rootPath) }
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Storage",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2050,6 +2063,34 @@ private fun FilesRootDashboard(
                             )
                         }
                     }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CollectionTile(
+                        title = "Bin",
+                        count = if (trashCount > 0) "$trashCount ${if (trashCount == 1) "item" else "items"}" else "Empty",
+                        icon = Icons.Default.DeleteOutline,
+                        iconTint = MaterialTheme.colorScheme.onSurface,
+                        iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        onClick = onOpenTrash,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("files_tool_trash")
+                    )
+                    CollectionTile(
+                        title = "SAF",
+                        count = if (mountedSafCount > 0) "$mountedSafCount mounted" else "Storage access",
+                        icon = Icons.Default.Shield,
+                        iconTint = MaterialTheme.colorScheme.onSurface,
+                        iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        onClick = onOpenStorageAccess,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("files_tool_saf")
+                    )
                 }
             }
         }
@@ -2164,11 +2205,8 @@ private fun FilesRootDashboard(
                 modifier = Modifier.padding(horizontal = 2.dp)
             )
             FilesQuickToolsRow(
-                trashCount = trashCount,
                 onOpenAnalyzer = onOpenAnalyzer,
                 onOpenDuplicates = onOpenDuplicates,
-                onOpenTrash = onOpenTrash,
-                onOpenStorageAccess = onOpenStorageAccess,
                 onOpenAppManager = onOpenAppManager,
                 onOpenEmptyCleaner = onOpenEmptyCleaner
             )

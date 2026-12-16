@@ -44,7 +44,6 @@ import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Deselect
@@ -60,7 +59,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
@@ -646,11 +644,8 @@ private data class FilesQuickToolTile(
 
 @Composable
 fun FilesQuickToolsRow(
-    trashCount: Int,
     onOpenAnalyzer: () -> Unit,
     onOpenDuplicates: () -> Unit,
-    onOpenTrash: () -> Unit,
-    onOpenStorageAccess: () -> Unit,
     onOpenAppManager: () -> Unit,
     onOpenEmptyCleaner: () -> Unit,
     modifier: Modifier = Modifier
@@ -661,9 +656,7 @@ fun FilesQuickToolsRow(
         FilesQuickToolTile("Analyzer", "Storage map", Icons.Default.BarChart, onOpenAnalyzer, "files_tool_analyzer"),
         FilesQuickToolTile("Duplicate", "Find copies", Icons.Default.Layers, onOpenDuplicates, "files_tool_duplicates"),
         FilesQuickToolTile("Clean", "Empty folders", Icons.Default.DeleteSweep, onOpenEmptyCleaner, "files_tool_clean"),
-        FilesQuickToolTile("Bin", if (trashCount > 0) "$trashCount items" else "Empty", Icons.Default.DeleteOutline, onOpenTrash, "files_tool_trash"),
-        FilesQuickToolTile("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager"),
-        FilesQuickToolTile("SAF", "Storage access", Icons.Default.Shield, onOpenStorageAccess, "files_tool_saf")
+        FilesQuickToolTile("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager")
     )
 
     Column(

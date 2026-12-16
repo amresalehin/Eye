@@ -4,7 +4,7 @@ set -euo pipefail
 # Bundles Phil Harvey's Image-ExifTool + minimal Perl core modules + Emre wrapper
 # into app/src/main/assets/exiftool_bundle.zip.
 
-EXIFTOOL_VERSION="${EXIFTOOL_VERSION:-13.10}"
+EXIFTOOL_VERSION="${EXIFTOOL_VERSION:-13.69}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK_DIR="$ROOT_DIR/third_party/exiftool-src"
 PERL_LIB_SRC="${1:-$ROOT_DIR/third_party/perl-android/arm64-v8a/perl-lib}"
@@ -15,8 +15,9 @@ mkdir -p "$WORK_DIR" "$(dirname "$OUT_ZIP")"
 TARBALL="Image-ExifTool-${EXIFTOOL_VERSION}.tar.gz"
 if [ ! -f "$WORK_DIR/$TARBALL" ]; then
   echo "Downloading Image-ExifTool $EXIFTOOL_VERSION..."
-  curl -fsSL "https://exiftool.org/${TARBALL}" -o "$WORK_DIR/$TARBALL" \
-    || curl -fsSL "https://github.com/exiftool/exiftool/archive/refs/tags/${EXIFTOOL_VERSION}.tar.gz" -o "$WORK_DIR/$TARBALL"
+  curl --retry 3 --retry-delay 2 -fsSL "https://downloads.sourceforge.net/project/exiftool/${TARBALL}" -o "$WORK_DIR/$TARBALL" \
+    || curl --retry 3 --retry-delay 2 -fsSL "https://sourceforge.net/projects/exiftool/files/${TARBALL}/download" -o "$WORK_DIR/$TARBALL" \
+    || curl --retry 3 --retry-delay 2 -fsSL "https://github.com/exiftool/exiftool/archive/refs/tags/${EXIFTOOL_VERSION}.tar.gz" -o "$WORK_DIR/$TARBALL"
 fi
 
 STAGE="$WORK_DIR/stage"

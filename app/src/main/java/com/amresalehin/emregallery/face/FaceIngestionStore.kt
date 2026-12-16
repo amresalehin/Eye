@@ -302,7 +302,7 @@ internal class FaceIngestionStore(private val store: FaceClusterStore) {
         }
         committedClusterId?.let {
             store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+            FaceStoreEvents.scheduleNotifyAllUpdated()
             return it
         }
         error("addFace failed without assigning a cluster")
@@ -412,7 +412,7 @@ internal class FaceIngestionStore(private val store: FaceClusterStore) {
         }
         if (rawCommitted) {
             store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+            FaceStoreEvents.scheduleNotifyAllUpdated()
         }
     }
 

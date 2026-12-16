@@ -16,13 +16,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+
 
 /**
  * Event bus for notifying UI observers when media face records or clusters change.
@@ -66,6 +69,61 @@ object FaceStoreEvents {
         bumpVersion()
         _mediaUpdates.tryEmit("")
         _peopleUpdates.tryEmit(Unit)
+    }
+
+    /**
+     * Coalesce rapid manual-edit notifications so SQLite commits return before UI collectors
+     * rebuild people lists. Multiple schedule calls within [COALESCE_MS] collapse to one bump.
+     */
+    private const val COALESCE_MS = 64L
+    private val notifyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val pendingAll = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val pendingPeople = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val pendingMedia = ConcurrentHashMap.newKeySet<String>()
+
+    fun scheduleNotifyAllUpdated() {
+        if (!pendingAll.compareAndSet(false, true)) return
+        notifyScope.launch {
+            delay(COALESCE_MS)
+            pendingAll.set(false)
+            // Absorb any people/media schedules issued in the same window.
+            pendingPeople.set(false)
+            pendingMedia.clear()
+            notifyAllUpdated()
+        }
+    }
+
+    fun scheduleNotifyPeopleUpdated() {
+        if (pendingAll.get()) return
+        if (!pendingPeople.compareAndSet(false, true)) return
+        notifyScope.launch {
+            delay(COALESCE_MS)
+            if (pendingAll.get()) {
+                pendingPeople.set(false)
+                return@launch
+            }
+            pendingPeople.set(false)
+            notifyPeopleUpdated()
+        }
+    }
+
+    private val mediaFlushScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun scheduleNotifyMediaUpdated(uri: String) {
+        if (uri.isBlank() || pendingAll.get()) return
+        pendingMedia.add(uri)
+        if (!mediaFlushScheduled.compareAndSet(false, true)) return
+        notifyScope.launch {
+            delay(COALESCE_MS)
+            mediaFlushScheduled.set(false)
+            if (pendingAll.get()) {
+                pendingMedia.clear()
+                return@launch
+            }
+            val batch = pendingMedia.toList()
+            pendingMedia.clear()
+            batch.forEach { notifyMediaUpdated(it) }
+        }
     }
 }
 

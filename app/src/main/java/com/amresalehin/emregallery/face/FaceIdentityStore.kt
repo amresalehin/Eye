@@ -67,7 +67,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         } finally {
             db.endTransaction()
             store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+            FaceStoreEvents.scheduleNotifyAllUpdated()
         }
     }
 
@@ -90,7 +90,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         } finally {
             db.endTransaction()
             store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+            FaceStoreEvents.scheduleNotifyAllUpdated()
         }
     }
 
@@ -232,7 +232,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         } finally {
             db.endTransaction()
             store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+            FaceStoreEvents.scheduleNotifyAllUpdated()
         }
     }
 
@@ -318,7 +318,12 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
                 store.dbHelpers.recordFeedback(db, "REMOVE_FACE_FROM_PERSON", faceId, oldPersonId, engineId = engineId)
             }
             if (oldClusterId != null) {
-                store.dbHelpers.recomputeCentroid(db, oldClusterId, engineId, modelVersion)
+                val removed = embBlob?.let { FaceVectorMath.bytesToFloats(it) }
+                if (removed != null && removed.isNotEmpty()) {
+                    store.dbHelpers.removeFromCentroidIncremental(db, oldClusterId, removed, engineId, modelVersion)
+                } else {
+                    store.dbHelpers.recomputeCentroid(db, oldClusterId, engineId, modelVersion)
+                }
             }
             if (!oldPersonId.isNullOrBlank()) {
                 val clearCover = ContentValues().apply {
@@ -341,7 +346,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         } finally {
             db.endTransaction()
             store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+            FaceStoreEvents.scheduleNotifyAllUpdated()
         }
     }
 
@@ -370,7 +375,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
             db.endTransaction()
             if (merged > 0) {
                 store.cache.clearPeopleMemoryCache()
-                FaceStoreEvents.notifyAllUpdated()
+                FaceStoreEvents.scheduleNotifyAllUpdated()
             }
         }
         return merged
@@ -421,6 +426,8 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
             }
 
             val affectedOldClusters = LinkedHashMap<String, String>() // clusterId -> modelVersion
+            val affectedOldClusterEmbeddings = LinkedHashMap<String, MutableList<FloatArray>>()
+            val targetAddedEmbeddings = mutableListOf<FloatArray>()
             val affectedOldPeople = LinkedHashSet<String>()
             val priorFaceSnapshots = mutableListOf<StoredFace>()
             var updatedCount = 0
@@ -516,8 +523,15 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
                         "media_uri=? AND face_index=? AND engine_id=? AND suggested_person_id!=? AND status='pending'",
                         arrayOf(mediaUri, faceIndex.toString(), engineId, targetPersonId)
                     )
+                    val emb = embBlob?.let { FaceVectorMath.bytesToFloats(it) }?.takeIf { it.isNotEmpty() }
+                    if (emb != null) {
+                        targetAddedEmbeddings += emb
+                    }
                     if (!oldClusterId.isNullOrBlank() && oldClusterId != targetClusterId) {
                         affectedOldClusters[oldClusterId!!] = modelVersion
+                        if (emb != null) {
+                            affectedOldClusterEmbeddings.getOrPut(oldClusterId!!) { mutableListOf() }.add(emb)
+                        }
                     }
                     if (!oldPersonId.isNullOrBlank() && oldPersonId != targetPersonId) {
                         affectedOldPeople.add(oldPersonId!!)
@@ -526,9 +540,27 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
             }
 
             if (updatedCount > 0) {
-                targetClusterId?.let { store.dbHelpers.recomputeCentroid(db, it, engineId, targetModelVersion) }
+                // Prefer O(dim) incremental centroid math for interactive assigns; full recompute
+                // only when we lack a usable embedding snapshot.
+                val tid = targetClusterId
+                if (tid != null) {
+                    if (targetAddedEmbeddings.isNotEmpty()) {
+                        for (emb in targetAddedEmbeddings) {
+                            store.dbHelpers.updateCentroidIncremental(db, tid, emb, engineId, targetModelVersion)
+                        }
+                    } else {
+                        store.dbHelpers.recomputeCentroid(db, tid, engineId, targetModelVersion)
+                    }
+                }
                 affectedOldClusters.forEach { (clusterId, modelVer) ->
-                    store.dbHelpers.recomputeCentroid(db, clusterId, engineId, modelVer)
+                    val removed = affectedOldClusterEmbeddings[clusterId]
+                    if (!removed.isNullOrEmpty()) {
+                        for (emb in removed) {
+                            store.dbHelpers.removeFromCentroidIncremental(db, clusterId, emb, engineId, modelVer)
+                        }
+                    } else {
+                        store.dbHelpers.recomputeCentroid(db, clusterId, engineId, modelVer)
+                    }
                 }
                 val removedOldPeople = mutableListOf<RestorablePersonRecord>()
                 for (oldPersonId in affectedOldPeople) {
@@ -575,7 +607,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         } finally {
             db.endTransaction()
             store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+            FaceStoreEvents.scheduleNotifyAllUpdated()
         }
     }
 
@@ -744,7 +776,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         } finally {
             db.endTransaction()
             store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+            FaceStoreEvents.scheduleNotifyAllUpdated()
         }
     }
 
@@ -803,7 +835,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         }
         store.writableDatabase.update("people", vals, "id=?", arrayOf(personId))
         store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
+        FaceStoreEvents.scheduleNotifyAllUpdated()
     }
 
     @Synchronized
@@ -832,7 +864,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         }
         db.update("people", vals, "id=?", arrayOf(personId))
         store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
+        FaceStoreEvents.scheduleNotifyAllUpdated()
     }
 
     fun unassignedFaceCount(engineId: String, modelVersion: String): Int =
@@ -902,7 +934,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         }
         store.writableDatabase.update("people", vals, "id=?", arrayOf(personId))
         store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
+        FaceStoreEvents.scheduleNotifyAllUpdated()
     }
 
     @Synchronized
@@ -924,7 +956,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
             db.endTransaction()
         }
         store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
+        FaceStoreEvents.scheduleNotifyAllUpdated()
     }
 
     @Synchronized
@@ -935,7 +967,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         }
         store.writableDatabase.update("people", vals, "id=?", arrayOf(personId))
         store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
+        FaceStoreEvents.scheduleNotifyAllUpdated()
     }
 
     @Synchronized
@@ -946,7 +978,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         }
         store.writableDatabase.update("people", vals, "id=?", arrayOf(personId))
         store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
+        FaceStoreEvents.scheduleNotifyAllUpdated()
     }
 
     @Synchronized
@@ -974,7 +1006,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
             db.update("clusters", clusterVals, "person_id=?", arrayOf(personId))
         }
         store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
+        FaceStoreEvents.scheduleNotifyAllUpdated()
     }
 
     @Synchronized
@@ -999,7 +1031,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         }
         db.update("people", vals, "id=?", arrayOf(personId))
         store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
+        FaceStoreEvents.scheduleNotifyAllUpdated()
     }
 
     @Synchronized
@@ -1012,7 +1044,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         }
         store.writableDatabase.update("people", vals, "id=?", arrayOf(personId))
         store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
+        FaceStoreEvents.scheduleNotifyAllUpdated()
     }
 
     /**
@@ -1222,7 +1254,7 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         }
 
         store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
+        FaceStoreEvents.scheduleNotifyAllUpdated()
         return true
     }
 

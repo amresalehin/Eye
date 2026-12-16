@@ -79,7 +79,7 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
                     )
                     db.execSQL("UPDATE clusters SET person_id=? WHERE id=? AND engine_id=?", arrayOf(cId, cId, engineId))
                     store.cache.clearPeopleMemoryCache()
-                    FaceStoreEvents.notifyAllUpdated()
+                    FaceStoreEvents.scheduleNotifyAllUpdated()
                     return cId
                 }
             }
@@ -104,7 +104,7 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
             arrayOf(mediaUri, faceIndex.toString(), engineId)
         )
         store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
+        FaceStoreEvents.scheduleNotifyAllUpdated()
         return newPersonId
     }
 
@@ -149,6 +149,7 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
         if (faces.isEmpty()) return emptyList<StoredFace>() to null
         val db = store.writableDatabase
         val affectedClusters = mutableMapOf<String, String>()
+        val affectedClusterEmbeddings = mutableMapOf<String, MutableList<FloatArray>>()
         val affectedPeople = mutableSetOf<String>()
         val dismissedSnapshots = mutableListOf<StoredFace>()
         var historyId: String? = null
@@ -216,6 +217,9 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
                     }
                     if (snap.clusterId.isNotBlank()) {
                         affectedClusters[snap.clusterId] = snap.modelVersion
+                        if (snap.embedding.isNotEmpty()) {
+                            affectedClusterEmbeddings.getOrPut(snap.clusterId) { mutableListOf() }.add(snap.embedding)
+                        }
                     }
                     if (!snap.personId.isNullOrBlank()) {
                         affectedPeople += snap.personId
@@ -232,7 +236,14 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
             }
 
             affectedClusters.forEach { (clusterId, modelVersion) ->
-                store.dbHelpers.recomputeCentroid(db, clusterId, engineId, modelVersion)
+                val removed = affectedClusterEmbeddings[clusterId]
+                if (!removed.isNullOrEmpty()) {
+                    for (emb in removed) {
+                        store.dbHelpers.removeFromCentroidIncremental(db, clusterId, emb, engineId, modelVersion)
+                    }
+                } else {
+                    store.dbHelpers.recomputeCentroid(db, clusterId, engineId, modelVersion)
+                }
             }
 
             val removedPeople = mutableListOf<RestorablePersonRecord>()
@@ -283,7 +294,7 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
 
         if (dismissedSnapshots.isNotEmpty()) {
             store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+            FaceStoreEvents.scheduleNotifyAllUpdated()
         }
         return dismissedSnapshots to historyId
     }
@@ -370,7 +381,7 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
 
         if (restored > 0) {
             store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+            FaceStoreEvents.scheduleNotifyAllUpdated()
         }
         return restored
     }
@@ -509,7 +520,7 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
             }
             runCatching { FaceThumbnailHelper.invalidate(mediaUri, store.appContext) }
             store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+            FaceStoreEvents.scheduleNotifyAllUpdated()
         }
         return updated > 0
     }
@@ -667,7 +678,7 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
         }
 
         store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
+        FaceStoreEvents.scheduleNotifyAllUpdated()
         return nextIndex to resolvedPersonId
     }
 

@@ -262,7 +262,58 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
         }
     }
 
-    internal fun recomputeCentroid(
+    
+    /**
+     * O(dim) centroid update when removing one face from a cluster. Falls back to a full
+     * [recomputeCentroid] if counts/dimensions are inconsistent so the mean stays correct.
+     */
+    internal fun removeFromCentroidIncremental(
+        db: SQLiteDatabase,
+        clusterId: String,
+        removedEmbedding: FloatArray,
+        engineId: String,
+        modelVersion: String
+    ) {
+        if (removedEmbedding.isEmpty() || vectorNorm(removedEmbedding) < 1e-6f) {
+            recomputeCentroid(db, clusterId, engineId, modelVersion)
+            return
+        }
+        var updated = false
+        db.rawQuery("SELECT centroid, face_count FROM clusters WHERE id=?", arrayOf(clusterId)).use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) {
+                val oldCentroid = FaceVectorMath.bytesToFloats(cursor.getBlob(0))
+                val oldCount = cursor.getInt(1)
+                if (oldCount <= 1) {
+                    // Last face — let full recompute delete the empty cluster if needed.
+                    return@use
+                }
+                if (oldCentroid.size == removedEmbedding.size && vectorNorm(oldCentroid) >= 1e-6f) {
+                    val newCount = oldCount - 1
+                    val newCentroidRaw = FloatArray(removedEmbedding.size)
+                    for (i in newCentroidRaw.indices) {
+                        newCentroidRaw[i] = oldCentroid[i] * oldCount - removedEmbedding[i]
+                    }
+                    if (vectorNorm(newCentroidRaw) < 1e-6f) {
+                        return@use
+                    }
+                    val updatedCentroid = FaceVectorMath.normalize(newCentroidRaw)
+                    val vals = ContentValues().apply {
+                        put("centroid", FaceVectorMath.floatsToBytes(updatedCentroid))
+                        put("embedding_dim", updatedCentroid.size)
+                        put("face_count", newCount)
+                        put("updated_at", System.currentTimeMillis())
+                    }
+                    db.update("clusters", vals, "id=?", arrayOf(clusterId))
+                    updated = true
+                }
+            }
+        }
+        if (!updated) {
+            recomputeCentroid(db, clusterId, engineId, modelVersion)
+        }
+    }
+
+internal fun recomputeCentroid(
         db: SQLiteDatabase,
         clusterId: String,
         engineId: String,

@@ -5,41 +5,63 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.system.Os
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileInputStream
 import java.io.RandomAccessFile
-import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.zip.CRC32
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipFile
 import kotlin.coroutines.coroutineContext
+
+enum class KrokietScanMode(val label: String, val isGrouped: Boolean) {
+    DUPLICATES("Duplicates", true),
+    SIMILAR_IMAGES("Similar Images", true),
+    SIMILAR_VIDEOS("Similar Videos", true),
+    SAME_MUSIC("Same Music", true),
+    BIG_FILES("Big Files", false),
+    EMPTY_FILES("Empty Files", false),
+    TEMPORARY_FILES("Temp Files", false),
+    BAD_EXTENSIONS("Bad Extensions", false),
+    BROKEN_FILES("Broken Files", false)
+}
 
 enum class DuplicateCheckMethod(val label: String) {
     HASH("Hash"),
     NAME("Name"),
     SIZE("Size"),
-    SIZE_AND_NAME("Size + Name"),
-    SIMILAR_IMAGES("Similar Images")
+    SIZE_AND_NAME("Size + Name")
 }
 
 enum class DuplicateHashAlgorithm(val label: String) {
-    SHA256("SHA-256"),
-    SHA1("SHA-1"),
+    BLAKE3("BLAKE3"),
+    XXH64("XXH64 (Fastest)"),
+    CRC32("CRC32"),
     MD5("MD5"),
-    CRC32("CRC32")
+    SHA1("SHA-1"),
+    SHA256("SHA-256")
+}
+
+enum class ImageHashAlgorithm(val label: String) {
+    GRADIENT("Gradient"),
+    DOUBLE_GRADIENT("Double Gradient"),
+    MEAN("Mean"),
+    VERT_GRADIENT("Vertical Gradient")
 }
 
 enum class ImageSimilarityPreset(val label: String, val maxHammingDistance: Int) {
     EXACT("Exact", 0),
     VERY_HIGH("Very High", 4),
     HIGH("High", 8),
-    MEDIUM("Medium", 12)
+    MEDIUM("Medium", 12),
+    LOW("Low", 16)
 }
 
 enum class DuplicateSortOption(val label: String) {
@@ -65,7 +87,8 @@ enum class DuplicateScanPhase(val label: String) {
     WALKING("Scanning folders…"),
     PREHASHING("Prehashing candidates…"),
     HASHING("Computing full hashes…"),
-    SIMILARITY("Comparing visual fingerprints…"),
+    SIMILARITY("Indexing perceptual hashes…"),
+    INSPECTING("Analyzing files…"),
     DONE("Done")
 }
 
@@ -86,6 +109,15 @@ data class DuplicateScanProgress(
 }
 
 @Immutable
+data class KrokietFlatItem(
+    val entry: FileEntry,
+    val badge: String,
+    val detail: String,
+    val isReference: Boolean = false,
+    val suggestedExtension: String? = null
+)
+
+@Immutable
 data class DuplicateScanConfig(
     val includedDirectories: List<String>,
     val excludedDirectories: List<String> = emptyList(),
@@ -93,9 +125,12 @@ data class DuplicateScanConfig(
     val excludedNamePatterns: List<String> = emptyList(),
     val allowedExtensions: Set<String> = emptySet(),
     val categoryFilter: FileCategory? = null,
+    val mode: KrokietScanMode = KrokietScanMode.DUPLICATES,
     val checkMethod: DuplicateCheckMethod = DuplicateCheckMethod.HASH,
-    val hashAlgorithm: DuplicateHashAlgorithm = DuplicateHashAlgorithm.SHA256,
+    val hashAlgorithm: DuplicateHashAlgorithm = DuplicateHashAlgorithm.BLAKE3,
+    val imageHashAlgorithm: ImageHashAlgorithm = ImageHashAlgorithm.GRADIENT,
     val imageSimilarityPreset: ImageSimilarityPreset = ImageSimilarityPreset.HIGH,
+    val bigFilesLimit: Int = 100,
     val minSizeBytes: Long = 1024L,
     val maxSizeBytes: Long? = null,
     val recursive: Boolean = true,
@@ -108,13 +143,16 @@ data class DuplicateScanConfig(
 
 @Immutable
 data class DuplicateScanSummary(
+    val mode: KrokietScanMode = KrokietScanMode.DUPLICATES,
     val groups: List<DuplicateGroup>,
+    val flatItems: List<KrokietFlatItem> = emptyList(),
     val totalScannedFiles: Int,
     val totalDuplicateFiles: Int,
     val totalReclaimableBytes: Long,
     val elapsedMillis: Long,
     val cacheHits: Int = 0,
-    val prehashEliminated: Int = 0
+    val prehashEliminated: Int = 0,
+    val workerThreads: Int = 1
 )
 
 private data class ScannedCandidate(
@@ -132,6 +170,12 @@ private data class CachedHashEntry(
     val fullHash: String?
 )
 
+/**
+ * Bulk RAM-backed SQLite hash cache:
+ * - Loads an algorithm partition in ONE SELECT before workers start.
+ * - Lock-free O(1) reads from ConcurrentHashMap across all parallel workers.
+ * - Flushes only dirty entries in ONE batched transaction at scan end.
+ */
 private class DuplicateHashCacheDb(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     DB_NAME,
@@ -152,6 +196,7 @@ private class DuplicateHashCacheDb(context: Context) : SQLiteOpenHelper(
             )
             """.trimIndent()
         )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_hash_cache_algo ON hash_cache(algo)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -159,54 +204,52 @@ private class DuplicateHashCacheDb(context: Context) : SQLiteOpenHelper(
         onCreate(db)
     }
 
-    fun get(path: String, algo: String): CachedHashEntry? {
-        return runCatching {
+    fun loadPartition(algo: String): ConcurrentHashMap<String, CachedHashEntry> {
+        val map = ConcurrentHashMap<String, CachedHashEntry>()
+        runCatching {
             readableDatabase.query(
                 "hash_cache",
-                arrayOf("size_bytes", "mtime_ms", "prehash", "full_hash"),
-                "path = ? AND algo = ?",
-                arrayOf(path, algo),
+                arrayOf("path", "size_bytes", "mtime_ms", "prehash", "full_hash"),
+                "algo = ?",
+                arrayOf(algo),
                 null,
                 null,
                 null
             ).use { cursor ->
-                if (cursor.moveToFirst()) {
-                    CachedHashEntry(
-                        sizeBytes = cursor.getLong(0),
-                        mtimeMillis = cursor.getLong(1),
-                        prehash = if (cursor.isNull(2)) null else cursor.getString(2),
-                        fullHash = if (cursor.isNull(3)) null else cursor.getString(3)
+                while (cursor.moveToNext()) {
+                    map[cursor.getString(0)] = CachedHashEntry(
+                        sizeBytes = cursor.getLong(1),
+                        mtimeMillis = cursor.getLong(2),
+                        prehash = if (cursor.isNull(3)) null else cursor.getString(3),
+                        fullHash = if (cursor.isNull(4)) null else cursor.getString(4)
                     )
-                } else {
-                    null
                 }
             }
-        }.getOrNull()
+        }
+        return map
     }
 
-    fun put(
-        path: String,
-        algo: String,
-        sizeBytes: Long,
-        mtimeMillis: Long,
-        prehash: String?,
-        fullHash: String?
-    ) {
+    fun flushDirty(algo: String, dirty: Map<String, CachedHashEntry>) {
+        if (dirty.isEmpty()) return
         runCatching {
-            val values = ContentValues().apply {
-                put("path", path)
-                put("algo", algo)
-                put("size_bytes", sizeBytes)
-                put("mtime_ms", mtimeMillis)
-                put("prehash", prehash)
-                put("full_hash", fullHash)
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                val values = ContentValues()
+                for ((path, entry) in dirty) {
+                    values.clear()
+                    values.put("path", path)
+                    values.put("algo", algo)
+                    values.put("size_bytes", entry.sizeBytes)
+                    values.put("mtime_ms", entry.mtimeMillis)
+                    values.put("prehash", entry.prehash)
+                    values.put("full_hash", entry.fullHash)
+                    db.insertWithOnConflict("hash_cache", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
             }
-            writableDatabase.insertWithOnConflict(
-                "hash_cache",
-                null,
-                values,
-                SQLiteDatabase.CONFLICT_REPLACE
-            )
         }
     }
 
@@ -218,17 +261,59 @@ private class DuplicateHashCacheDb(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "eye_duplicate_hash_cache.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
+    }
+}
+
+private class BulkCacheSession(
+    private val db: DuplicateHashCacheDb?,
+    private val algo: String
+) {
+    private val entries: ConcurrentHashMap<String, CachedHashEntry> =
+        db?.loadPartition(algo) ?: ConcurrentHashMap()
+    private val dirty = ConcurrentHashMap<String, CachedHashEntry>()
+
+    fun getValid(path: String, sizeBytes: Long, mtimeMillis: Long): CachedHashEntry? {
+        val hit = entries[path] ?: return null
+        return if (hit.sizeBytes == sizeBytes && hit.mtimeMillis == mtimeMillis) hit else null
+    }
+
+    fun put(path: String, sizeBytes: Long, mtimeMillis: Long, prehash: String?, fullHash: String?) {
+        val prev = entries[path]
+        val merged = CachedHashEntry(
+            sizeBytes = sizeBytes,
+            mtimeMillis = mtimeMillis,
+            prehash = prehash ?: if (prev?.sizeBytes == sizeBytes && prev.mtimeMillis == mtimeMillis) prev.prehash else null,
+            fullHash = fullHash ?: if (prev?.sizeBytes == sizeBytes && prev.mtimeMillis == mtimeMillis) prev.fullHash else null
+        )
+        entries[path] = merged
+        dirty[path] = merged
+    }
+
+    fun flush() {
+        db?.flushDirty(algo, dirty)
     }
 }
 
 object DuplicateFinderEngine {
 
-    private const val PREHASH_CHUNK_BYTES = 4096
-    private const val DHASH_ALGO_KEY = "DHASH64"
-
     private val IMAGE_EXTENSIONS = setOf(
         "jpg", "jpeg", "png", "webp", "bmp", "gif", "heic", "heif", "avif"
+    )
+    private val VIDEO_EXTENSIONS = setOf(
+        "mp4", "mkv", "webm", "mov", "avi", "m4v", "3gp", "ts", "flv"
+    )
+    private val AUDIO_EXTENSIONS = setOf(
+        "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma", "aiff"
+    )
+    private val ARCHIVE_EXTENSIONS = setOf(
+        "zip", "apk", "jar", "docx", "xlsx", "pptx", "epub", "cbz"
+    )
+    private val TEMP_EXTENSIONS = setOf(
+        "tmp", "temp", "bak", "old", "swp", "swo", "crdownload", "part", "download", "cache", "dmp"
+    )
+    private val TEMP_EXACT_NAMES = setOf(
+        "thumbs.db", "desktop.ini", ".ds_store", "ehthumbs.db"
     )
 
     @Volatile
@@ -252,66 +337,143 @@ object DuplicateFinderEngine {
     ): DuplicateScanSummary {
         val startMs = System.currentTimeMillis()
         val db = if (config.usePersistentCache) getCacheDb(context) else null
+        val workers = FastHashPrimitives.workerCount()
 
-        // 1. Walk included & reference directories
         onProgress(DuplicateScanProgress(phase = DuplicateScanPhase.WALKING))
         val candidates = collectCandidates(config, onProgress)
         if (candidates.isEmpty()) {
             onProgress(DuplicateScanProgress(phase = DuplicateScanPhase.DONE))
             return DuplicateScanSummary(
+                mode = config.mode,
                 groups = emptyList(),
+                flatItems = emptyList(),
                 totalScannedFiles = 0,
                 totalDuplicateFiles = 0,
                 totalReclaimableBytes = 0L,
-                elapsedMillis = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+                elapsedMillis = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
+                workerThreads = workers
             )
         }
 
         var cacheHits = 0
         var prehashEliminated = 0
+        var rawGroups: List<DuplicateGroup> = emptyList()
+        var flatItems: List<KrokietFlatItem> = emptyList()
 
-        val rawGroups: List<DuplicateGroup> = when (config.checkMethod) {
-            DuplicateCheckMethod.HASH -> {
-                val (groups, hits, eliminated) = findHashDuplicates(
+        when (config.mode) {
+            KrokietScanMode.DUPLICATES -> {
+                when (config.checkMethod) {
+                    DuplicateCheckMethod.HASH -> {
+                        val (groups, hits, eliminated) = findHashDuplicatesParallel(
+                            candidates = candidates,
+                            algorithm = config.hashAlgorithm,
+                            db = db,
+                            onProgress = onProgress
+                        )
+                        rawGroups = groups
+                        cacheHits = hits
+                        prehashEliminated = eliminated
+                    }
+                    DuplicateCheckMethod.NAME -> {
+                        rawGroups = findByKey(
+                            candidates = candidates,
+                            matchLabel = if (config.caseSensitiveName) "Same name (case)" else "Same name",
+                            keySelector = {
+                                val name = it.file.name
+                                if (config.caseSensitiveName) name else name.lowercase(Locale.ROOT)
+                            }
+                        )
+                    }
+                    DuplicateCheckMethod.SIZE -> {
+                        rawGroups = findByKey(
+                            candidates = candidates,
+                            matchLabel = "Same size",
+                            keySelector = { it.sizeBytes.toString() }
+                        )
+                    }
+                    DuplicateCheckMethod.SIZE_AND_NAME -> {
+                        rawGroups = findByKey(
+                            candidates = candidates,
+                            matchLabel = "Same size & name",
+                            keySelector = {
+                                val name = if (config.caseSensitiveName) it.file.name else it.file.name.lowercase(Locale.ROOT)
+                                "${it.sizeBytes}|$name"
+                            }
+                        )
+                    }
+                }
+            }
+            KrokietScanMode.SIMILAR_IMAGES -> {
+                val (groups, hits) = findSimilarImagesParallel(
                     candidates = candidates,
-                    algorithm = config.hashAlgorithm,
+                    algorithm = config.imageHashAlgorithm,
+                    preset = config.imageSimilarityPreset,
                     db = db,
                     onProgress = onProgress
                 )
+                rawGroups = groups
                 cacheHits = hits
-                prehashEliminated = eliminated
-                groups
             }
-            DuplicateCheckMethod.NAME -> findByKey(
-                candidates = candidates,
-                matchLabel = if (config.caseSensitiveName) "Same name (case)" else "Same name",
-                keySelector = {
-                    val name = it.file.name
-                    if (config.caseSensitiveName) name else name.lowercase(Locale.ROOT)
-                }
-            )
-            DuplicateCheckMethod.SIZE -> findByKey(
-                candidates = candidates,
-                matchLabel = "Same size",
-                keySelector = { it.sizeBytes.toString() }
-            )
-            DuplicateCheckMethod.SIZE_AND_NAME -> findByKey(
-                candidates = candidates,
-                matchLabel = "Same size & name",
-                keySelector = {
-                    val name = if (config.caseSensitiveName) it.file.name else it.file.name.lowercase(Locale.ROOT)
-                    "${it.sizeBytes}|$name"
-                }
-            )
-            DuplicateCheckMethod.SIMILAR_IMAGES -> {
-                val (groups, hits) = findSimilarImages(
+            KrokietScanMode.SIMILAR_VIDEOS -> {
+                val (groups, hits) = findSimilarVideosParallel(
                     candidates = candidates,
                     preset = config.imageSimilarityPreset,
                     db = db,
                     onProgress = onProgress
                 )
+                rawGroups = groups
                 cacheHits = hits
-                groups
+            }
+            KrokietScanMode.SAME_MUSIC -> {
+                rawGroups = findSameMusicParallel(candidates, onProgress)
+            }
+            KrokietScanMode.BIG_FILES -> {
+                flatItems = candidates
+                    .sortedByDescending { it.sizeBytes }
+                    .take(config.bigFilesLimit.coerceIn(10, 1000))
+                    .map { cand ->
+                        val entry = FileExplorerEngine.toFileEntry(cand.file, computeChildCount = false)
+                        KrokietFlatItem(
+                            entry = entry,
+                            badge = entry.extension.uppercase(Locale.ROOT).ifBlank { "FILE" },
+                            detail = File(entry.path).parent ?: entry.path,
+                            isReference = cand.isReference
+                        )
+                    }
+            }
+            KrokietScanMode.EMPTY_FILES -> {
+                flatItems = candidates
+                    .filter { it.sizeBytes == 0L }
+                    .sortedBy { it.file.path.lowercase(Locale.ROOT) }
+                    .map { cand ->
+                        val entry = FileExplorerEngine.toFileEntry(cand.file, computeChildCount = false)
+                        KrokietFlatItem(
+                            entry = entry,
+                            badge = "0 B",
+                            detail = File(entry.path).parent ?: entry.path,
+                            isReference = cand.isReference
+                        )
+                    }
+            }
+            KrokietScanMode.TEMPORARY_FILES -> {
+                flatItems = candidates
+                    .filter { isTemporaryFile(it.file.name) }
+                    .sortedByDescending { it.sizeBytes }
+                    .map { cand ->
+                        val entry = FileExplorerEngine.toFileEntry(cand.file, computeChildCount = false)
+                        KrokietFlatItem(
+                            entry = entry,
+                            badge = "TEMP",
+                            detail = File(entry.path).parent ?: entry.path,
+                            isReference = cand.isReference
+                        )
+                    }
+            }
+            KrokietScanMode.BAD_EXTENSIONS -> {
+                flatItems = findBadExtensionsParallel(candidates, onProgress)
+            }
+            KrokietScanMode.BROKEN_FILES -> {
+                flatItems = findBrokenFilesParallel(candidates, onProgress)
             }
         }
 
@@ -324,8 +486,16 @@ object DuplicateFinderEngine {
         }
 
         val sortedGroups = sortGroups(filteredGroups, DuplicateSortOption.RECLAIMABLE_DESC)
-        val totalDuplicateFiles = sortedGroups.sumOf { (it.files.size - 1).coerceAtLeast(0) }
-        val totalReclaimable = sortedGroups.sumOf { it.reclaimableBytes }
+        val totalDuplicateFiles = if (config.mode.isGrouped) {
+            sortedGroups.sumOf { (it.files.size - 1).coerceAtLeast(0) }
+        } else {
+            flatItems.size
+        }
+        val totalReclaimable = if (config.mode.isGrouped) {
+            sortedGroups.sumOf { it.reclaimableBytes }
+        } else {
+            flatItems.filterNot { it.isReference }.sumOf { it.entry.sizeBytes }
+        }
 
         onProgress(
             DuplicateScanProgress(
@@ -337,13 +507,16 @@ object DuplicateFinderEngine {
         )
 
         return DuplicateScanSummary(
+            mode = config.mode,
             groups = sortedGroups,
+            flatItems = flatItems,
             totalScannedFiles = candidates.size,
             totalDuplicateFiles = totalDuplicateFiles,
             totalReclaimableBytes = totalReclaimable,
             elapsedMillis = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
             cacheHits = cacheHits,
-            prehashEliminated = prehashEliminated
+            prehashEliminated = prehashEliminated,
+            workerThreads = workers
         )
     }
 
@@ -351,15 +524,9 @@ object DuplicateFinderEngine {
         config: DuplicateScanConfig,
         onProgress: (DuplicateScanProgress) -> Unit
     ): List<ScannedCandidate> {
-        val normalizedExcluded = config.excludedDirectories
-            .mapNotNull { normalizeDirPath(it) }
-            .distinct()
-        val normalizedReference = config.referenceDirectories
-            .mapNotNull { normalizeDirPath(it) }
-            .distinct()
-        val roots = (config.includedDirectories + config.referenceDirectories)
-            .mapNotNull { normalizeDirPath(it) }
-            .distinct()
+        val normalizedExcluded = config.excludedDirectories.mapNotNull { normalizeDirPath(it) }.distinct()
+        val normalizedReference = config.referenceDirectories.mapNotNull { normalizeDirPath(it) }.distinct()
+        val roots = (config.includedDirectories + config.referenceDirectories).mapNotNull { normalizeDirPath(it) }.distinct()
 
         val excludedRegexes = config.excludedNamePatterns
             .map { it.trim() }
@@ -371,8 +538,18 @@ object DuplicateFinderEngine {
             .filter { it.isNotEmpty() }
             .toSet()
 
-        val minSize = config.minSizeBytes.coerceAtLeast(0L)
-        val maxSize = config.maxSizeBytes?.takeIf { it >= minSize }
+        val effectiveMinSize = when (config.mode) {
+            KrokietScanMode.EMPTY_FILES -> 0L
+            KrokietScanMode.TEMPORARY_FILES,
+            KrokietScanMode.BAD_EXTENSIONS,
+            KrokietScanMode.BROKEN_FILES -> 0L
+            else -> config.minSizeBytes.coerceAtLeast(0L)
+        }
+        val maxSize = if (config.mode == KrokietScanMode.EMPTY_FILES) {
+            0L
+        } else {
+            config.maxSizeBytes?.takeIf { it >= effectiveMinSize }
+        }
 
         val candidates = ArrayList<ScannedCandidate>()
         val visitedDirs = HashSet<String>()
@@ -392,7 +569,6 @@ object DuplicateFinderEngine {
             coroutineContext.ensureActive()
             val (dir, depth) = stack.removeFirst()
             val dirCanon = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
-
             if (isUnderAny(dirCanon, normalizedExcluded)) continue
 
             val children = dir.listFiles() ?: continue
@@ -418,12 +594,15 @@ object DuplicateFinderEngine {
                 if (!seenPaths.add(canonPath)) continue
 
                 val size = child.length().coerceAtLeast(0L)
-                if (size < minSize) continue
+                if (size < effectiveMinSize) continue
                 if (maxSize != null && size > maxSize) continue
 
                 val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                if (config.checkMethod == DuplicateCheckMethod.SIMILAR_IMAGES && ext !in IMAGE_EXTENSIONS) {
-                    continue
+                when (config.mode) {
+                    KrokietScanMode.SIMILAR_IMAGES -> if (ext !in IMAGE_EXTENSIONS) continue
+                    KrokietScanMode.SIMILAR_VIDEOS -> if (ext !in VIDEO_EXTENSIONS) continue
+                    KrokietScanMode.SAME_MUSIC -> if (ext !in AUDIO_EXTENSIONS) continue
+                    else -> Unit
                 }
                 if (allowedExts.isNotEmpty() && ext !in allowedExts) continue
                 if (config.categoryFilter != null && config.categoryFilter != FileCategory.ALL) {
@@ -435,11 +614,9 @@ object DuplicateFinderEngine {
                     if (!matchesCategory) continue
                 }
 
-                if (config.ignoreHardlinks) {
+                if (config.ignoreHardlinks && config.mode == KrokietScanMode.DUPLICATES) {
                     val inodeKey = readInodeKey(canonPath)
-                    if (inodeKey != null && !seenInodes.add(inodeKey)) {
-                        continue
-                    }
+                    if (inodeKey != null && !seenInodes.add(inodeKey)) continue
                 }
 
                 val isRef = isUnderAny(canonPath, normalizedReference)
@@ -451,7 +628,7 @@ object DuplicateFinderEngine {
                     isReference = isRef
                 )
                 scanned++
-                if (scanned % 250 == 0) {
+                if (scanned % 300 == 0) {
                     onProgress(
                         DuplicateScanProgress(
                             phase = DuplicateScanPhase.WALKING,
@@ -465,208 +642,476 @@ object DuplicateFinderEngine {
         return candidates
     }
 
-    private suspend fun findHashDuplicates(
+    // -------------------------------------------------------------------------
+    // Parallel 3-Phase Hash Deduplication (Size -> Prehash -> Full Hash)
+    // -------------------------------------------------------------------------
+
+    private suspend fun findHashDuplicatesParallel(
         candidates: List<ScannedCandidate>,
         algorithm: DuplicateHashAlgorithm,
         db: DuplicateHashCacheDb?,
         onProgress: (DuplicateScanProgress) -> Unit
     ): Triple<List<DuplicateGroup>, Int, Int> {
-        // Phase 1: Group by exact byte size
         val sizeGroups = candidates.groupBy { it.sizeBytes }.values.filter { it.size >= 2 }
-        val prehashCandidates = sizeGroups.sumOf { it.size }
-        if (prehashCandidates == 0) return Triple(emptyList(), 0, 0)
+        val prehashList = sizeGroups.flatten()
+        if (prehashList.isEmpty()) return Triple(emptyList(), 0, 0)
 
-        var cacheHits = 0
-        var prehashEliminated = 0
-        var processedPrehash = 0
-        val algoKey = algorithm.name
+        val cache = BulkCacheSession(db, algorithm.name)
+        val cacheHits = AtomicInteger(0)
+        val prehashDone = AtomicInteger(0)
+        val prehashTotal = prehashList.size
 
-        // Phase 2: Fast prehash (first 4 KB + last 4 KB)
-        val prehashBuckets = ArrayList<List<ScannedCandidate>>()
-        for (group in sizeGroups) {
-            val byPrehash = HashMap<String, MutableList<ScannedCandidate>>()
-            for (cand in group) {
-                coroutineContext.ensureActive()
-                val cached = db?.get(cand.canonicalPath, algoKey)
-                val prehash = if (
-                    cached != null &&
-                    cached.sizeBytes == cand.sizeBytes &&
-                    cached.mtimeMillis == cand.lastModifiedMillis &&
-                    !cached.prehash.isNullOrEmpty()
-                ) {
-                    cacheHits++
-                    cached.prehash
-                } else {
-                    computePrehash(cand.file, algorithm)?.also { ph ->
-                        db?.put(
-                            path = cand.canonicalPath,
-                            algo = algoKey,
-                            sizeBytes = cand.sizeBytes,
-                            mtimeMillis = cand.lastModifiedMillis,
-                            prehash = ph,
-                            fullHash = null
-                        )
-                    }
+        // Phase 2: Multi-core parallel prehash
+        val prehashed = FastHashPrimitives.parallelMap(prehashList) { _, cand ->
+            val hit = cache.getValid(cand.canonicalPath, cand.sizeBytes, cand.lastModifiedMillis)
+            val prehash = if (!hit?.prehash.isNullOrEmpty()) {
+                cacheHits.incrementAndGet()
+                hit?.prehash
+            } else {
+                FastHashPrimitives.computePrehash(cand.file, algorithm)?.also { ph ->
+                    cache.put(cand.canonicalPath, cand.sizeBytes, cand.lastModifiedMillis, prehash = ph, fullHash = null)
                 }
-                processedPrehash++
-                if (processedPrehash % 40 == 0 || processedPrehash == prehashCandidates) {
-                    onProgress(
-                        DuplicateScanProgress(
-                            phase = DuplicateScanPhase.PREHASHING,
-                            scannedFiles = candidates.size,
-                            processedCandidates = processedPrehash,
-                            totalCandidates = prehashCandidates,
-                            detail = cand.file.name
-                        )
+            }
+            val done = prehashDone.incrementAndGet()
+            if (done % 40 == 0 || done == prehashTotal) {
+                onProgress(
+                    DuplicateScanProgress(
+                        phase = DuplicateScanPhase.PREHASHING,
+                        scannedFiles = candidates.size,
+                        processedCandidates = done,
+                        totalCandidates = prehashTotal,
+                        detail = cand.file.name
                     )
-                }
-                if (prehash != null) {
-                    byPrehash.getOrPut(prehash) { ArrayList() }.add(cand)
-                }
-            }
-            for (bucket in byPrehash.values) {
-                if (bucket.size >= 2) {
-                    prehashBuckets += bucket
-                } else {
-                    prehashEliminated += bucket.size
-                }
-            }
-        }
-
-        // Phase 3: Full hash on prehash-colliding buckets
-        val fullHashTotal = prehashBuckets.sumOf { it.size }
-        if (fullHashTotal == 0) return Triple(emptyList(), cacheHits, prehashEliminated)
-
-        var processedFull = 0
-        val duplicateGroups = ArrayList<DuplicateGroup>()
-
-        for (bucket in prehashBuckets) {
-            val byFullHash = HashMap<String, MutableList<ScannedCandidate>>()
-            for (cand in bucket) {
-                coroutineContext.ensureActive()
-                val cached = db?.get(cand.canonicalPath, algoKey)
-                val fullHash = if (
-                    cached != null &&
-                    cached.sizeBytes == cand.sizeBytes &&
-                    cached.mtimeMillis == cand.lastModifiedMillis &&
-                    !cached.fullHash.isNullOrEmpty()
-                ) {
-                    cacheHits++
-                    cached.fullHash
-                } else {
-                    computeFullHash(cand.file, algorithm)?.also { fh ->
-                        db?.put(
-                            path = cand.canonicalPath,
-                            algo = algoKey,
-                            sizeBytes = cand.sizeBytes,
-                            mtimeMillis = cand.lastModifiedMillis,
-                            prehash = cached?.prehash,
-                            fullHash = fh
-                        )
-                    }
-                }
-                processedFull++
-                if (processedFull % 15 == 0 || processedFull == fullHashTotal) {
-                    onProgress(
-                        DuplicateScanProgress(
-                            phase = DuplicateScanPhase.HASHING,
-                            scannedFiles = candidates.size,
-                            processedCandidates = processedFull,
-                            totalCandidates = fullHashTotal,
-                            detail = cand.file.name
-                        )
-                    )
-                }
-                if (fullHash != null) {
-                    byFullHash.getOrPut(fullHash) { ArrayList() }.add(cand)
-                }
-            }
-
-            for ((hash, groupCands) in byFullHash) {
-                if (groupCands.size < 2) continue
-                duplicateGroups += buildDuplicateGroup(
-                    groupKey = hash,
-                    groupCands = groupCands,
-                    matchLabel = algorithm.label,
-                    similarityPercent = null
                 )
             }
+            cand to prehash
         }
 
-        return Triple(duplicateGroups, cacheHits, prehashEliminated)
+        val bySizeAndPrehash = HashMap<Pair<Long, String>, MutableList<ScannedCandidate>>()
+        for ((cand, ph) in prehashed) {
+            if (ph != null) {
+                bySizeAndPrehash.getOrPut(cand.sizeBytes to ph) { ArrayList() }.add(cand)
+            }
+        }
+
+        val fullHashList = ArrayList<ScannedCandidate>()
+        var prehashEliminated = 0
+        for (bucket in bySizeAndPrehash.values) {
+            if (bucket.size >= 2) {
+                fullHashList.addAll(bucket)
+            } else {
+                prehashEliminated += bucket.size
+            }
+        }
+
+        if (fullHashList.isEmpty()) {
+            cache.flush()
+            return Triple(emptyList(), cacheHits.get(), prehashEliminated)
+        }
+
+        // Phase 3: Multi-core parallel full hash
+        val fullDone = AtomicInteger(0)
+        val fullTotal = fullHashList.size
+        val fullHashed = FastHashPrimitives.parallelMap(fullHashList) { _, cand ->
+            val hit = cache.getValid(cand.canonicalPath, cand.sizeBytes, cand.lastModifiedMillis)
+            val fullHash = if (!hit?.fullHash.isNullOrEmpty()) {
+                cacheHits.incrementAndGet()
+                hit?.fullHash
+            } else {
+                FastHashPrimitives.computeFullHash(cand.file, algorithm)?.also { fh ->
+                    cache.put(cand.canonicalPath, cand.sizeBytes, cand.lastModifiedMillis, prehash = null, fullHash = fh)
+                }
+            }
+            val done = fullDone.incrementAndGet()
+            if (done % 15 == 0 || done == fullTotal) {
+                onProgress(
+                    DuplicateScanProgress(
+                        phase = DuplicateScanPhase.HASHING,
+                        scannedFiles = candidates.size,
+                        processedCandidates = done,
+                        totalCandidates = fullTotal,
+                        detail = cand.file.name
+                    )
+                )
+            }
+            cand to fullHash
+        }
+
+        cache.flush()
+
+        val byFullHash = HashMap<Pair<Long, String>, MutableList<ScannedCandidate>>()
+        for ((cand, fh) in fullHashed) {
+            if (fh != null) {
+                byFullHash.getOrPut(cand.sizeBytes to fh) { ArrayList() }.add(cand)
+            }
+        }
+
+        val duplicateGroups = ArrayList<DuplicateGroup>()
+        for ((key, groupCands) in byFullHash) {
+            if (groupCands.size < 2) continue
+            duplicateGroups += buildDuplicateGroup(
+                groupKey = key.second,
+                groupCands = groupCands,
+                matchLabel = algorithm.label,
+                similarityPercent = null
+            )
+        }
+        return Triple(duplicateGroups, cacheHits.get(), prehashEliminated)
     }
 
-    private fun findByKey(
+    // -------------------------------------------------------------------------
+    // Parallel Similar Images with BK-Tree Clustering (sub-linear at 50k+)
+    // -------------------------------------------------------------------------
+
+    private suspend fun findSimilarImagesParallel(
         candidates: List<ScannedCandidate>,
-        matchLabel: String,
-        keySelector: (ScannedCandidate) -> String
+        algorithm: ImageHashAlgorithm,
+        preset: ImageSimilarityPreset,
+        db: DuplicateHashCacheDb?,
+        onProgress: (DuplicateScanProgress) -> Unit
+    ): Pair<List<DuplicateGroup>, Int> {
+        val algoKey = "IMG_${algorithm.name}"
+        val cache = BulkCacheSession(db, algoKey)
+        val cacheHits = AtomicInteger(0)
+        val doneCount = AtomicInteger(0)
+        val total = candidates.size
+
+        val hashedPairs = FastHashPrimitives.parallelMap(candidates) { _, cand ->
+            val hit = cache.getValid(cand.canonicalPath, cand.sizeBytes, cand.lastModifiedMillis)
+            val hash: Long? = if (!hit?.fullHash.isNullOrEmpty()) {
+                cacheHits.incrementAndGet()
+                hit?.fullHash?.toLongOrNull(16)
+            } else {
+                FastHashPrimitives.computePerceptualHash64(cand.file, algorithm)?.also { bits ->
+                    cache.put(
+                        cand.canonicalPath,
+                        cand.sizeBytes,
+                        cand.lastModifiedMillis,
+                        prehash = null,
+                        fullHash = java.lang.Long.toHexString(bits)
+                    )
+                }
+            }
+            val done = doneCount.incrementAndGet()
+            if (done % 25 == 0 || done == total) {
+                onProgress(
+                    DuplicateScanProgress(
+                        phase = DuplicateScanPhase.SIMILARITY,
+                        scannedFiles = total,
+                        processedCandidates = done,
+                        totalCandidates = total,
+                        detail = cand.file.name
+                    )
+                )
+            }
+            if (hash != null) cand to hash else null
+        }.filterNotNull()
+
+        cache.flush()
+
+        val groups = clusterByHammingBkTree(
+            items = hashedPairs,
+            maxDistance = preset.maxHammingDistance,
+            prefix = "img_${algorithm.name.lowercase(Locale.ROOT)}"
+        )
+        return groups to cacheHits.get()
+    }
+
+    // -------------------------------------------------------------------------
+    // Parallel Similar Videos (3-frame MediaMetadataRetriever dHash + BK-Tree)
+    // -------------------------------------------------------------------------
+
+    private suspend fun findSimilarVideosParallel(
+        candidates: List<ScannedCandidate>,
+        preset: ImageSimilarityPreset,
+        db: DuplicateHashCacheDb?,
+        onProgress: (DuplicateScanProgress) -> Unit
+    ): Pair<List<DuplicateGroup>, Int> {
+        val cache = BulkCacheSession(db, "VID_DHASH64")
+        val cacheHits = AtomicInteger(0)
+        val doneCount = AtomicInteger(0)
+        val total = candidates.size
+
+        val hashedPairs = FastHashPrimitives.parallelMap(candidates, concurrency = FastHashPrimitives.workerCount().coerceAtMost(4)) { _, cand ->
+            val hit = cache.getValid(cand.canonicalPath, cand.sizeBytes, cand.lastModifiedMillis)
+            val hash: Long? = if (!hit?.fullHash.isNullOrEmpty()) {
+                cacheHits.incrementAndGet()
+                hit?.fullHash?.toLongOrNull(16)
+            } else {
+                computeVideoFingerprint64(cand.file)?.also { bits ->
+                    cache.put(
+                        cand.canonicalPath,
+                        cand.sizeBytes,
+                        cand.lastModifiedMillis,
+                        prehash = null,
+                        fullHash = java.lang.Long.toHexString(bits)
+                    )
+                }
+            }
+            val done = doneCount.incrementAndGet()
+            if (done % 5 == 0 || done == total) {
+                onProgress(
+                    DuplicateScanProgress(
+                        phase = DuplicateScanPhase.SIMILARITY,
+                        scannedFiles = total,
+                        processedCandidates = done,
+                        totalCandidates = total,
+                        detail = cand.file.name
+                    )
+                )
+            }
+            if (hash != null) cand to hash else null
+        }.filterNotNull()
+
+        cache.flush()
+
+        val groups = clusterByHammingBkTree(
+            items = hashedPairs,
+            maxDistance = preset.maxHammingDistance,
+            prefix = "vid"
+        )
+        return groups to cacheHits.get()
+    }
+
+    private fun computeVideoFingerprint64(file: File): Long? = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val timestampsUs = if (durationMs > 1000L) {
+                listOf((durationMs * 150L), (durationMs * 500L), (durationMs * 850L))
+            } else {
+                listOf(0L)
+            }
+            val frameHashes = ArrayList<Long>(3)
+            for (us in timestampsUs) {
+                val bmp = retriever.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                if (bmp != null) {
+                    try {
+                        frameHashes += FastHashPrimitives.computePerceptualHash64(bmp, ImageHashAlgorithm.GRADIENT)
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+            }
+            if (frameHashes.isEmpty()) return@runCatching null
+            if (frameHashes.size == 1) return@runCatching frameHashes.first()
+            // Majority-vote / interleaved 64-bit composite fingerprint across sampled frames
+            var composite = 0L
+            for (bit in 0 until 64) {
+                var ones = 0
+                for (fh in frameHashes) {
+                    if (((fh ushr bit) and 1L) != 0L) ones++
+                }
+                if (ones * 2 >= frameHashes.size) {
+                    composite = composite or (1L shl bit)
+                }
+            }
+            composite
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrNull()
+
+    // -------------------------------------------------------------------------
+    // Parallel Same Music (ID3 / Vorbis / MP4 Audio Tag Grouping)
+    // -------------------------------------------------------------------------
+
+    private suspend fun findSameMusicParallel(
+        candidates: List<ScannedCandidate>,
+        onProgress: (DuplicateScanProgress) -> Unit
     ): List<DuplicateGroup> {
-        val grouped = candidates.groupBy(keySelector)
+        val doneCount = AtomicInteger(0)
+        val total = candidates.size
+
+        val tagged = FastHashPrimitives.parallelMap(candidates, concurrency = FastHashPrimitives.workerCount().coerceAtMost(4)) { _, cand ->
+            val keyAndLabel = runCatching {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(cand.file.absolutePath)
+                    val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim().orEmpty()
+                    val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.trim().orEmpty()
+                    if (title.isEmpty()) return@runCatching null
+                    val normTitle = title.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+                    val normArtist = artist.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+                    val key = "$normArtist|$normTitle"
+                    val label = if (artist.isNotEmpty()) "$artist – $title" else title
+                    key to label
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            }.getOrNull()
+
+            val done = doneCount.incrementAndGet()
+            if (done % 15 == 0 || done == total) {
+                onProgress(
+                    DuplicateScanProgress(
+                        phase = DuplicateScanPhase.INSPECTING,
+                        scannedFiles = total,
+                        processedCandidates = done,
+                        totalCandidates = total,
+                        detail = cand.file.name
+                    )
+                )
+            }
+            if (keyAndLabel != null) Triple(cand, keyAndLabel.first, keyAndLabel.second) else null
+        }.filterNotNull()
+
+        val grouped = tagged.groupBy { it.second }
         val result = ArrayList<DuplicateGroup>()
-        for ((key, groupCands) in grouped) {
-            if (groupCands.size < 2) continue
+        for ((key, items) in grouped) {
+            if (items.size < 2) continue
+            val label = items.first().third
             result += buildDuplicateGroup(
-                groupKey = "${matchLabel}:$key",
-                groupCands = groupCands,
-                matchLabel = matchLabel,
+                groupKey = "music:$key",
+                groupCands = items.map { it.first },
+                matchLabel = label,
                 similarityPercent = null
             )
         }
         return result
     }
 
-    private suspend fun findSimilarImages(
-        candidates: List<ScannedCandidate>,
-        preset: ImageSimilarityPreset,
-        db: DuplicateHashCacheDb?,
-        onProgress: (DuplicateScanProgress) -> Unit
-    ): Pair<List<DuplicateGroup>, Int> {
-        val total = candidates.size
-        var cacheHits = 0
-        val hashed = ArrayList<Pair<ScannedCandidate, Long>>(total)
+    // -------------------------------------------------------------------------
+    // Parallel Bad Extensions & Broken Files (Krokiet Diagnostic Modes)
+    // -------------------------------------------------------------------------
 
-        for ((idx, cand) in candidates.withIndex()) {
-            coroutineContext.ensureActive()
-            val cached = db?.get(cand.canonicalPath, DHASH_ALGO_KEY)
-            val dhash: Long? = if (
-                cached != null &&
-                cached.sizeBytes == cand.sizeBytes &&
-                cached.mtimeMillis == cand.lastModifiedMillis &&
-                !cached.fullHash.isNullOrEmpty()
-            ) {
-                cacheHits++
-                cached.fullHash.toLongOrNull(16)
-            } else {
-                computeImageDHash64(cand.file)?.also { bits ->
-                    db?.put(
-                        path = cand.canonicalPath,
-                        algo = DHASH_ALGO_KEY,
-                        sizeBytes = cand.sizeBytes,
-                        mtimeMillis = cand.lastModifiedMillis,
-                        prehash = null,
-                        fullHash = java.lang.Long.toHexString(bits)
-                    )
-                }
-            }
-            if (dhash != null) {
-                hashed += cand to dhash
-            }
-            if ((idx + 1) % 20 == 0 || idx + 1 == total) {
+    private suspend fun findBadExtensionsParallel(
+        candidates: List<ScannedCandidate>,
+        onProgress: (DuplicateScanProgress) -> Unit
+    ): List<KrokietFlatItem> {
+        val doneCount = AtomicInteger(0)
+        val total = candidates.size
+
+        return FastHashPrimitives.parallelMap(candidates) { _, cand ->
+            val currentExt = cand.file.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val sig = if (cand.sizeBytes >= 4L) FastHashPrimitives.detectSignature(cand.file) else null
+            val done = doneCount.incrementAndGet()
+            if (done % 60 == 0 || done == total) {
                 onProgress(
                     DuplicateScanProgress(
-                        phase = DuplicateScanPhase.SIMILARITY,
+                        phase = DuplicateScanPhase.INSPECTING,
                         scannedFiles = total,
-                        processedCandidates = idx + 1,
+                        processedCandidates = done,
                         totalCandidates = total,
                         detail = cand.file.name
                     )
                 )
             }
+            if (sig != null && currentExt !in sig.validExtensions) {
+                val entry = FileExplorerEngine.toFileEntry(cand.file, computeChildCount = false)
+                val shownCurrent = if (currentExt.isEmpty()) "(none)" else ".$currentExt"
+                KrokietFlatItem(
+                    entry = entry,
+                    badge = "$shownCurrent → .${sig.preferredExtension}",
+                    detail = File(entry.path).parent ?: entry.path,
+                    isReference = cand.isReference,
+                    suggestedExtension = sig.preferredExtension
+                )
+            } else {
+                null
+            }
+        }.filterNotNull().sortedBy { it.entry.name.lowercase(Locale.ROOT) }
+    }
+
+    private suspend fun findBrokenFilesParallel(
+        candidates: List<ScannedCandidate>,
+        onProgress: (DuplicateScanProgress) -> Unit
+    ): List<KrokietFlatItem> {
+        val doneCount = AtomicInteger(0)
+        val total = candidates.size
+
+        return FastHashPrimitives.parallelMap(candidates) { _, cand ->
+            val reason = inspectFileCorruption(cand.file)
+            val done = doneCount.incrementAndGet()
+            if (done % 40 == 0 || done == total) {
+                onProgress(
+                    DuplicateScanProgress(
+                        phase = DuplicateScanPhase.INSPECTING,
+                        scannedFiles = total,
+                        processedCandidates = done,
+                        totalCandidates = total,
+                        detail = cand.file.name
+                    )
+                )
+            }
+            if (reason != null) {
+                val entry = FileExplorerEngine.toFileEntry(cand.file, computeChildCount = false)
+                KrokietFlatItem(
+                    entry = entry,
+                    badge = reason,
+                    detail = File(entry.path).parent ?: entry.path,
+                    isReference = cand.isReference
+                )
+            } else {
+                null
+            }
+        }.filterNotNull().sortedBy { it.entry.name.lowercase(Locale.ROOT) }
+    }
+
+    private fun inspectFileCorruption(file: File): String? {
+        val ext = file.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (file.length() == 0L) {
+            return if (ext in IMAGE_EXTENSIONS || ext in VIDEO_EXTENSIONS || ext in AUDIO_EXTENSIONS || ext in ARCHIVE_EXTENSIONS || ext == "pdf") {
+                "Empty file"
+            } else null
         }
 
-        if (hashed.size < 2) return emptyList<DuplicateGroup>() to cacheHits
+        return when {
+            ext in ARCHIVE_EXTENSIONS -> {
+                runCatching {
+                    ZipFile(file).use { zf ->
+                        if (zf.size() < 0) "Invalid ZIP" else null
+                    }
+                }.getOrElse { "Corrupt archive" }
+            }
+            ext == "pdf" -> {
+                runCatching {
+                    RandomAccessFile(file, "r").use { raf ->
+                        if (raf.length() < 10L) return@runCatching "Truncated PDF"
+                        val head = ByteArray(5)
+                        raf.readFully(head)
+                        if (String(head, Charsets.US_ASCII) != "%PDF-") return@runCatching "Invalid PDF header"
+                        val tailLen = minOf(1024L, raf.length()).toInt()
+                        raf.seek(raf.length() - tailLen)
+                        val tail = ByteArray(tailLen)
+                        raf.readFully(tail)
+                        if (!String(tail, Charsets.ISO_8859_1).contains("%%EOF")) "Truncated PDF" else null
+                    }
+                }.getOrElse { "Unreadable PDF" }
+            }
+            ext in IMAGE_EXTENSIONS -> {
+                runCatching {
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.absolutePath, opts)
+                    if (opts.outWidth <= 0 || opts.outHeight <= 0) "Corrupt image" else null
+                }.getOrElse { "Corrupt image" }
+            }
+            ext in AUDIO_EXTENSIONS || ext in VIDEO_EXTENSIONS -> {
+                runCatching {
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(file.absolutePath)
+                        val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        val mime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
+                        if (dur == null && mime == null) "Unreadable media" else null
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                }.getOrElse { "Corrupt media" }
+            }
+            else -> null
+        }
+    }
 
-        val n = hashed.size
+    private fun clusterByHammingBkTree(
+        items: List<Pair<ScannedCandidate, Long>>,
+        maxDistance: Int,
+        prefix: String
+    ): List<DuplicateGroup> {
+        val n = items.size
+        if (n < 2) return emptyList()
+
         val parent = IntArray(n) { it }
         fun find(x: Int): Int {
             var cur = x
@@ -682,26 +1127,13 @@ object DuplicateFinderEngine {
             if (ra != rb) parent[rb] = ra
         }
 
-        val maxDist = preset.maxHammingDistance
-        if (maxDist == 0) {
-            // O(N) exact dHash bucket clustering
-            val byBits = HashMap<Long, Int>()
-            for (i in 0 until n) {
-                val bits = hashed[i].second
-                val prev = byBits.putIfAbsent(bits, i)
-                if (prev != null) union(prev, i)
+        val bkTree = FastHashPrimitives.HammingBkTree()
+        for (i in 0 until n) {
+            val h = items[i].second
+            bkTree.queryWithin(h, maxDistance) { matchIdx, _ ->
+                union(i, matchIdx)
             }
-        } else {
-            for (i in 0 until n) {
-                coroutineContext.ensureActive()
-                val h1 = hashed[i].second
-                for (j in (i + 1) until n) {
-                    val dist = java.lang.Long.bitCount(h1 xor hashed[j].second)
-                    if (dist <= maxDist) {
-                        union(i, j)
-                    }
-                }
-            }
+            bkTree.add(h, i)
         }
 
         val clusters = HashMap<Int, MutableList<Int>>()
@@ -712,21 +1144,39 @@ object DuplicateFinderEngine {
         val groups = ArrayList<DuplicateGroup>()
         for ((rootIdx, memberIndices) in clusters) {
             if (memberIndices.size < 2) continue
-            val groupCands = memberIndices.map { hashed[it].first }
-            val anchorHash = hashed[memberIndices.first()].second
+            val groupCands = memberIndices.map { items[it].first }
+            val anchorHash = items[memberIndices.first()].second
             val avgDist = memberIndices.drop(1).map {
-                java.lang.Long.bitCount(anchorHash xor hashed[it].second)
+                java.lang.Long.bitCount(anchorHash xor items[it].second)
             }.average()
             val similarityPct = (((64.0 - avgDist) / 64.0) * 100.0).toInt().coerceIn(0, 100)
             groups += buildDuplicateGroup(
-                groupKey = "dhash_${java.lang.Long.toHexString(anchorHash)}_$rootIdx",
+                groupKey = "${prefix}_${java.lang.Long.toHexString(anchorHash)}_$rootIdx",
                 groupCands = groupCands,
                 matchLabel = "~$similarityPct% similar",
                 similarityPercent = similarityPct
             )
         }
+        return groups
+    }
 
-        return groups to cacheHits
+    private fun findByKey(
+        candidates: List<ScannedCandidate>,
+        matchLabel: String,
+        keySelector: (ScannedCandidate) -> String
+    ): List<DuplicateGroup> {
+        val grouped = candidates.groupBy(keySelector)
+        val result = ArrayList<DuplicateGroup>()
+        for ((key, groupCands) in grouped) {
+            if (groupCands.size < 2) continue
+            result += buildDuplicateGroup(
+                groupKey = "$matchLabel:$key",
+                groupCands = groupCands,
+                matchLabel = matchLabel,
+                similarityPercent = null
+            )
+        }
+        return result
     }
 
     private fun buildDuplicateGroup(
@@ -791,13 +1241,9 @@ object DuplicateFinderEngine {
         val selected = LinkedHashSet<String>()
         for (group in groups) {
             if (group.files.size < 2) continue
-            // Reference folder protection: never select reference files.
-            // If a group has at least one reference file, all non-reference copies are selectable.
             if (group.referencePaths.isNotEmpty()) {
                 group.files.forEach { entry ->
-                    if (entry.path !in group.referencePaths) {
-                        selected += entry.path
-                    }
+                    if (entry.path !in group.referencePaths) selected += entry.path
                 }
                 continue
             }
@@ -827,9 +1273,7 @@ object DuplicateFinderEngine {
             }
 
             group.files.forEach { entry ->
-                if (entry.path != keeper?.path) {
-                    selected += entry.path
-                }
+                if (entry.path != keeper?.path) selected += entry.path
             }
         }
         return selected
@@ -865,11 +1309,33 @@ object DuplicateFinderEngine {
             if (!protectAtLeastOnePerGroup || hasUnmatchedOrRef) {
                 matching.forEach { selected += it.path }
             } else {
-                // Every file in this group matched; keep the first one safe.
                 matching.drop(1).forEach { selected += it.path }
             }
         }
         return selected
+    }
+
+    fun selectFlatByPathFilter(
+        items: List<KrokietFlatItem>,
+        query: String,
+        useRegex: Boolean = false
+    ): Set<String> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptySet()
+        val regex = if (useRegex) {
+            runCatching { Regex(trimmed, RegexOption.IGNORE_CASE) }.getOrNull() ?: return emptySet()
+        } else if (trimmed.contains('*') || trimmed.contains('?')) {
+            wildcardToRegex(trimmed)
+        } else {
+            null
+        }
+        return items.asSequence()
+            .filterNot { it.isReference }
+            .map { it.entry.path }
+            .filter { path ->
+                if (regex != null) regex.containsMatchIn(path) else path.contains(trimmed, ignoreCase = true)
+            }
+            .toSet()
     }
 
     fun invertSelection(
@@ -881,7 +1347,6 @@ object DuplicateFinderEngine {
             val candidates = group.files.filter { it.path !in group.referencePaths }
             val newlySelected = candidates.filter { it.path !in currentSelected }
             if (group.referencePaths.isEmpty() && newlySelected.size == group.files.size) {
-                // Avoid selecting every single copy in a group
                 newlySelected.drop(1).forEach { inverted += it.path }
             } else {
                 newlySelected.forEach { inverted += it.path }
@@ -891,8 +1356,48 @@ object DuplicateFinderEngine {
     }
 
     // -------------------------------------------------------------------------
-    // Batch Actions: Quarantine Move, Hardlink Replacement, Report Export
+    // Batch Actions: Fix Bad Extensions, Quarantine Move, Hardlinks, Export
     // -------------------------------------------------------------------------
+
+    fun fixBadExtensions(
+        items: List<KrokietFlatItem>,
+        selectedPaths: Set<String>
+    ): FileOperationResult {
+        val targets = items.filter { it.entry.path in selectedPaths && !it.suggestedExtension.isNullOrBlank() }
+        if (targets.isEmpty()) return FileOperationResult(0, 0, "No fixable extensions selected")
+
+        var success = 0
+        var failed = 0
+        val affected = ArrayList<String>()
+
+        for (item in targets) {
+            val src = File(item.entry.path)
+            val parent = src.parentFile
+            val newExt = item.suggestedExtension ?: continue
+            if (!src.exists() || parent == null) {
+                failed++
+                continue
+            }
+            val name = src.name
+            val dot = name.lastIndexOf('.')
+            val base = if (dot > 0) name.substring(0, dot) else name
+            val target = uniqueDestinationFile(parent, "$base.$newExt")
+            if (src.renameTo(target)) {
+                success++
+                affected += src.absolutePath
+                affected += target.absolutePath
+            } else {
+                failed++
+            }
+        }
+
+        val msg = if (failed == 0) {
+            "Fixed $success ${if (success == 1) "extension" else "extensions"}"
+        } else {
+            "Fixed $success, failed $failed"
+        }
+        return FileOperationResult(success, failed, msg, affected)
+    }
 
     fun moveDuplicatesToFolder(
         paths: List<String>,
@@ -923,9 +1428,7 @@ object DuplicateFinderEngine {
                     true
                 } else {
                     src.copyTo(target, overwrite = false)
-                    if (src.delete()) {
-                        true
-                    } else {
+                    if (src.delete()) true else {
                         target.delete()
                         false
                     }
@@ -1010,16 +1513,18 @@ object DuplicateFinderEngine {
         }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val ext = if (asJson) "json" else "txt"
-        val outFile = File(dir, "duplicates_$stamp.$ext")
+        val outFile = File(dir, "krokiet_${summary.mode.name.lowercase(Locale.ROOT)}_$stamp.$ext")
 
         if (asJson) {
             val root = JSONObject().apply {
+                put("mode", summary.mode.label)
                 put("generatedAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date()))
                 put("totalScannedFiles", summary.totalScannedFiles)
                 put("totalGroups", summary.groups.size)
-                put("totalDuplicateFiles", summary.totalDuplicateFiles)
+                put("totalItems", summary.flatItems.size)
                 put("totalReclaimableBytes", summary.totalReclaimableBytes)
                 put("elapsedMillis", summary.elapsedMillis)
+                put("workerThreads", summary.workerThreads)
                 put("groups", JSONArray().apply {
                     summary.groups.forEach { group ->
                         put(JSONObject().apply {
@@ -1040,22 +1545,38 @@ object DuplicateFinderEngine {
                         })
                     }
                 })
+                put("items", JSONArray().apply {
+                    summary.flatItems.forEach { item ->
+                        put(JSONObject().apply {
+                            put("path", item.entry.path)
+                            put("sizeBytes", item.entry.sizeBytes)
+                            put("badge", item.badge)
+                            put("suggestedExtension", item.suggestedExtension)
+                        })
+                    }
+                })
             }
             outFile.writeText(root.toString(2), Charsets.UTF_8)
         } else {
             val sb = StringBuilder()
-            sb.appendLine("Duplicate Finder Report")
-            sb.appendLine("Scanned files: ${summary.totalScannedFiles}")
-            sb.appendLine("Duplicate groups: ${summary.groups.size}")
+            sb.appendLine("Duplicate Finder Report (${summary.mode.label})")
+            sb.appendLine("Scanned files: ${summary.totalScannedFiles} (${summary.elapsedMillis} ms, ${summary.workerThreads} threads)")
             sb.appendLine("Reclaimable bytes: ${summary.totalReclaimableBytes}")
             sb.appendLine()
-            summary.groups.forEachIndexed { idx, group ->
-                sb.appendLine("Group #${idx + 1} [${group.matchLabel}] - ${group.files.size} files, ${group.sizeBytes} B, save ${group.reclaimableBytes} B")
-                group.files.forEach { f ->
-                    val tag = if (f.path in group.referencePaths) "[REF] " else "      "
-                    sb.appendLine("  $tag${f.path} (${f.sizeBytes} B)")
+            if (summary.groups.isNotEmpty()) {
+                summary.groups.forEachIndexed { idx, group ->
+                    sb.appendLine("Group #${idx + 1} [${group.matchLabel}] - ${group.files.size} files, save ${group.reclaimableBytes} B")
+                    group.files.forEach { f ->
+                        val tag = if (f.path in group.referencePaths) "[REF] " else "      "
+                        sb.appendLine("  $tag${f.path} (${f.sizeBytes} B)")
+                    }
+                    sb.appendLine()
                 }
-                sb.appendLine()
+            }
+            if (summary.flatItems.isNotEmpty()) {
+                summary.flatItems.forEach { item ->
+                    sb.appendLine("[${item.badge}] ${item.entry.path} (${item.entry.sizeBytes} B)")
+                }
             }
             outFile.writeText(sb.toString(), Charsets.UTF_8)
         }
@@ -1063,109 +1584,15 @@ object DuplicateFinderEngine {
     }
 
     // -------------------------------------------------------------------------
-    // Hashing, Perceptual Image dHash & Helpers
+    // Internal Helpers
     // -------------------------------------------------------------------------
 
-    private fun computePrehash(file: File, algorithm: DuplicateHashAlgorithm): String? = runCatching {
-        val len = file.length()
-        if (len <= PREHASH_CHUNK_BYTES * 2L) {
-            return@runCatching computeFullHash(file, algorithm)
-        }
-        val head = ByteArray(PREHASH_CHUNK_BYTES)
-        val tail = ByteArray(PREHASH_CHUNK_BYTES)
-        RandomAccessFile(file, "r").use { raf ->
-            raf.readFully(head)
-            raf.seek(len - PREHASH_CHUNK_BYTES)
-            raf.readFully(tail)
-        }
-        hashBytes(algorithm, head, tail)
-    }.getOrNull()
-
-    private fun computeFullHash(file: File, algorithm: DuplicateHashAlgorithm): String? = runCatching {
-        if (algorithm == DuplicateHashAlgorithm.CRC32) {
-            val crc = CRC32()
-            val buf = ByteArray(65536)
-            FileInputStream(file).use { input ->
-                var read = input.read(buf)
-                while (read != -1) {
-                    crc.update(buf, 0, read)
-                    read = input.read(buf)
-                }
-            }
-            "%08x".format(Locale.US, crc.value)
-        } else {
-            val md = MessageDigest.getInstance(digestName(algorithm))
-            val buf = ByteArray(65536)
-            FileInputStream(file).use { input ->
-                var read = input.read(buf)
-                while (read != -1) {
-                    md.update(buf, 0, read)
-                    read = input.read(buf)
-                }
-            }
-            md.digest().joinToString("") { "%02x".format(Locale.US, it) }
-        }
-    }.getOrNull()
-
-    private fun hashBytes(algorithm: DuplicateHashAlgorithm, vararg chunks: ByteArray): String {
-        return if (algorithm == DuplicateHashAlgorithm.CRC32) {
-            val crc = CRC32()
-            chunks.forEach { crc.update(it) }
-            "%08x".format(Locale.US, crc.value)
-        } else {
-            val md = MessageDigest.getInstance(digestName(algorithm))
-            chunks.forEach { md.update(it) }
-            md.digest().joinToString("") { "%02x".format(Locale.US, it) }
-        }
-    }
-
-    private fun digestName(algorithm: DuplicateHashAlgorithm): String = when (algorithm) {
-        DuplicateHashAlgorithm.SHA256 -> "SHA-256"
-        DuplicateHashAlgorithm.SHA1 -> "SHA-1"
-        DuplicateHashAlgorithm.MD5 -> "MD5"
-        DuplicateHashAlgorithm.CRC32 -> "SHA-256"
-    }
-
-    private fun computeImageDHash64(file: File): Long? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-
-        var sampleSize = 1
-        while (bounds.outWidth / (sampleSize * 2) >= 32 && bounds.outHeight / (sampleSize * 2) >= 32) {
-            sampleSize *= 2
-        }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val decoded = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@runCatching null
-        try {
-            val scaled = android.graphics.Bitmap.createScaledBitmap(decoded, 9, 8, true)
-            try {
-                var hash = 0L
-                var bit = 0
-                for (y in 0 until 8) {
-                    for (x in 0 until 8) {
-                        val left = luma(scaled.getPixel(x, y))
-                        val right = luma(scaled.getPixel(x + 1, y))
-                        if (left > right) {
-                            hash = hash or (1L shl bit)
-                        }
-                        bit++
-                    }
-                }
-                hash
-            } finally {
-                if (scaled !== decoded) scaled.recycle()
-            }
-        } finally {
-            decoded.recycle()
-        }
-    }.getOrNull()
-
-    private fun luma(pixel: Int): Int {
-        val r = (pixel shr 16) and 0xFF
-        val g = (pixel shr 8) and 0xFF
-        val b = pixel and 0xFF
-        return (r * 299 + g * 587 + b * 114) / 1000
+    private fun isTemporaryFile(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        if (lower in TEMP_EXACT_NAMES) return true
+        if (lower.endsWith("~") || lower.startsWith("~$")) return true
+        val ext = lower.substringAfterLast('.', "")
+        return ext in TEMP_EXTENSIONS
     }
 
     private fun readInodeKey(canonicalPath: String): Pair<Long, Long>? = runCatching {

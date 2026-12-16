@@ -1,7 +1,6 @@
 package com.amresalehin.emregallery.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -15,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
@@ -33,11 +33,11 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
@@ -60,14 +60,19 @@ import com.amresalehin.emregallery.files.DuplicateFinderEngine
 import com.amresalehin.emregallery.files.DuplicateGroup
 import com.amresalehin.emregallery.files.DuplicateHashAlgorithm
 import com.amresalehin.emregallery.files.DuplicateScanConfig
+import com.amresalehin.emregallery.files.DuplicateScanPhase
 import com.amresalehin.emregallery.files.DuplicateScanProgress
+import com.amresalehin.emregallery.files.DuplicateScanSummary
 import com.amresalehin.emregallery.files.DuplicateSelectionRule
 import com.amresalehin.emregallery.files.DuplicateSortOption
 import com.amresalehin.emregallery.files.FileCategory
 import com.amresalehin.emregallery.files.FileEntry
 import com.amresalehin.emregallery.files.FileExplorerEngine
 import com.amresalehin.emregallery.files.FileExplorerToolsEngine
+import com.amresalehin.emregallery.files.ImageHashAlgorithm
 import com.amresalehin.emregallery.files.ImageSimilarityPreset
+import com.amresalehin.emregallery.files.KrokietFlatItem
+import com.amresalehin.emregallery.files.KrokietScanMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -111,8 +116,9 @@ fun DuplicateFinderScreen(
     var busyAction by remember { mutableStateOf(false) }
     var scanJob by remember { mutableStateOf<Job?>(null) }
     var progress by remember { mutableStateOf<DuplicateScanProgress?>(null) }
-    var summary by remember(rootPath) { mutableStateOf<com.amresalehin.emregallery.files.DuplicateScanSummary?>(null) }
+    var summary by remember(rootPath) { mutableStateOf<DuplicateScanSummary?>(null) }
     var groups by remember(rootPath) { mutableStateOf<List<DuplicateGroup>>(emptyList()) }
+    var flatItems by remember(rootPath) { mutableStateOf<List<KrokietFlatItem>>(emptyList()) }
     var selectedPaths by remember(rootPath) { mutableStateOf<Set<String>>(emptySet()) }
     var errorMessage by remember(rootPath) { mutableStateOf<String?>(null) }
 
@@ -122,6 +128,7 @@ fun DuplicateFinderScreen(
     var showPathSelectDialog by remember { mutableStateOf(false) }
     var showMoveDialog by remember { mutableStateOf(false) }
     var showPermanentDeleteConfirm by remember { mutableStateOf(false) }
+    var compareGroup by remember { mutableStateOf<DuplicateGroup?>(null) }
 
     fun notify(msg: String) {
         onMessage?.invoke(msg)
@@ -132,7 +139,7 @@ fun DuplicateFinderScreen(
         hasStartedScan = true
         scanning = true
         errorMessage = null
-        progress = DuplicateScanProgress(phase = com.amresalehin.emregallery.files.DuplicateScanPhase.WALKING)
+        progress = DuplicateScanProgress(phase = DuplicateScanPhase.WALKING)
         scanJob = scope.launch {
             try {
                 val res = withContext(Dispatchers.IO) {
@@ -144,11 +151,12 @@ fun DuplicateFinderScreen(
                 }
                 summary = res
                 groups = DuplicateFinderEngine.sortGroups(res.groups, sortOption)
+                flatItems = res.flatItems
                 selectedPaths = emptySet()
             } catch (_: CancellationException) {
                 notify("Scan cancelled")
             } catch (t: Throwable) {
-                errorMessage = t.message ?: "Failed to scan for duplicate files."
+                errorMessage = t.message ?: "Failed to scan files."
             } finally {
                 scanning = false
             }
@@ -157,23 +165,28 @@ fun DuplicateFinderScreen(
 
     fun pruneResolvedPaths(resolved: Set<String>) {
         if (resolved.isEmpty()) return
-        val updated = groups.mapNotNull { group ->
-            val remaining = group.files.filterNot { it.path in resolved }
-            if (remaining.size >= 2) {
-                group.copy(
-                    files = remaining,
-                    referencePaths = group.referencePaths - resolved
-                )
-            } else {
-                null
+        if (config.mode.isGrouped) {
+            val updated = groups.mapNotNull { group ->
+                val remaining = group.files.filterNot { it.path in resolved }
+                if (remaining.size >= 2) {
+                    group.copy(
+                        files = remaining,
+                        referencePaths = group.referencePaths - resolved
+                    )
+                } else {
+                    null
+                }
             }
+            groups = DuplicateFinderEngine.sortGroups(updated, sortOption)
+        } else {
+            flatItems = flatItems.filterNot { it.entry.path in resolved }
         }
-        groups = DuplicateFinderEngine.sortGroups(updated, sortOption)
         selectedPaths = selectedPaths - resolved
         summary = summary?.copy(
             groups = groups,
-            totalDuplicateFiles = groups.sumOf { (it.files.size - 1).coerceAtLeast(0) },
-            totalReclaimableBytes = groups.sumOf { it.reclaimableBytes }
+            flatItems = flatItems,
+            totalDuplicateFiles = if (config.mode.isGrouped) groups.sumOf { (it.files.size - 1).coerceAtLeast(0) } else flatItems.size,
+            totalReclaimableBytes = if (config.mode.isGrouped) groups.sumOf { it.reclaimableBytes } else flatItems.filterNot { it.isReference }.sumOf { it.entry.sizeBytes }
         )
     }
 
@@ -189,11 +202,33 @@ fun DuplicateFinderScreen(
         }
     }
 
-    val totalReclaimable = remember(groups) { groups.sumOf { it.reclaimableBytes } }
-    val selectedBytes = remember(groups, selectedPaths) {
-        groups.flatMap { it.files }
-            .filter { it.path in selectedPaths }
-            .sumOf { it.sizeBytes }
+    val displayedFlatItems = remember(flatItems, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            flatItems
+        } else {
+            flatItems.filter {
+                it.entry.name.contains(q, ignoreCase = true) ||
+                    it.entry.path.contains(q, ignoreCase = true) ||
+                    it.badge.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    val hasResults = if (config.mode.isGrouped) groups.isNotEmpty() else flatItems.isNotEmpty()
+    val totalReclaimable = remember(groups, flatItems, config.mode) {
+        if (config.mode.isGrouped) {
+            groups.sumOf { it.reclaimableBytes }
+        } else {
+            flatItems.filterNot { it.isReference }.sumOf { it.entry.sizeBytes }
+        }
+    }
+    val selectedBytes = remember(groups, flatItems, selectedPaths, config.mode) {
+        if (config.mode.isGrouped) {
+            groups.flatMap { it.files }.filter { it.path in selectedPaths }.sumOf { it.sizeBytes }
+        } else {
+            flatItems.filter { it.entry.path in selectedPaths }.sumOf { it.entry.sizeBytes }
+        }
     }
 
     Scaffold(
@@ -206,8 +241,9 @@ fun DuplicateFinderScreen(
                 title = "Duplicate Finder",
                 subtitle = when {
                     scanning -> progress?.phase?.label ?: "Scanning…"
-                    !hasStartedScan -> "${config.checkMethod.label} · ${config.includedDirectories.size} ${if (config.includedDirectories.size == 1) "folder" else "folders"}"
-                    else -> "${groups.size} groups · ${if (totalReclaimable > 0L) formatBytes(totalReclaimable) else "0 B"} reclaimable"
+                    !hasStartedScan -> "${config.mode.label} · ${config.includedDirectories.size} ${if (config.includedDirectories.size == 1) "folder" else "folders"}"
+                    config.mode.isGrouped -> "${groups.size} groups · ${formatBytes(totalReclaimable)} reclaimable"
+                    else -> "${flatItems.size} items · ${formatBytes(totalReclaimable)}"
                 },
                 onBack = {
                     scanJob?.cancel()
@@ -220,7 +256,7 @@ fun DuplicateFinderScreen(
                     ) {
                         Icon(Icons.Default.Tune, contentDescription = "Configure scan")
                     }
-                    if (hasStartedScan && groups.isNotEmpty()) {
+                    if (hasStartedScan && config.mode.isGrouped && groups.isNotEmpty()) {
                         Box {
                             IconButton(
                                 onClick = { showSortMenu = true },
@@ -254,13 +290,13 @@ fun DuplicateFinderScreen(
                         },
                         enabled = !scanning && !busyAction
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Rescan duplicates")
+                        Icon(Icons.Default.Refresh, contentDescription = "Rescan")
                     }
                 }
             )
         },
         bottomBar = {
-            if (hasStartedScan && !scanning && groups.isNotEmpty()) {
+            if (hasStartedScan && !scanning && hasResults) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -289,54 +325,107 @@ fun DuplicateFinderScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = if (selectedBytes > 0L) "Reclaim ${formatBytes(selectedBytes)}" else "Select copies to act on",
+                                    text = if (selectedBytes > 0L) formatBytes(selectedBytes) else "Select items to act on",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Button(
-                                onClick = {
-                                    val targets = selectedPaths.toList()
-                                    if (targets.isEmpty()) return@Button
-                                    if (onRefreshExplorer == null) {
-                                        onDeletePaths(targets)
-                                    } else {
+
+                            if (config.mode == KrokietScanMode.BAD_EXTENSIONS) {
+                                Button(
+                                    onClick = {
+                                        val targets = selectedPaths
+                                        if (targets.isEmpty()) return@Button
                                         scope.launch {
                                             busyAction = true
                                             val res = withContext(Dispatchers.IO) {
-                                                FileExplorerToolsEngine.moveToTrash(context, targets)
+                                                DuplicateFinderEngine.fixBadExtensions(flatItems, targets)
                                             }
                                             busyAction = false
-                                            FileExplorerToolsEngine.invalidateToolScanCache()
-                                            pruneResolvedPaths(targets.toSet())
+                                            if (res.successCount > 0) {
+                                                pruneResolvedPaths(targets)
+                                                onRefreshExplorer?.invoke(res.affectedPaths)
+                                            }
                                             notify(res.message)
-                                            onRefreshExplorer(res.affectedPaths)
                                         }
-                                    }
-                                },
-                                enabled = selectedPaths.isNotEmpty() && !busyAction,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                                )
-                            ) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Bin")
+                                    },
+                                    enabled = selectedPaths.isNotEmpty() && !busyAction,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                    )
+                                ) {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Fix Ext")
+                                }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        val targets = selectedPaths.toList()
+                                        if (targets.isEmpty()) return@Button
+                                        if (onRefreshExplorer == null) {
+                                            onDeletePaths(targets)
+                                        } else {
+                                            scope.launch {
+                                                busyAction = true
+                                                val res = withContext(Dispatchers.IO) {
+                                                    FileExplorerToolsEngine.moveToTrash(context, targets)
+                                                }
+                                                busyAction = false
+                                                FileExplorerToolsEngine.invalidateToolScanCache()
+                                                pruneResolvedPaths(targets.toSet())
+                                                notify(res.message)
+                                                onRefreshExplorer(res.affectedPaths)
+                                            }
+                                        }
+                                    },
+                                    enabled = selectedPaths.isNotEmpty() && !busyAction,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                    )
+                                ) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Bin")
+                                }
                             }
+
                             Box {
                                 IconButton(
                                     onClick = { showMoreActionsMenu = true },
                                     enabled = !busyAction
                                 ) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "More duplicate actions")
+                                    Icon(Icons.Default.MoreVert, contentDescription = "More actions")
                                 }
                                 DropdownMenu(
                                     expanded = showMoreActionsMenu,
                                     onDismissRequest = { showMoreActionsMenu = false }
                                 ) {
+                                    if (config.mode == KrokietScanMode.BAD_EXTENSIONS) {
+                                        DropdownMenuItem(
+                                            text = { Text("Move to Bin") },
+                                            leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
+                                            enabled = selectedPaths.isNotEmpty(),
+                                            onClick = {
+                                                showMoreActionsMenu = false
+                                                val targets = selectedPaths.toList()
+                                                scope.launch {
+                                                    busyAction = true
+                                                    val res = withContext(Dispatchers.IO) {
+                                                        FileExplorerToolsEngine.moveToTrash(context, targets)
+                                                    }
+                                                    busyAction = false
+                                                    pruneResolvedPaths(targets.toSet())
+                                                    notify(res.message)
+                                                    onRefreshExplorer?.invoke(res.affectedPaths)
+                                                }
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("Delete permanently") },
                                         leadingIcon = { Icon(Icons.Default.DeleteForever, contentDescription = null) },
@@ -355,27 +444,29 @@ fun DuplicateFinderScreen(
                                             showMoveDialog = true
                                         }
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("Replace with hardlinks") },
-                                        leadingIcon = { Icon(Icons.Default.CompareArrows, contentDescription = null) },
-                                        enabled = selectedPaths.isNotEmpty(),
-                                        onClick = {
-                                            showMoreActionsMenu = false
-                                            scope.launch {
-                                                busyAction = true
-                                                val res = withContext(Dispatchers.IO) {
-                                                    DuplicateFinderEngine.replaceWithHardlinks(groups, selectedPaths)
+                                    if (config.mode == KrokietScanMode.DUPLICATES) {
+                                        DropdownMenuItem(
+                                            text = { Text("Replace with hardlinks") },
+                                            leadingIcon = { Icon(Icons.Default.CompareArrows, contentDescription = null) },
+                                            enabled = selectedPaths.isNotEmpty(),
+                                            onClick = {
+                                                showMoreActionsMenu = false
+                                                scope.launch {
+                                                    busyAction = true
+                                                    val res = withContext(Dispatchers.IO) {
+                                                        DuplicateFinderEngine.replaceWithHardlinks(groups, selectedPaths)
+                                                    }
+                                                    busyAction = false
+                                                    if (res.successCount > 0) {
+                                                        FileExplorerToolsEngine.invalidateToolScanCache()
+                                                        pruneResolvedPaths(res.affectedPaths.toSet())
+                                                        onRefreshExplorer?.invoke(res.affectedPaths)
+                                                    }
+                                                    notify(res.message)
                                                 }
-                                                busyAction = false
-                                                if (res.successCount > 0) {
-                                                    FileExplorerToolsEngine.invalidateToolScanCache()
-                                                    pruneResolvedPaths(res.affectedPaths.toSet())
-                                                    onRefreshExplorer?.invoke(res.affectedPaths)
-                                                }
-                                                notify(res.message)
                                             }
-                                        }
-                                    )
+                                        )
+                                    }
                                     HorizontalDivider()
                                     DropdownMenuItem(
                                         text = { Text("Export report (JSON)") },
@@ -424,7 +515,7 @@ fun DuplicateFinderScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Quick Mode Pill Strip (Krokiet-style mode switcher)
+            // Krokiet Top Mode Strip (all 9 modes)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -432,8 +523,8 @@ fun DuplicateFinderScreen(
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                DuplicateCheckMethod.entries.forEach { method ->
-                    val selected = config.checkMethod == method
+                KrokietScanMode.entries.forEach { mode ->
+                    val selected = config.mode == mode
                     Surface(
                         shape = CircleShape,
                         color = if (selected) {
@@ -442,9 +533,10 @@ fun DuplicateFinderScreen(
                             MaterialTheme.colorScheme.surfaceContainerHigh
                         },
                         onClick = {
-                            if (!scanning && config.checkMethod != method) {
-                                val next = config.copy(checkMethod = method)
+                            if (!scanning && config.mode != mode) {
+                                val next = config.copy(mode = mode)
                                 config = next
+                                selectedPaths = emptySet()
                                 if (hasStartedScan) {
                                     startScan(next)
                                 }
@@ -452,7 +544,7 @@ fun DuplicateFinderScreen(
                         }
                     ) {
                         Text(
-                            text = method.label,
+                            text = mode.label,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (selected) {
@@ -461,6 +553,31 @@ fun DuplicateFinderScreen(
                                 MaterialTheme.colorScheme.onSurface
                             },
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+
+            // Sub-method quick pills for Duplicates mode (Hash / Name / Size / Size+Name)
+            if (config.mode == KrokietScanMode.DUPLICATES) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    DuplicateCheckMethod.entries.forEach { method ->
+                        FilterChip(
+                            selected = config.checkMethod == method,
+                            onClick = {
+                                if (!scanning && config.checkMethod != method) {
+                                    val next = config.copy(checkMethod = method)
+                                    config = next
+                                    if (hasStartedScan) startScan(next)
+                                }
+                            },
+                            label = { Text(method.label, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                 }
@@ -491,48 +608,56 @@ fun DuplicateFinderScreen(
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold
                                     )
-                                    DuplicateConfigRow("Method", when (config.checkMethod) {
-                                        DuplicateCheckMethod.HASH -> "${config.checkMethod.label} (${config.hashAlgorithm.label})"
-                                        DuplicateCheckMethod.SIMILAR_IMAGES -> "${config.checkMethod.label} (${config.imageSimilarityPreset.label})"
-                                        else -> config.checkMethod.label
-                                    })
+                                    DuplicateConfigRow("Mode", config.mode.label)
+                                    when (config.mode) {
+                                        KrokietScanMode.DUPLICATES -> {
+                                            val detail = if (config.checkMethod == DuplicateCheckMethod.HASH) {
+                                                "${config.checkMethod.label} (${config.hashAlgorithm.label})"
+                                            } else config.checkMethod.label
+                                            DuplicateConfigRow("Method", detail)
+                                        }
+                                        KrokietScanMode.SIMILAR_IMAGES -> {
+                                            DuplicateConfigRow("Perceptual", "${config.imageHashAlgorithm.label} · ${config.imageSimilarityPreset.label}")
+                                        }
+                                        KrokietScanMode.SIMILAR_VIDEOS -> {
+                                            DuplicateConfigRow("Threshold", config.imageSimilarityPreset.label)
+                                        }
+                                        KrokietScanMode.BIG_FILES -> {
+                                            DuplicateConfigRow("Limit", "Top ${config.bigFilesLimit} files")
+                                        }
+                                        else -> Unit
+                                    }
                                     DuplicateConfigRow(
                                         "Included",
                                         config.includedDirectories.joinToString(", ") { File(it).name.ifBlank { it } }
                                     )
                                     if (config.referenceDirectories.isNotEmpty()) {
-                                        DuplicateConfigRow(
-                                            "Reference",
-                                            "${config.referenceDirectories.size} protected"
-                                        )
+                                        DuplicateConfigRow("Reference", "${config.referenceDirectories.size} protected")
                                     }
                                     if (config.excludedDirectories.isNotEmpty()) {
+                                        DuplicateConfigRow("Excluded", "${config.excludedDirectories.size} folders")
+                                    }
+                                    if (config.mode != KrokietScanMode.EMPTY_FILES) {
                                         DuplicateConfigRow(
-                                            "Excluded",
-                                            "${config.excludedDirectories.size} folders"
+                                            "Size",
+                                            buildString {
+                                                append("≥ ${formatBytes(config.minSizeBytes)}")
+                                                config.maxSizeBytes?.let { append(" · ≤ ${formatBytes(it)}") }
+                                            }
                                         )
                                     }
-                                    DuplicateConfigRow(
-                                        "Size",
-                                        buildString {
-                                            append("≥ ${formatBytes(config.minSizeBytes)}")
-                                            config.maxSizeBytes?.let { append(" · ≤ ${formatBytes(it)}") }
-                                        }
-                                    )
                                     if (config.allowedExtensions.isNotEmpty() || config.categoryFilter != null) {
                                         DuplicateConfigRow(
                                             "Filter",
-                                            config.categoryFilter?.label
-                                                ?: config.allowedExtensions.joinToString(", ")
+                                            config.categoryFilter?.label ?: config.allowedExtensions.joinToString(", ")
                                         )
                                     }
                                     DuplicateConfigRow(
-                                        "Options",
+                                        "Engine",
                                         buildList {
-                                            if (config.recursive) add("Recursive")
+                                            add("${com.amresalehin.emregallery.files.FastHashPrimitives.workerCount()} parallel threads")
+                                            if (config.usePersistentCache) add("Bulk RAM cache")
                                             if (config.ignoreHardlinks) add("Ignore hardlinks")
-                                            if (config.usePersistentCache) add("Hash cache")
-                                            if (config.includeHidden) add("Hidden")
                                         }.joinToString(" · ")
                                     )
                                 }
@@ -602,7 +727,7 @@ fun DuplicateFinderScreen(
                                 }
                                 Text(
                                     text = buildString {
-                                        if ((p?.scannedFiles ?: 0) > 0) append("${p?.scannedFiles} files scanned")
+                                        if ((p?.scannedFiles ?: 0) > 0) append("${p?.scannedFiles} scanned")
                                         if ((p?.totalCandidates ?: 0) > 0) {
                                             if (isNotEmpty()) append(" · ")
                                             append("${p?.processedCandidates}/${p?.totalCandidates}")
@@ -620,9 +745,7 @@ fun DuplicateFinderScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                OutlinedButton(
-                                    onClick = { scanJob?.cancel() }
-                                ) {
+                                OutlinedButton(onClick = { scanJob?.cancel() }) {
                                     Icon(Icons.Default.Cancel, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Cancel")
@@ -637,51 +760,29 @@ fun DuplicateFinderScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.padding(24.dp)
                             ) {
-                                Icon(
-                                    Icons.Default.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(40.dp)
-                                )
-                                Text(
-                                    text = errorMessage ?: "Scan failed.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                FilledTonalButton(onClick = { startScan() }) {
-                                    Text("Retry")
-                                }
+                                Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(40.dp))
+                                Text(errorMessage ?: "Scan failed.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                FilledTonalButton(onClick = { startScan() }) { Text("Retry") }
                             }
                         }
                     }
-                    groups.isEmpty() -> {
+                    !hasResults -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.padding(24.dp)
                             ) {
-                                Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(40.dp)
-                                )
-                                Text(
-                                    text = "No duplicates found",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(40.dp))
+                                Text("No matches found", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                 summary?.let { s ->
                                     Text(
-                                        text = "Scanned ${s.totalScannedFiles} files in ${s.elapsedMillis} ms",
+                                        text = "${s.totalScannedFiles} files scanned in ${s.elapsedMillis} ms (${s.workerThreads} threads)",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                OutlinedButton(onClick = { showConfigSheet = true }) {
-                                    Text("Adjust Filters")
-                                }
+                                OutlinedButton(onClick = { showConfigSheet = true }) { Text("Adjust Filters") }
                             }
                         }
                     }
@@ -691,15 +792,12 @@ fun DuplicateFinderScreen(
                                 .fillMaxSize()
                                 .padding(horizontal = 16.dp)
                         ) {
-                            // Search results + compact scan telemetry
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
                                 placeholder = { Text("Filter results by name or path…") },
                                 singleLine = true,
-                                leadingIcon = {
-                                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                                },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 trailingIcon = if (searchQuery.isNotEmpty()) {
                                     {
                                         IconButton(onClick = { searchQuery = "" }) {
@@ -713,36 +811,46 @@ fun DuplicateFinderScreen(
                                     .padding(bottom = 8.dp)
                             )
 
-                            // Krokiet Smart Selection Toolbar
+                            // Smart Selection Toolbar
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState())
-                                    .padding(bottom = 8.dp),
+                                    .padding(bottom = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                DuplicateSelectionRule.entries.forEach { rule ->
+                                if (config.mode.isGrouped) {
+                                    DuplicateSelectionRule.entries.forEach { rule ->
+                                        AssistChip(
+                                            onClick = {
+                                                selectedPaths = DuplicateFinderEngine.applySelectionRule(displayedGroups, rule)
+                                            },
+                                            label = { Text(rule.label, style = MaterialTheme.typography.labelSmall) },
+                                            leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                        )
+                                    }
+                                } else {
                                     AssistChip(
                                         onClick = {
-                                            selectedPaths = DuplicateFinderEngine.applySelectionRule(displayedGroups, rule)
+                                            selectedPaths = displayedFlatItems.filterNot { it.isReference }.map { it.entry.path }.toSet()
                                         },
-                                        label = { Text(rule.label, style = MaterialTheme.typography.labelSmall) },
-                                        leadingIcon = {
-                                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        }
+                                        label = { Text("Select All", style = MaterialTheme.typography.labelSmall) },
+                                        leadingIcon = { Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(14.dp)) }
                                     )
                                 }
                                 AssistChip(
                                     onClick = { showPathSelectDialog = true },
                                     label = { Text("By Path…", style = MaterialTheme.typography.labelSmall) },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    }
+                                    leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp)) }
                                 )
                                 AssistChip(
                                     onClick = {
-                                        selectedPaths = DuplicateFinderEngine.invertSelection(displayedGroups, selectedPaths)
+                                        selectedPaths = if (config.mode.isGrouped) {
+                                            DuplicateFinderEngine.invertSelection(displayedGroups, selectedPaths)
+                                        } else {
+                                            displayedFlatItems.filterNot { it.isReference }.map { it.entry.path }.filterNot { it in selectedPaths }.toSet()
+                                        }
                                     },
                                     label = { Text("Invert", style = MaterialTheme.typography.labelSmall) }
                                 )
@@ -750,18 +858,16 @@ fun DuplicateFinderScreen(
                                     AssistChip(
                                         onClick = { selectedPaths = emptySet() },
                                         label = { Text("Clear", style = MaterialTheme.typography.labelSmall) },
-                                        leadingIcon = {
-                                            Icon(Icons.Default.Deselect, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        }
+                                        leadingIcon = { Icon(Icons.Default.Deselect, contentDescription = null, modifier = Modifier.size(14.dp)) }
                                     )
                                 }
                             }
 
-                            // Scan stats strip
+                            // Engine telemetry strip
                             summary?.let { s ->
                                 Text(
                                     text = buildString {
-                                        append("${s.totalScannedFiles} scanned · ${s.elapsedMillis} ms")
+                                        append("${s.totalScannedFiles} scanned · ${s.elapsedMillis} ms · ${s.workerThreads}T")
                                         if (s.prehashEliminated > 0) append(" · ${s.prehashEliminated} prehash-skipped")
                                         if (s.cacheHits > 0) append(" · ${s.cacheHits} cached")
                                     },
@@ -778,23 +884,40 @@ fun DuplicateFinderScreen(
                                     contentPadding = PaddingValues(bottom = 16.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    items(displayedGroups, key = { "${it.sha256}_${it.sizeBytes}" }) { group ->
-                                        DuplicateGroupCard(
-                                            group = group,
-                                            selectedPaths = selectedPaths,
-                                            dateFormatter = dateFormatter,
-                                            onTogglePath = { path ->
-                                                if (path !in group.referencePaths) {
-                                                    selectedPaths = if (path in selectedPaths) {
-                                                        selectedPaths - path
-                                                    } else {
-                                                        selectedPaths + path
+                                    if (config.mode.isGrouped) {
+                                        items(displayedGroups, key = { "${it.sha256}_${it.sizeBytes}" }) { group ->
+                                            DuplicateGroupCard(
+                                                group = group,
+                                                selectedPaths = selectedPaths,
+                                                dateFormatter = dateFormatter,
+                                                onTogglePath = { path ->
+                                                    if (path !in group.referencePaths) {
+                                                        selectedPaths = if (path in selectedPaths) selectedPaths - path else selectedPaths + path
                                                     }
-                                                }
-                                            },
-                                            onOpenEntry = onOpenEntry,
-                                            onJumpToFolder = onJumpToFolder
-                                        )
+                                                },
+                                                onCompareImages = if (group.files.count { it.category == FileCategory.IMAGES } >= 2) {
+                                                    { compareGroup = group }
+                                                } else null,
+                                                onOpenEntry = onOpenEntry,
+                                                onJumpToFolder = onJumpToFolder
+                                            )
+                                        }
+                                    } else {
+                                        items(displayedFlatItems, key = { it.entry.path }) { item ->
+                                            KrokietFlatItemRow(
+                                                item = item,
+                                                checked = item.entry.path in selectedPaths,
+                                                dateFormatter = dateFormatter,
+                                                onToggle = {
+                                                    if (!item.isReference) {
+                                                        val p = item.entry.path
+                                                        selectedPaths = if (p in selectedPaths) selectedPaths - p else selectedPaths + p
+                                                    }
+                                                },
+                                                onOpenEntry = onOpenEntry,
+                                                onJumpToFolder = onJumpToFolder
+                                            )
+                                        }
                                     }
                                 }
                                 HomeFastScrollbar(
@@ -813,6 +936,7 @@ fun DuplicateFinderScreen(
 
     if (showConfigSheet) {
         DuplicateConfigBottomSheet(
+            rootPath = rootPath,
             config = config,
             onClearCache = {
                 DuplicateFinderEngine.clearPersistentCache(context)
@@ -828,16 +952,38 @@ fun DuplicateFinderScreen(
         )
     }
 
+    compareGroup?.let { group ->
+        SideBySideImageCompareDialog(
+            group = group,
+            selectedPaths = selectedPaths,
+            dateFormatter = dateFormatter,
+            onToggleSelect = { path ->
+                if (path !in group.referencePaths) {
+                    selectedPaths = if (path in selectedPaths) selectedPaths - path else selectedPaths + path
+                }
+            },
+            onDismiss = { compareGroup = null }
+        )
+    }
+
     if (showPathSelectDialog) {
         SelectByPathDialog(
             onApply = { query, useRegex ->
                 showPathSelectDialog = false
-                val matched = DuplicateFinderEngine.selectByPathFilter(
-                    groups = displayedGroups,
-                    query = query,
-                    useRegex = useRegex,
-                    protectAtLeastOnePerGroup = true
-                )
+                val matched = if (config.mode.isGrouped) {
+                    DuplicateFinderEngine.selectByPathFilter(
+                        groups = displayedGroups,
+                        query = query,
+                        useRegex = useRegex,
+                        protectAtLeastOnePerGroup = true
+                    )
+                } else {
+                    DuplicateFinderEngine.selectFlatByPathFilter(
+                        items = displayedFlatItems,
+                        query = query,
+                        useRegex = useRegex
+                    )
+                }
                 selectedPaths = selectedPaths + matched
                 notify("Selected ${matched.size} matching ${if (matched.size == 1) "file" else "files"}")
             },
@@ -905,9 +1051,7 @@ fun DuplicateFinderScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showPermanentDeleteConfirm = false }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { showPermanentDeleteConfirm = false }) { Text("Cancel") }
             }
         )
     }
@@ -919,6 +1063,7 @@ private fun DuplicateGroupCard(
     selectedPaths: Set<String>,
     dateFormatter: SimpleDateFormat,
     onTogglePath: (String) -> Unit,
+    onCompareImages: (() -> Unit)?,
     onOpenEntry: ((FileEntry) -> Unit)?,
     onJumpToFolder: ((String) -> Unit)?
 ) {
@@ -956,15 +1101,36 @@ private fun DuplicateGroupCard(
                             text = group.matchLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
-                Text(
-                    text = "Save ${formatBytes(group.reclaimableBytes)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onCompareImages != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onCompareImages
+                        ) {
+                            Text(
+                                text = "Compare",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Save ${formatBytes(group.reclaimableBytes)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             group.files.forEachIndexed { idx, file ->
@@ -981,26 +1147,16 @@ private fun DuplicateGroupCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (isRef) {
-                        Icon(
-                            imageVector = Icons.Default.Shield,
-                            contentDescription = "Protected reference file",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Icon(Icons.Default.Shield, contentDescription = "Reference", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                     } else {
                         Icon(
                             imageVector = if (checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
                             contentDescription = null,
-                            tint = if (checked) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            tint = if (checked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp)
                         )
                     }
 
-                    // Thumbnail or file icon
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1021,75 +1177,30 @@ private fun DuplicateGroupCard(
                             )
                         } else {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.InsertDriveFile,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                Icon(Icons.Default.InsertDriveFile, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
 
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = file.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = File(file.path).parent ?: file.path,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${formatBytes(file.sizeBytes)} · ${dateFormatter.format(Date(file.lastModifiedMillis))}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
+                        Text(file.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(File(file.path).parent ?: file.path, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${formatBytes(file.sizeBytes)} · ${dateFormatter.format(Date(file.lastModifiedMillis))}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
 
                     if (isRef) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.inverseSurface
-                        ) {
-                            Text(
-                                text = "REF",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.inverseOnSurface,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                        Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.inverseSurface) {
+                            Text("REF", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                         }
                     } else if (idx == 0 && !checked && group.referencePaths.isEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest
-                        ) {
-                            Text(
-                                text = "Keep",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                        Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                            Text("Keep", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                         }
                     }
 
                     if (onJumpToFolder != null) {
-                        IconButton(
-                            onClick = { onJumpToFolder(file.path) },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.FolderOpen,
-                                contentDescription = "Open containing folder",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        IconButton(onClick = { onJumpToFolder(file.path) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = "Open folder", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -1099,40 +1210,221 @@ private fun DuplicateGroupCard(
 }
 
 @Composable
+private fun KrokietFlatItemRow(
+    item: KrokietFlatItem,
+    checked: Boolean,
+    dateFormatter: SimpleDateFormat,
+    onToggle: () -> Unit,
+    onOpenEntry: ((FileEntry) -> Unit)?,
+    onJumpToFolder: ((String) -> Unit)?
+) {
+    val context = LocalContext.current
+    val file = item.entry
+    val isMedia = file.category == FileCategory.IMAGES || file.category == FileCategory.VIDEOS
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !item.isReference, onClick = onToggle)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (item.isReference) {
+                Icon(Icons.Default.Shield, contentDescription = "Reference", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+            } else {
+                Icon(
+                    imageVector = if (checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                    contentDescription = null,
+                    tint = if (checked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clickable(enabled = onOpenEntry != null) { onOpenEntry?.invoke(file) }
+            ) {
+                if (isMedia) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(File(file.path))
+                            .size(96)
+                            .crossfade(false)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.InsertDriveFile, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(file.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${formatBytes(file.sizeBytes)} · ${dateFormatter.format(Date(file.lastModifiedMillis))}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Text(
+                    text = item.badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+
+            if (onJumpToFolder != null) {
+                IconButton(onClick = { onJumpToFolder(file.path) }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = "Open folder", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SideBySideImageCompareDialog(
+    group: DuplicateGroup,
+    selectedPaths: Set<String>,
+    dateFormatter: SimpleDateFormat,
+    onToggleSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val images = remember(group) { group.files.filter { it.category == FileCategory.IMAGES } }
+    if (images.size < 2) {
+        onDismiss()
+        return
+    }
+    var leftIndex by remember(group) { mutableIntStateOf(0) }
+    var rightIndex by remember(group) { mutableIntStateOf(1.coerceAtMost(images.lastIndex)) }
+    val left = images[leftIndex.coerceIn(0, images.lastIndex)]
+    val right = images[rightIndex.coerceIn(0, images.lastIndex)]
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Compare Images (${group.matchLabel})") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(left, right).forEach { entry ->
+                        val isRef = entry.path in group.referencePaths
+                        val isSel = entry.path in selectedPaths
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(File(entry.path))
+                                        .size(360)
+                                        .crossfade(false)
+                                        .build(),
+                                    contentDescription = entry.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Text(entry.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${formatBytes(entry.sizeBytes)} · ${dateFormatter.format(Date(entry.lastModifiedMillis))}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                            OutlinedButton(
+                                onClick = { onToggleSelect(entry.path) },
+                                enabled = !isRef,
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = when {
+                                        isRef -> "Protected"
+                                        isSel -> "Selected"
+                                        else -> "Select"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
+                if (images.size > 2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        TextButton(onClick = { leftIndex = (leftIndex + 1) % images.size }) {
+                            Text("Next Left (${leftIndex + 1}/${images.size})")
+                        }
+                        TextButton(onClick = { rightIndex = (rightIndex + 1) % images.size }) {
+                            Text("Next Right (${rightIndex + 1}/${images.size})")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
+    )
+}
+
+@Composable
 private fun DuplicateConfigRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(12.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DuplicateConfigBottomSheet(
+    rootPath: String,
     config: DuplicateScanConfig,
     onClearCache: () -> Unit,
     onApply: (DuplicateScanConfig, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var mode by remember { mutableStateOf(config.mode) }
     var checkMethod by remember { mutableStateOf(config.checkMethod) }
     var hashAlgo by remember { mutableStateOf(config.hashAlgorithm) }
+    var imgHashAlgo by remember { mutableStateOf(config.imageHashAlgorithm) }
     var simPreset by remember { mutableStateOf(config.imageSimilarityPreset) }
+    var bigFilesLimit by remember { mutableIntStateOf(config.bigFilesLimit) }
     var minSizeBytes by remember { mutableStateOf(config.minSizeBytes) }
     var maxSizeMbText by remember {
         mutableStateOf(config.maxSizeBytes?.let { (it / (1024L * 1024L)).toString() }.orEmpty())
@@ -1146,6 +1438,7 @@ private fun DuplicateConfigBottomSheet(
     var newIncludedInput by remember { mutableStateOf("") }
     var newExcludedInput by remember { mutableStateOf("") }
     var newReferenceInput by remember { mutableStateOf("") }
+    var pickerTarget by remember { mutableStateOf<String?>(null) } // "included", "reference", "excluded"
     var recursive by remember { mutableStateOf(config.recursive) }
     var includeHidden by remember { mutableStateOf(config.includeHidden) }
     var ignoreHardlinks by remember { mutableStateOf(config.ignoreHardlinks) }
@@ -1169,9 +1462,12 @@ private fun DuplicateConfigBottomSheet(
             excludedNamePatterns = parsedPatterns,
             allowedExtensions = parsedExts,
             categoryFilter = categoryFilter,
+            mode = mode,
             checkMethod = checkMethod,
             hashAlgorithm = hashAlgo,
+            imageHashAlgorithm = imgHashAlgo,
             imageSimilarityPreset = simPreset,
+            bigFilesLimit = bigFilesLimit,
             minSizeBytes = minSizeBytes,
             maxSizeBytes = parsedMax,
             recursive = recursive,
@@ -1195,102 +1491,76 @@ private fun DuplicateConfigBottomSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "Duplicate Scan Settings",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
+            Text("Scan Configuration", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 
-            // Check Method
-            Text("Check Method", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                DuplicateCheckMethod.entries.forEach { method ->
-                    FilterChip(
-                        selected = checkMethod == method,
-                        onClick = { checkMethod = method },
-                        label = { Text(method.label) }
-                    )
-                }
-            }
-
-            if (checkMethod == DuplicateCheckMethod.HASH) {
-                Text("Hash Algorithm", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    DuplicateHashAlgorithm.entries.forEach { algo ->
-                        FilterChip(
-                            selected = hashAlgo == algo,
-                            onClick = { hashAlgo = algo },
-                            label = { Text(algo.label) }
-                        )
+            if (mode == KrokietScanMode.DUPLICATES) {
+                Text("Check Method", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DuplicateCheckMethod.entries.forEach { method ->
+                        FilterChip(selected = checkMethod == method, onClick = { checkMethod = method }, label = { Text(method.label) })
                     }
                 }
-            } else if (checkMethod == DuplicateCheckMethod.SIMILAR_IMAGES) {
-                Text("Visual Similarity Threshold", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                if (checkMethod == DuplicateCheckMethod.HASH) {
+                    Text("Hash Algorithm", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DuplicateHashAlgorithm.entries.forEach { algo ->
+                            FilterChip(selected = hashAlgo == algo, onClick = { hashAlgo = algo }, label = { Text(algo.label) })
+                        }
+                    }
+                }
+            } else if (mode == KrokietScanMode.SIMILAR_IMAGES) {
+                Text("Perceptual Algorithm", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ImageHashAlgorithm.entries.forEach { algo ->
+                        FilterChip(selected = imgHashAlgo == algo, onClick = { imgHashAlgo = algo }, label = { Text(algo.label) })
+                    }
+                }
+                Text("Similarity Threshold", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ImageSimilarityPreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = simPreset == preset,
-                            onClick = { simPreset = preset },
-                            label = { Text(preset.label) }
-                        )
+                        FilterChip(selected = simPreset == preset, onClick = { simPreset = preset }, label = { Text(preset.label) })
+                    }
+                }
+            } else if (mode == KrokietScanMode.SIMILAR_VIDEOS) {
+                Text("Video Similarity Threshold", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ImageSimilarityPreset.entries.forEach { preset ->
+                        FilterChip(selected = simPreset == preset, onClick = { simPreset = preset }, label = { Text(preset.label) })
+                    }
+                }
+            } else if (mode == KrokietScanMode.BIG_FILES) {
+                Text("Max Results", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(50, 100, 250, 500).forEach { limit ->
+                        FilterChip(selected = bigFilesLimit == limit, onClick = { bigFilesLimit = limit }, label = { Text("Top $limit") })
                     }
                 }
             }
 
-            // Min / Max Size
-            Text("Minimum File Size", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val sizePresets = listOf(
-                0L to "Any",
-                1024L to "1 KB",
-                100L * 1024L to "100 KB",
-                1024L * 1024L to "1 MB",
-                10L * 1024L * 1024L to "10 MB"
-            )
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                sizePresets.forEach { (bytes, label) ->
-                    FilterChip(
-                        selected = minSizeBytes == bytes,
-                        onClick = { minSizeBytes = bytes },
-                        label = { Text(label) }
-                    )
+            if (mode != KrokietScanMode.EMPTY_FILES) {
+                Text("Minimum File Size", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val sizePresets = listOf(0L to "Any", 1024L to "1 KB", 100L * 1024L to "100 KB", 1024L * 1024L to "1 MB", 10L * 1024L * 1024L to "10 MB")
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    sizePresets.forEach { (bytes, label) ->
+                        FilterChip(selected = minSizeBytes == bytes, onClick = { minSizeBytes = bytes }, label = { Text(label) })
+                    }
                 }
+                OutlinedTextField(
+                    value = maxSizeMbText,
+                    onValueChange = { maxSizeMbText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Max file size (MB, optional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
-            OutlinedTextField(
-                value = maxSizeMbText,
-                onValueChange = { maxSizeMbText = it.filter { ch -> ch.isDigit() } },
-                label = { Text("Max file size (MB, optional)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Category & Extensions
-            if (checkMethod != DuplicateCheckMethod.SIMILAR_IMAGES) {
+            if (mode == KrokietScanMode.DUPLICATES || mode == KrokietScanMode.BIG_FILES) {
                 Text("Category Filter", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val catOptions = listOf(null, FileCategory.IMAGES, FileCategory.VIDEOS, FileCategory.AUDIO, FileCategory.DOCUMENTS, FileCategory.ARCHIVES, FileCategory.APKS)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     catOptions.forEach { cat ->
-                        FilterChip(
-                            selected = categoryFilter == cat,
-                            onClick = { categoryFilter = cat },
-                            label = { Text(cat?.label ?: "All") }
-                        )
+                        FilterChip(selected = categoryFilter == cat, onClick = { categoryFilter = cat }, label = { Text(cat?.label ?: "All") })
                     }
                 }
             }
@@ -1302,7 +1572,6 @@ private fun DuplicateConfigBottomSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
-
             OutlinedTextField(
                 value = excludedPatternsText,
                 onValueChange = { excludedPatternsText = it },
@@ -1311,13 +1580,13 @@ private fun DuplicateConfigBottomSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Directory lists: Included, Reference, Excluded
             DirectoryListEditor(
                 title = "Included Folders",
                 icon = Icons.Default.Folder,
                 paths = includedDirs,
                 input = newIncludedInput,
                 onInputChange = { newIncludedInput = it },
+                onBrowse = { pickerTarget = "included" },
                 onAdd = {
                     val p = newIncludedInput.trim()
                     if (p.isNotEmpty() && p !in includedDirs) {
@@ -1325,17 +1594,16 @@ private fun DuplicateConfigBottomSheet(
                         newIncludedInput = ""
                     }
                 },
-                onRemove = { path ->
-                    if (includedDirs.size > 1) includedDirs = includedDirs - path
-                }
+                onRemove = { path -> if (includedDirs.size > 1) includedDirs = includedDirs - path }
             )
 
             DirectoryListEditor(
-                title = "Reference Folders (Protected / Never Deleted)",
+                title = "Reference Folders (Protected)",
                 icon = Icons.Default.Shield,
                 paths = referenceDirs,
                 input = newReferenceInput,
                 onInputChange = { newReferenceInput = it },
+                onBrowse = { pickerTarget = "reference" },
                 onAdd = {
                     val p = newReferenceInput.trim()
                     if (p.isNotEmpty() && p !in referenceDirs) {
@@ -1352,6 +1620,7 @@ private fun DuplicateConfigBottomSheet(
                 paths = excludedDirs,
                 input = newExcludedInput,
                 onInputChange = { newExcludedInput = it },
+                onBrowse = { pickerTarget = "excluded" },
                 onAdd = {
                     val p = newExcludedInput.trim()
                     if (p.isNotEmpty() && p !in excludedDirs) {
@@ -1362,35 +1631,25 @@ private fun DuplicateConfigBottomSheet(
                 onRemove = { path -> excludedDirs = excludedDirs - path }
             )
 
-            // Switches
             DuplicateSwitchRow("Scan subfolders recursively", recursive) { recursive = it }
             DuplicateSwitchRow("Include hidden files & folders", includeHidden) { includeHidden = it }
-            DuplicateSwitchRow("Ignore hardlinked duplicates (same inode)", ignoreHardlinks) { ignoreHardlinks = it }
-            if (checkMethod == DuplicateCheckMethod.NAME || checkMethod == DuplicateCheckMethod.SIZE_AND_NAME) {
-                DuplicateSwitchRow("Case-sensitive file names", caseSensitiveName) { caseSensitiveName = it }
+            if (mode == KrokietScanMode.DUPLICATES) {
+                DuplicateSwitchRow("Ignore hardlinked duplicates (same inode)", ignoreHardlinks) { ignoreHardlinks = it }
+                if (checkMethod == DuplicateCheckMethod.NAME || checkMethod == DuplicateCheckMethod.SIZE_AND_NAME) {
+                    DuplicateSwitchRow("Case-sensitive file names", caseSensitiveName) { caseSensitiveName = it }
+                }
             }
-            if (referenceDirs.isNotEmpty()) {
+            if (referenceDirs.isNotEmpty() && mode.isGrouped) {
                 DuplicateSwitchRow("Only show groups matching a Reference folder", onlyGroupsWithRef) { onlyGroupsWithRef = it }
             }
-            DuplicateSwitchRow("Use persistent hash cache", usePersistentCache) { usePersistentCache = it }
+            DuplicateSwitchRow("Use bulk RAM-backed hash cache", usePersistentCache) { usePersistentCache = it }
 
-            OutlinedButton(
-                onClick = onClearCache,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            OutlinedButton(onClick = onClearCache, modifier = Modifier.fillMaxWidth()) {
                 Text("Clear Persistent Hash Cache")
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { onApply(buildUpdatedConfig(), false) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Save")
-                }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = { onApply(buildUpdatedConfig(), false) }, modifier = Modifier.weight(1f)) { Text("Save") }
                 Button(
                     onClick = { onApply(buildUpdatedConfig(), true) },
                     modifier = Modifier.weight(1.3f),
@@ -1398,12 +1657,108 @@ private fun DuplicateConfigBottomSheet(
                         containerColor = MaterialTheme.colorScheme.inverseSurface,
                         contentColor = MaterialTheme.colorScheme.inverseOnSurface
                     )
-                ) {
-                    Text("Apply & Scan")
-                }
+                ) { Text("Apply & Scan") }
             }
         }
     }
+
+    pickerTarget?.let { target ->
+        FolderPickerDialog(
+            initialPath = rootPath,
+            title = when (target) {
+                "included" -> "Add Included Folder"
+                "reference" -> "Add Reference Folder"
+                else -> "Add Excluded Folder"
+            },
+            onSelect = { chosen ->
+                when (target) {
+                    "included" -> if (chosen !in includedDirs) includedDirs = includedDirs + chosen
+                    "reference" -> if (chosen !in referenceDirs) referenceDirs = referenceDirs + chosen
+                    "excluded" -> if (chosen !in excludedDirs) excludedDirs = excludedDirs + chosen
+                }
+                pickerTarget = null
+            },
+            onDismiss = { pickerTarget = null }
+        )
+    }
+}
+
+@Composable
+private fun FolderPickerDialog(
+    initialPath: String,
+    title: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var currentDir by remember(initialPath) { mutableStateOf(File(initialPath)) }
+    val subfolders = remember(currentDir) {
+        currentDir.listFiles()
+            ?.filter { it.isDirectory && !it.name.startsWith(".") }
+            ?.sortedBy { it.name.lowercase(Locale.ROOT) }
+            ?: emptyList()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = currentDir.absolutePath,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+            ) {
+                val parent = currentDir.parentFile
+                if (parent != null && parent.canRead()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { currentDir = parent }
+                            .padding(vertical = 8.dp, horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.ArrowUpward, contentDescription = "Parent folder", modifier = Modifier.size(18.dp))
+                        Text(".. (Up)", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    items(subfolders, key = { it.absolutePath }) { dir ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { currentDir = dir }
+                                .padding(vertical = 8.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text(dir.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSelect(currentDir.absolutePath) }) {
+                Text("Select This Folder")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -1413,43 +1768,39 @@ private fun DirectoryListEditor(
     paths: List<String>,
     input: String,
     onInputChange: (String) -> Unit,
+    onBrowse: () -> Unit,
     onAdd: () -> Unit,
     onRemove: (String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = onBrowse, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Browse", style = MaterialTheme.typography.labelSmall)
+            }
+        }
         paths.forEach { path ->
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = path,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Text(path, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     IconButton(onClick = { onRemove(path) }, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Remove path", modifier = Modifier.size(16.dp))
                     }
                 }
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = input,
                 onValueChange = onInputChange,
@@ -1465,33 +1816,19 @@ private fun DirectoryListEditor(
 }
 
 @Composable
-private fun DuplicateSwitchRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
+private fun DuplicateSwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp),
+        modifier = Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f)
-        )
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
 @Composable
-private fun SelectByPathDialog(
-    onApply: (String, Boolean) -> Unit,
-    onDismiss: () -> Unit
-) {
+private fun SelectByPathDialog(onApply: (String, Boolean) -> Unit, onDismiss: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var useRegex by remember { mutableStateOf(false) }
     AlertDialog(
@@ -1507,38 +1844,22 @@ private fun SelectByPathDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 DuplicateSwitchRow("Treat as Regular Expression", useRegex) { useRegex = it }
-                Text(
-                    text = "At least one copy per group and all Reference files stay protected.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text("At least one copy per group and all Reference files stay protected.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onApply(query, useRegex) },
-                enabled = query.trim().isNotEmpty()
-            ) {
-                Text("Select Matches")
-            }
+            Button(onClick = { onApply(query, useRegex) }, enabled = query.trim().isNotEmpty()) { Text("Select Matches") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
 @Composable
-private fun MoveDuplicatesDialog(
-    defaultDest: String,
-    count: Int,
-    onConfirm: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
+private fun MoveDuplicatesDialog(defaultDest: String, count: Int, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
     var dest by remember { mutableStateOf(defaultDest) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Move $count duplicates") },
+        title = { Text("Move $count items") },
         text = {
             OutlinedTextField(
                 value = dest,
@@ -1549,15 +1870,8 @@ private fun MoveDuplicatesDialog(
             )
         },
         confirmButton = {
-            Button(
-                onClick = { onConfirm(dest.trim()) },
-                enabled = dest.trim().isNotEmpty()
-            ) {
-                Text("Move")
-            }
+            Button(onClick = { onConfirm(dest.trim()) }, enabled = dest.trim().isNotEmpty()) { Text("Move") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

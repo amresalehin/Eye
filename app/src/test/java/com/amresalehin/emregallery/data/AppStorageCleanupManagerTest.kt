@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.data
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.amresalehin.emregallery.face.FaceThumbnailHelper
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -116,7 +117,7 @@ class AppStorageCleanupManagerTest {
         // Populate rebuildable caches & temp files
         val preparedThumb = File(File(context.filesDir, "prepared_thumbnails").apply { mkdirs() }, "abc.webp")
             .apply { writeBytes(ByteArray(512) { 1 }) }
-        val faceThumb = File(File(context.filesDir, "face-thumbnails-v3").apply { mkdirs() }, "face.webp")
+        val faceThumb = File(FaceThumbnailHelper.cacheDirectory(context).apply { mkdirs() }, "face.webp")
             .apply { writeBytes(ByteArray(256) { 2 }) }
         val catalogBin = File(context.noBackupFilesDir, "media_catalog.bin")
             .apply { writeBytes(ByteArray(256) { 3 }) }

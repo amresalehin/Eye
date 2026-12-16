@@ -159,10 +159,13 @@ object FaceThumbnailHelper {
         canonicalBoundsTagByKey.clear()
     }
 
+    internal fun cacheDirectory(context: Context): File =
+        File(context.applicationContext.filesDir, DISK_CACHE_DIRECTORY)
+
     /** Clears both in-memory bitmaps and the persisted face-crop disk cache. Returns bytes freed. */
     fun clearDiskCache(context: Context): Long {
         clearCache()
-        val directory = File(context.applicationContext.filesDir, DISK_CACHE_DIRECTORY)
+        val directory = cacheDirectory(context)
         var freed = 0L
         synchronized(diskCacheLock) {
             if (directory.isDirectory) {

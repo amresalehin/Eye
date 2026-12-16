@@ -174,7 +174,7 @@ object AppStorageCleanupManager {
     private const val VAULT_PLAYBACK_TMP_DIR = "vault_playback_tmp"
     private const val BACKUP_STAGING_DIR = "emre_backup_staging"
     private const val BROWSER_BLOB_DIR = "browser_blob_captures"
-    private const val FACE_THUMBNAIL_DIR = "face-thumbnails-v3"
+    private const val RETIRED_FACE_THUMBNAIL_DIR = "face-thumbnails-v3"
     private const val BUFFALO_FACE_MODEL_DIR = "face-models/buffalo_l"
     private const val RETIRED_LOCAL_VLM_DIR = "models/local_vlm"
     private const val EXIF_CACHE_DB = ExifMetadataCache.DB_NAME
@@ -226,13 +226,17 @@ object AppStorageCleanupManager {
             }
         }
 
-        // Retired legacy VLM directory if still present.
-        val retiredVlm = File(appContext.filesDir, RETIRED_LOCAL_VLM_DIR)
-        if (retiredVlm.exists()) {
-            val stats = measurePath(retiredVlm)
-            if (runCatching { retiredVlm.deleteRecursively() }.getOrDefault(false)) {
-                freed += stats.first
-                removed += stats.second
+        // Retired legacy cache/model directories if still present.
+        listOf(
+            File(appContext.filesDir, RETIRED_LOCAL_VLM_DIR),
+            File(appContext.filesDir, RETIRED_FACE_THUMBNAIL_DIR)
+        ).forEach { retiredDir ->
+            if (retiredDir.exists()) {
+                val stats = measurePath(retiredDir)
+                if (runCatching { retiredDir.deleteRecursively() }.getOrDefault(false)) {
+                    freed += stats.first
+                    removed += stats.second
+                }
             }
         }
 
@@ -400,7 +404,7 @@ object AppStorageCleanupManager {
         val coilDir = File(context.cacheDir, COIL_DISK_CACHE_DIR)
         val coilBefore = measurePath(coilDir)
         val preparedBefore = measurePath(PreparedThumbnailCache.cacheDirectory(context))
-        val faceBefore = measurePath(File(context.filesDir, FACE_THUMBNAIL_DIR))
+        val faceBefore = measurePath(FaceThumbnailHelper.cacheDirectory(context))
 
         val clearedViaCoil = runCatching {
             val loader = Coil.imageLoader(context)
@@ -429,7 +433,7 @@ object AppStorageCleanupManager {
 
         val coilAfter = measurePath(coilDir)
         val preparedAfter = measurePath(PreparedThumbnailCache.cacheDirectory(context))
-        val faceAfter = measurePath(File(context.filesDir, FACE_THUMBNAIL_DIR))
+        val faceAfter = measurePath(FaceThumbnailHelper.cacheDirectory(context))
 
         return StorageCleanupResult(
             bytesFreed = (coilBefore.first - coilAfter.first).coerceAtLeast(0L) +
@@ -616,6 +620,7 @@ object AppStorageCleanupManager {
         targets += File(context.cacheDir, VAULT_PLAYBACK_TMP_DIR)
         targets += File(context.filesDir, BROWSER_BLOB_DIR)
         targets += File(context.filesDir, RETIRED_LOCAL_VLM_DIR)
+        targets += File(context.filesDir, RETIRED_FACE_THUMBNAIL_DIR)
         targets += PreparedThumbnailCache.legacyCacheDirectory(context)
 
         val cacheRoots = LinkedHashSet<File>()
@@ -640,7 +645,7 @@ object AppStorageCleanupManager {
         val targets = listOf(
             File(context.cacheDir, COIL_DISK_CACHE_DIR),
             PreparedThumbnailCache.cacheDirectory(context),
-            File(context.filesDir, FACE_THUMBNAIL_DIR)
+            FaceThumbnailHelper.cacheDirectory(context)
         )
         return measurePaths(targets)
     }

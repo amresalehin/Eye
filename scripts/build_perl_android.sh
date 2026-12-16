@@ -108,6 +108,7 @@ for ABI in "${ABI_LIST[@]}"; do
 
   make crosspatch
   patch -p1 --forward -i "$ROOT_DIR/scripts/patches/perl-android-bionic-locale.patch"
+  python3 "$ROOT_DIR/scripts/patch_perl_android_bionic.py" "$BUILD_SRC/locale.c"
   make -j"$(nproc)" libperl.a
   make -j"$(nproc)" dynaloader
   make -j"$(nproc)" nonxs_ext || true

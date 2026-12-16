@@ -320,7 +320,8 @@ object XmpCodec {
         state: String = "",
         country: String = "",
         faceRegions: List<XmpFaceRegion> = emptyList(),
-        creatorTool: String = "Emre Gallery"
+        creatorTool: String = "Emre Gallery",
+        customProperties: Map<String, String> = emptyMap()
     ): String {
         val sb = StringBuilder(1024)
         sb.append("<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n")
@@ -335,6 +336,27 @@ object XmpCodec {
         if (faceRegions.isNotEmpty()) {
             sb.append("\n      xmlns:mwg-rs=\"http://www.metadataworkinggroup.com/schemas/regions/\"")
             sb.append("\n      xmlns:stArea=\"http://ns.adobe.com/xmp/sType/Area#\"")
+        }
+        val cleanCustom = customProperties.entries
+            .mapNotNull { (k, v) ->
+                val ck = k.trim()
+                val cv = v.trim()
+                if (ck.isEmpty() || cv.isEmpty()) null else ck to cv
+            }
+        val knownPrefixes = setOf("dc", "xmp", "photoshop", "exif", "iptc4xmpcore", "mwg-rs", "starea")
+        val extraPrefixes = cleanCustom.map { it.first.substringBefore(':', "emre").lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() && it !in knownPrefixes }
+            .distinct()
+        for (prefix in extraPrefixes) {
+            val uri = when (prefix) {
+                "aux" -> "http://ns.adobe.com/exif/1.0/aux/"
+                "tiff" -> "http://ns.adobe.com/tiff/1.0/"
+                "exifex" -> "http://cipa.jp/exif/1.0/"
+                "xmprights" -> "http://ns.adobe.com/xap/1.0/rights/"
+                "lr" -> "http://ns.adobe.com/lightroom/1.0/"
+                else -> "http://ns.amresalehin.com/emre/1.0/$prefix/"
+            }
+            sb.append("\n      xmlns:$prefix=\"$uri\"")
         }
         if (creatorTool.isNotBlank()) {
             sb.append("\n      xmp:CreatorTool=\"${escapeXml(creatorTool)}\"")
@@ -367,6 +389,13 @@ object XmpCodec {
             val absAlt = kotlin.math.abs(altitudeMeters)
             sb.append("\n      exif:GPSAltitude=\"${(absAlt * 100.0).toLong()}/100\"")
             sb.append("\n      exif:GPSAltitudeRef=\"$ref\"")
+        }
+        val xmlNameRegex = Regex("^[A-Za-z_][A-Za-z0-9._-]*(:[A-Za-z_][A-Za-z0-9._-]*)?$")
+        for ((rawKey, rawVal) in cleanCustom) {
+            val qualifiedKey = if (rawKey.contains(':')) rawKey else "emre:$rawKey"
+            if (xmlNameRegex.matches(qualifiedKey)) {
+                sb.append("\n      $qualifiedKey=\"${escapeXml(rawVal)}\"")
+            }
         }
         sb.append(">\n")
 

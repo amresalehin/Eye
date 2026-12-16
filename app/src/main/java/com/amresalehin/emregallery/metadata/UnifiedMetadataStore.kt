@@ -299,6 +299,40 @@ class UnifiedMetadataStore(context: Context) :
         return MetadataAuditSummary(total, missingDate, conflicts, gps, c2pa, sidecar, takeout, hdr)
     }
 
+    enum class AuditFilterBucket(val label: String) {
+        ALL_INDEXED("Indexed items"),
+        MISSING_DATE("Missing date"),
+        WITH_GPS("With GPS"),
+        HDR_VIDEOS("HDR videos"),
+        WITH_C2PA("C2PA credentials"),
+        WITH_SIDECAR(".xmp sidecars"),
+        WITH_TAKEOUT("Takeout JSON"),
+        CONFLICTS("Metadata conflicts")
+    }
+
+    fun queryUrisForAuditBucket(bucket: AuditFilterBucket, limit: Int = 500): List<String> {
+        val where = when (bucket) {
+            AuditFilterBucket.ALL_INDEXED -> "1 = 1"
+            AuditFilterBucket.MISSING_DATE -> "capture_date_millis IS NULL OR capture_date_millis <= 0"
+            AuditFilterBucket.WITH_GPS -> "latitude IS NOT NULL AND longitude IS NOT NULL"
+            AuditFilterBucket.HDR_VIDEOS -> "video_hdr_format != '' AND video_hdr_format != 'SDR'"
+            AuditFilterBucket.WITH_C2PA -> "has_c2pa = 1"
+            AuditFilterBucket.WITH_SIDECAR -> "has_sidecar_xmp = 1"
+            AuditFilterBucket.WITH_TAKEOUT -> "has_takeout_json = 1"
+            AuditFilterBucket.CONFLICTS -> "has_conflict = 1"
+        }
+        val uris = ArrayList<String>()
+        runCatching {
+            readableDatabase.rawQuery(
+                "SELECT media_uri FROM $TABLE_METADATA WHERE $where LIMIT ?",
+                arrayOf(limit.coerceAtLeast(1).toString())
+            ).use { c ->
+                while (c.moveToNext()) uris.add(c.getString(0))
+            }
+        }
+        return uris
+    }
+
     private fun upsertInternal(db: SQLiteDatabase, m: UnifiedMediaMetadata) {
         val cv = ContentValues().apply {
             put("media_uri", m.mediaUri)

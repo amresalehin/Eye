@@ -95,19 +95,25 @@ object MetadataWriteEngine {
             return MetadataWriteOutcome.NeedsC2paConfirmation(item.uri, current.c2pa)
         }
 
-        // Compute target merged values
-        val newTitle = patch.title ?: current.title
-        val newDescription = patch.description ?: current.description
-        val newAuthor = patch.author ?: current.author
-        val newCopyright = patch.copyright ?: current.copyright
+        // Compute target merged values (respecting strip directives first, then explicit overrides)
+        val stripAll = patch.stripAllMetadata
+        val stripCam = stripAll || patch.stripCameraIdentifiers
+        val stripDates = stripAll || patch.stripDates
+        val clearGpsEffective = stripAll || patch.clearGps
+
+        val newTitle = patch.title ?: if (stripAll) "" else current.title
+        val newDescription = patch.description ?: if (stripAll) "" else current.description
+        val newAuthor = patch.author ?: if (stripCam) "" else current.author
+        val newCopyright = patch.copyright ?: if (stripAll && !patch.preserveCopyrightOnStrip) "" else current.copyright
         val newRating = when {
-            patch.clearRating -> null
+            patch.clearRating || stripAll -> null
             patch.rating != null -> patch.rating.coerceIn(0, 5)
             else -> current.rating
         }
-        val newLabel = patch.label ?: current.label
+        val newLabel = patch.label ?: if (stripAll) "" else current.label
         val newKeywords = when {
             patch.keywordsReplace != null -> patch.keywordsReplace.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            stripAll -> emptyList()
             else -> {
                 val set = LinkedHashSet(current.keywords)
                 patch.keywordsRemove.forEach { rem -> set.removeAll { it.equals(rem.trim(), ignoreCase = true) } }
@@ -115,33 +121,49 @@ object MetadataWriteEngine {
                 set.toList()
             }
         }
-        val newCity = patch.city ?: current.city
-        val newState = patch.state ?: current.state
-        val newCountry = patch.country ?: current.country
+        val newCity = patch.city ?: if (stripAll) "" else current.city
+        val newState = patch.state ?: if (stripAll) "" else current.state
+        val newCountry = patch.country ?: if (stripAll) "" else current.country
 
+        val newMake = patch.make ?: if (stripCam) "" else current.make
+        val newModel = patch.model ?: if (stripCam) "" else current.model
+        val newLens = patch.lensModel ?: if (stripCam) "" else current.lens
+        val newSoftware = patch.software ?: if (stripCam) "" else current.software
+        val newOrientation = patch.orientation ?: if (stripAll && !patch.preserveOrientationOnStrip) 1 else current.orientation
+        val newIso = patch.iso ?: if (stripAll) null else current.iso
+        val newAperture = patch.aperture ?: if (stripAll) null else current.aperture
+        val newShutter = patch.shutterSeconds ?: if (stripAll) null else current.shutterSeconds
+        val newFocalLength = patch.focalLengthMm ?: if (stripAll) null else current.focalLengthMm
+        val newFocalLength35 = patch.focalLength35mm ?: if (stripAll) null else current.focalLength35mm
+        val newExposureBias = patch.exposureBiasEv ?: if (stripAll) null else current.exposureBiasEv
+
+        val fileMtimeMillis = resolveDirectWritableFile(item)?.lastModified()?.takeIf { it > 0L }
+            ?: (item.dateModifiedSeconds * 1000L).takeIf { it > 0L }
         val baseDate = current.captureDateMillis
             ?: item.dateTakenMillis.takeIf { it > 0L }
-            ?: (item.dateModifiedSeconds * 1000L).takeIf { it > 0L }
+            ?: fileMtimeMillis
         val newDateMillis: Long? = when {
             patch.setCaptureDateMillis != null -> patch.setCaptureDateMillis
+            patch.syncExifFromFileMtime && fileMtimeMillis != null -> fileMtimeMillis
             patch.shiftCaptureDateMillis != null && patch.shiftCaptureDateMillis != 0L ->
                 baseDate?.plus(patch.shiftCaptureDateMillis)
+            stripDates -> null
             else -> current.captureDateMillis
         }
-        val newOffset = patch.setTimezoneOffset ?: current.offsetTimeOriginal
+        val newOffset = patch.setTimezoneOffset ?: if (stripDates) "" else current.offsetTimeOriginal
 
         val newLat: Double? = when {
-            patch.clearGps -> null
+            clearGpsEffective -> null
             patch.setLatitude != null && patch.setLongitude != null -> patch.setLatitude
             else -> current.latitude
         }
         val newLon: Double? = when {
-            patch.clearGps -> null
+            clearGpsEffective -> null
             patch.setLatitude != null && patch.setLongitude != null -> patch.setLongitude
             else -> current.longitude
         }
         val newAlt: Double? = when {
-            patch.clearGps -> null
+            clearGpsEffective -> null
             patch.setAltitudeMeters != null -> patch.setAltitudeMeters
             else -> current.altitudeMeters
         }
@@ -182,7 +204,22 @@ object MetadataWriteEngine {
         var wroteSidecar = false
 
         // 1. Embedded EXIF write (lossless via ExifInterface)
-        if (willWriteEmbedded && supportsLosslessEmbeddedWrite(item)) {
+        val onlySyncFileMtime = patch.syncFileMtimeToExif && !patch.syncExifFromFileMtime &&
+            patch.title == null && patch.description == null && patch.author == null &&
+            patch.copyright == null && patch.rating == null && !patch.clearRating &&
+            patch.label == null && patch.keywordsAdd.isEmpty() && patch.keywordsRemove.isEmpty() &&
+            patch.keywordsReplace == null && patch.setCaptureDateMillis == null &&
+            (patch.shiftCaptureDateMillis == null || patch.shiftCaptureDateMillis == 0L) &&
+            patch.setTimezoneOffset == null && patch.setLatitude == null && !patch.clearGps &&
+            patch.make == null && patch.model == null && patch.lensMake == null &&
+            patch.lensModel == null && patch.software == null && patch.userComment == null &&
+            patch.cameraOwner == null && patch.orientation == null && patch.iso == null &&
+            patch.aperture == null && patch.shutterSeconds == null && patch.focalLengthMm == null &&
+            patch.focalLength35mm == null && patch.exposureBiasEv == null &&
+            patch.rawExifTags.isEmpty() && patch.rawXmpProperties.isEmpty() &&
+            !stripAll && !patch.stripCameraIdentifiers && !patch.stripDates && !patch.stripNonExifSegments
+
+        if (!onlySyncFileMtime && willWriteEmbedded && supportsLosslessEmbeddedWrite(item)) {
             val embeddedResult = writeEmbeddedExif(
                 context = context,
                 item = item,
@@ -195,7 +232,8 @@ object MetadataWriteEngine {
                 latitude = newLat,
                 longitude = newLon,
                 altitudeMeters = newAlt,
-                clearGps = patch.clearGps
+                clearGps = clearGpsEffective,
+                patch = patch
             )
             if (embeddedResult.isFailure) {
                 val err = embeddedResult.exceptionOrNull()
@@ -214,9 +252,24 @@ object MetadataWriteEngine {
         val needsXmpSidecarForFields = newRating != current.rating || newLabel != current.label ||
             newKeywords != current.keywords || newCity != current.city ||
             newState != current.state || newCountry != current.country ||
-            (patch.clearRating && current.rating != null)
-        if (!skipSidecarWrite && (willWriteSidecar || needsXmpSidecarForFields || !wroteEmbedded)) {
+            (patch.clearRating && current.rating != null) ||
+            patch.rawXmpProperties.isNotEmpty()
+        if (!onlySyncFileMtime && !skipSidecarWrite && !stripAll && (willWriteSidecar || needsXmpSidecarForFields || !wroteEmbedded)) {
             val dateIso = newDateMillis?.let { UnifiedMetadataExtractor.formatIsoUtc(it) }.orEmpty()
+            val mergedCustomXmp = LinkedHashMap<String, String>()
+            SidecarSyncManager.readSidecarXmp(context, item)?.second?.rawProperties?.let { existing ->
+                existing.forEach { (k, v) ->
+                    val lk = k.lowercase(Locale.ROOT)
+                    if (lk.startsWith("emre:") || lk.startsWith("aux:") || lk.startsWith("photoshop:headline") ||
+                        lk.startsWith("photoshop:credit") || lk.startsWith("photoshop:source")
+                    ) {
+                        mergedCustomXmp[k] = v
+                    }
+                }
+            }
+            patch.rawXmpProperties.forEach { (k, v) ->
+                if (v.isNullOrBlank()) mergedCustomXmp.remove(k) else mergedCustomXmp[k] = v
+            }
             val xmpXml = XmpCodec.serializeXmp(
                 title = newTitle,
                 description = newDescription,
@@ -231,7 +284,8 @@ object MetadataWriteEngine {
                 altitudeMeters = newAlt,
                 city = newCity,
                 state = newState,
-                country = newCountry
+                country = newCountry,
+                customProperties = mergedCustomXmp
             )
             val sidecarRes = SidecarSyncManager.writeSidecarXmp(context, item, xmpXml)
             if (sidecarRes.isSuccess) {
@@ -250,13 +304,24 @@ object MetadataWriteEngine {
             )
         }
 
-        // 3. Sync MediaStore DATE_TAKEN & file mtime when capture date changed
-        if (newDateMillis != null && newDateMillis != current.captureDateMillis) {
+        // 3. Sync MediaStore DATE_TAKEN & file mtime when capture date changed or explicitly requested
+        if (newDateMillis != null && (newDateMillis != current.captureDateMillis || patch.syncFileMtimeToExif)) {
             syncMediaStoreDate(context, item, newDateMillis)
         }
 
         // 4. Refresh caches (UnifiedMetadataStore, PhotoMapLocationCache, ExifMetadataCache) & notify UI
         val updated = current.copy(
+            make = newMake,
+            model = newModel,
+            lens = newLens,
+            software = newSoftware,
+            orientation = newOrientation,
+            iso = newIso,
+            aperture = newAperture,
+            shutterSeconds = newShutter,
+            focalLengthMm = newFocalLength,
+            focalLength35mm = newFocalLength35,
+            exposureBiasEv = newExposureBias,
             title = newTitle,
             description = newDescription,
             author = newAuthor,
@@ -265,7 +330,11 @@ object MetadataWriteEngine {
             label = newLabel,
             keywords = newKeywords,
             captureDateMillis = newDateMillis,
-            captureDateSource = if (wroteSidecar) MetadataSource.XMP_SIDECAR else MetadataSource.EXIF_ORIGINAL,
+            captureDateSource = when {
+                newDateMillis == null -> MetadataSource.UNKNOWN
+                wroteSidecar -> MetadataSource.XMP_SIDECAR
+                else -> MetadataSource.EXIF_ORIGINAL
+            },
             offsetTimeOriginal = newOffset,
             latitude = newLat,
             longitude = newLon,
@@ -277,7 +346,7 @@ object MetadataWriteEngine {
             state = newState,
             country = newCountry,
             hasSidecarXmp = current.hasSidecarXmp || wroteSidecar,
-            hasXmp = current.hasXmp || wroteSidecar
+            hasXmp = if (stripAll || patch.stripNonExifSegments) false else (current.hasXmp || wroteSidecar)
         )
         UnifiedMetadataStore.getInstance(context).save(updated)
         PhotoMapLocationCache.getInstance(context).save(
@@ -425,6 +494,71 @@ object MetadataWriteEngine {
         }
     }
 
+    private val STRIP_GPS_TAGS = listOf(
+        ExifInterface.TAG_GPS_LATITUDE,
+        ExifInterface.TAG_GPS_LATITUDE_REF,
+        ExifInterface.TAG_GPS_LONGITUDE,
+        ExifInterface.TAG_GPS_LONGITUDE_REF,
+        ExifInterface.TAG_GPS_ALTITUDE,
+        ExifInterface.TAG_GPS_ALTITUDE_REF,
+        ExifInterface.TAG_GPS_TIMESTAMP,
+        ExifInterface.TAG_GPS_DATESTAMP,
+        ExifInterface.TAG_GPS_PROCESSING_METHOD,
+        ExifInterface.TAG_GPS_AREA_INFORMATION,
+        ExifInterface.TAG_GPS_IMG_DIRECTION,
+        ExifInterface.TAG_GPS_IMG_DIRECTION_REF,
+        ExifInterface.TAG_GPS_SPEED,
+        ExifInterface.TAG_GPS_SPEED_REF,
+        ExifInterface.TAG_GPS_DEST_LATITUDE,
+        ExifInterface.TAG_GPS_DEST_LONGITUDE
+    )
+
+    private val STRIP_CAMERA_TAGS = listOf(
+        ExifInterface.TAG_MAKE,
+        ExifInterface.TAG_MODEL,
+        ExifInterface.TAG_LENS_MAKE,
+        ExifInterface.TAG_LENS_MODEL,
+        ExifInterface.TAG_LENS_SERIAL_NUMBER,
+        ExifInterface.TAG_BODY_SERIAL_NUMBER,
+        ExifInterface.TAG_CAMERA_OWNER_NAME,
+        ExifInterface.TAG_SOFTWARE,
+        ExifInterface.TAG_MAKER_NOTE,
+        ExifInterface.TAG_USER_COMMENT,
+        ExifInterface.TAG_ARTIST,
+        ExifInterface.TAG_IMAGE_UNIQUE_ID
+    )
+
+    private val STRIP_DATE_TAGS = listOf(
+        ExifInterface.TAG_DATETIME,
+        ExifInterface.TAG_DATETIME_ORIGINAL,
+        ExifInterface.TAG_DATETIME_DIGITIZED,
+        "OffsetTime",
+        "OffsetTimeOriginal",
+        "OffsetTimeDigitized",
+        ExifInterface.TAG_SUBSEC_TIME,
+        ExifInterface.TAG_SUBSEC_TIME_ORIGINAL,
+        ExifInterface.TAG_SUBSEC_TIME_DIGITIZED
+    )
+
+    private val STRIP_EXPOSURE_TAGS = listOf(
+        ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+        ExifInterface.TAG_F_NUMBER,
+        ExifInterface.TAG_EXPOSURE_TIME,
+        ExifInterface.TAG_FOCAL_LENGTH,
+        ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
+        ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
+        ExifInterface.TAG_METERING_MODE,
+        ExifInterface.TAG_EXPOSURE_PROGRAM,
+        ExifInterface.TAG_FLASH,
+        ExifInterface.TAG_WHITE_BALANCE,
+        ExifInterface.TAG_JPEG_INTERCHANGE_FORMAT,
+        ExifInterface.TAG_JPEG_INTERCHANGE_FORMAT_LENGTH,
+        ExifInterface.TAG_THUMBNAIL_IMAGE_LENGTH,
+        ExifInterface.TAG_THUMBNAIL_IMAGE_WIDTH,
+        ExifInterface.TAG_THUMBNAIL_ORIENTATION,
+        ExifInterface.TAG_XMP
+    )
+
     private fun writeEmbeddedExif(
         context: Context,
         item: MediaItem,
@@ -437,12 +571,21 @@ object MetadataWriteEngine {
         latitude: Double?,
         longitude: Double?,
         altitudeMeters: Double?,
-        clearGps: Boolean
+        clearGps: Boolean,
+        patch: MetadataEditPatch
     ): Result<Unit> = runCatching {
         val uri = Uri.parse(item.uri)
         val directFile = resolveDirectWritableFile(item)
-        val exif = if (directFile != null && directFile.canWrite()) {
-            ExifInterface(directFile.absolutePath)
+        if (directFile != null && directFile.canWrite()) {
+            val exif = ExifInterface(directFile.absolutePath)
+            applyExifAttributes(
+                exif, title, description, author, copyright,
+                captureDateMillis, offsetTime, latitude, longitude, altitudeMeters, clearGps, patch
+            )
+            exif.saveAttributes()
+            if (patch.stripAllMetadata || patch.stripNonExifSegments) {
+                stripNonExifSegmentsInPlace(directFile, item.name, patch.preserveCopyrightOnStrip)
+            }
         } else {
             val pfd = context.contentResolver.openFileDescriptor(uri, "rw")
                 ?: throw SecurityException("Cannot open writable descriptor for ${item.name}")
@@ -450,17 +593,27 @@ object MetadataWriteEngine {
                 val e = ExifInterface(it.fileDescriptor)
                 applyExifAttributes(
                     e, title, description, author, copyright,
-                    captureDateMillis, offsetTime, latitude, longitude, altitudeMeters, clearGps
+                    captureDateMillis, offsetTime, latitude, longitude, altitudeMeters, clearGps, patch
                 )
                 e.saveAttributes()
-                return@runCatching
             }
         }
-        applyExifAttributes(
-            exif, title, description, author, copyright,
-            captureDateMillis, offsetTime, latitude, longitude, altitudeMeters, clearGps
-        )
-        exif.saveAttributes()
+    }
+
+    private fun stripNonExifSegmentsInPlace(file: File, fileName: String, preserveCopyright: Boolean) {
+        runCatching {
+            val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val original = file.readBytes()
+            val stripped = when (ext) {
+                "jpg", "jpeg" -> MetadataPrivacyScrubber.stripJpegNonExifMetadataBytes(original)
+                "png" -> MetadataPrivacyScrubber.stripPngTextMetadataBytes(original, preserveCopyright)
+                "webp" -> MetadataPrivacyScrubber.stripWebpXmpChunkBytes(original)
+                else -> null
+            }
+            if (stripped != null) {
+                file.writeBytes(stripped)
+            }
+        }
     }
 
     private fun applyExifAttributes(
@@ -474,12 +627,87 @@ object MetadataWriteEngine {
         latitude: Double?,
         longitude: Double?,
         altitudeMeters: Double?,
-        clearGps: Boolean
+        clearGps: Boolean,
+        patch: MetadataEditPatch
     ) {
-        exif.setAttribute("DocumentName", title.takeIf { it.isNotBlank() })
-        exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, description.takeIf { it.isNotBlank() })
-        exif.setAttribute(ExifInterface.TAG_ARTIST, author.takeIf { it.isNotBlank() })
-        exif.setAttribute(ExifInterface.TAG_COPYRIGHT, copyright.takeIf { it.isNotBlank() })
+        val preservedOrientation = if (patch.stripAllMetadata && patch.preserveOrientationOnStrip) {
+            exif.getAttribute(ExifInterface.TAG_ORIENTATION)
+        } else null
+        val preservedCopyright = if (patch.stripAllMetadata && patch.preserveCopyrightOnStrip) {
+            exif.getAttribute(ExifInterface.TAG_COPYRIGHT)
+        } else null
+
+        if (patch.stripAllMetadata) {
+            STRIP_GPS_TAGS.forEach { exif.setAttribute(it, null) }
+            STRIP_CAMERA_TAGS.forEach { exif.setAttribute(it, null) }
+            STRIP_DATE_TAGS.forEach { exif.setAttribute(it, null) }
+            STRIP_EXPOSURE_TAGS.forEach { exif.setAttribute(it, null) }
+            exif.setAttribute("DocumentName", null)
+            exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, null)
+            exif.setAttribute(ExifInterface.TAG_COPYRIGHT, null)
+            if (!preservedOrientation.isNullOrBlank()) {
+                exif.setAttribute(ExifInterface.TAG_ORIENTATION, preservedOrientation)
+            }
+            if (!preservedCopyright.isNullOrBlank()) {
+                exif.setAttribute(ExifInterface.TAG_COPYRIGHT, preservedCopyright)
+            }
+        } else {
+            if (patch.stripCameraIdentifiers) {
+                STRIP_CAMERA_TAGS.forEach { exif.setAttribute(it, null) }
+            }
+            if (patch.stripDates) {
+                STRIP_DATE_TAGS.forEach { exif.setAttribute(it, null) }
+            }
+        }
+
+        if (!patch.stripAllMetadata || patch.title != null) {
+            exif.setAttribute("DocumentName", title.takeIf { it.isNotBlank() })
+        }
+        if (!patch.stripAllMetadata || patch.description != null) {
+            exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, description.takeIf { it.isNotBlank() })
+        }
+        if ((!patch.stripAllMetadata && !patch.stripCameraIdentifiers) || patch.author != null) {
+            exif.setAttribute(ExifInterface.TAG_ARTIST, author.takeIf { it.isNotBlank() })
+        }
+        if (!patch.stripAllMetadata || patch.copyright != null) {
+            exif.setAttribute(ExifInterface.TAG_COPYRIGHT, copyright.takeIf { it.isNotBlank() })
+        }
+
+        // Camera, lens, exposure & technical fields
+        patch.make?.let { exif.setAttribute(ExifInterface.TAG_MAKE, it.takeIf { s -> s.isNotBlank() }) }
+        patch.model?.let { exif.setAttribute(ExifInterface.TAG_MODEL, it.takeIf { s -> s.isNotBlank() }) }
+        patch.lensMake?.let { exif.setAttribute(ExifInterface.TAG_LENS_MAKE, it.takeIf { s -> s.isNotBlank() }) }
+        patch.lensModel?.let { exif.setAttribute(ExifInterface.TAG_LENS_MODEL, it.takeIf { s -> s.isNotBlank() }) }
+        patch.software?.let { exif.setAttribute(ExifInterface.TAG_SOFTWARE, it.takeIf { s -> s.isNotBlank() }) }
+        patch.userComment?.let { exif.setAttribute(ExifInterface.TAG_USER_COMMENT, it.takeIf { s -> s.isNotBlank() }) }
+        patch.cameraOwner?.let { exif.setAttribute(ExifInterface.TAG_CAMERA_OWNER_NAME, it.takeIf { s -> s.isNotBlank() }) }
+        patch.orientation?.let { exif.setAttribute(ExifInterface.TAG_ORIENTATION, it.coerceIn(1, 8).toString()) }
+        patch.iso?.let { exif.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, it.coerceAtLeast(1).toString()) }
+        patch.aperture?.let {
+            if (it.isFinite() && it > 0.0) {
+                exif.setAttribute(ExifInterface.TAG_F_NUMBER, String.format(Locale.US, "%.2f", it))
+            }
+        }
+        patch.shutterSeconds?.let {
+            if (it.isFinite() && it > 0.0) {
+                exif.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, String.format(Locale.US, "%.6f", it))
+            }
+        }
+        patch.focalLengthMm?.let {
+            if (it.isFinite() && it > 0.0) {
+                exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, "${(it * 100.0).toLong()}/100")
+            }
+        }
+        patch.focalLength35mm?.let {
+            if (it > 0) {
+                exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, it.toString())
+            }
+        }
+        patch.exposureBiasEv?.let {
+            if (it.isFinite()) {
+                exif.setAttribute(ExifInterface.TAG_EXPOSURE_BIAS_VALUE, String.format(Locale.US, "%.2f", it))
+            }
+        }
 
         if (captureDateMillis != null && captureDateMillis > 0L) {
             val fmt = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).apply {
@@ -497,16 +725,19 @@ object MetadataWriteEngine {
         }
 
         if (clearGps) {
-            exif.setAttribute(ExifInterface.TAG_GPS_LATITUDE, null)
-            exif.setAttribute(ExifInterface.TAG_GPS_LATITUDE_REF, null)
-            exif.setAttribute(ExifInterface.TAG_GPS_LONGITUDE, null)
-            exif.setAttribute(ExifInterface.TAG_GPS_LONGITUDE_REF, null)
-            exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE, null)
-            exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE_REF, null)
+            STRIP_GPS_TAGS.forEach { exif.setAttribute(it, null) }
         } else if (latitude != null && longitude != null) {
             exif.setLatLong(latitude, longitude)
             if (altitudeMeters != null && altitudeMeters.isFinite()) {
                 exif.setAltitude(altitudeMeters)
+            }
+        }
+
+        // Apply arbitrary ExifTool raw EXIF tag overrides last so explicit raw tags win
+        for ((tagKey, rawValue) in patch.rawExifTags) {
+            val cleanKey = tagKey.trim()
+            if (cleanKey.isNotEmpty()) {
+                exif.setAttribute(cleanKey, rawValue?.takeIf { it.isNotEmpty() })
             }
         }
     }
@@ -535,14 +766,20 @@ object MetadataWriteEngine {
 
     fun summarizePatch(patch: MetadataEditPatch): String {
         val parts = ArrayList<String>()
+        if (patch.stripAllMetadata) parts.add("Strip all metadata")
+        if (patch.stripCameraIdentifiers && !patch.stripAllMetadata) parts.add("Strip camera IDs")
+        if (patch.stripDates && !patch.stripAllMetadata) parts.add("Strip dates")
+        if (patch.stripNonExifSegments && !patch.stripAllMetadata) parts.add("Strip XMP/IPTC")
         if (patch.setCaptureDateMillis != null) parts.add("Set date")
+        if (patch.syncExifFromFileMtime) parts.add("EXIF date ← file time")
+        if (patch.syncFileMtimeToExif) parts.add("File time ← EXIF date")
         if (patch.shiftCaptureDateMillis != null && patch.shiftCaptureDateMillis != 0L) {
             val mins = abs(patch.shiftCaptureDateMillis) / 60_000L
             val sign = if (patch.shiftCaptureDateMillis > 0) "+" else "-"
             parts.add("Shift time $sign${mins}m")
         }
         if (patch.setTimezoneOffset != null) parts.add("Timezone ${patch.setTimezoneOffset}")
-        if (patch.clearGps) parts.add("Strip GPS")
+        if (patch.clearGps && !patch.stripAllMetadata) parts.add("Strip GPS")
         else if (patch.setLatitude != null && patch.setLongitude != null) parts.add("Set GPS")
         if (patch.title != null) parts.add("Title")
         if (patch.description != null) parts.add("Description")
@@ -553,6 +790,14 @@ object MetadataWriteEngine {
         if (patch.keywordsAdd.isNotEmpty() || patch.keywordsRemove.isNotEmpty() || patch.keywordsReplace != null) {
             parts.add("Keywords")
         }
+        if (patch.make != null || patch.model != null || patch.lensModel != null) parts.add("Camera/Lens")
+        if (patch.iso != null || patch.aperture != null || patch.shutterSeconds != null || patch.focalLengthMm != null) {
+            parts.add("Exposure")
+        }
+        if (patch.orientation != null) parts.add("Orientation")
+        if (patch.software != null) parts.add("Software")
+        if (patch.rawExifTags.isNotEmpty()) parts.add("${patch.rawExifTags.size} EXIF tag(s)")
+        if (patch.rawXmpProperties.isNotEmpty()) parts.add("${patch.rawXmpProperties.size} XMP tag(s)")
         return parts.joinToString(", ").ifBlank { "Metadata edit" }
     }
 }

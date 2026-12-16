@@ -301,7 +301,7 @@ fun SettingsScreen(
                                         "AI & API Key" -> "Configure Cloud or Local Models"
                                         "OCR Settings" -> "Google ML Kit (multi-language) & Tesseract models"
                                         "Indexing Status" -> "Local MediaStore scan & OCR status"
-                                        "Metadata & Sidecars" -> "EXIF/XMP/IPTC, C2PA, sidecar sync & privacy share"
+                                        "Metadata & Sidecars" -> "ExifTool editor, EXIF/XMP/IPTC, GPX, sidecars & privacy"
                                         "Storage & Clear Data" -> "Manage caches, temp files & downloaded models"
                                         "Backup & Restore" -> "Export & restore AI, faces, OCR & albums"
                                         "About" -> "Emre Gallery · 0.1.0"

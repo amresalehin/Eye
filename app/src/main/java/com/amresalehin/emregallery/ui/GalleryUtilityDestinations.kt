@@ -162,7 +162,7 @@ fun GalleryUtilityDestinationHost(
             onBack = onBack,
             onMetadataCachesCleared = { viewModel.refreshMedia(userInitiated = false) }
         )
-        Destination.METADATA_SETTINGS -> MetadataSettingsScreen(onBack = onBack)
+        Destination.METADATA_SETTINGS -> MetadataSettingsScreen(media = media, onBack = onBack)
         Destination.ABOUT -> AboutScreen(onBack = onBack)
 
         Destination.MEDIA_INBOX -> MediaInboxScreen(

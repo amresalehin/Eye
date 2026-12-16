@@ -323,6 +323,34 @@ data class MetadataEditPatch(
     val city: String? = null,
     val state: String? = null,
     val country: String? = null,
+    // Camera, exposure & technical EXIF fields
+    val make: String? = null,
+    val model: String? = null,
+    val lensMake: String? = null,
+    val lensModel: String? = null,
+    val software: String? = null,
+    val userComment: String? = null,
+    val cameraOwner: String? = null,
+    val orientation: Int? = null,
+    val iso: Int? = null,
+    val aperture: Double? = null,
+    val shutterSeconds: Double? = null,
+    val focalLengthMm: Double? = null,
+    val focalLength35mm: Int? = null,
+    val exposureBiasEv: Double? = null,
+    // Arbitrary ExifTool-style tag overrides (null/empty value deletes the tag)
+    val rawExifTags: Map<String, String?> = emptyMap(),
+    val rawXmpProperties: Map<String, String?> = emptyMap(),
+    // ExifTool strip / scrub directives
+    val stripAllMetadata: Boolean = false,
+    val stripCameraIdentifiers: Boolean = false,
+    val stripDates: Boolean = false,
+    val stripNonExifSegments: Boolean = false,
+    val preserveCopyrightOnStrip: Boolean = true,
+    val preserveOrientationOnStrip: Boolean = true,
+    // File timestamp synchronization
+    val syncFileMtimeToExif: Boolean = false,
+    val syncExifFromFileMtime: Boolean = false,
     val writeMode: MetadataWriteMode = MetadataWriteMode.AUTO,
     val allowC2paOverride: Boolean = false
 ) {
@@ -333,7 +361,14 @@ data class MetadataEditPatch(
             setCaptureDateMillis != null || (shiftCaptureDateMillis != null && shiftCaptureDateMillis != 0L) ||
             setTimezoneOffset != null ||
             (setLatitude != null && setLongitude != null) || clearGps ||
-            city != null || state != null || country != null
+            city != null || state != null || country != null ||
+            make != null || model != null || lensMake != null || lensModel != null ||
+            software != null || userComment != null || cameraOwner != null ||
+            orientation != null || iso != null || aperture != null || shutterSeconds != null ||
+            focalLengthMm != null || focalLength35mm != null || exposureBiasEv != null ||
+            rawExifTags.isNotEmpty() || rawXmpProperties.isNotEmpty() ||
+            stripAllMetadata || stripCameraIdentifiers || stripDates || stripNonExifSegments ||
+            syncFileMtimeToExif || syncExifFromFileMtime
 }
 
 /**

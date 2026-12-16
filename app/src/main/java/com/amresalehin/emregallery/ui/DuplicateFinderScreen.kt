@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.clickable
@@ -607,31 +608,6 @@ fun DuplicateFinderScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Sub-method quick pills for Duplicates mode (Hash / Name / Size / Size+Name)
-            if (config.mode == KrokietScanMode.DUPLICATES) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    DuplicateCheckMethod.entries.forEach { method ->
-                        FilterChip(
-                            selected = config.checkMethod == method,
-                            onClick = {
-                                if (!scanning && config.checkMethod != method) {
-                                    val next = config.copy(checkMethod = method)
-                                    config = next
-                                    if (hasStartedScan) startScan(next)
-                                }
-                            },
-                            label = { Text(method.label, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
-            }
-
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     !hasStartedScan && !scanning -> {

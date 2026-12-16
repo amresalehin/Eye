@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.DeleteForever
@@ -62,6 +63,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -311,6 +314,39 @@ fun DiskTreeScreen(
                 searchPlaceholder = if (fileUseRegex) "Regex filter…" else "Filter files (*.mp4, IMG_*, name)…",
                 searchEnabled = viewMode == DiskTreeViewMode.FILES && activeSnapshot != null && !loading,
                 actions = {
+                    val localVolumes = remember(volumes) { volumes.filter { !it.isSafVolume } }
+                    if (localVolumes.size > 1) {
+                        var showVolumeMenu by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(
+                                onClick = { showVolumeMenu = true },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Storage,
+                                    contentDescription = "Switch storage volume",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showVolumeMenu,
+                                onDismissRequest = { showVolumeMenu = false }
+                            ) {
+                                localVolumes.forEach { vol ->
+                                    DropdownMenuItem(
+                                        text = { Text(vol.name) },
+                                        trailingIcon = if (activeRootPath == vol.rootPath) {
+                                            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            activeRootPath = vol.rootPath
+                                            showVolumeMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (activeSnapshot != null) {
                         IconButton(
                             onClick = {
@@ -434,30 +470,6 @@ fun DiskTreeScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Volume Selector (when multiple local volumes exist)
-            val localVolumes = remember(volumes) { volumes.filter { !it.isSafVolume } }
-            if (localVolumes.size > 1) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    localVolumes.forEach { vol ->
-                        FilterChip(
-                            selected = activeRootPath == vol.rootPath,
-                            onClick = { activeRootPath = vol.rootPath },
-                            label = { Text(vol.name, style = MaterialTheme.typography.labelMedium) },
-                            leadingIcon = { Icon(Icons.Default.Storage, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                            shape = CircleShape,
-                            colors = selectedChipColors
-                        )
-                    }
-                }
-            }
-
             if (activeSnapshot == null) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(

@@ -60,7 +60,6 @@ import com.amresalehin.emregallery.files.FileEntry
 import com.amresalehin.emregallery.files.FileExplorerToolsEngine
 import com.amresalehin.emregallery.files.FilePropertiesInfo
 import com.amresalehin.emregallery.files.MultiHashResult
-import com.amresalehin.emregallery.files.StorageAnalysisReport
 import com.amresalehin.emregallery.files.TrashedFileItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

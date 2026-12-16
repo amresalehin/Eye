@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Check
@@ -44,7 +43,6 @@ import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.DriveFileMove
@@ -644,18 +642,14 @@ private data class FilesQuickToolTile(
 
 @Composable
 fun FilesQuickToolsRow(
-    onOpenAnalyzer: () -> Unit,
     onOpenDuplicates: () -> Unit,
     onOpenAppManager: () -> Unit,
-    onOpenEmptyCleaner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tileBackground = MaterialTheme.colorScheme.surfaceContainerHigh
     val tileTint = MaterialTheme.colorScheme.onSurface
     val tools = listOf(
-        FilesQuickToolTile("Analyzer", "Storage map", Icons.Default.BarChart, onOpenAnalyzer, "files_tool_analyzer"),
         FilesQuickToolTile("Duplicate", "Find copies", Icons.Default.Layers, onOpenDuplicates, "files_tool_duplicates"),
-        FilesQuickToolTile("Clean", "Empty folders", Icons.Default.DeleteSweep, onOpenEmptyCleaner, "files_tool_clean"),
         FilesQuickToolTile("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager")
     )
 

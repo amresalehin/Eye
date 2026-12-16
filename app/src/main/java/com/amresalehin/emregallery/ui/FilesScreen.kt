@@ -1021,10 +1021,8 @@ fun FilesScreen(
                                     onSelectVolume = { vol -> navigateToPath(vol.rootPath, vol.rootPath) },
                                     onSelectCategory = { cat -> updateActiveTab { it.copy(activeCategory = cat) } },
                                     onSelectBookmark = { bm -> navigateToPath(bm.path) },
-                                    onOpenAnalyzer = { activeToolScreen = FileExplorerToolScreen.ANALYZER },
                                     onOpenDuplicates = { activeToolScreen = FileExplorerToolScreen.DUPLICATES },
                                     onOpenTrash = { activeToolScreen = FileExplorerToolScreen.BIN },
-                                    onOpenEmptyCleaner = { activeToolScreen = FileExplorerToolScreen.CLEAN },
                                     onOpenAppManager = { activeToolScreen = FileExplorerToolScreen.APP_MANAGER },
                                     onOpenStorageAccess = { activeToolScreen = FileExplorerToolScreen.SAF }
                                 )
@@ -1291,25 +1289,8 @@ fun FilesScreen(
             )
         }
 
-        // Dedicated full-screen tool screens (Analyser, Duplicate, Bin, SAF, App Manager, Clean)
+        // Dedicated full-screen tool screens (Duplicate, Bin, SAF, App Manager)
         when (activeToolScreen) {
-            FileExplorerToolScreen.ANALYZER -> {
-                StorageAnalyzerScreen(
-                    rootPath = toolScanRoot,
-                    showHidden = showHidden,
-                    onJumpToPath = { targetPath ->
-                        activeToolScreen = null
-                        val targetFile = File(targetPath)
-                        val destDir = if (targetFile.isDirectory) targetFile.absolutePath else (targetFile.parent ?: currentPath)
-                        navigateToPath(destDir)
-                    },
-                    onDeleteFile = { fileEntry ->
-                        activeToolScreen = null
-                        deleteTargets = listOf(fileEntry)
-                    },
-                    onBack = { activeToolScreen = null }
-                )
-            }
             FileExplorerToolScreen.DUPLICATES -> {
                 DuplicateFinderScreen(
                     rootPath = toolScanRoot,
@@ -1392,16 +1373,6 @@ fun FilesScreen(
                 AppManagerScreen(
                     backupDestinationDir = backupDir,
                     onBackupComplete = { msg ->
-                        onShowMessage(msg)
-                        triggerRefresh()
-                    },
-                    onBack = { activeToolScreen = null }
-                )
-            }
-            FileExplorerToolScreen.CLEAN -> {
-                EmptyFolderCleanerScreen(
-                    rootPath = toolScanRoot,
-                    onCleanComplete = { msg ->
                         onShowMessage(msg)
                         triggerRefresh()
                     },
@@ -1960,10 +1931,8 @@ private fun FilesRootDashboard(
     onSelectVolume: (StorageVolumeInfo) -> Unit,
     onSelectCategory: (FileCategory) -> Unit,
     onSelectBookmark: (QuickBookmark) -> Unit,
-    onOpenAnalyzer: () -> Unit,
     onOpenDuplicates: () -> Unit,
     onOpenTrash: () -> Unit,
-    onOpenEmptyCleaner: () -> Unit,
     onOpenAppManager: () -> Unit,
     onOpenStorageAccess: () -> Unit
 ) {
@@ -2205,10 +2174,8 @@ private fun FilesRootDashboard(
                 modifier = Modifier.padding(horizontal = 2.dp)
             )
             FilesQuickToolsRow(
-                onOpenAnalyzer = onOpenAnalyzer,
                 onOpenDuplicates = onOpenDuplicates,
-                onOpenAppManager = onOpenAppManager,
-                onOpenEmptyCleaner = onOpenEmptyCleaner
+                onOpenAppManager = onOpenAppManager
             )
         }
     }

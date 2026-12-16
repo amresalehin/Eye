@@ -327,39 +327,28 @@ class FileExplorerEngineTest {
     }
 
     @Test
-    fun storageToolsReuseOneInventoryUntilExplicitInvalidation() = runBlocking {
+    fun duplicateFinderReusesInventoryUntilExplicitInvalidation() = runBlocking {
         val root = tempFolder.newFolder("shared_storage_tools")
         val duplicateBytes = ByteArray(2_048) { (it % 251).toByte() }
         File(root, "one.bin").writeBytes(duplicateBytes)
         File(root, "two.bin").writeBytes(duplicateBytes)
-        val emptyFolder = File(root, "empty").apply { mkdir() }
 
         FileExplorerToolsEngine.invalidateToolScanCache(root.absolutePath)
-
-        val report = FileExplorerToolsEngine.analyzeStorage(root.absolutePath, showHidden = false)
-        assertEquals(2, report.totalScannedFiles)
-        assertEquals(duplicateBytes.size.toLong() * 2L, report.totalScannedBytes)
-
-        val emptyFolders = FileExplorerToolsEngine.findEmptyFolders(
-            root.absolutePath,
-            includeHidden = false
-        )
-        assertEquals(listOf(emptyFolder.absolutePath), emptyFolders.map { it.path })
-
-        // A new file does not cause a second tool to silently walk the tree again.
-        File(root, "added-later.txt").writeText("new")
-        val cachedReport = FileExplorerToolsEngine.analyzeStorage(root.absolutePath, showHidden = false)
-        assertEquals(2, cachedReport.totalScannedFiles)
 
         val duplicates = FileExplorerToolsEngine.findDuplicates(root.absolutePath, showHidden = false)
         assertEquals(1, duplicates.size)
         assertEquals(duplicateBytes.size.toLong(), duplicates.single().sizeBytes)
-        assertEquals(1, duplicates.single().files.size - 1)
+        assertEquals(2, duplicates.single().files.size)
+
+        // A new duplicate file does not cause a silent re-walk until cache invalidation.
+        File(root, "three.bin").writeBytes(duplicateBytes)
+        val cachedDuplicates = FileExplorerToolsEngine.findDuplicates(root.absolutePath, showHidden = false)
+        assertEquals(2, cachedDuplicates.single().files.size)
 
         FileExplorerToolsEngine.invalidateToolScanCache(root.absolutePath)
-        val refreshedReport = FileExplorerToolsEngine.analyzeStorage(root.absolutePath, showHidden = false)
-        assertEquals(3, refreshedReport.totalScannedFiles)
-        assertEquals(1, FileExplorerToolsEngine.findDuplicates(root.absolutePath, showHidden = false).size)
+        val refreshedDuplicates = FileExplorerToolsEngine.findDuplicates(root.absolutePath, showHidden = false)
+        assertEquals(1, refreshedDuplicates.size)
+        assertEquals(3, refreshedDuplicates.single().files.size)
     }
 
 

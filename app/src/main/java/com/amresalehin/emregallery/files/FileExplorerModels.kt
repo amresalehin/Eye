@@ -15,12 +15,10 @@ enum class FileCategory(val label: String) {
 }
 
 enum class FileExplorerToolScreen(val title: String) {
-    ANALYZER("Storage Analyzer"),
     DUPLICATES("Duplicate Finder"),
     BIN("Recycle Bin"),
     SAF("Storage Access & SAF"),
-    APP_MANAGER("App Manager"),
-    CLEAN("Empty Folder Cleaner")
+    APP_MANAGER("App Manager")
 }
 
 enum class FileSortField(val label: String) {

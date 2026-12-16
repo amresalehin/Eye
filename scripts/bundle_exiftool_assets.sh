@@ -25,15 +25,22 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/lib"
 
 tar -xzf "$WORK_DIR/$TARBALL" -C "$WORK_DIR"
-EXIF_DIR="$(find "$WORK_DIR" -maxdepth 1 -type d -name "Image-ExifTool-*\|exiftool-*" | head -n 1)"
-if [ -z "$EXIF_DIR" ]; then
-  EXIF_DIR="$(find "$WORK_DIR" -maxdepth 1 -type d \( -name "Image-ExifTool-*" -o -name "exiftool-*" \) | head -n 1)"
+EXIFTOOL_SCRIPT=""
+if [ -f "$WORK_DIR/exiftool" ]; then
+  EXIFTOOL_SCRIPT="$WORK_DIR/exiftool"
+else
+  EXIFTOOL_SCRIPT="$(find "$WORK_DIR" -mindepth 2 -maxdepth 5 -type f -name "exiftool" -print -quit)"
 fi
-if [ -z "$EXIF_DIR" ] || [ ! -f "$EXIF_DIR/exiftool" ]; then
-  echo "ERROR: Extracted ExifTool directory not found in $WORK_DIR" >&2
+if [ -z "$EXIFTOOL_SCRIPT" ]; then
+  echo "ERROR: ExifTool launcher not found after extracting $TARBALL. Archive entries:" >&2
+  tar -tzf "$WORK_DIR/$TARBALL" | head -n 25 >&2 || true
   exit 1
 fi
-
+EXIF_DIR="$(dirname "$EXIFTOOL_SCRIPT")"
+if [ ! -d "$EXIF_DIR/lib/Image" ] || [ ! -d "$EXIF_DIR/lib/File" ]; then
+  echo "ERROR: ExifTool library directories missing under $EXIF_DIR" >&2
+  exit 1
+fi
 cp "$EXIF_DIR/exiftool" "$STAGE/exiftool"
 cp -r "$EXIF_DIR/lib/Image" "$STAGE/lib/"
 cp -r "$EXIF_DIR/lib/File" "$STAGE/lib/"

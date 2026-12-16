@@ -298,9 +298,18 @@ object ExifToolEngine {
         val current = StringBuilder()
         var quoteChar: Char? = null
         var i = 0
+
+        fun flushToken() {
+            if (current.isNotEmpty()) {
+                tokens.add(current.toString())
+                current.clear()
+            }
+        }
+
         while (i < commandLine.length) {
             val ch = commandLine[i]
             when {
+                // Backslash escapes the next character outside single quotes.
                 ch == '\\' && i + 1 < commandLine.length && quoteChar != '\'' -> {
                     current.append(commandLine[i + 1])
                     i += 2
@@ -316,19 +325,23 @@ object ExifToolEngine {
                 ch == '"' || ch == '\'' -> {
                     quoteChar = ch
                 }
+                // ExifTool accepts a value containing spaces after an assignment
+                // operator, e.g. -AllDates+=0:0:1 5:30:0. Keep that value as one
+                // argument instead of treating the remaining time components as
+                // separate, ignored tokens. Quoted arguments retain shell-style
+                // token boundaries because their spaces are handled above.
                 ch.isWhitespace() -> {
-                    if (current.isNotEmpty()) {
-                        tokens.add(current.toString())
-                        current.clear()
+                    if (current.contains('=') || current.contains('<')) {
+                        current.append(ch)
+                    } else {
+                        flushToken()
                     }
                 }
                 else -> current.append(ch)
             }
             i++
         }
-        if (current.isNotEmpty()) {
-            tokens.add(current.toString())
-        }
+        flushToken()
         return tokens
     }
 

@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -191,35 +190,38 @@ fun AboutScreen(onBack: () -> Unit) {
                 }
             }
 
-            // About the App Card
-            item(key = "about_app") {
-                AboutInfoCard(
-                    title = "About the App",
-                    icon = Icons.Default.Info
-                ) {
-                    Text(
-                        text = "Let's explore together",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            // Creator Card
+            // Personal introduction and contact details
             item(key = "about_creator") {
                 AboutInfoCard(
-                    title = "Creator",
+                    title = "Hello, World!",
                     icon = Icons.Default.Person
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "Amre Salehin",
+                            text = "I'm Amre Salehin.",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = CREATOR_EMAIL,
+                            text = "I build things, explore ideas, and love discovering new horizons in life.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "I hope you enjoy using this app as much as I enjoyed building it. Have thoughts, suggestions, or ideas? I'd love to hear from you!",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Get in touch",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Email: $CREATOR_EMAIL",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
@@ -230,7 +232,7 @@ fun AboutScreen(onBack: () -> Unit) {
                                 .padding(vertical = 2.dp)
                         )
                         Text(
-                            text = "Github - $CREATOR_GITHUB_URL",
+                            text = "GitHub: $CREATOR_GITHUB_URL",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier

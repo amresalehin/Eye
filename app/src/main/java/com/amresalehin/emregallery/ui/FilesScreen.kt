@@ -1307,6 +1307,18 @@ fun FilesScreen(
                             triggerRefresh(res.affectedPaths)
                         }
                     },
+                    onOpenEntry = { entry ->
+                        activeToolScreen = null
+                        openEntry(entry)
+                    },
+                    onJumpToFolder = { targetPath ->
+                        activeToolScreen = null
+                        val targetFile = File(targetPath)
+                        val destDir = if (targetFile.isDirectory) targetFile.absolutePath else (targetFile.parent ?: toolScanRoot)
+                        navigateToPath(destDir)
+                    },
+                    onRefreshExplorer = { affected -> triggerRefresh(affected) },
+                    onMessage = onShowMessage,
                     onBack = { activeToolScreen = null }
                 )
             }

@@ -49,10 +49,17 @@ data class ZipEntryInfo(
 data class DuplicateGroup(
     val sha256: String,
     val sizeBytes: Long,
-    val files: List<FileEntry>
+    val files: List<FileEntry>,
+    val matchLabel: String = "SHA-256",
+    val referencePaths: Set<String> = emptySet(),
+    val similarityPercent: Int? = null
 ) {
     val reclaimableBytes: Long
-        get() = if (files.size > 1) sizeBytes * (files.size - 1) else 0L
+        get() = if (files.size > 1) {
+            val total = files.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+            val keepOne = files.maxOfOrNull { it.sizeBytes.coerceAtLeast(0L) } ?: sizeBytes
+            (total - keepOne).coerceAtLeast(0L)
+        } else 0L
 }
 
 enum class BatchRenameCase(val label: String) {

@@ -100,27 +100,37 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         targetPersonId: String,
         now: Long
     ): Boolean {
+        if (sourcePersonId.isBlank() || targetPersonId.isBlank()) return false
         if (sourcePersonId == targetPersonId) return false
+
+        var sourceEngineId: String? = null
+        var targetEngineId: String? = null
+        db.rawQuery("SELECT engine_id FROM people WHERE id=?", arrayOf(sourcePersonId)).use {
+            if (it.moveToFirst() && !it.isNull(0)) sourceEngineId = it.getString(0)
+        }
+        db.rawQuery("SELECT engine_id FROM people WHERE id=?", arrayOf(targetPersonId)).use {
+            if (it.moveToFirst() && !it.isNull(0)) targetEngineId = it.getString(0)
+        }
+        // Both people must exist and belong to the same recognition engine.
+        if (sourceEngineId.isNullOrBlank() || targetEngineId.isNullOrBlank()) return false
+        if (sourceEngineId != targetEngineId) return false
+        val engineId = targetEngineId
+
         val sourceName = store.dbHelpers.getPersonName(db, sourcePersonId)
         val targetName = store.dbHelpers.getPersonName(db, targetPersonId)
         val finalName = if (targetName.isNotBlank()) targetName else sourceName
-
-        var engineId = BuffaloLFaceEngine.ENGINE_ID
-        db.rawQuery("SELECT engine_id FROM people WHERE id=?", arrayOf(targetPersonId)).use {
-            if (it.moveToFirst() && !it.isNull(0)) engineId = it.getString(0)
-        }
 
         val clusterVals = ContentValues().apply {
             put("person_id", targetPersonId)
             put("display_name", finalName)
             put("updated_at", now)
         }
-        db.update("clusters", clusterVals, "person_id=?", arrayOf(sourcePersonId))
+        val clustersMoved = db.update("clusters", clusterVals, "person_id=?", arrayOf(sourcePersonId))
 
         val faceVals = ContentValues().apply {
             put("person_id", targetPersonId)
         }
-        db.update("faces", faceVals, "person_id=?", arrayOf(sourcePersonId))
+        val facesMoved = db.update("faces", faceVals, "person_id=?", arrayOf(sourcePersonId))
 
         // Migrate video_face_tracks and pet_detections before deleting source person (ON DELETE SET NULL).
         val refVals = ContentValues().apply {
@@ -160,9 +170,10 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
         )
 
         store.dbHelpers.recordFeedback(db, "MERGE_PEOPLE", sourcePersonId, targetPersonId, engineId = engineId)
-        db.delete("people", "id=?", arrayOf(sourcePersonId))
+        val deleted = db.delete("people", "id=?", arrayOf(sourcePersonId))
         db.delete("review_suggestions", "suggested_person_id=?", arrayOf(sourcePersonId))
-        return true
+        // Success only when the source person row was removed (or had faces/clusters transferred).
+        return deleted > 0 || clustersMoved > 0 || facesMoved > 0
     }
 
     @Synchronized
@@ -279,11 +290,14 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
                 }
             }
 
+            if (embBlob == null || embBlob!!.isEmpty()) {
+                return false
+            }
             val clusterVals = ContentValues().apply {
                 put("id", newClusterId)
                 put("person_id", newPersonId)
                 put("display_name", "")
-                put("centroid", embBlob ?: ByteArray(0))
+                put("centroid", embBlob)
                 put("embedding_dim", dim)
                 put("engine_id", engineId)
                 put("model_version", modelVersion)
@@ -450,12 +464,17 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
                 priorSnapshot?.let { priorFaceSnapshots += it }
 
                 if (targetClusterId == null) {
+                    // Refuse to seed a cluster with an empty centroid; cosine matching against
+                    // ByteArray(0) is undefined and poisons later auto-assignment.
+                    if (embBlob == null || embBlob!!.isEmpty()) {
+                        continue
+                    }
                     val createdClusterId = UUID.randomUUID().toString()
                     val clusterVals = ContentValues().apply {
                         put("id", createdClusterId)
                         put("person_id", targetPersonId)
                         put("display_name", targetName)
-                        put("centroid", embBlob ?: ByteArray(0))
+                        put("centroid", embBlob)
                         put("embedding_dim", dim)
                         put("engine_id", engineId)
                         put("model_version", modelVersion)

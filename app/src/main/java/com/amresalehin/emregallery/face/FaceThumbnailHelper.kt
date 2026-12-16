@@ -112,7 +112,7 @@ object FaceThumbnailHelper {
     private const val CROP_SIZE = 128
     private const val BASE_DECODE_MAX_DIMENSION = 1024
     private const val CACHE_VERSION = 4
-    private const val DISK_CACHE_DIRECTORY = "face-thumbnails-v3"
+    private const val DISK_CACHE_DIRECTORY = "face-thumbnails-v4"
     private const val MAX_DISK_CACHE_BYTES = 96L * 1024L * 1024L
     private const val MAX_CONCURRENT_DECODES = 4
     private const val PRUNE_EVERY_N_WRITES = 64
@@ -252,7 +252,7 @@ object FaceThumbnailHelper {
         faceIndex: Int,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID,
         providedBounds: RectF? = null,
-        cropExpansion: Float = 0.15f,
+        cropExpansion: Float = DEFAULT_AVATAR_CROP_EXPANSION,
         squareCrop: Boolean = false
     ): Bitmap? {
         val cacheKey = buildCacheKey(
@@ -279,7 +279,7 @@ object FaceThumbnailHelper {
         faceIndex: Int,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID,
         providedBounds: RectF? = null,
-        cropExpansion: Float = 0.15f,
+        cropExpansion: Float = DEFAULT_AVATAR_CROP_EXPANSION,
         squareCrop: Boolean = false
     ): Bitmap? {
         val normalizedExpansion = cropExpansion.coerceIn(0f, 2f)
@@ -348,7 +348,7 @@ object FaceThumbnailHelper {
         faceIndex: Int,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID,
         providedBounds: RectF? = null,
-        cropExpansion: Float = 0.15f,
+        cropExpansion: Float = DEFAULT_AVATAR_CROP_EXPANSION,
         squareCrop: Boolean = false
     ): Bitmap? {
         val normalizedExpansion = cropExpansion.coerceIn(0f, 2f)

@@ -152,9 +152,14 @@ internal class FaceIngestionStore(private val store: FaceClusterStore) {
                 val personId = if (cursor.isNull(2)) null else cursor.getString(2)
 
                 if (personId != null && personId in excludedPersonIds) continue
-                if (personId != null && personId in sameMediaPersonIds) continue
 
                 val rawDistance = FaceVectorMath.cosineDistance(embedding, centroid)
+                // Same still-image: allow a second detection of the same person only when the
+                // embedding is a strong match (profile/front). Weak matches stay excluded so
+                // we do not double-tag unrelated faces as the same person on one photo.
+                if (personId != null && personId in sameMediaPersonIds && rawDistance > maxDistance * 0.55f) {
+                    continue
+                }
                 val eval = if (mediaContext != null && personId != null && rawDistance <= visualCeiling) {
                     val candCtx = lazyCandidateContexts.getOrPut(personId) {
                         store.petAndVideoStore.loadCandidateClusterContextForPerson(db, provenance.engineId, personId)
@@ -185,6 +190,7 @@ internal class FaceIngestionStore(private val store: FaceClusterStore) {
         val isConfidentMatch = bestClusterId != null && bestDistance <= effectiveThreshold
         val isAmbiguous = isConfidentMatch && (secondBestDistance - bestDistance < 0.05f) && bestDistance > (effectiveThreshold * 0.8f)
 
+        var committedClusterId: String? = null
         db.beginTransaction()
         try {
             val assignedClusterId: String
@@ -290,10 +296,16 @@ internal class FaceIngestionStore(private val store: FaceClusterStore) {
                 store.dbHelpers.updateCentroidIncremental(db, assignedClusterId, embedding, provenance.engineId, provenance.modelVersion)
             }
             db.setTransactionSuccessful()
-            return assignedClusterId
+            committedClusterId = assignedClusterId
         } finally {
             db.endTransaction()
         }
+        committedClusterId?.let {
+            store.cache.clearPeopleMemoryCache()
+            FaceStoreEvents.notifyAllUpdated()
+            return it
+        }
+        error("addFace failed without assigning a cluster")
     }
 
     /**
@@ -319,6 +331,7 @@ internal class FaceIngestionStore(private val store: FaceClusterStore) {
         val faceId = "${provenance.engineId}#${mediaUri}#${faceIndex}"
         val db = store.writableDatabase
 
+        var rawCommitted = false
         db.beginTransaction()
         try {
             var existingClusterId: String? = null
@@ -393,8 +406,13 @@ internal class FaceIngestionStore(private val store: FaceClusterStore) {
             db.insertWithOnConflict("grouping_state", null, groupingPending, SQLiteDatabase.CONFLICT_REPLACE)
 
             db.setTransactionSuccessful()
+            rawCommitted = true
         } finally {
             db.endTransaction()
+        }
+        if (rawCommitted) {
+            store.cache.clearPeopleMemoryCache()
+            FaceStoreEvents.notifyAllUpdated()
         }
     }
 

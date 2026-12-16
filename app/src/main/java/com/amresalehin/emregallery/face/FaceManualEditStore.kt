@@ -30,7 +30,20 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
             ).use { cursor ->
                 if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
             }
+            // Never return "" as a person id — callers treat the result as a real identity key.
+            // When indexing/grouping is active and the face has no person yet, surface the
+            // cluster id (if any) or refuse rather than inventing work under a busy lock.
             if (!existingPersonId.isNullOrBlank()) return existingPersonId
+            val existingClusterId = db.rawQuery(
+                "SELECT cluster_id FROM faces WHERE media_uri=? AND face_index=? AND engine_id=?",
+                arrayOf(mediaUri, faceIndex.toString(), engineId)
+            ).use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+            }
+            if (!existingClusterId.isNullOrBlank()) {
+                val clusterPerson = store.dbHelpers.getPersonIdForCluster(existingClusterId)
+                if (!clusterPerson.isNullOrBlank()) return clusterPerson
+            }
             return ""
         }
         val db = store.writableDatabase

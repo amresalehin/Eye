@@ -774,6 +774,51 @@ object ExifToolEngine {
     /**
      * Executes an [ExifToolCommandPlan] across [items] as a single undoable batch.
      */
+    data class CliExecutionOutcome(
+        val usedRealExifTool: Boolean,
+        val bulkResult: BulkMetadataEditor.BulkEditResult,
+        val stdout: String = "",
+        val stderr: String = ""
+    )
+
+    suspend fun executeCliCommand(
+        context: Context,
+        items: List<MediaItem>,
+        rawCommand: String,
+        writeMode: MetadataWriteMode = MetadataWriteMode.AUTO,
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): CliExecutionOutcome = withContext(Dispatchers.IO) {
+        val tokens = tokenizeArgs(rawCommand.trim()).let {
+            if (it.firstOrNull()?.equals("exiftool", ignoreCase = true) == true) it.drop(1) else it
+        }
+        if (RealExifToolBridge.isAvailable(context) && writeMode != MetadataWriteMode.SIDECAR_ONLY && tokens.isNotEmpty()) {
+            val batchId = MetadataUndoStore.getInstance(context).newBatchId()
+            val res = RealExifToolBridge.executeCliOnItems(context, items, tokens, onProgress = onProgress)
+            val bulk = BulkMetadataEditor.BulkEditResult(
+                batchId = batchId,
+                totalItems = items.size,
+                succeeded = if (res.isSuccess) items.size else 0,
+                failed = if (res.isSuccess) 0 else items.size,
+                c2paSkipped = 0,
+                summary = "ExifTool: ${tokens.take(3).joinToString(" ")}"
+            )
+            return@withContext CliExecutionOutcome(
+                usedRealExifTool = true,
+                bulkResult = bulk,
+                stdout = res.stdout.trim(),
+                stderr = res.stderr.trim()
+            )
+        }
+        val plan = parseCommand(rawCommand, writeMode)
+        val bulk = executeCommandPlan(context, items, plan, onProgress)
+        CliExecutionOutcome(
+            usedRealExifTool = false,
+            bulkResult = bulk,
+            stdout = plan.actions.joinToString("\n"),
+            stderr = plan.warnings.joinToString("\n")
+        )
+    }
+
     suspend fun executeCommandPlan(
         context: Context,
         items: List<MediaItem>,
@@ -1194,13 +1239,17 @@ object ExifToolEngine {
         includeGroupNames: Boolean = true
     ): Result<ExportedFileResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val extracted = items.map { item ->
-                item to UnifiedMetadataExtractor.extract(context, item, includeAllTags = !asCsv)
-            }
-            val content = if (asCsv) {
-                exportMetadataToCsv(extracted)
-            } else {
-                exportMetadataToJson(extracted, includeGroupNames)
+            val realCliContent = if (RealExifToolBridge.isAvailable(context)) {
+                val flags = if (asCsv) listOf("-csv") else if (includeGroupNames) listOf("-j", "-G1", "-a", "-u", "-s") else listOf("-j", "-a", "-u", "-s")
+                val res = RealExifToolBridge.executeCliOnItems(context, items, flags, addOverwriteOriginal = false)
+                if (res.isSuccess && res.stdout.isNotBlank()) res.stdout else null
+            } else null
+
+            val content = realCliContent ?: run {
+                val extracted = items.map { item ->
+                    item to UnifiedMetadataExtractor.extract(context, item, includeAllTags = !asCsv)
+                }
+                if (asCsv) exportMetadataToCsv(extracted) else exportMetadataToJson(extracted, includeGroupNames)
             }
             val ext = if (asCsv) "csv" else "json"
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())

@@ -53,7 +53,7 @@ android {
                         cmakeArgs += "-DLLAMA_CPP_DIR=${localLlamaCppDir.absolutePath}"
                     }
                     arguments(*cmakeArgs.toTypedArray())
-                    targets("emre_llama_ocr")
+                    // Build all configured CMake targets (emre_llama_ocr + optional perl_exiftool)
                 }
             }
         }

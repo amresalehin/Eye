@@ -247,6 +247,21 @@ jobs:
           fi
           echo "llama.cpp ready at $(git -C third_party/llama.cpp rev-parse --short HEAD)"
 
+      - name: Cache Android libperl & ExifTool bundle
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/perl-android
+            app/src/main/assets/exiftool_bundle.zip
+          key: perl-exiftool-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-5.40.0-13.10
+
+      - name: Build Android libperl & bundle Image-ExifTool
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build_perl_android.sh "$TARGET_ABIS"
+          bash scripts/bundle_exiftool_assets.sh "third_party/perl-android/arm64-v8a/perl-lib"
+
       - name: Cache native CMake build
         uses: actions/cache@v4
         with:
@@ -338,6 +353,7 @@ jobs:
             TMP_NATIVE_DIR=$(mktemp -d)
             local NATIVE_COUNT=0
             local HAS_DEEP_READ_SO=0
+            local HAS_EXIFTOOL_SO=0
             while IFS= read -r APK_ENTRY; do
               [ -n "$APK_ENTRY" ] || continue
               local DEST="$TMP_NATIVE_DIR/$APK_ENTRY"
@@ -346,6 +362,9 @@ jobs:
               NATIVE_COUNT=$((NATIVE_COUNT + 1))
               if [ "$APK_ENTRY" = "lib/arm64-v8a/libemre_llama_ocr.so" ]; then
                 HAS_DEEP_READ_SO=1
+              fi
+              if [ "$APK_ENTRY" = "lib/arm64-v8a/libperl_exiftool.so" ]; then
+                HAS_EXIFTOOL_SO=1
               fi
               if "$LLVM_READELF" --sections --wide "$DEST" | grep -Eq '[.](z?debug)_[[:alnum:]_]+'; then
                 echo "$APK_LABEL contains native debug sections: $APK_ENTRY"
@@ -362,7 +381,11 @@ jobs:
               echo "$APK_LABEL is missing lib/arm64-v8a/libemre_llama_ocr.so (Deep Read runtime)"
               exit 1
             fi
-            echo "$APK_LABEL: verified $NATIVE_COUNT native libraries (including libemre_llama_ocr.so) with no debug sections."
+            if [ "$HAS_EXIFTOOL_SO" -ne 1 ]; then
+              echo "$APK_LABEL is missing lib/arm64-v8a/libperl_exiftool.so (Phil Harvey ExifTool runtime)"
+              exit 1
+            fi
+            echo "$APK_LABEL: verified $NATIVE_COUNT native libraries (including libemre_llama_ocr.so & libperl_exiftool.so) with no debug sections."
           }
 
           BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)

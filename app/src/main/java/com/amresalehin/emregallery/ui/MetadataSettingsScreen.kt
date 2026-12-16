@@ -139,7 +139,9 @@ fun MetadataSettingsScreen(
             isLoadingMetadata = true
             activeSingleMetadata = withContext(Dispatchers.IO) {
                 runCatching {
-                    UnifiedMetadataExtractor.extract(context, primaryItem, includeAllTags = true)
+                    val base = UnifiedMetadataExtractor.extract(context, primaryItem, includeAllTags = true)
+                    val realTags = RealExifToolBridge.inspectTags(context, primaryItem)
+                    if (!realTags.isNullOrEmpty()) base.copy(allTags = realTags) else base
                 }.getOrNull()
             }
             isLoadingMetadata = false
@@ -770,13 +772,26 @@ fun MetadataSettingsScreen(
             onDismiss = { editingRawTag = null },
             onSave = { key, value, isXmp ->
                 editingRawTag = null
-                val patch = if (isXmp) {
-                    MetadataEditPatch(rawXmpProperties = mapOf(key to value), writeMode = writeMode)
+                if (RealExifToolBridge.isAvailable(context) && writeMode != MetadataWriteMode.SIDECAR_ONLY && selectedItems.isNotEmpty()) {
+                    val arg = if (value == null) "-$key=" else "-$key=$value"
+                    scope.launch {
+                        val res = RealExifToolBridge.executeCliOnItems(context, selectedItems, listOf(arg))
+                        Toast.makeText(
+                            context,
+                            if (res.isSuccess) "Updated $key" else "ExifTool error: ${res.stderr.ifBlank { res.exitCode.toString() }}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        refreshAuditAndHistory()
+                    }
                 } else {
-                    val canonical = ExifToolEngine.resolveCanonicalExifKey(key)
-                    MetadataEditPatch(rawExifTags = mapOf(canonical to value), writeMode = writeMode)
+                    val patch = if (isXmp) {
+                        MetadataEditPatch(rawXmpProperties = mapOf(key to value), writeMode = writeMode)
+                    } else {
+                        val canonical = ExifToolEngine.resolveCanonicalExifKey(key)
+                        MetadataEditPatch(rawExifTags = mapOf(canonical to value), writeMode = writeMode)
+                    }
+                    applyEditorPatch(patch)
                 }
-                applyEditorPatch(patch)
             }
         )
     }

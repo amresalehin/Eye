@@ -121,3 +121,8 @@
 -keep class com.amresalehin.emregallery.files.FileTransferService {
     public <init>();
 }
+
+# Real Phil Harvey ExifTool Perl JNI bridge
+-keep class com.amresalehin.emregallery.metadata.RealExifToolBridge {
+    private static native int nativeRunExifTool(java.lang.String, java.lang.String, java.lang.String, java.lang.String);
+}

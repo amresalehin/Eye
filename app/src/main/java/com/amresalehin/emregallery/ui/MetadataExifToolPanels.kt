@@ -144,18 +144,25 @@ internal fun ExifToolWorkbenchSection(
             }
         }
 
+        var lastCliOutput by remember { mutableStateOf<String?>(null) }
+
         when (activeTool) {
             0 -> ExifToolCommandRunnerCard(
                 selectedItems = selectedItems,
                 writeMode = writeMode,
                 cardBorder = cardBorder,
                 isBusy = busyLabel != null,
-                onExecute = { plan ->
-                    runBusy("Running ExifTool command") {
-                        val res = ExifToolEngine.executeCommandPlan(context, selectedItems, plan) { done, total ->
+                lastOutput = lastCliOutput,
+                onExecute = { rawCmd ->
+                    runBusy("Running ExifTool") {
+                        val out = ExifToolEngine.executeCliCommand(context, selectedItems, rawCmd, writeMode) { done, total ->
                             progressPair = done to total
                         }
-                        formatBulkOutcome(res)
+                        lastCliOutput = listOfNotNull(
+                            out.stdout.takeIf { it.isNotBlank() },
+                            out.stderr.takeIf { it.isNotBlank() }?.let { "STDERR:\n$it" }
+                        ).joinToString("\n").takeIf { it.isNotBlank() }
+                        formatBulkOutcome(out.bulkResult)
                     }
                 }
             )
@@ -395,8 +402,18 @@ private fun ExifToolCommandRunnerCard(
     writeMode: MetadataWriteMode,
     cardBorder: BorderStroke,
     isBusy: Boolean,
-    onExecute: (ExifToolEngine.ExifToolCommandPlan) -> Unit
+    lastOutput: String?,
+    onExecute: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val isRealPerl = remember { RealExifToolBridge.isAvailable(context) }
+    var exiftoolVersion by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(isRealPerl) {
+        if (isRealPerl) {
+            exiftoolVersion = RealExifToolBridge.getVersion(context)
+        }
+    }
+
     var commandText by remember { mutableStateOf("") }
     val plan = remember(commandText, writeMode) {
         if (commandText.isBlank()) null else ExifToolEngine.parseCommand(commandText, writeMode)
@@ -412,12 +429,31 @@ private fun ExifToolCommandRunnerCard(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "ExifTool Command Runner",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "ExifTool Command Runner",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = cardBorder
+                ) {
+                    Text(
+                        text = if (isRealPerl) "Perl v${exiftoolVersion ?: "13"}" else "Kotlin Engine",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
 
             OutlinedTextField(
                 value = commandText,
@@ -445,7 +481,7 @@ private fun ExifToolCommandRunnerCard(
                 }
             }
 
-            if (plan != null) {
+            if (plan != null && !isRealPerl) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -487,13 +523,31 @@ private fun ExifToolCommandRunnerCard(
                 }
             }
 
+            if (!lastOutput.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Text(
+                        text = lastOutput.take(2500),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val canRun = !isBusy && selectedItems.isNotEmpty() && commandText.isNotBlank() &&
+                    (isRealPerl || plan?.isValid == true)
                 Button(
-                    onClick = { plan?.let(onExecute) },
-                    enabled = !isBusy && selectedItems.isNotEmpty() && plan?.isValid == true,
+                    onClick = { onExecute(commandText) },
+                    enabled = canRun,
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))

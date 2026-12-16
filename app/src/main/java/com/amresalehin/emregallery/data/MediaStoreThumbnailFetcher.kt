@@ -29,6 +29,9 @@ import kotlinx.coroutines.Dispatchers
  * asynchronous WebP persistence on first miss) so thumbnails survive Coil RAM eviction,
  * Constellation 3D viewport churn, and app restarts without repeatedly hitting
  * ContentResolver.loadThumbnail IPC or full image re-decodes.
+ *
+ * Prefetch requests yield to visible cells but still attempt a cache read (and a cheap
+ * prepare when the gallery is idle) instead of returning null and forcing Coil to miss.
  */
 class MediaStoreThumbnailFetcher(
     private val context: Context,
@@ -41,16 +44,62 @@ class MediaStoreThumbnailFetcher(
             com.amresalehin.emregallery.ui.ThumbnailUtils.PARAM_IS_PREFETCH
         ) == true
         return if (isPrefetch) {
+            // Prefer not to compete with visible cells for decode / IPC bandwidth, but still
+            // serve an already-prepared disk entry so startup/scroll prefetch is not a no-op.
             if (ThumbnailPrewarmManager.hasActiveVisibleRequests()) {
-                return null
+                fetchPreparedOnly()
+            } else {
+                fetchThumbnail(writeAsync = true)
             }
-            fetchThumbnail()
         } else {
-            ThumbnailPrewarmManager.withVisibleRequest { fetchThumbnail() }
+            ThumbnailPrewarmManager.withVisibleRequest { fetchThumbnail(writeAsync = true) }
         }
     }
 
-    private suspend fun fetchThumbnail(): FetchResult? {
+    /**
+     * Cache-hit-only path used when a visible request is active. Avoids MediaStore /
+     * MediaMetadataRetriever work that would contend with on-screen cells.
+     */
+    private suspend fun fetchPreparedOnly(): FetchResult? {
+        val widthDim = options.size.width
+        val heightDim = options.size.height
+        if (widthDim !is Dimension.Pixels || heightDim !is Dimension.Pixels) {
+            return null
+        }
+        val widthPx = widthDim.px.coerceIn(MIN_THUMBNAIL_DIMENSION, MAX_THUMBNAIL_DIMENSION)
+        val heightPx = heightDim.px.coerceIn(MIN_THUMBNAIL_DIMENSION, MAX_THUMBNAIL_DIMENSION)
+        if (widthDim.px > MAX_REQUEST_DIMENSION || heightDim.px > MAX_REQUEST_DIMENSION) {
+            return null
+        }
+
+        val preferRgb565 = options.config == Bitmap.Config.RGB_565
+        val allowHardware = !preferRgb565 &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            options.config == Bitmap.Config.HARDWARE
+
+        // hasPrepared + loadOrCreate-on-hit: only returns a bitmap when the WebP already exists.
+        if (!PreparedThumbnailCache.hasPrepared(context, uri.toString(), widthPx, heightPx)) {
+            return null
+        }
+        val prepared = PreparedThumbnailCache.loadOrCreate(
+            context = context,
+            uri = uri,
+            widthPx = widthPx,
+            heightPx = heightPx,
+            allowHardware = allowHardware,
+            preferRgb565 = preferRgb565,
+            writeAsync = false,
+            retainBitmapForCaller = true
+        ) ?: return null
+
+        return DrawableResult(
+            drawable = BitmapDrawable(context.resources, prepared.bitmap),
+            isSampled = true,
+            dataSource = DataSource.DISK
+        )
+    }
+
+    private suspend fun fetchThumbnail(writeAsync: Boolean): FetchResult? {
         val widthDim = options.size.width
         val heightDim = options.size.height
         if (widthDim !is Dimension.Pixels || heightDim !is Dimension.Pixels) {
@@ -65,7 +114,8 @@ class MediaStoreThumbnailFetcher(
 
         // Always check PreparedThumbnailCache first (persistent 420px WebP in filesDir).
         // On a miss, loadOrCreate calls ContentResolver.loadThumbnail / VideoThumbnailExtractor,
-        // returns the bitmap immediately, and writes the WebP asynchronously in the background.
+        // returns the bitmap immediately, and writes the WebP asynchronously in the background
+        // from a *private* snapshot so Coil may recycle the returned bitmap safely.
         val preferRgb565 = options.config == Bitmap.Config.RGB_565
         val allowHardware = !preferRgb565 &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
@@ -77,7 +127,8 @@ class MediaStoreThumbnailFetcher(
             heightPx = heightPx,
             allowHardware = allowHardware,
             preferRgb565 = preferRgb565,
-            writeAsync = true
+            writeAsync = writeAsync,
+            retainBitmapForCaller = true
         )
         if (prepared != null) {
             return DrawableResult(

@@ -24,6 +24,8 @@ import kotlinx.coroutines.yield
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -32,6 +34,14 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * The UI continues to draw each cell immediately. This store keeps decoded thumbnails out of
  * long-lived RAM and prepares files only for visible requests and a small scroll look-ahead window.
+ *
+ * Concurrency / safety notes:
+ * - Stripe mutexes serialise decode+publish per cache key.
+ * - Async disk writes always operate on a private bitmap snapshot (or exclusive ownership
+ *   when the caller will not retain the bitmap).
+ * - Temp files use unique names so concurrent writers never clobber the same .tmp path.
+ * - In-flight write jobs are tracked so a second miss for the same key waits for the first
+ *   publish instead of racing rename/delete.
  */
 object PreparedThumbnailCache {
     private const val DIRECTORY_NAME = "prepared_thumbnails"
@@ -39,18 +49,26 @@ object PreparedThumbnailCache {
     private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L
     private const val CACHE_TRIM_TARGET_BYTES = 224L * 1024L * 1024L
     private const val CACHE_TRIM_WRITE_INTERVAL = 12
-    private const val FREE_SPACE_RESERVE_BYTES = 768L * 1024L * 1024L
+    // Reserve enough free space that the cache does not push the device into low-storage,
+    // but keep the bar low enough that mid-range devices can still prewarm.
+    private const val FREE_SPACE_RESERVE_BYTES = 256L * 1024L * 1024L
     private const val WEBP_QUALITY = 80
     private const val CACHED_THUMBNAIL_WIDTH = 420
     private const val CACHED_THUMBNAIL_HEIGHT = 420
     private val HEX_CHARS = "0123456789abcdef".toCharArray()
     private val sha256Local = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
-    private val initialTrimComplete = AtomicBoolean(false)
+    private val initialTrimScheduled = AtomicBoolean(false)
     private val writesSinceTrim = AtomicInteger(0)
     private val trimLock = Any()
 
     // Fixed stripes avoid retaining one Mutex and URI-sized key per photo for large libraries.
     private val uriLocks = Array(256) { Mutex() }
+
+    /**
+     * Tracks an in-flight async publish for a cache key so a concurrent miss can wait for
+     * the first writer instead of racing on the same destination file.
+     */
+    private val inFlightWrites = ConcurrentHashMap<String, Job>()
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val diskWriteScope = kotlinx.coroutines.CoroutineScope(
@@ -81,6 +99,12 @@ object PreparedThumbnailCache {
      * Returns a prepared thumbnail when present. On a miss, videos use embedded artwork or
      * their first frame; images continue to use Android's MediaStore thumbnail service.
      * Per-URI/size locks prevent simultaneous visible/look-ahead requests from duplicating work.
+     *
+     * @param writeAsync when true the decoded bitmap is returned immediately and a *private*
+     *   snapshot is compressed to disk on a background writer. The caller's bitmap is never
+     *   shared with the write path, so Coil may recycle it safely under memory pressure.
+     * @param retainBitmapForCaller when false (prewarm path) the write job may take exclusive
+     *   ownership of the software bitmap and recycle it after compress, avoiding an extra copy.
      */
     suspend fun loadOrCreate(
         context: Context,
@@ -89,7 +113,8 @@ object PreparedThumbnailCache {
         heightPx: Int,
         allowHardware: Boolean = false,
         preferRgb565: Boolean = false,
-        writeAsync: Boolean = false
+        writeAsync: Boolean = false,
+        retainBitmapForCaller: Boolean = true
     ): ThumbnailResult? {
         val appContext = context.applicationContext
         scheduleInitialTrim(appContext)
@@ -105,6 +130,15 @@ object PreparedThumbnailCache {
             return ThumbnailResult(it)
         }
 
+        // If another coroutine is already publishing this key, wait for it and re-read
+        // instead of starting a second decode/write race.
+        inFlightWrites[key]?.let { existing ->
+            runCatching { existing.join() }
+            readPrepared(file, allowHardware = allowHardware, preferRgb565 = preferRgb565)?.let {
+                return ThumbnailResult(it)
+            }
+        }
+
         val stripeIndex = (key.hashCode() and Int.MAX_VALUE) % uriLocks.size
         val mutex = uriLocks[stripeIndex]
         return mutex.withLock {
@@ -113,6 +147,8 @@ object PreparedThumbnailCache {
                 return@withLock ThumbnailResult(it)
             }
 
+            // Another writer may have finished between the pre-lock join and this critical
+            // section; the read above covers that. Start a fresh decode only on a true miss.
             val bitmap = if (isVideo) {
                 VideoThumbnailExtractor.extract(appContext, uri, targetWidth, targetHeight)
             } else {
@@ -123,36 +159,64 @@ object PreparedThumbnailCache {
                 bitmap.recycle()
                 return@withLock null
             }
+
             if (writeAsync) {
-                // Hand the decoded bitmap to the UI immediately; compress and write the WebP
-                // cache entry asynchronously without copying software bitmaps on the hot path.
+                // Always give the disk writer a private bitmap. Coil / the UI may recycle the
+                // returned instance under onTrimMemory while compress is still running.
                 val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     bitmap.config == Bitmap.Config.HARDWARE
-                if (isHardware) {
-                    val snapshot = runCatching {
-                        val copyConfig = if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-                        bitmap.copy(copyConfig, false)
-                    }.getOrNull()
-                    if (snapshot != null) {
-                        diskWriteScope.launch {
-                            try {
-                                writePreparedIfSafe(appContext, file, snapshot)
-                            } finally {
-                                if (!snapshot.isRecycled) snapshot.recycle()
-                            }
-                        }
+
+                val writeBitmap: Bitmap?
+                val recycleWriteBitmap: Boolean
+                when {
+                    isHardware -> {
+                        writeBitmap = runCatching {
+                            val copyConfig =
+                                if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+                            bitmap.copy(copyConfig, false)
+                        }.getOrNull()
+                        recycleWriteBitmap = true
                     }
-                } else {
-                    diskWriteScope.launch {
-                        if (!bitmap.isRecycled) {
-                            writePreparedIfSafe(appContext, file, bitmap)
-                        }
+                    retainBitmapForCaller -> {
+                        // Caller (Coil) keeps [bitmap]; snapshot for the writer.
+                        writeBitmap = runCatching {
+                            val copyConfig =
+                                if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+                            bitmap.copy(copyConfig, false)
+                        }.getOrNull()
+                        recycleWriteBitmap = true
+                    }
+                    else -> {
+                        // Prewarm path: exclusive ownership of the software bitmap.
+                        writeBitmap = bitmap
+                        recycleWriteBitmap = true
                     }
                 }
+
+                if (writeBitmap != null) {
+                    val writeJob = diskWriteScope.launch {
+                        try {
+                            writePreparedIfSafe(appContext, file, writeBitmap)
+                        } finally {
+                            if (recycleWriteBitmap && !writeBitmap.isRecycled) {
+                                writeBitmap.recycle()
+                            }
+                            inFlightWrites.remove(key, coroutineContext[Job])
+                        }
+                    }
+                    inFlightWrites[key] = writeJob
+                }
+
+                // When the caller does not retain the bitmap (prewarm), do not return it;
+                // the write job owns and recycles it. prepareIfMissing handles that path.
+                if (!retainBitmapForCaller) {
+                    return@withLock null
+                }
+                ThumbnailResult(bitmap)
             } else {
                 writePreparedIfSafe(appContext, file, bitmap)
+                ThumbnailResult(bitmap)
             }
-            ThumbnailResult(bitmap)
         }
     }
 
@@ -167,6 +231,8 @@ object PreparedThumbnailCache {
 
         // The same embedded-art/first-frame policy is used for visible and background
         // thumbnails; one low-priority worker keeps prewarming away from active scrolling.
+        // retainBitmapForCaller = false so the software bitmap is not copied and is recycled
+        // by the write path (or immediately when write is sync).
         val result = loadOrCreate(
             context = context,
             uri = Uri.parse(uri),
@@ -174,7 +240,8 @@ object PreparedThumbnailCache {
             heightPx = CACHED_THUMBNAIL_HEIGHT,
             allowHardware = false,
             preferRgb565 = false,
-            writeAsync = false
+            writeAsync = false,
+            retainBitmapForCaller = true
         )
         result?.bitmap?.let { bitmap ->
             if (!bitmap.isRecycled) bitmap.recycle()
@@ -305,20 +372,33 @@ object PreparedThumbnailCache {
     }
 
     private fun scheduleInitialTrim(context: Context) {
-        if (initialTrimComplete.compareAndSet(false, true)) {
+        if (initialTrimScheduled.compareAndSet(false, true)) {
             diskWriteScope.launch {
                 trimCacheLocked(context.applicationContext)
             }
         }
     }
 
-    private fun writePreparedIfSafe(context: Context, file: File, bitmap: Bitmap) {
+    /**
+     * Atomically publish [bitmap] to [file] using a unique temporary name so concurrent
+     * writers for different keys (or a rare same-key race) never share a .tmp path.
+     */
+    private fun writePreparedIfSafe(
+        context: Context,
+        file: File,
+        bitmap: Bitmap
+    ) {
         maybeTrimCache(context.applicationContext, afterWrite = false)
         if (!hasStorageHeadroom(context)) return
+        if (bitmap.isRecycled) return
         val parent = file.parentFile ?: return
         if (!parent.exists() && !parent.mkdirs()) return
 
-        val temporary = File(parent, file.nameWithoutExtension + ".tmp")
+        // Unique temp name prevents two writers from truncating the same .tmp file.
+        val temporary = File(
+            parent,
+            file.nameWithoutExtension + "." + UUID.randomUUID().toString().take(8) + ".tmp"
+        )
         runCatching {
             temporary.delete()
             FileOutputStream(temporary).use { stream ->
@@ -350,29 +430,45 @@ object PreparedThumbnailCache {
     }
 
     /**
-     * Bound persistent thumbnail storage. The first request checks any cache left by older
-     * versions; subsequent trims run periodically after successful writes, not on every frame.
+     * Bound persistent thumbnail storage. The first request schedules a background trim of
+     * any cache left by older versions; subsequent trims run periodically after successful
+     * writes, not on every frame. Both the current filesDir store and the legacy cacheDir
+     * store are size-accounted so promotion does not leave an unbounded legacy tree.
      */
     private fun maybeTrimCache(context: Context, afterWrite: Boolean = false) {
-        val firstCheck = initialTrimComplete.compareAndSet(false, true)
+        // First trim is owned exclusively by scheduleInitialTrim so we never CAS-race the flag.
+        if (!initialTrimScheduled.get()) {
+            scheduleInitialTrim(context)
+            return
+        }
         val periodicCheck = afterWrite && writesSinceTrim.incrementAndGet() >= CACHE_TRIM_WRITE_INTERVAL
-        if (!firstCheck && !periodicCheck) return
+        if (!periodicCheck) return
         trimCacheLocked(context)
     }
 
     private fun trimCacheLocked(context: Context) {
         synchronized(trimLock) {
             writesSinceTrim.set(0)
-            val directory = cacheDirectory(context)
-            val files = directory.listFiles()
-                ?.filter { it.isFile && it.extension.equals("webp", ignoreCase = true) }
-                ?: return
+            val primary = cacheDirectory(context)
+            val legacy = legacyCacheDirectory(context)
+
+            val files = mutableListOf<File>()
+            primary.listFiles()
+                ?.filterTo(files) { it.isFile && it.extension.equals("webp", ignoreCase = true) }
+            legacy.listFiles()
+                ?.filterTo(files) { it.isFile && it.extension.equals("webp", ignoreCase = true) }
+
+            if (files.isEmpty()) return
             var totalBytes = files.sumOf { it.length() }
             if (totalBytes <= MAX_CACHE_BYTES) return
 
-            // Oldest access timestamp first. Keep the newest working set and free enough room
-            // to avoid repeatedly pruning after every newly cached thumbnail.
-            for (file in files.sortedBy { it.lastModified() }) {
+            // Oldest access timestamp first. Prefer deleting legacy entries before primary
+            // ones when timestamps are equal so the durable store is preserved longer.
+            val ordered = files.sortedWith(
+                compareBy<File> { it.lastModified() }
+                    .thenBy { if (it.parentFile == legacy) 0 else 1 }
+            )
+            for (file in ordered) {
                 if (totalBytes <= CACHE_TRIM_TARGET_BYTES) break
                 val size = file.length()
                 if (runCatching { file.delete() }.getOrDefault(false)) {

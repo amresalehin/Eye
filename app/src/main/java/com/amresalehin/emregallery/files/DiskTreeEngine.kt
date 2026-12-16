@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.files
 
 import android.content.Context
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import androidx.compose.runtime.Immutable
@@ -204,9 +205,11 @@ object DiskTreeEngine {
                 osLstatAvailable = false
             } catch (_: UnsupportedOperationException) {
                 osLstatAvailable = false
-            } catch (_: Throwable) {
-                // Permission denied or broken path; fall through to File fallback only if stat isn't supported.
-                if (osLstatAvailable) return null
+            } catch (t: Throwable) {
+                // A JVM/Robolectric runtime may expose Os.lstat without a working native implementation.
+                // Disable that fast path for non-errno failures, then use the java.io fallback below.
+                // Errno failures are handled per path so one inaccessible entry doesn't disable fast stat.
+                if (t !is ErrnoException) osLstatAvailable = false
             }
         }
 

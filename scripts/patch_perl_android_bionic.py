@@ -66,6 +66,7 @@ def main() -> None:
     for old, new in replacements:
         source = replace_once(source, old, new)
 
+    path.chmod(path.stat().st_mode | 0o200)
     path.write_text(source, encoding="utf-8")
     print("Applied Android Bionic guards to Perl GNU-only locale categories.")
 

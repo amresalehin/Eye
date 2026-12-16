@@ -85,7 +85,7 @@ for ABI in "${ABI_LIST[@]}"; do
   export READELF="${TOOLCHAIN}/bin/llvm-readelf"
   export OBJDUMP="${TOOLCHAIN}/bin/llvm-objdump"
   export STRIP="${TOOLCHAIN}/bin/llvm-strip"
-  export CFLAGS="-O2 -fPIC -D_DEFAULT_SOURCE"
+  export CFLAGS="-O2 -fPIC -D_DEFAULT_SOURCE -D_BSD_SOURCE"
   export LDFLAGS="-Wl,-z,max-page-size=16384"
 
   pushd "$BUILD_SRC" >/dev/null

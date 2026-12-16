@@ -107,6 +107,7 @@ for ABI in "${ABI_LIST[@]}"; do
     -Ddisable_ext="B DB_File Devel/Peek GDBM_File NDBM_File ODBM_File Opcode PerlIO/mmap PerlIO/via SDBM_File Sys/Hostname Sys/Syslog Thread threads threads/shared Tie/Hash/NamedCapture Unicode/Collate Unicode/Normalize I18N/Langinfo Time/Piece"
 
   make crosspatch
+  patch -p1 --forward -i "$ROOT_DIR/scripts/patches/perl-android-bionic-locale.patch"
   make -j"$(nproc)" libperl.a
   make -j"$(nproc)" dynaloader
   make -j"$(nproc)" nonxs_ext || true

@@ -253,7 +253,7 @@ jobs:
           path: |
             third_party/perl-android
             app/src/main/assets/exiftool_bundle.zip
-          key: perl-exiftool-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-5.40.0-13.10-${{ hashFiles('scripts/build_perl_android.sh', 'scripts/bundle_exiftool_assets.sh') }}
+          key: perl-exiftool-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-5.40.0-13.69-${{ hashFiles('scripts/build_perl_android.sh', 'scripts/bundle_exiftool_assets.sh') }}
 
       - name: Build Android libperl & bundle Image-ExifTool
         shell: bash

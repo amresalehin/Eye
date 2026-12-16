@@ -401,8 +401,14 @@ class FaceClusterStore(context: Context) :
     fun acceptSuggestion(suggestionId: String): Boolean =
         maintenanceStore.acceptSuggestion(suggestionId)
 
+    fun acceptSuggestions(suggestionIds: Collection<String>): Int =
+        maintenanceStore.acceptSuggestions(suggestionIds)
+
     fun rejectSuggestion(suggestionId: String): Boolean =
         maintenanceStore.rejectSuggestion(suggestionId)
+
+    fun rejectSuggestions(suggestionIds: Collection<String>): Int =
+        maintenanceStore.rejectSuggestions(suggestionIds)
 
     fun rejectUnknownFaceIdentityMatch(
         faces: Collection<Pair<String, Int>>,

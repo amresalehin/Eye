@@ -174,6 +174,7 @@ fun PeopleScreen(
     var showDateRangePickerSheet by remember { mutableStateOf(false) }
 
     var activeTab by remember(selectedEngineId) { mutableStateOf(PeopleTab.HOME) }
+    var isReviewUnknownSegmentActive by remember(selectedEngineId) { mutableStateOf(false) }
     val reviewSuggestionsListState = rememberLazyListState()
     val hiddenListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
@@ -334,8 +335,9 @@ fun PeopleScreen(
         activeTab = PeopleTab.HOME
     }
 
-    LaunchedEffect(activeTab, selectedEngineId, photoByUri, dataRefreshTick, restoreVersion) {
-        if (activeTab != PeopleTab.REVIEW) {
+    val needsUnknownFaces = activeTab == PeopleTab.REVIEW && isReviewUnknownSegmentActive
+    LaunchedEffect(needsUnknownFaces, selectedEngineId, photoByUri, dataRefreshTick, restoreVersion) {
+        if (!needsUnknownFaces) {
             if (unknownFaces.isNotEmpty()) unknownFaces = emptyList()
             return@LaunchedEffect
         }
@@ -355,7 +357,7 @@ fun PeopleScreen(
         unknownFaceCount = loadedUnknown.size
     }
 
-    val needsNamedPrototypes = activeTab == PeopleTab.REVIEW || assignTargetFace != null
+    val needsNamedPrototypes = needsUnknownFaces || assignTargetFace != null
     LaunchedEffect(needsNamedPrototypes, selectedEngineId, dataRefreshTick, restoreVersion) {
         if (!needsNamedPrototypes) return@LaunchedEffect
         val engineId = selectedEngineId
@@ -971,6 +973,7 @@ fun PeopleScreen(
                 pendingSuggestions = pendingSuggestions,
                 duplicateSuggestions = duplicateSuggestions,
                 unknownFaces = unknownFaces,
+                unknownFaceCount = unknownFaceCount,
                 namedPrototypes = namedPrototypes,
                 rejectedPersonIdsByFace = rejectedUnknownIdentityMatches,
                 allPeople = visiblePeople,
@@ -982,14 +985,20 @@ fun PeopleScreen(
                     showMergeMultipleSheet = true
                 },
                 onAcceptSuggestions = { suggestions ->
+                    val ids = suggestions.map { it.id }
+                    val idSet = ids.toSet()
+                    pendingSuggestions = pendingSuggestions.filterNot { it.id in idSet }
                     reloadScope.launch(Dispatchers.IO) {
-                        suggestions.forEach { store.acceptSuggestion(it.id) }
+                        store.acceptSuggestions(ids)
                         reload()
                     }
                 },
                 onRejectSuggestions = { suggestions ->
+                    val ids = suggestions.map { it.id }
+                    val idSet = ids.toSet()
+                    pendingSuggestions = pendingSuggestions.filterNot { it.id in idSet }
                     reloadScope.launch(Dispatchers.IO) {
-                        suggestions.forEach { store.rejectSuggestion(it.id) }
+                        store.rejectSuggestions(ids)
                         reload()
                     }
                 },
@@ -1109,6 +1118,7 @@ fun PeopleScreen(
                     }
                 },
                 onEditFaceBox = { face -> faceToEditBox = face },
+                onUnknownSegmentActiveChanged = { isReviewUnknownSegmentActive = it },
                 suggestionsListState = reviewSuggestionsListState,
                 bottomContentPadding = PEOPLE_FLOATING_BAR_CLEARANCE
             )
@@ -1870,12 +1880,14 @@ fun PeopleScreen(
                                         }
                                     },
                                     onAcceptReview = { suggestion ->
+                                        pendingSuggestions = pendingSuggestions.filterNot { it.id == suggestion.id }
                                         reloadScope.launch(Dispatchers.IO) {
                                             store.acceptSuggestion(suggestion.id)
                                             reload()
                                         }
                                     },
                                     onRejectReview = { suggestion ->
+                                        pendingSuggestions = pendingSuggestions.filterNot { it.id == suggestion.id }
                                         reloadScope.launch(Dispatchers.IO) {
                                             store.rejectSuggestion(suggestion.id)
                                             reload()
@@ -2189,13 +2201,23 @@ fun PeopleScreen(
             }
         }
         val targetFaceForSheet = assignTargetFace
-        val suggestedForSheet = remember(targetFaceForSheet, namedPrototypes, assignExcludePersonId) {
-            if (targetFaceForSheet == null || namedPrototypes.isEmpty()) emptyList()
-            else UnknownFacesEngine.suggestIdentitiesForFace(
-                face = targetFaceForSheet,
-                namedPrototypes = namedPrototypes.filter { it.personId != assignExcludePersonId },
-                maxSuggestions = 3
-            )
+        val suggestedForSheet by produceState<List<IdentitySuggestion>>(
+            initialValue = emptyList(),
+            key1 = targetFaceForSheet,
+            key2 = namedPrototypes,
+            key3 = assignExcludePersonId
+        ) {
+            value = if (targetFaceForSheet == null || namedPrototypes.isEmpty()) {
+                emptyList()
+            } else {
+                withContext(Dispatchers.Default) {
+                    UnknownFacesEngine.suggestIdentitiesForFace(
+                        face = targetFaceForSheet,
+                        namedPrototypes = namedPrototypes.filter { it.personId != assignExcludePersonId },
+                        maxSuggestions = 3
+                    )
+                }
+            }
         }
         val editBoxHandler: (() -> Unit)? = targetFaceForSheet?.let { face ->
             {

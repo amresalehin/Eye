@@ -158,6 +158,7 @@ internal fun FaceReviewQueueView(
                                     mediaUri = suggestion.mediaUri,
                                     faceIndex = suggestion.faceIndex,
                                     engineId = engineId,
+                                    bounds = suggestion.toBoundsRect(),
                                     size = 64.dp,
                                     shape = CircleShape
                                 )

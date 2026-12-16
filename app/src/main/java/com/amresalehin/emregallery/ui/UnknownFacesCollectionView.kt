@@ -106,23 +106,33 @@ internal fun UnknownFacesCollectionView(
         )
     }
 
-    val suggestionsByFaceKey by produceState<Map<FaceKey, List<IdentitySuggestion>>>(
+    // Single background cosine-distance pass powering both per-face chips and ambiguous matches.
+    val allSuggestionsByFaceKey by produceState<Map<FaceKey, List<IdentitySuggestion>>>(
         initialValue = emptyMap(),
-        key1 = filteredFaces,
+        key1 = unknownFaces,
         key2 = namedPrototypes
     ) {
-        value = if (namedPrototypes.isEmpty() || filteredFaces.isEmpty()) {
+        value = if (namedPrototypes.isEmpty() || unknownFaces.isEmpty()) {
             emptyMap()
         } else {
             withContext(Dispatchers.Default) {
-                filteredFaces.associate { face ->
+                val maxCandidates = if (namedPrototypes.size >= 2) 3 else 2
+                unknownFaces.associate { face ->
                     face.toFaceKey() to UnknownFacesEngine.suggestIdentitiesForFace(
                         face = face,
                         namedPrototypes = namedPrototypes,
-                        maxSuggestions = 2
+                        maxSuggestions = maxCandidates
                     )
                 }
             }
+        }
+    }
+
+    val suggestionsByFaceKey = remember(allSuggestionsByFaceKey, filteredFaces) {
+        if (allSuggestionsByFaceKey.isEmpty() || filteredFaces.isEmpty()) emptyMap()
+        else filteredFaces.associate { face ->
+            val key = face.toFaceKey()
+            key to allSuggestionsByFaceKey[key].orEmpty().take(2)
         }
     }
 
@@ -144,20 +154,21 @@ internal fun UnknownFacesCollectionView(
         }
     }
 
-    val ambiguousMatches by produceState<List<AmbiguousFaceMatch>>(
-        initialValue = emptyList(),
-        key1 = unknownFaces,
-        key2 = namedPrototypes
-    ) {
-        value = if (unknownFaces.isEmpty() || namedPrototypes.size < 2) {
+    val ambiguousMatches = remember(unknownFaces, allSuggestionsByFaceKey, namedPrototypes.size) {
+        if (unknownFaces.isEmpty() || namedPrototypes.size < 2 || allSuggestionsByFaceKey.isEmpty()) {
             emptyList()
         } else {
-            withContext(Dispatchers.Default) {
-                UnknownFacesEngine.findAmbiguousIdentityMatches(
-                    unknownFaces = unknownFaces,
-                    namedPrototypes = namedPrototypes
-                )
-            }
+            unknownFaces.mapNotNull { face ->
+                val candidates = allSuggestionsByFaceKey[face.toFaceKey()].orEmpty()
+                if (candidates.size >= 2 &&
+                    (candidates[1].distance - candidates[0].distance) <= UnknownFacesEngine.DEFAULT_AMBIGUOUS_MAX_MARGIN
+                ) {
+                    AmbiguousFaceMatch(face = face, candidates = candidates)
+                } else null
+            }.sortedWith(
+                compareBy<AmbiguousFaceMatch> { it.margin }
+                    .thenBy { it.candidates.first().distance }
+            )
         }
     }
 

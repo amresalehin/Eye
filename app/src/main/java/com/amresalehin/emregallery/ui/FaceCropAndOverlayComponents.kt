@@ -73,6 +73,9 @@ internal fun StoredFace.toFaceKey(): FaceKey = mediaUri to faceIndex
 internal fun StoredFace.toBoundsRect(): RectF? =
     if (boxRight > boxLeft && boxBottom > boxTop) RectF(boxLeft, boxTop, boxRight, boxBottom) else null
 
+internal fun ReviewSuggestion.toBoundsRect(): RectF? =
+    if (boxRight > boxLeft && boxBottom > boxTop) RectF(boxLeft, boxTop, boxRight, boxBottom) else null
+
 @Composable
 internal fun FaceCropThumbnail(
     mediaUri: String,

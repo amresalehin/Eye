@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -75,6 +76,7 @@ internal fun PeopleReviewView(
     pendingSuggestions: List<ReviewSuggestion>,
     duplicateSuggestions: List<DuplicatePersonSuggestion>,
     unknownFaces: List<StoredFace>,
+    unknownFaceCount: Int = unknownFaces.size,
     namedPrototypes: List<NamedPersonPrototype>,
     rejectedPersonIdsByFace: Map<FaceKey, Set<String>>,
     allPeople: List<PersonSummary>,
@@ -94,6 +96,7 @@ internal fun PeopleReviewView(
     onBulkCreatePerson: (List<FaceKey>) -> Unit,
     onDismissFaces: (List<FaceKey>) -> Unit,
     onEditFaceBox: (StoredFace) -> Unit,
+    onUnknownSegmentActiveChanged: (Boolean) -> Unit = {},
     suggestionsListState: LazyListState = rememberLazyListState(),
     bottomContentPadding: Dp = PEOPLE_FLOATING_BAR_CLEARANCE
 ) {
@@ -117,24 +120,32 @@ internal fun PeopleReviewView(
     }
 
     val suggestionsCount = duplicatePairs.size + pendingSuggestions.size
-    val totalReviewCount = suggestionsCount + unknownFaces.size
+    val effectiveUnknownCount = maxOf(unknownFaceCount, unknownFaces.size)
+    val totalReviewCount = suggestionsCount + effectiveUnknownCount
 
     var hasUserPickedSegment by remember(engineId) { mutableStateOf(false) }
     var activeSegment by remember(engineId) {
         mutableStateOf(
-            if (suggestionsCount == 0 && unknownFaces.isNotEmpty()) ReviewSegment.UNKNOWN
+            if (suggestionsCount == 0 && effectiveUnknownCount > 0) ReviewSegment.UNKNOWN
             else ReviewSegment.SUGGESTIONS
         )
     }
 
-    LaunchedEffect(suggestionsCount, unknownFaces.size, hasUserPickedSegment) {
+    LaunchedEffect(suggestionsCount, effectiveUnknownCount, hasUserPickedSegment) {
         if (!hasUserPickedSegment) {
-            activeSegment = if (suggestionsCount == 0 && unknownFaces.isNotEmpty()) {
+            activeSegment = if (suggestionsCount == 0 && effectiveUnknownCount > 0) {
                 ReviewSegment.UNKNOWN
             } else {
                 ReviewSegment.SUGGESTIONS
             }
         }
+    }
+
+    LaunchedEffect(activeSegment) {
+        onUnknownSegmentActiveChanged(activeSegment == ReviewSegment.UNKNOWN)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onUnknownSegmentActiveChanged(false) }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -179,7 +190,7 @@ internal fun PeopleReviewView(
             }
             item(key = "review_seg_unknown") {
                 PeopleMinimalPill(
-                    label = if (unknownFaces.isNotEmpty()) "Unknown · ${unknownFaces.size}" else "Unknown",
+                    label = if (effectiveUnknownCount > 0) "Unknown · $effectiveUnknownCount" else "Unknown",
                     selected = activeSegment == ReviewSegment.UNKNOWN,
                     leadingIcon = Icons.Default.Face,
                     onClick = {
@@ -529,6 +540,7 @@ private fun PeopleSuggestionsReviewList(
                                                         mediaUri = suggestion.mediaUri,
                                                         faceIndex = suggestion.faceIndex,
                                                         engineId = engineId,
+                                                        bounds = suggestion.toBoundsRect(),
                                                         size = 68.dp,
                                                         shape = RoundedCornerShape(10.dp)
                                                     )

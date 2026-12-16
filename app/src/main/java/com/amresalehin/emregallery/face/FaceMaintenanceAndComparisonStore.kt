@@ -238,7 +238,9 @@ internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterS
             """SELECT s.id, s.face_id, s.media_uri, s.face_index, s.suggested_person_id,
                       COALESCE(p.name, 'Person'), s.distance, s.engine_id,
                       COALESCE(f.cluster_id, ''), f.embedding,
-                      COALESCE(f.detection_confidence, 1.0), COALESCE(f.quality_score, 1.0)
+                      COALESCE(f.detection_confidence, 1.0), COALESCE(f.quality_score, 1.0),
+                      COALESCE(f.box_left, 0.0), COALESCE(f.box_top, 0.0),
+                      COALESCE(f.box_right, 0.0), COALESCE(f.box_bottom, 0.0)
                FROM review_suggestions s
                JOIN people p ON s.suggested_person_id = p.id AND p.engine_id = s.engine_id
                JOIN faces f ON f.media_uri = s.media_uri AND f.face_index = s.face_index AND f.engine_id = s.engine_id
@@ -263,7 +265,11 @@ internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterS
                     clusterId = cursor.getString(8).orEmpty(),
                     embedding = if (cursor.isNull(9)) FloatArray(0) else FaceClusterStore.bytesToFloats(cursor.getBlob(9)),
                     confidence = cursor.getFloat(10).coerceIn(0f, 1f),
-                    quality = cursor.getFloat(11).coerceIn(0f, 1f)
+                    quality = cursor.getFloat(11).coerceIn(0f, 1f),
+                    boxLeft = cursor.getFloat(12),
+                    boxTop = cursor.getFloat(13),
+                    boxRight = cursor.getFloat(14),
+                    boxBottom = cursor.getFloat(15)
                 )
             }
         }
@@ -271,157 +277,242 @@ internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterS
     }
 
     @Synchronized
-    fun acceptSuggestion(suggestionId: String): Boolean {
+    fun acceptSuggestion(suggestionId: String): Boolean =
+        acceptSuggestions(listOf(suggestionId)) > 0
+
+    /**
+     * Accepts one or more review suggestions inside a single SQLite transaction using O(dim)
+     * incremental centroid updates and a single coalesced UI notification.
+     */
+    @Synchronized
+    fun acceptSuggestions(suggestionIds: Collection<String>): Int {
+        val uniqueIds = suggestionIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (uniqueIds.isEmpty()) return 0
+
         val db = store.writableDatabase
+        var acceptedCount = 0
         db.beginTransaction()
         try {
-            var faceId: String? = null
-            var mediaUri: String? = null
-            var faceIndex = 0
-            var suggestedPersonId: String? = null
-            var engineId = BuffaloLFaceEngine.ENGINE_ID
-
-            db.rawQuery(
-                "SELECT face_id, media_uri, face_index, suggested_person_id, engine_id FROM review_suggestions WHERE id=?",
-                arrayOf(suggestionId)
-            ).use { cursor ->
-                if (cursor.moveToFirst()) {
-                    faceId = cursor.getString(0)
-                    mediaUri = if (cursor.isNull(1)) null else cursor.getString(1)
-                    faceIndex = cursor.getInt(2)
-                    suggestedPersonId = cursor.getString(3)
-                    engineId = cursor.getString(4)
-                }
-            }
-
-            val fId = faceId
-            val pId = suggestedPersonId
-            if (fId == null || pId == null) return false
-
-            val uri = mediaUri?.takeIf { it.isNotBlank() } ?: run {
-                val parts = fId.split("#")
-                if (parts.size >= 3) parts[1] else parts[0]
-            }
-            val index = if (!mediaUri.isNullOrBlank()) faceIndex else run {
-                val parts = fId.split("#")
-                if (parts.size >= 3) parts[2].toIntOrNull() ?: 0 else parts.getOrNull(1)?.toIntOrNull() ?: 0
-            }
-
-            var oldClusterId: String? = null
-            var embBlob: ByteArray? = null
-            var modelVersion = BuffaloLFaceEngine.MODEL_VERSION
-            var dim = BuffaloLFaceEngine.EMBEDDING_DIMENSION
-            db.rawQuery(
-                "SELECT cluster_id, embedding, model_version, embedding_dim FROM faces WHERE media_uri=? AND face_index=? AND engine_id=?",
-                arrayOf(uri, index.toString(), engineId)
-            ).use { c ->
-                if (!c.moveToFirst()) return false
-                oldClusterId = if (c.isNull(0)) null else c.getString(0)
-                embBlob = c.getBlob(1)
-                modelVersion = c.getString(2).orEmpty().ifBlank { BuffaloLFaceEngine.MODEL_VERSION }
-                dim = c.getInt(3).takeIf { it > 0 } ?: BuffaloLFaceEngine.EMBEDDING_DIMENSION
-            }
-
             val now = System.currentTimeMillis()
-            var targetClusterId: String? = null
-            var targetModelVersion = modelVersion
-            db.rawQuery(
-                "SELECT id, model_version FROM clusters WHERE person_id=? AND engine_id=? ORDER BY face_count DESC LIMIT 1",
-                arrayOf(pId, engineId)
-            ).use { c ->
-                if (c.moveToFirst()) {
-                    targetClusterId = c.getString(0)
-                    targetModelVersion = c.getString(1).orEmpty().ifBlank { modelVersion }
+            val affectedEngines = LinkedHashSet<String>()
+            val targetClusterCache = HashMap<Pair<String, String>, Pair<String, String>>()
+            val targetAddedEmbeddings = LinkedHashMap<AffectedClusterKey, MutableList<FloatArray>>()
+            val targetNeedsRecompute = LinkedHashSet<AffectedClusterKey>()
+            val oldRemovedEmbeddings = LinkedHashMap<AffectedClusterKey, MutableList<FloatArray>>()
+            val oldNeedsRecompute = LinkedHashSet<AffectedClusterKey>()
+
+            for (suggestionId in uniqueIds) {
+                var faceId: String? = null
+                var mediaUri: String? = null
+                var faceIndex = 0
+                var suggestedPersonId: String? = null
+                var engineId = BuffaloLFaceEngine.ENGINE_ID
+
+                db.rawQuery(
+                    "SELECT face_id, media_uri, face_index, suggested_person_id, engine_id FROM review_suggestions WHERE id=?",
+                    arrayOf(suggestionId)
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        faceId = cursor.getString(0)
+                        mediaUri = if (cursor.isNull(1)) null else cursor.getString(1)
+                        faceIndex = cursor.getInt(2)
+                        suggestedPersonId = cursor.getString(3)
+                        engineId = cursor.getString(4)
+                    }
                 }
-            }
-            if (targetClusterId == null) {
-                val createdId = UUID.randomUUID().toString()
-                val clusterVals = ContentValues().apply {
-                    put("id", createdId)
+
+                val fId = faceId
+                val pId = suggestedPersonId
+                if (fId == null || pId == null) continue
+
+                val uri = mediaUri?.takeIf { it.isNotBlank() } ?: run {
+                    val parts = fId.split("#")
+                    if (parts.size >= 3) parts[1] else parts[0]
+                }
+                val index = if (!mediaUri.isNullOrBlank()) faceIndex else run {
+                    val parts = fId.split("#")
+                    if (parts.size >= 3) parts[2].toIntOrNull() ?: 0 else parts.getOrNull(1)?.toIntOrNull() ?: 0
+                }
+
+                var oldClusterId: String? = null
+                var embBlob: ByteArray? = null
+                var modelVersion = BuffaloLFaceEngine.MODEL_VERSION
+                var dim = BuffaloLFaceEngine.EMBEDDING_DIMENSION
+                db.rawQuery(
+                    "SELECT cluster_id, embedding, model_version, embedding_dim FROM faces WHERE media_uri=? AND face_index=? AND engine_id=?",
+                    arrayOf(uri, index.toString(), engineId)
+                ).use { c ->
+                    if (!c.moveToFirst()) continue
+                    oldClusterId = if (c.isNull(0)) null else c.getString(0)
+                    embBlob = c.getBlob(1)
+                    modelVersion = c.getString(2).orEmpty().ifBlank { BuffaloLFaceEngine.MODEL_VERSION }
+                    dim = c.getInt(3).takeIf { it > 0 } ?: BuffaloLFaceEngine.EMBEDDING_DIMENSION
+                }
+
+                val cacheKey = pId to engineId
+                val cachedTarget = targetClusterCache[cacheKey]
+                var targetClusterId: String? = cachedTarget?.first
+                var targetModelVersion = cachedTarget?.second ?: modelVersion
+                if (targetClusterId == null) {
+                    db.rawQuery(
+                        "SELECT id, model_version FROM clusters WHERE person_id=? AND engine_id=? ORDER BY face_count DESC LIMIT 1",
+                        arrayOf(pId, engineId)
+                    ).use { c ->
+                        if (c.moveToFirst()) {
+                            targetClusterId = c.getString(0)
+                            targetModelVersion = c.getString(1).orEmpty().ifBlank { modelVersion }
+                        }
+                    }
+                }
+                if (targetClusterId == null) {
+                    val createdId = UUID.randomUUID().toString()
+                    val clusterVals = ContentValues().apply {
+                        put("id", createdId)
+                        put("person_id", pId)
+                        put("display_name", store.dbHelpers.getPersonName(db, pId))
+                        put("centroid", embBlob ?: ByteArray(0))
+                        put("embedding_dim", dim)
+                        put("engine_id", engineId)
+                        put("model_version", modelVersion)
+                        put("face_count", 0)
+                        put("created_at", now)
+                        put("updated_at", now)
+                    }
+                    db.insertOrThrow("clusters", null, clusterVals)
+                    targetClusterId = createdId
+                    targetModelVersion = modelVersion
+                }
+                val resolvedTargetClusterId = targetClusterId!!
+                targetClusterCache[cacheKey] = resolvedTargetClusterId to targetModelVersion
+
+                val vals = ContentValues().apply {
                     put("person_id", pId)
-                    put("display_name", store.dbHelpers.getPersonName(db, pId))
-                    put("centroid", embBlob ?: ByteArray(0))
-                    put("embedding_dim", dim)
-                    put("engine_id", engineId)
-                    put("model_version", modelVersion)
-                    put("face_count", 0)
-                    put("created_at", now)
-                    put("updated_at", now)
+                    put("cluster_id", resolvedTargetClusterId)
                 }
-                db.insertOrThrow("clusters", null, clusterVals)
-                targetClusterId = createdId
-                targetModelVersion = modelVersion
+                db.update("faces", vals, "media_uri=? AND face_index=? AND engine_id=?", arrayOf(uri, index.toString(), engineId))
+                store.dbHelpers.syncVideoFaceTrack(db, engineId, uri, index, pId, resolvedTargetClusterId)
+                store.dbHelpers.recordFeedback(db, "ASSIGN_FACE_TO_PERSON", fId, pId, engineId = engineId)
+
+                val acceptedVal = ContentValues().apply { put("status", "accepted") }
+                db.update("review_suggestions", acceptedVal, "id=?", arrayOf(suggestionId))
+                val rejectedVal = ContentValues().apply { put("status", "rejected") }
+                db.update(
+                    "review_suggestions",
+                    rejectedVal,
+                    "media_uri=? AND face_index=? AND engine_id=? AND id!=? AND status='pending'",
+                    arrayOf(uri, index.toString(), engineId, suggestionId)
+                )
+
+                val emb = embBlob?.let { FaceVectorMath.bytesToFloats(it) }?.takeIf { it.isNotEmpty() }
+                val targetKey = AffectedClusterKey(resolvedTargetClusterId, engineId, targetModelVersion)
+                if (emb != null) {
+                    targetAddedEmbeddings.getOrPut(targetKey) { mutableListOf() }.add(emb)
+                } else {
+                    targetNeedsRecompute += targetKey
+                }
+
+                val prevCluster = oldClusterId
+                if (!prevCluster.isNullOrBlank() && prevCluster != resolvedTargetClusterId) {
+                    val prevKey = AffectedClusterKey(prevCluster, engineId, modelVersion)
+                    if (emb != null) {
+                        oldRemovedEmbeddings.getOrPut(prevKey) { mutableListOf() }.add(emb)
+                    } else {
+                        oldNeedsRecompute += prevKey
+                    }
+                }
+                affectedEngines += engineId
+                acceptedCount++
             }
 
-            val vals = ContentValues().apply {
-                put("person_id", pId)
-                put("cluster_id", targetClusterId)
+            if (acceptedCount > 0) {
+                for (key in targetNeedsRecompute) {
+                    store.dbHelpers.recomputeCentroid(db, key.clusterId, key.engineId, key.modelVersion)
+                }
+                for ((key, embeddings) in targetAddedEmbeddings) {
+                    if (key in targetNeedsRecompute) continue
+                    for (emb in embeddings) {
+                        store.dbHelpers.updateCentroidIncremental(db, key.clusterId, emb, key.engineId, key.modelVersion)
+                    }
+                }
+                for (key in oldNeedsRecompute) {
+                    store.dbHelpers.recomputeCentroid(db, key.clusterId, key.engineId, key.modelVersion)
+                }
+                for ((key, embeddings) in oldRemovedEmbeddings) {
+                    if (key in oldNeedsRecompute) continue
+                    for (emb in embeddings) {
+                        store.dbHelpers.removeFromCentroidIncremental(db, key.clusterId, emb, key.engineId, key.modelVersion)
+                    }
+                }
+                for (engId in affectedEngines) {
+                    store.pruneEmptyAutoPeople(db, engId)
+                }
             }
-            db.update("faces", vals, "media_uri=? AND face_index=? AND engine_id=?", arrayOf(uri, index.toString(), engineId))
-            store.dbHelpers.syncVideoFaceTrack(db, engineId, uri, index, pId, targetClusterId)
-            store.dbHelpers.recordFeedback(db, "ASSIGN_FACE_TO_PERSON", fId, pId, engineId = engineId)
-
-            val acceptedVal = ContentValues().apply { put("status", "accepted") }
-            db.update("review_suggestions", acceptedVal, "id=?", arrayOf(suggestionId))
-            val rejectedVal = ContentValues().apply { put("status", "rejected") }
-            db.update(
-                "review_suggestions",
-                rejectedVal,
-                "media_uri=? AND face_index=? AND engine_id=? AND id!=? AND status='pending'",
-                arrayOf(uri, index.toString(), engineId, suggestionId)
-            )
-
-            targetClusterId?.let { store.dbHelpers.recomputeCentroid(db, it, engineId, targetModelVersion) }
-            val prevCluster = oldClusterId
-            if (!prevCluster.isNullOrBlank() && prevCluster != targetClusterId) {
-                store.dbHelpers.recomputeCentroid(db, prevCluster, engineId, modelVersion)
-            }
-            store.pruneEmptyAutoPeople(db, engineId)
 
             db.setTransactionSuccessful()
-            return true
+            return acceptedCount
         } finally {
             db.endTransaction()
-            store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+            if (acceptedCount > 0) {
+                store.cache.clearPeopleMemoryCache()
+                FaceStoreEvents.scheduleNotifyAllUpdated()
+            }
         }
     }
 
     @Synchronized
-    fun rejectSuggestion(suggestionId: String): Boolean {
+    fun rejectSuggestion(suggestionId: String): Boolean =
+        rejectSuggestions(listOf(suggestionId)) > 0
+
+    /**
+     * Rejects one or more review suggestions inside a single SQLite transaction with a single
+     * coalesced UI notification.
+     */
+    @Synchronized
+    fun rejectSuggestions(suggestionIds: Collection<String>): Int {
+        val uniqueIds = suggestionIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (uniqueIds.isEmpty()) return 0
+
         val db = store.writableDatabase
+        var rejectedCount = 0
         db.beginTransaction()
         try {
-            var faceId: String? = null
-            var suggestedPersonId: String? = null
-            var engineId = BuffaloLFaceEngine.ENGINE_ID
+            val statusVal = ContentValues().apply { put("status", "rejected") }
+            for (suggestionId in uniqueIds) {
+                var faceId: String? = null
+                var suggestedPersonId: String? = null
+                var engineId = BuffaloLFaceEngine.ENGINE_ID
 
-            db.rawQuery(
-                "SELECT face_id, suggested_person_id, engine_id FROM review_suggestions WHERE id=?",
-                arrayOf(suggestionId)
-            ).use { cursor ->
-                if (cursor.moveToFirst()) {
-                    faceId = cursor.getString(0)
-                    suggestedPersonId = cursor.getString(1)
-                    engineId = cursor.getString(2)
+                db.rawQuery(
+                    "SELECT face_id, suggested_person_id, engine_id FROM review_suggestions WHERE id=?",
+                    arrayOf(suggestionId)
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        faceId = cursor.getString(0)
+                        suggestedPersonId = cursor.getString(1)
+                        engineId = cursor.getString(2)
+                    }
+                }
+
+                val fId = faceId
+                val pId = suggestedPersonId
+                if (fId != null && pId != null) {
+                    store.dbHelpers.recordFeedback(db, "REJECTED_MATCH", fId, pId, engineId = engineId)
+                }
+
+                val updated = db.update("review_suggestions", statusVal, "id=?", arrayOf(suggestionId))
+                if (updated > 0 || fId != null) {
+                    rejectedCount++
                 }
             }
 
-            val fId = faceId
-            val pId = suggestedPersonId
-            if (fId != null && pId != null) {
-                store.dbHelpers.recordFeedback(db, "REJECTED_MATCH", fId, pId, engineId = engineId)
-            }
-
-            val statusVal = ContentValues().apply { put("status", "rejected") }
-            db.update("review_suggestions", statusVal, "id=?", arrayOf(suggestionId))
-
             db.setTransactionSuccessful()
-            return true
+            return rejectedCount
         } finally {
             db.endTransaction()
-            store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+            if (rejectedCount > 0) {
+                store.cache.clearPeopleMemoryCache()
+                FaceStoreEvents.scheduleNotifyAllUpdated()
+            }
         }
     }
 

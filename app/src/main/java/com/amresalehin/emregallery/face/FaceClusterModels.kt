@@ -348,7 +348,11 @@ data class ReviewSuggestion(
     val clusterId: String = "",
     val embedding: FloatArray = FloatArray(0),
     val confidence: Float = 1f,
-    val quality: Float = 1f
+    val quality: Float = 1f,
+    val boxLeft: Float = 0f,
+    val boxTop: Float = 0f,
+    val boxRight: Float = 0f,
+    val boxBottom: Float = 0f
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -358,6 +362,8 @@ data class ReviewSuggestion(
             suggestedPersonName == other.suggestedPersonName && distance == other.distance &&
             status == other.status && engineId == other.engineId && clusterId == other.clusterId &&
             confidence == other.confidence && quality == other.quality &&
+            boxLeft == other.boxLeft && boxTop == other.boxTop &&
+            boxRight == other.boxRight && boxBottom == other.boxBottom &&
             embedding.contentEquals(other.embedding)
     }
 
@@ -375,6 +381,10 @@ data class ReviewSuggestion(
         result = 31 * result + embedding.contentHashCode()
         result = 31 * result + confidence.hashCode()
         result = 31 * result + quality.hashCode()
+        result = 31 * result + boxLeft.hashCode()
+        result = 31 * result + boxTop.hashCode()
+        result = 31 * result + boxRight.hashCode()
+        result = 31 * result + boxBottom.hashCode()
         return result
     }
 }

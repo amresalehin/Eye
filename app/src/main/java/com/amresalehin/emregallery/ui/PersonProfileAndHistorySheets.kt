@@ -556,6 +556,7 @@ internal fun PersonDetailSuggestionPromptCard(
                         mediaUri = topReview.mediaUri,
                         faceIndex = topReview.faceIndex,
                         engineId = engineId,
+                        bounds = topReview.toBoundsRect(),
                         size = 56.dp,
                         shape = CircleShape
                     )

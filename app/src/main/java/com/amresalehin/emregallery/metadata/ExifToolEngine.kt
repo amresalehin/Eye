@@ -309,29 +309,25 @@ object ExifToolEngine {
         while (i < commandLine.length) {
             val ch = commandLine[i]
             when {
-                // Backslash escapes the next character outside single quotes.
                 ch == '\\' && i + 1 < commandLine.length && quoteChar != '\'' -> {
                     current.append(commandLine[i + 1])
                     i += 2
                     continue
                 }
                 quoteChar != null -> {
-                    if (ch == quoteChar) {
-                        quoteChar = null
-                    } else {
-                        current.append(ch)
-                    }
+                    if (ch == quoteChar) quoteChar = null else current.append(ch)
                 }
-                ch == '"' || ch == '\'' -> {
-                    quoteChar = ch
-                }
-                // ExifTool accepts a value containing spaces after an assignment
-                // operator, e.g. -AllDates+=0:0:1 5:30:0. Keep that value as one
-                // argument instead of treating the remaining time components as
-                // separate, ignored tokens. Quoted arguments retain shell-style
-                // token boundaries because their spaces are handled above.
+                ch == '"' || ch == '\'' -> quoteChar = ch
                 ch.isWhitespace() -> {
-                    if (current.contains('=') || current.contains('<')) {
+                    // ExifTool date shifts such as "0:0:1 5:30:0" contain
+                    // spaces inside the value. Keep only the known six-field
+                    // shift continuation attached; all other whitespace remains
+                    // an argument separator (including adjacent -options).
+                    val prefix = current.toString()
+                    val hasDateShiftPrefix = Regex(
+                        """^-?[A-Za-z0-9:]+(?:\+=|-=)[0-9]+:[0-9]+:[0-9]+$"""
+                    ).matches(prefix)
+                    if (hasDateShiftPrefix) {
                         current.append(ch)
                     } else {
                         flushToken()

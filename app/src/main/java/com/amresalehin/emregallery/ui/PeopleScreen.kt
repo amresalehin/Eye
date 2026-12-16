@@ -173,16 +173,8 @@ fun PeopleScreen(
     var showDateRangePickerSheet by remember { mutableStateOf(false) }
 
     var activeTab by remember(selectedEngineId) { mutableStateOf(PeopleTab.HOME) }
-    var isReviewUnknownSegmentActive by remember(selectedEngineId) { mutableStateOf(false) }
-    val reviewSuggestionsListState = rememberLazyListState()
     val hiddenListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
-    var unknownFaceCount by remember(selectedEngineId, restoreVersion) { mutableIntStateOf(0) }
-    var unknownFaces by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<StoredFace>>(emptyList()) }
-    var isLoadingUnknownFaces by remember(selectedEngineId, restoreVersion) { mutableStateOf(false) }
-    var rejectedUnknownIdentityMatches by remember(selectedEngineId, restoreVersion) {
-        mutableStateOf<Map<FaceKey, Set<String>>>(emptyMap())
-    }
     var namedPrototypes by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<NamedPersonPrototype>>(emptyList()) }
     var personFaces by remember(selectedPersonId, selectedEngineId, restoreVersion) { mutableStateOf<List<StoredFace>>(emptyList()) }
     var personClusters by remember(selectedPersonId, selectedEngineId, restoreVersion) { mutableStateOf<List<FaceClusterSummary>>(emptyList()) }
@@ -198,7 +190,6 @@ fun PeopleScreen(
     var mergeInitialIds by remember { mutableStateOf<List<String>>(emptyList()) }
     var showSplitPersonSheet by remember { mutableStateOf(false) }
     var duplicateSuggestions by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<DuplicatePersonSuggestion>>(emptyList()) }
-    var showDuplicateSuggestionsSheet by remember { mutableStateOf(false) }
     var showPersonProfileSheet by remember { mutableStateOf(false) }
     var showCorrectionHistorySheet by remember { mutableStateOf(false) }
     var correctionHistory by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<CorrectionHistoryEntry>>(emptyList()) }
@@ -285,14 +276,11 @@ fun PeopleScreen(
                         lastAppliedMediaSignature = sig
                         if (changed || forceRefresh) dataRefreshTick++
 
-                        // Stage 2: Deferred secondary metrics (unknown count + O(N^2) duplicate suggestions)
+                        // Stage 2: Deferred secondary metrics (O(N^2) duplicate suggestions for person detail review)
                         val secondaryJob = reloadScope.launch {
                             val indexingActive = FaceProcessingCoordinator.isBusy(context)
-                            val (loadedUnknownCount, loadedDuplicates) = withContext(Dispatchers.IO) {
-                                val uCount = runCatching {
-                                    store.countUnknownFaces(engineId = engineId, availableUris = availableUris)
-                                }.getOrDefault(unknownFaceCount)
-                                val dups = if (indexingActive) {
+                            val loadedDuplicates = withContext(Dispatchers.IO) {
+                                if (indexingActive) {
                                     duplicateSuggestions
                                 } else {
                                     runCatching {
@@ -303,10 +291,8 @@ fun PeopleScreen(
                                         )
                                     }.getOrDefault(duplicateSuggestions)
                                 }
-                                uCount to dups
                             }
                             if (engineId == selectedEngineId) {
-                                unknownFaceCount = loadedUnknownCount
                                 duplicateSuggestions = loadedDuplicates
                                 hasLoadedSecondaryData = true
                             }
@@ -338,40 +324,7 @@ fun PeopleScreen(
         activeTab = PeopleTab.HOME
     }
 
-    val needsUnknownFaces = activeTab == PeopleTab.REVIEW && isReviewUnknownSegmentActive
-    LaunchedEffect(activeTab) {
-        if (activeTab != PeopleTab.REVIEW && unknownFaces.isNotEmpty()) {
-            unknownFaces = emptyList()
-        }
-    }
-    LaunchedEffect(needsUnknownFaces, selectedEngineId, photoByUri, dataRefreshTick, restoreVersion) {
-        if (!needsUnknownFaces) return@LaunchedEffect
-        val engineId = selectedEngineId
-        val availableUris = photoByUri.keys
-        isLoadingUnknownFaces = true
-        try {
-            // Stage 1: Metadata-only load (no 2KB embedding BLOBs) for instant Unknown grid open.
-            val (loadedUnknown, loadedRejectedMatches) = withContext(Dispatchers.IO) {
-                val faces = store.getUnknownFaces(
-                    engineId = engineId,
-                    availableUris = availableUris,
-                    includeEmbeddings = false
-                )
-                val rejected = store.getRejectedUnknownFaceIdentityMatches(
-                    faces = faces.map { it.mediaUri to it.faceIndex },
-                    engineId = engineId
-                )
-                faces to rejected
-            }
-            unknownFaces = loadedUnknown
-            rejectedUnknownIdentityMatches = loadedRejectedMatches
-            unknownFaceCount = loadedUnknown.size
-        } finally {
-            isLoadingUnknownFaces = false
-        }
-    }
-
-    val needsNamedPrototypes = needsUnknownFaces || assignTargetFace != null
+    val needsNamedPrototypes = assignTargetFace != null
     LaunchedEffect(needsNamedPrototypes, selectedEngineId, dataRefreshTick, restoreVersion) {
         if (!needsNamedPrototypes) return@LaunchedEffect
         val engineId = selectedEngineId
@@ -638,7 +591,6 @@ fun PeopleScreen(
         flattenHomeGridRows(mainSearchGroupedRows)
     }
 
-    val hasPets = remember(visiblePeople) { visiblePeople.any { it.isPet } }
     val categoryFilteredPeople = remember(visiblePeople, selectedCategory) {
         when (selectedCategory) {
             "people" -> visiblePeople.filterNot { it.isPet }
@@ -1010,7 +962,6 @@ fun PeopleScreen(
     }
 
     val showPeopleBottomBar = selectedPersonId == null && !isBulkManagingPersonFaces
-    val reviewBadgeCount = duplicateSuggestions.size + pendingSuggestions.size + unknownFaceCount
 
     Box(modifier = Modifier.fillMaxSize()) {
     Column(
@@ -1020,218 +971,7 @@ fun PeopleScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        if (selectedPersonId == null && activeTab == PeopleTab.REVIEW) {
-            PeopleReviewView(
-                pendingSuggestions = pendingSuggestions,
-                duplicateSuggestions = duplicateSuggestions,
-                unknownFaces = unknownFaces,
-                unknownFaceCount = unknownFaceCount,
-                isLoadingUnknownFaces = isLoadingUnknownFaces,
-                namedPrototypes = namedPrototypes,
-                rejectedPersonIdsByFace = rejectedUnknownIdentityMatches,
-                allPeople = visiblePeople,
-                peopleById = peopleById,
-                engineId = selectedEngineId,
-                onBack = onBack,
-                onOpenManualMerge = {
-                    mergeInitialIds = emptyList()
-                    showMergeMultipleSheet = true
-                },
-                onAcceptSuggestions = { suggestions ->
-                    val ids = suggestions.map { it.id }
-                    val idSet = ids.toSet()
-                    pendingSuggestions = pendingSuggestions.filterNot { it.id in idSet }
-                    reloadScope.launch(Dispatchers.IO) {
-                        store.acceptSuggestions(ids)
-                        reload()
-                    }
-                },
-                onRejectSuggestions = { suggestions ->
-                    val ids = suggestions.map { it.id }
-                    val idSet = ids.toSet()
-                    pendingSuggestions = pendingSuggestions.filterNot { it.id in idSet }
-                    reloadScope.launch(Dispatchers.IO) {
-                        store.rejectSuggestions(ids)
-                        reload()
-                    }
-                },
-                onAssignOtherSuggestions = { suggestions ->
-                    val first = suggestions.firstOrNull()
-                    if (first != null) {
-                        facesToAssign = suggestions.map { it.mediaUri to it.faceIndex }
-                        assignTargetFace = null
-                        assignExcludePersonId = first.suggestedPersonId
-                        assignSourceMediaUri = first.mediaUri
-                    }
-                },
-                onMergeDuplicatePair = { sourceId, targetId ->
-                    reloadScope.launch {
-                        val snapshot = withContext(Dispatchers.IO) {
-                            store.mergePeopleWithUndoSnapshot(listOf(sourceId), targetId, engineId = selectedEngineId)
-                        }
-                        reload(forceRefresh = true)
-                        if (snapshot != null) {
-                            snackbarHostState.currentSnackbarData?.dismiss()
-                            val res = snackbarHostState.showSnackbar(
-                                message = "Merged",
-                                actionLabel = "Undo",
-                                duration = SnackbarDuration.Short
-                            )
-                            if (res == SnackbarResult.ActionPerformed) {
-                                withContext(Dispatchers.IO) {
-                                    val undone = snapshot.correctionHistoryId?.let {
-                                        store.undoCorrectionById(it)
-                                    } == true
-                                    if (!undone) {
-                                        store.undoMerge(snapshot)
-                                    }
-                                }
-                                reload(forceRefresh = true)
-                            }
-                        }
-                    }
-                },
-                onMergeDuplicateGroup = { sourceIds, targetId ->
-                    if (sourceIds.isNotEmpty()) {
-                        reloadScope.launch {
-                            val snapshot = withContext(Dispatchers.IO) {
-                                store.mergePeopleWithUndoSnapshot(sourceIds, targetId, engineId = selectedEngineId)
-                            }
-                            reload(forceRefresh = true)
-                            if (snapshot != null) {
-                                snackbarHostState.currentSnackbarData?.dismiss()
-                                val res = snackbarHostState.showSnackbar(
-                                    message = if (sourceIds.size > 1) "Merged ${sourceIds.size + 1} groups" else "Merged",
-                                    actionLabel = "Undo",
-                                    duration = SnackbarDuration.Short
-                                )
-                                if (res == SnackbarResult.ActionPerformed) {
-                                    withContext(Dispatchers.IO) {
-                                        val undone = snapshot.correctionHistoryId?.let {
-                                            store.undoCorrectionById(it)
-                                        } == true
-                                        if (!undone) {
-                                            store.undoMerge(snapshot)
-                                        }
-                                    }
-                                    reload(forceRefresh = true)
-                                }
-                            }
-                        }
-                    }
-                },
-                onDismissDuplicatePair = { personAId, personBId ->
-                    reloadScope.launch(Dispatchers.IO) {
-                        store.dismissMergeSuggestion(personAId, personBId, engineId = selectedEngineId)
-                        reload()
-                    }
-                },
-                onDismissDuplicatePairs = { pairs ->
-                    if (pairs.isNotEmpty()) {
-                        reloadScope.launch(Dispatchers.IO) {
-                            pairs.distinct().forEach { (a, b) ->
-                                store.dismissMergeSuggestion(a, b, engineId = selectedEngineId)
-                            }
-                            reload()
-                        }
-                    }
-                },
-                onAssignSingleFace = { face ->
-                    facesToAssign = listOf(face.toFaceKey())
-                    assignTargetFace = face
-                    assignExcludePersonId = null
-                    assignSourceMediaUri = face.mediaUri
-                },
-                onQuickAssignFaces = { keys, targetPersonId ->
-                    val engId = selectedEngineId
-                    reloadScope.launch(Dispatchers.IO) {
-                        store.assignFacesToPerson(faces = keys, targetPersonId = targetPersonId, engineId = engId)
-                        reload()
-                    }
-                },
-                onRejectGroupSuggestion = { keys, targetPersonId ->
-                    val engId = selectedEngineId
-                    val uniqueKeys = keys.distinct()
-                    rejectedUnknownIdentityMatches = uniqueKeys.fold(rejectedUnknownIdentityMatches) { acc, key ->
-                        acc + (key to (acc[key].orEmpty() + targetPersonId))
-                    }
-                    reloadScope.launch {
-                        val saved = runCatching {
-                            withContext(Dispatchers.IO) {
-                                store.rejectUnknownFaceIdentityMatch(
-                                    faces = uniqueKeys,
-                                    personId = targetPersonId,
-                                    engineId = engId
-                                )
-                            }
-                        }.getOrDefault(0)
-                        if (saved == 0) {
-                            uniqueKeys.forEach { key ->
-                                val remaining = rejectedUnknownIdentityMatches[key].orEmpty() - targetPersonId
-                                rejectedUnknownIdentityMatches = if (remaining.isEmpty()) {
-                                    rejectedUnknownIdentityMatches - key
-                                } else {
-                                    rejectedUnknownIdentityMatches + (key to remaining)
-                                }
-                            }
-                            snackbarHostState.showSnackbar("Could not save the rejected match")
-                        }
-                    }
-                },
-                onBulkAssignFaces = { keys ->
-                    facesToAssign = keys
-                    assignTargetFace = null
-                    assignExcludePersonId = null
-                    assignSourceMediaUri = null
-                },
-                onBulkCreatePerson = { keys -> facesToSplit = keys },
-                onDismissFaces = { keys ->
-                    val engId = selectedEngineId
-                    reloadScope.launch {
-                        val (snapshot, historyId) = withContext(Dispatchers.IO) {
-                            store.dismissFacesWithHistoryId(faces = keys, engineId = engId)
-                        }
-                        reload(forceRefresh = true)
-                        if (snapshot.isNotEmpty()) {
-                            snackbarHostState.currentSnackbarData?.dismiss()
-                            val res = snackbarHostState.showSnackbar(
-                                message = if (snapshot.size == 1) "Face dismissed" else "${snapshot.size} faces dismissed",
-                                actionLabel = "Undo",
-                                duration = SnackbarDuration.Short
-                            )
-                            if (res == SnackbarResult.ActionPerformed) {
-                                withContext(Dispatchers.IO) {
-                                    val undone = historyId?.let { store.undoCorrectionById(it) } == true
-                                    if (!undone) store.restoreDismissedFaces(snapshot, engineId = engId)
-                                }
-                                reload(forceRefresh = true)
-                            }
-                        }
-                    }
-                },
-                onEditFaceBox = { face -> faceToEditBox = face },
-                onLoadUnknownEmbeddings = { keys ->
-                    val engId = selectedEngineId
-                    withContext(Dispatchers.IO) {
-                        store.getFaceEmbeddings(faces = keys, engineId = engId)
-                    }
-                },
-                onLoadAllUnknownFacesWithEmbeddings = {
-                    val engId = selectedEngineId
-                    val uris = photoByUri.keys
-                    withContext(Dispatchers.IO) {
-                        store.getUnknownFaces(
-                            engineId = engId,
-                            availableUris = uris,
-                            includeEmbeddings = true
-                        )
-                    }
-                },
-                onUnknownSegmentActiveChanged = { isReviewUnknownSegmentActive = it },
-                suggestionsListState = reviewSuggestionsListState,
-                bottomContentPadding = PEOPLE_FLOATING_BAR_CLEARANCE
-            )
-        } else if (selectedPersonId == null && activeTab == PeopleTab.HIDDEN) {
+        if (selectedPersonId == null && activeTab == PeopleTab.HIDDEN) {
             HiddenPeopleManagementView(
                 hiddenPeople = hiddenPeople,
                 onBack = onBack,
@@ -1419,39 +1159,6 @@ fun PeopleScreen(
                     }
                 }
             }
-
-            PeopleSearchFilterRow(
-                selectedPeople = activeMainPeopleSummaries,
-                selectedLocation = activeMainLocation,
-                selectedDateRangeLabel = activeMainDateRangeLabel,
-                isPersonDetailMode = false,
-                onOpenPeoplePicker = { showPeoplePickerSheet = true },
-                onOpenLocationPicker = { showLocationPickerSheet = true },
-                onOpenDateRangePicker = { showDateRangePickerSheet = true },
-                onClearPeople = {
-                    if (selectedPeopleFilterIds.isNotEmpty()) selectedPeopleFilterIds = emptyList()
-                    else searchQuery = ""
-                },
-                onClearLocation = {
-                    if (!selectedLocationFilter.isNullOrBlank()) selectedLocationFilter = null
-                    else searchQuery = ""
-                },
-                onClearDateRange = {
-                    if (selectedDateRangeFilter != null) selectedDateRangeFilter = null
-                    else searchQuery = ""
-                },
-                onClearAll = {
-                    searchQuery = ""
-                    selectedPeopleFilterIds = emptyList()
-                    selectedLocationFilter = null
-                    selectedDateRangeFilter = null
-                },
-                showManagementShortcuts = !isMainPhotoSearchActive,
-                hasPets = hasPets,
-                selectedCategory = selectedCategory,
-                onSelectCategory = { selectedCategory = it },
-                modifier = Modifier.padding(bottom = 6.dp)
-            )
 
             PeopleMainBrowseContent(
                 isMainPhotoSearchActive = isMainPhotoSearchActive,
@@ -2167,7 +1874,6 @@ fun PeopleScreen(
         ) {
             PeopleFloatingNavigationBar(
                 current = activeTab,
-                reviewBadgeCount = reviewBadgeCount,
                 hiddenBadgeCount = hiddenPeople.size,
                 onSelect = { tab ->
                     focusManager.clearFocus()
@@ -2182,7 +1888,6 @@ fun PeopleScreen(
                                         peopleGridState.animateScrollToItem(0)
                                     }
                                 }
-                                PeopleTab.REVIEW -> reviewSuggestionsListState.animateScrollToItem(0)
                                 PeopleTab.HIDDEN -> hiddenListState.animateScrollToItem(0)
                                 PeopleTab.HISTORY -> historyListState.animateScrollToItem(0)
                             }
@@ -2336,7 +2041,7 @@ fun PeopleScreen(
                     }
                 }
                 withContext(Dispatchers.Default) {
-                    UnknownFacesEngine.suggestIdentitiesForFace(
+                    suggestIdentitiesForFace(
                         face = faceWithEmbedding,
                         namedPrototypes = namedPrototypes.filter { it.personId != assignExcludePersonId },
                         maxSuggestions = 3
@@ -2551,47 +2256,6 @@ fun PeopleScreen(
                             reload(forceRefresh = true)
                         }
                     }
-                }
-            }
-        )
-    }
-
-    if (showDuplicateSuggestionsSheet) {
-        DuplicateMergeSuggestionsSheet(
-            suggestions = duplicateSuggestions,
-            peopleById = peopleById,
-            onDismiss = { showDuplicateSuggestionsSheet = false },
-            onMergePair = { sourceId, targetId ->
-                reloadScope.launch {
-                    val snapshot = withContext(Dispatchers.IO) {
-                        store.mergePeopleWithUndoSnapshot(listOf(sourceId), targetId, engineId = selectedEngineId)
-                    }
-                    reload(forceRefresh = true)
-                    if (snapshot != null) {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        val res = snackbarHostState.showSnackbar(
-                            message = "Merged",
-                            actionLabel = "Undo",
-                            duration = SnackbarDuration.Short
-                        )
-                        if (res == SnackbarResult.ActionPerformed) {
-                            withContext(Dispatchers.IO) {
-                                val undone = snapshot.correctionHistoryId?.let {
-                                    store.undoCorrectionById(it)
-                                } == true
-                                if (!undone) {
-                                    store.undoMerge(snapshot)
-                                }
-                            }
-                            reload(forceRefresh = true)
-                        }
-                    }
-                }
-            },
-            onDismissPair = { personAId, personBId ->
-                reloadScope.launch(Dispatchers.IO) {
-                    store.dismissMergeSuggestion(personAId, personBId, engineId = selectedEngineId)
-                    reload()
                 }
             }
         )

@@ -52,6 +52,7 @@ import com.amresalehin.emregallery.face.CorrectionHistoryEntry
 import com.amresalehin.emregallery.face.DuplicatePersonSuggestion
 import com.amresalehin.emregallery.face.FaceClusterSummary
 import com.amresalehin.emregallery.face.FaceImageDecoder
+import com.amresalehin.emregallery.face.FaceVectorMath
 import com.amresalehin.emregallery.face.NamedPersonPrototype
 import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.face.ReviewSuggestion
@@ -447,4 +448,49 @@ internal fun AssignFacesSheet(
             }
         }
     }
+}
+
+/**
+ * A suggested existing identity for a face, ranked by cosine distance.
+ */
+data class IdentitySuggestion(
+    val personId: String,
+    val displayName: String,
+    val distance: Float,
+    val similarityPercent: Int
+)
+
+internal fun suggestIdentitiesForFace(
+    face: StoredFace,
+    namedPrototypes: List<NamedPersonPrototype>,
+    maxSuggestions: Int = 3,
+    maxCosineDistance: Float = 0.58f
+): List<IdentitySuggestion> {
+    if (namedPrototypes.isEmpty() || face.embedding.isEmpty() || maxSuggestions <= 0) {
+        return emptyList()
+    }
+    val normalizedFace = FaceVectorMath.normalize(face.embedding)
+    val matches = mutableListOf<IdentitySuggestion>()
+    for (proto in namedPrototypes) {
+        var bestDistance = Float.MAX_VALUE
+        for (centroid in proto.centroids) {
+            if (centroid.size != normalizedFace.size) continue
+            val distance = FaceVectorMath.cosineDistance(normalizedFace, centroid)
+            if (distance < bestDistance) {
+                bestDistance = distance
+            }
+        }
+        if (bestDistance <= maxCosineDistance) {
+            val similarityPct = ((1f - bestDistance).coerceIn(0f, 1f) * 100f).roundToInt()
+            matches += IdentitySuggestion(
+                personId = proto.personId,
+                displayName = proto.displayName,
+                distance = bestDistance,
+                similarityPercent = similarityPct
+            )
+        }
+    }
+    return matches
+        .sortedWith(compareBy<IdentitySuggestion> { it.distance }.thenBy { it.displayName.lowercase() })
+        .take(maxSuggestions)
 }

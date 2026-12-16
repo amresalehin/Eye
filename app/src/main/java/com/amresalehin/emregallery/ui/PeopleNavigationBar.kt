@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -54,7 +53,6 @@ internal enum class PeopleTab(
     val label: String
 ) {
     HOME("Home"),
-    REVIEW("Review"),
     HIDDEN("Hidden"),
     HISTORY("History")
 }
@@ -69,7 +67,6 @@ internal fun formatPeopleNavBadge(count: Int): String? = when {
 
 private fun PeopleTab.icon(): ImageVector = when (this) {
     PeopleTab.HOME -> Icons.Default.Home
-    PeopleTab.REVIEW -> Icons.Default.AutoAwesome
     PeopleTab.HIDDEN -> Icons.Default.VisibilityOff
     PeopleTab.HISTORY -> Icons.Default.History
 }
@@ -81,7 +78,6 @@ private fun PeopleTab.icon(): ImageVector = when (this) {
 @Composable
 internal fun PeopleFloatingNavigationBar(
     current: PeopleTab,
-    reviewBadgeCount: Int,
     hiddenBadgeCount: Int,
     onSelect: (PeopleTab) -> Unit,
     modifier: Modifier = Modifier
@@ -107,7 +103,6 @@ internal fun PeopleFloatingNavigationBar(
             PeopleTab.entries.forEach { tab ->
                 val selected = current == tab
                 val badgeText = when (tab) {
-                    PeopleTab.REVIEW -> formatPeopleNavBadge(reviewBadgeCount)
                     PeopleTab.HIDDEN -> formatPeopleNavBadge(hiddenBadgeCount)
                     else -> null
                 }

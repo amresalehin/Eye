@@ -23,7 +23,7 @@ class PeopleNavigationAndHistoryTest {
     @Test
     fun peopleTabsFollowRequestedOrder() {
         assertEquals(
-            listOf("Home", "Review", "Hidden", "History"),
+            listOf("Home", "Hidden", "History"),
             PeopleTab.entries.map { it.label }
         )
     }

@@ -312,7 +312,7 @@ fun DiskTreeScreen(
                 searchQuery = fileQuery,
                 onSearchQueryChange = { fileQuery = it },
                 searchPlaceholder = if (fileUseRegex) "Regex filter…" else "Filter files (*.mp4, IMG_*, name)…",
-                searchEnabled = viewMode == DiskTreeViewMode.FILES && activeSnapshot != null && !loading,
+                searchEnabled = viewMode == DiskTreeViewMode.FILES && activeSnapshot != null && !isScanning,
                 actions = {
                     val localVolumes = remember(volumes) { volumes.filter { !it.isSafVolume } }
                     if (localVolumes.size > 1) {

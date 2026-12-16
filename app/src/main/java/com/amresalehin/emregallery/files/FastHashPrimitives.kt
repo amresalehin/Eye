@@ -528,7 +528,7 @@ object FastHashPrimitives {
                 root = Node(hash).apply { indices += itemIndex }
                 return
             }
-            var cur = r
+            var cur: Node = r
             while (true) {
                 val dist = java.lang.Long.bitCount(hash xor cur.hash)
                 if (dist == 0) {

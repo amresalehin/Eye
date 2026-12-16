@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -54,7 +55,7 @@ fun MetadataSettingsScreen(
 
     val mediaByUri = remember(media) { media.associateBy { it.uri } }
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Editor, 1 = ExifTool, 2 = Settings
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Edit, 1 = CLI, 2 = Settings
     var editorSubTab by remember { mutableIntStateOf(0) } // 0 = Quick Edit, 1 = Camera & Exposure, 2 = Raw Tags
 
     var writeMode by remember { mutableStateOf(SidecarSyncManager.getDefaultWriteMode(context)) }
@@ -213,22 +214,10 @@ fun MetadataSettingsScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = statusBarTop + 68.dp,
-                bottom = 28.dp + navBottomPadding
+                bottom = 100.dp + navBottomPadding
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Top Mode Tabs (Editor / ExifTool / Settings)
-            item(key = "mode_tabs") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MetadataChoicePill("Editor", activeTab == 0, { activeTab = 0 }, Modifier.weight(1f))
-                    MetadataChoicePill("ExifTool", activeTab == 1, { activeTab = 1 }, Modifier.weight(1f))
-                    MetadataChoicePill("Settings", activeTab == 2, { activeTab = 2 }, Modifier.weight(1f))
-                }
-            }
-
             // Target Selection Bar (visible on Editor & ExifTool tabs)
             if (activeTab == 0 || activeTab == 1) {
                 item(key = "target_selector") {
@@ -721,6 +710,16 @@ fun MetadataSettingsScreen(
                 }
             }
         }
+
+        // Floating Bottom Navigation Bar (Edit / CLI / Settings)
+        MetadataBottomNavigationBar(
+            activeTab = activeTab,
+            onSelectTab = { activeTab = it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        )
     }
 
     // Media Picker Sheet
@@ -1457,6 +1456,96 @@ private fun MetadataAuditMetricRow(
                 modifier = Modifier.size(16.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
             )
+        }
+    }
+}
+
+
+@Composable
+private fun MetadataBottomNavigationBar(
+    activeTab: Int,
+    onSelectTab: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val items = listOf(
+        Triple(0, "Edit", Icons.Default.Edit),
+        Triple(1, "CLI", Icons.Default.DesktopWindows),
+        Triple(2, "Settings", Icons.Default.Settings)
+    )
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 6.dp,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .testTag("metadata_bottom_navigation_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { (index, label, icon) ->
+                val selected = activeTab == index
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { onSelectTab(index) }
+                        .padding(vertical = 4.dp)
+                        .testTag("metadata_nav_${label.lowercase(Locale.ROOT)}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                Color.Transparent
+                            },
+                            modifier = Modifier
+                                .height(30.dp)
+                                .width(if (selected) 52.dp else 36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = if (selected) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

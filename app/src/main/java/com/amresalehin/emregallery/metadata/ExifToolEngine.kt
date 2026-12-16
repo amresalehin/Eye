@@ -295,14 +295,14 @@ object ExifToolEngine {
      */
     fun tokenizeArgs(commandLine: String): List<String> {
         val tokens = ArrayList<String>()
-        val current = StringBuilder()
+        var current = StringBuilder()
         var quoteChar: Char? = null
         var i = 0
 
         fun flushToken() {
             if (current.isNotEmpty()) {
                 tokens.add(current.toString())
-                current.clear()
+                current = StringBuilder()
             }
         }
 
@@ -319,16 +319,29 @@ object ExifToolEngine {
                 }
                 ch == '"' || ch == '\'' -> quoteChar = ch
                 ch.isWhitespace() -> {
-                    // ExifTool date shifts such as "0:0:1 5:30:0" contain
-                    // spaces inside the value. Keep only the known six-field
-                    // shift continuation attached; all other whitespace remains
-                    // an argument separator (including adjacent -options).
+                    // Date-shift values can contain either a Y:M:D h:m:s
+                    // pair or multiple shorthand units such as "2h 15m".
+                    // Consume only recognized continuations; don't absorb the
+                    // next ExifTool option or an unrelated positional argument.
                     val prefix = current.toString()
-                    val hasDateShiftPrefix = Regex(
-                        """^-?[A-Za-z0-9:]+(?:\+=|-=)[0-9]+:[0-9]+:[0-9]+$"""
-                    ).matches(prefix)
-                    if (hasDateShiftPrefix) {
-                        current.append(ch)
+                    val dateShiftOperator = Regex(
+                        """^-?[A-Za-z0-9:]+(?:\+=|-=)(.*)$"""
+                    ).matchEntire(prefix)
+                    val currentValue = dateShiftOperator?.groupValues?.get(1).orEmpty()
+                    val hasDateShiftContinuation =
+                        dateShiftOperator != null &&
+                            (
+                                Regex("""^\d+:\d+:\d+$""").matches(currentValue) &&
+                                    Regex("""^\d+:\d+:\d+$""").matches(
+                                        commandLine.substring(i).trimStart().substringBeforeWhitespaceOrEnd()
+                                    ) ||
+                                Regex("""^(?:\d+[dhms]\s*)+$""", RegexOption.IGNORE_CASE)
+                                    .matches(currentValue) &&
+                                    Regex("""^\d+[dhms](?:\s|$)""", RegexOption.IGNORE_CASE)
+                                        .containsMatchIn(commandLine.substring(i).trimStart())
+                                )
+                    if (hasDateShiftContinuation) {
+                        current.append(' ')
                     } else {
                         flushToken()
                     }
@@ -340,6 +353,9 @@ object ExifToolEngine {
         flushToken()
         return tokens
     }
+
+    private fun String.substringBeforeWhitespaceOrEnd(): String =
+        takeWhile { !it.isWhitespace() }
 
     data class ExifToolCommandPlan(
         val rawCommand: String,

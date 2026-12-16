@@ -68,7 +68,7 @@ object ExifToolEngine {
         ExifToolRecipe("Date ← Filename", "-DateTimeOriginal<Filename"),
         ExifToolRecipe("File Time ← EXIF", "-FileModifyDate<DateTimeOriginal"),
         ExifToolRecipe("EXIF ← File Time", "-DateTimeOriginal<FileModifyDate"),
-        ExifToolRecipe("Shift +5h30m", "-AllDates+=0:0:0 5:30:0"),
+        ExifToolRecipe("Shift +5h30m", "-AllDates+=\"0:0:0 5:30:0\""),
         ExifToolRecipe("Strip Camera IDs", "-Camera:all="),
         ExifToolRecipe("5★ + Green", "-XMP:Rating=5 -XMP:Label=Green")
     )
@@ -236,6 +236,16 @@ object ExifToolEngine {
             val s = fullMatch.groupValues[6].toLong()
             val totalDays = y * 365L + mo * 30L + d
             return (((totalDays * 24L + h) * 60L + mi) * 60L + s) * 1000L
+        }
+
+        // Format: D h:m:s
+        val dhmsMatch = Regex("^(\\d+)\\s+(\\d+):(\\d+):(\\d+)$").matchEntire(clean)
+        if (dhmsMatch != null) {
+            val d = dhmsMatch.groupValues[1].toLong()
+            val h = dhmsMatch.groupValues[2].toLong()
+            val mi = dhmsMatch.groupValues[3].toLong()
+            val s = dhmsMatch.groupValues[4].toLong()
+            return (((d * 24L + h) * 60L + mi) * 60L + s) * 1000L
         }
 
         // Format: h:m:s
@@ -516,12 +526,19 @@ object ExifToolEngine {
             if ((op == "+=" || op == "-=") &&
                 (tagLower == "alldates" || tagLower.endsWith("datetimeoriginal") || tagLower.endsWith("createdate"))
             ) {
-                val ms = parseShiftExpression(valTrim)
+                val shiftParts = StringBuilder(valTrim)
+                while (idx < tokens.size && !tokens[idx].startsWith("-")) {
+                    if (shiftParts.isNotEmpty()) shiftParts.append(' ')
+                    shiftParts.append(tokens[idx])
+                    idx++
+                }
+                val combinedShift = shiftParts.toString().trim()
+                val ms = parseShiftExpression(combinedShift)
                 if (ms != null) {
                     shiftDateMillis = if (op == "-=") -ms else ms
-                    actions.add("Shift dates $op$valTrim")
+                    actions.add("Shift dates $op$combinedShift")
                 } else {
-                    warnings.add("Invalid shift format for -$tagTrim$op$valTrim (use Y:M:D h:m:s or 2h 30m)")
+                    warnings.add("Invalid shift format for -$tagTrim$op$combinedShift (use Y:M:D h:m:s or 2h 30m)")
                 }
                 continue
             }
@@ -555,12 +572,19 @@ object ExifToolEngine {
                             stripDates = true
                             actions.add("Clear dates")
                         } else {
-                            val parsed = parseDateInput(valTrim, timezoneOffset.orEmpty())
+                            val combinedDate = if (idx < tokens.size && Regex("^\\d{1,2}:\\d{2}(:\\d{2})?$").matches(tokens[idx])) {
+                                val timeTok = tokens[idx]
+                                idx++
+                                "$valTrim $timeTok"
+                            } else {
+                                valTrim
+                            }
+                            val parsed = parseDateInput(combinedDate, timezoneOffset.orEmpty())
                             if (parsed != null) {
                                 setDateMillis = parsed
-                                actions.add("Set date = $valTrim")
+                                actions.add("Set date = $combinedDate")
                             } else {
-                                warnings.add("Could not parse date: $valTrim")
+                                warnings.add("Could not parse date: $combinedDate")
                             }
                         }
                     }

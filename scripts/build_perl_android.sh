@@ -75,12 +75,15 @@ for ABI in "${ABI_LIST[@]}"; do
   tar -xzf "$WORK_DIR/$PERL_TAR" -C "$BUILD_SRC" --strip-components=1
   tar -xzf "$WORK_DIR/$CROSS_TAR" -C "$BUILD_SRC" --strip-components=1
 
+  SYSROOT="${TOOLCHAIN}/sysroot"
   export PATH="$TOOLCHAIN/bin:$PATH"
   export CC="${TOOLCHAIN}/bin/${TARGET_TRIPLE}${ANDROID_API}-clang"
   export CXX="${TOOLCHAIN}/bin/${TARGET_TRIPLE}${ANDROID_API}-clang++"
   export AR="${TOOLCHAIN}/bin/llvm-ar"
   export RANLIB="${TOOLCHAIN}/bin/llvm-ranlib"
+  export NM="${TOOLCHAIN}/bin/llvm-nm"
   export READELF="${TOOLCHAIN}/bin/llvm-readelf"
+  export OBJDUMP="${TOOLCHAIN}/bin/llvm-objdump"
   export STRIP="${TOOLCHAIN}/bin/llvm-strip"
   export CFLAGS="-O2 -fPIC -ffunction-sections -fdata-sections -D__ANDROID_API__=${ANDROID_API}"
   export LDFLAGS="-Wl,-z,max-page-size=16384"
@@ -88,21 +91,30 @@ for ABI in "${ABI_LIST[@]}"; do
   pushd "$BUILD_SRC" >/dev/null
   ./configure \
     --target="$TARGET_TRIPLE" \
+    --sysroot="$SYSROOT" \
     --prefix="/data/local/tmp/perl" \
     -Dcc="$CC" \
     -Dar="$AR" \
+    -Dnm="$NM" \
     -Dranlib="$RANLIB" \
+    -Dreadelf="$READELF" \
+    --with-objdump="$OBJDUMP" \
     -Duseshrplib=false \
     -Duseithreads=false \
     -Dusemultiplicity=false \
     -Dstatic_ext="Fcntl File/Glob IO POSIX Encode Time/HiRes" \
     -Ddisable_ext="B DB_File Devel/Peek GDBM_File NDBM_File ODBM_File Opcode PerlIO/mmap PerlIO/via SDBM_File Sys/Hostname Sys/Syslog Thread threads threads/shared Tie/Hash/NamedCapture Unicode/Collate Unicode/Normalize I18N/Langinfo Time/Piece"
 
+  make crosspatch
   make -j"$(nproc)" libperl.a
+  make -j"$(nproc)" dynaloader
   make -j"$(nproc)" extensions || true
 
   mkdir -p "$ABI_OUT/lib" "$ABI_OUT/include" "$ABI_OUT/perl-lib"
   cp libperl.a "$ABI_OUT/lib/libperl.a"
+  if [ -f "ext/DynaLoader/DynaLoader.o" ]; then
+    "$AR" rcs "$ABI_OUT/lib/libperl.a" ext/DynaLoader/DynaLoader.o
+  fi
   cp ./*.h "$ABI_OUT/include/"
   if [ -d "lib" ]; then
     cp -r lib/* "$ABI_OUT/perl-lib/"

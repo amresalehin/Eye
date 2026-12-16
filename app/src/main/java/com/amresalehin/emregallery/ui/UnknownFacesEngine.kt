@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.ui
 
 import com.amresalehin.emregallery.face.FaceVectorMath
 import com.amresalehin.emregallery.face.NamedPersonPrototype
+import com.amresalehin.emregallery.face.ReviewSuggestion
 import com.amresalehin.emregallery.face.StoredFace
 import kotlin.math.roundToInt
 
@@ -68,6 +69,19 @@ data class UnknownFaceGroup(
     val primaryFace: StoredFace get() = faces.first()
     val size: Int get() = faces.size
 }
+
+/**
+ * An unknown face whose embedding is close to 2+ distinct named people (ambiguous identity match).
+ */
+data class ReviewSuggestionGroup(
+    val id: String,
+    val suggestedPersonId: String,
+    val suggestedPersonName: String,
+    val suggestions: List<ReviewSuggestion>,
+    val averageSimilarityPercent: Int,
+    val bestSimilarityPercent: Int,
+    val averageQuality: Float
+)
 
 /**
  * An unknown face whose embedding is close to 2+ distinct named people (ambiguous identity match).
@@ -322,6 +336,108 @@ object UnknownFacesEngine {
         return groups.sortedWith(
             compareByDescending<UnknownFaceGroup> { it.size }
                 .thenByDescending { it.averageQuality }
+                .thenBy { it.id }
+        )
+    }
+
+    /**
+     * Groups pending identity suggestions by target person, then partitions each target's
+     * observations into compact cosine-similarity clusters. Quality-ordered centroids avoid
+     * single-linkage chaining; different target identities can never share a group.
+     *
+     * Embeddings are loaded with review suggestions, so this remains an in-memory operation.
+     */
+    fun groupReviewSuggestions(
+        suggestions: List<ReviewSuggestion>,
+        maxCosineDistance: Float = DEFAULT_DUPLICATE_MAX_DISTANCE
+    ): List<ReviewSuggestionGroup> {
+        if (suggestions.isEmpty()) return emptyList()
+
+        class ReviewBucket(
+            val members: MutableList<ReviewSuggestion>,
+            val centroidSum: FloatArray,
+            var centroid: FloatArray
+        )
+
+        val result = mutableListOf<ReviewSuggestionGroup>()
+        for ((targetPersonId, targetSuggestions) in suggestions.groupBy { it.suggestedPersonId }.toSortedMap()) {
+            val embeddingBuckets = mutableListOf<ReviewBucket>()
+            val fallbackBuckets = linkedMapOf<String, ReviewBucket>()
+            val fallbackSingletons = mutableListOf<ReviewBucket>()
+            val ordered = targetSuggestions.sortedWith(
+                compareByDescending<ReviewSuggestion> { it.quality }
+                    .thenByDescending { it.confidence }
+                    .thenBy { it.distance }
+                    .thenBy { it.mediaUri }
+                    .thenBy { it.faceIndex }
+            )
+
+            for (suggestion in ordered) {
+                if (suggestion.embedding.isEmpty()) {
+                    val key = suggestion.clusterId.trim()
+                    if (key.isNotEmpty()) {
+                        fallbackBuckets.getOrPut(key) {
+                            ReviewBucket(mutableListOf(), FloatArray(0), FloatArray(0))
+                        }.members.add(suggestion)
+                    } else {
+                        fallbackSingletons.add(ReviewBucket(mutableListOf(suggestion), FloatArray(0), FloatArray(0)))
+                    }
+                    continue
+                }
+
+                val normalized = FaceVectorMath.normalize(suggestion.embedding)
+                var best: ReviewBucket? = null
+                var bestDistance = Float.POSITIVE_INFINITY
+                for (bucket in embeddingBuckets) {
+                    if (bucket.centroid.size != normalized.size) continue
+                    val distance = FaceVectorMath.cosineDistance(normalized, bucket.centroid)
+                    if (distance <= maxCosineDistance && distance < bestDistance) {
+                        bestDistance = distance
+                        best = bucket
+                    }
+                }
+
+                if (best != null) {
+                    best.members.add(suggestion)
+                    for (i in normalized.indices) best.centroidSum[i] += normalized[i]
+                    best.centroid = FaceVectorMath.normalize(best.centroidSum)
+                } else {
+                    embeddingBuckets.add(ReviewBucket(mutableListOf(suggestion), normalized.copyOf(), normalized))
+                }
+            }
+
+            val buckets = embeddingBuckets + fallbackBuckets.values + fallbackSingletons
+            for (bucket in buckets) {
+                val members = bucket.members.sortedWith(
+                    compareBy<ReviewSuggestion> { it.distance }
+                        .thenByDescending { it.quality }
+                        .thenBy { it.mediaUri }
+                        .thenBy { it.faceIndex }
+                )
+                if (members.isEmpty()) continue
+                val averageSimilarity = members.map {
+                    (1f - it.distance).coerceIn(0f, 1f) * 100f
+                }.average().roundToInt()
+                val bestSimilarity = ((1f - members.minOf { it.distance }).coerceIn(0f, 1f) * 100f).roundToInt()
+                val averageQuality = members.map { it.quality.coerceIn(0f, 1f) }.average().toFloat()
+                result.add(
+                    ReviewSuggestionGroup(
+                        id = "$targetPersonId#${members.first().faceId}",
+                        suggestedPersonId = targetPersonId,
+                        suggestedPersonName = members.first().suggestedPersonName,
+                        suggestions = members,
+                        averageSimilarityPercent = averageSimilarity,
+                        bestSimilarityPercent = bestSimilarity,
+                        averageQuality = averageQuality
+                    )
+                )
+            }
+        }
+
+        return result.sortedWith(
+            compareByDescending<ReviewSuggestionGroup> { it.bestSimilarityPercent }
+                .thenByDescending { it.suggestions.size }
+                .thenBy { it.suggestedPersonName.lowercase() }
                 .thenBy { it.id }
         )
     }

@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ui
 
 import com.amresalehin.emregallery.face.NamedPersonPrototype
+import com.amresalehin.emregallery.face.ReviewSuggestion
 import com.amresalehin.emregallery.face.StoredFace
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -95,6 +96,60 @@ class UnknownFacesEngineTest {
         assertEquals("p_alice", groups[0].suggestions.firstOrNull()?.personId)
         assertEquals(1, groups[1].size)
         assertEquals("content://media/c", groups[1].primaryFace.mediaUri)
+    }
+
+
+    private fun reviewSuggestion(
+        id: String,
+        targetId: String,
+        embedding: FloatArray,
+        distance: Float = 0.25f,
+        quality: Float = 0.8f,
+        clusterId: String = ""
+    ) = ReviewSuggestion(
+        id = id, faceId = "face_$id", mediaUri = "content://media/$id", faceIndex = 0,
+        suggestedPersonId = targetId,
+        suggestedPersonName = targetId.replaceFirstChar { it.uppercase() },
+        distance = distance, engineId = "buffalo_l", clusterId = clusterId,
+        embedding = embedding, quality = quality
+    )
+
+    @Test
+    fun groupReviewSuggestions_groupsSimilarFacesOnlyWithinSameSuggestedIdentity() {
+        val suggestions = listOf(
+            reviewSuggestion("a1", "person_a", floatArrayOf(1f, 0.02f, 0f, 0f), quality = 0.95f),
+            reviewSuggestion("a2", "person_a", floatArrayOf(0.99f, 0.12f, 0f, 0f), quality = 0.8f),
+            reviewSuggestion("a3", "person_a", floatArrayOf(0f, 0f, 1f, 0f), quality = 0.9f),
+            reviewSuggestion("b1", "person_b", floatArrayOf(1f, 0.02f, 0f, 0f), quality = 0.9f)
+        )
+        val groups = UnknownFacesEngine.groupReviewSuggestions(suggestions)
+        assertEquals(3, groups.size)
+        val personA = groups.filter { it.suggestedPersonId == "person_a" }
+        assertEquals(listOf(2, 1), personA.map { it.suggestions.size }.sortedDescending())
+        assertEquals(1, groups.count { it.suggestedPersonId == "person_b" })
+        assertEquals(setOf("a1", "a2"), personA.first { it.suggestions.size == 2 }.suggestions.map { it.id }.toSet())
+        assertTrue(groups.all { it.bestSimilarityPercent >= 0 })
+    }
+
+    @Test
+    fun groupReviewSuggestions_usesClusterFallbackWhenEmbeddingIsUnavailable() {
+        val suggestions = listOf(
+            reviewSuggestion("same_1", "person_a", floatArrayOf(0f), clusterId = "stored-cluster"),
+            reviewSuggestion("same_2", "person_a", floatArrayOf(0f), clusterId = "stored-cluster"),
+            reviewSuggestion("alone", "person_a", floatArrayOf(0f), clusterId = "")
+        ).map { it.copy(embedding = FloatArray(0)) }
+        val groups = UnknownFacesEngine.groupReviewSuggestions(suggestions)
+        assertEquals(2, groups.size)
+        assertEquals(2, groups.first { it.suggestions.size == 2 }.suggestions.size)
+        assertEquals("alone", groups.first { it.suggestions.size == 1 }.suggestions.single().id)
+    }
+
+    @Test
+    fun reviewSuggestionEqualityComparesEmbeddingContents() {
+        val a = reviewSuggestion("same", "person_a", floatArrayOf(1f, 0f))
+        val b = reviewSuggestion("same", "person_a", floatArrayOf(1f, 0f))
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
     }
 
     @Test

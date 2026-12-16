@@ -57,6 +57,7 @@ internal fun PeopleFloatingTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp)
+                .destinationTopBarEntrance(LocalViewerCoordinatedProgress.current)
         ) {
             Row(
                 modifier = Modifier
@@ -180,19 +181,19 @@ internal fun PeopleMinimalPill(
     modifier: Modifier = Modifier
 ) {
     val containerColor = if (selected) {
-        MaterialTheme.colorScheme.secondaryContainer
+        MaterialTheme.colorScheme.inverseSurface
     } else {
         MaterialTheme.colorScheme.surfaceContainerLow
     }
     val contentColor = if (selected) {
-        MaterialTheme.colorScheme.onSecondaryContainer
+        MaterialTheme.colorScheme.inverseOnSurface
     } else {
         MaterialTheme.colorScheme.onSurface
     }
     val borderColor = if (selected) {
-        MaterialTheme.colorScheme.outline
+        MaterialTheme.colorScheme.inverseSurface
     } else {
-        MaterialTheme.colorScheme.outlineVariant
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
     }
 
     Surface(
@@ -331,48 +332,19 @@ internal fun PeopleSearchFilterRow(
             }
         }
 
-        if (showManagementShortcuts) {
-            if (hasPets) {
-                item(key = "cat_people") {
-                    PeopleMinimalPill(
-                        label = "People",
-                        selected = selectedCategory == "people",
-                        onClick = { onSelectCategory(if (selectedCategory == "people") "all" else "people") }
-                    )
-                }
-                item(key = "cat_pets") {
-                    PeopleMinimalPill(
-                        label = "Pets",
-                        selected = selectedCategory == "pets",
-                        onClick = { onSelectCategory(if (selectedCategory == "pets") "all" else "pets") }
-                    )
-                }
-            }
-
-            item(key = "chip_divider") {
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(18.dp)
-                        .background(MaterialTheme.colorScheme.outlineVariant)
+        if (showManagementShortcuts && hasPets) {
+            item(key = "cat_people") {
+                PeopleMinimalPill(
+                    label = "People",
+                    selected = selectedCategory == "people",
+                    onClick = { onSelectCategory(if (selectedCategory == "people") "all" else "people") }
                 )
             }
-
-            val organizeBadgeCount = unknownFaceCount + reviewCount + duplicateSuggestionCount
-            item(key = "mgmt_organize") {
+            item(key = "cat_pets") {
                 PeopleMinimalPill(
-                    label = if (organizeBadgeCount > 0) "Manage · $organizeBadgeCount" else "Manage",
-                    selected = reviewCount > 0 || duplicateSuggestionCount > 0,
-                    leadingIcon = Icons.Default.AutoAwesome,
-                    onClick = onOpenOrganizeHub
-                )
-            }
-
-            item(key = "mgmt_hidden") {
-                PeopleMinimalPill(
-                    label = if (hiddenCount > 0) "Hidden · $hiddenCount" else "Hidden",
-                    leadingIcon = Icons.Default.VisibilityOff,
-                    onClick = onOpenHiddenPeople
+                    label = "Pets",
+                    selected = selectedCategory == "pets",
+                    onClick = { onSelectCategory(if (selectedCategory == "pets") "all" else "pets") }
                 )
             }
         }

@@ -289,7 +289,9 @@ object UnknownFacesEngine {
                 suggestIdentitiesForVector(
                     normalizedVector = bucket.centroid,
                     namedPrototypes = namedPrototypes,
-                    maxSuggestions = 3,
+                    // The candidate set is already thresholded; do not arbitrarily hide
+                    // valid alternatives behind a hard-coded top-three limit.
+                    maxSuggestions = namedPrototypes.size,
                     maxCosineDistance = DEFAULT_SUGGESTION_MAX_DISTANCE
                 )
             } else emptyList()

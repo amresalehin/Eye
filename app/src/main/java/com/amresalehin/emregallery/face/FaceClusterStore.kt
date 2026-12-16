@@ -404,6 +404,19 @@ class FaceClusterStore(context: Context) :
     fun rejectSuggestion(suggestionId: String): Boolean =
         maintenanceStore.rejectSuggestion(suggestionId)
 
+    fun rejectUnknownFaceIdentityMatch(
+        faces: Collection<Pair<String, Int>>,
+        personId: String,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+    ): Int =
+        maintenanceStore.rejectUnknownFaceIdentityMatch(faces, personId, engineId)
+
+    fun getRejectedUnknownFaceIdentityMatches(
+        faces: Collection<Pair<String, Int>>,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+    ): Map<Pair<String, Int>, Set<String>> =
+        maintenanceStore.getRejectedUnknownFaceIdentityMatches(faces, engineId)
+
     fun reclusterAllSafely(
         maxDistance: Float = 0.60f,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID,

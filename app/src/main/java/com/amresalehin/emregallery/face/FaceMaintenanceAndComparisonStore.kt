@@ -425,4 +425,76 @@ internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterS
         }
     }
 
+
+    /**
+     * Remember that a named identity was rejected for each face in an unknown-face group.
+     * The source ID format intentionally matches FaceIngestionStore so later recognition
+     * passes also exclude the rejected person for these observations.
+     */
+    @Synchronized
+    fun rejectUnknownFaceIdentityMatch(
+        faces: Collection<Pair<String, Int>>,
+        personId: String,
+        engineId: String
+    ): Int {
+        if (personId.isBlank() || engineId.isBlank()) return 0
+        val uniqueFaces = faces.distinct()
+        if (uniqueFaces.isEmpty()) return 0
+
+        val db = store.writableDatabase
+        var recorded = 0
+        db.beginTransaction()
+        try {
+            for ((mediaUri, faceIndex) in uniqueFaces) {
+                val sourceId = "$engineId#$mediaUri#$faceIndex"
+                store.dbHelpers.recordFeedback(
+                    db = db,
+                    type = "REJECTED_MATCH",
+                    sourceId = sourceId,
+                    targetId = personId,
+                    engineId = engineId
+                )
+                recorded++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return recorded
+    }
+
+    /**
+     * Load persisted rejected identity pairs for the supplied observations.
+     * Queries are chunked to remain below SQLite's bind-parameter limit on large libraries.
+     */
+    fun getRejectedUnknownFaceIdentityMatches(
+        faces: Collection<Pair<String, Int>>,
+        engineId: String
+    ): Map<Pair<String, Int>, Set<String>> {
+        if (engineId.isBlank() || faces.isEmpty()) return emptyMap()
+
+        val sourceToFace = faces.distinct().associate { face ->
+            "${engineId}#${face.first}#${face.second}" to face
+        }
+        if (sourceToFace.isEmpty()) return emptyMap()
+
+        val result = LinkedHashMap<Pair<String, Int>, MutableSet<String>>()
+        val db = store.readableDatabase
+        for (batch in sourceToFace.keys.toList().chunked(400)) {
+            val placeholders = batch.joinToString(",") { "?" }
+            val args = arrayOf(engineId) + batch.toTypedArray()
+            db.rawQuery(
+                """SELECT source_id, target_id FROM face_feedback
+                   WHERE engine_id=? AND feedback_type='REJECTED_MATCH'
+                     AND source_id IN ($placeholders)""".trimIndent(),
+                args
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val face = sourceToFace[cursor.getString(0)] ?: continue
+                    result.getOrPut(face) { linkedSetOf() }.add(cursor.getString(1))
+                }
+            }
+        }
+        return result.mapValues { it.value.toSet() }
+    }
 }

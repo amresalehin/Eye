@@ -72,6 +72,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun UnknownFacesCollectionView(
+    modifier: Modifier = Modifier,
     unknownFaces: List<StoredFace>,
     namedPrototypes: List<NamedPersonPrototype>,
     peopleById: Map<String, PersonSummary>,
@@ -83,7 +84,10 @@ internal fun UnknownFacesCollectionView(
     onBulkCreatePerson: (List<FaceKey>) -> Unit,
     onDismissFaces: (List<FaceKey>) -> Unit,
     onEditFaceBox: (StoredFace) -> Unit,
-    showHeader: Boolean = true
+    rejectedPersonIdsByFace: Map<FaceKey, Set<String>> = emptyMap(),
+    onRejectGroupSuggestion: (List<FaceKey>, String) -> Unit = { _, _ -> },
+    showHeader: Boolean = true,
+    bottomContentPadding: Dp = 16.dp
 ) {
     var selectionMode by remember { mutableStateOf(false) }
     var selectedKeys by remember { mutableStateOf<Set<FaceKey>>(emptySet()) }
@@ -172,7 +176,7 @@ internal fun UnknownFacesCollectionView(
         else -> "Unknown"
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize()) {
         if (showHeader) {
             PeopleFloatingTopBar(
                 title = topBarTitle,
@@ -383,7 +387,8 @@ internal fun UnknownFacesCollectionView(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .padding(bottom = bottomContentPadding),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -407,7 +412,8 @@ internal fun UnknownFacesCollectionView(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .padding(bottom = bottomContentPadding),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -452,12 +458,18 @@ internal fun UnknownFacesCollectionView(
             LazyColumn(
                 state = unknownGroupListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomContentPadding),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(duplicateGroups, key = { it.id }) { group ->
                     val groupKeys = group.faces.map { it.toFaceKey() }
-                    val topSuggestion = group.suggestions.firstOrNull()
+                    // A candidate is hidden for this group only after it has been rejected
+                    // for every face represented by the group.
+                    val groupSuggestions = group.suggestions.filterNot { candidate ->
+                        group.faces.isNotEmpty() && group.faces.all { face ->
+                            candidate.personId in rejectedPersonIdsByFace[face.toFaceKey()].orEmpty()
+                        }
+                    }
                     val qPct = (group.averageQuality * 100f).roundToInt()
                     val cPct = (group.averageConfidence * 100f).roundToInt()
 
@@ -479,26 +491,16 @@ internal fun UnknownFacesCollectionView(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${group.size} · Q$qPct · C$cPct",
+                                    text = "${group.size} faces · Q$qPct · C$cPct",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                if (topSuggestion != null) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.secondaryContainer
-                                    ) {
-                                        Text(
-                                            text = "${topSuggestion.displayName} ${topSuggestion.similarityPercent}%",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = if (groupSuggestions.isEmpty()) "No candidates" else "${groupSuggestions.size} matches",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
 
                             LazyRow(
@@ -523,6 +525,106 @@ internal fun UnknownFacesCollectionView(
                                 }
                             }
 
+                            if (groupSuggestions.isNotEmpty()) {
+                                Text(
+                                    text = "Suggested people",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(groupSuggestions, key = { it.personId }) { suggestion ->
+                                        val targetPerson = peopleById[suggestion.personId]
+                                        val displayName = targetPerson?.takeIf { it.isNamed }?.displayName
+                                            ?: suggestion.displayName
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.width(176.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(9.dp),
+                                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                                ) {
+                                                    if (targetPerson != null) {
+                                                        PersonAvatar(person = targetPerson, size = 42.dp)
+                                                    } else {
+                                                        Surface(
+                                                            modifier = Modifier.size(42.dp),
+                                                            shape = CircleShape,
+                                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    Icons.Default.Person,
+                                                                    contentDescription = null,
+                                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = displayName,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "${suggestion.similarityPercent}% match",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    OutlinedButton(
+                                                        onClick = { onRejectGroupSuggestion(groupKeys, suggestion.personId) },
+                                                        shape = CircleShape,
+                                                        modifier = Modifier.weight(1f).height(34.dp),
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                                    ) {
+                                                        Text("No", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                                    }
+                                                    Button(
+                                                        onClick = { onQuickAssignFaces(groupKeys, suggestion.personId) },
+                                                        shape = CircleShape,
+                                                        modifier = Modifier.weight(1f).height(34.dp),
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                                    ) {
+                                                        Text("Assign", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = if (group.suggestions.isNotEmpty()) {
+                                        "All suggested matches were rejected. Choose another person or create a new one."
+                                    } else {
+                                        "No named person passed the similarity threshold."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -539,47 +641,19 @@ internal fun UnknownFacesCollectionView(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
-                                if (topSuggestion != null) {
-                                    Button(
-                                        onClick = { onQuickAssignFaces(groupKeys, topSuggestion.personId) },
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(40.dp)
-                                    ) {
-                                        Text(
-                                            text = topSuggestion.displayName,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = { onBulkAssignFaces(groupKeys) },
-                                        shape = CircleShape,
-                                        modifier = Modifier.height(40.dp)
-                                    ) {
-                                        Text("Other", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                                    }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = { onBulkCreatePerson(groupKeys) },
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(40.dp)
-                                    ) {
-                                        Text("New", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                                    }
-                                    Button(
-                                        onClick = { onBulkAssignFaces(groupKeys) },
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(40.dp)
-                                    ) {
-                                        Text("Assign", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                                    }
+                                OutlinedButton(
+                                    onClick = { onBulkCreatePerson(groupKeys) },
+                                    shape = CircleShape,
+                                    modifier = Modifier.weight(1f).height(40.dp)
+                                ) {
+                                    Text("New person", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                }
+                                Button(
+                                    onClick = { onBulkAssignFaces(groupKeys) },
+                                    shape = CircleShape,
+                                    modifier = Modifier.weight(1f).height(40.dp)
+                                ) {
+                                    Text("Other", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                                 }
                             }
                         }
@@ -589,13 +663,13 @@ internal fun UnknownFacesCollectionView(
             HomeFastScrollbar(
                 listState = unknownGroupListState,
                 topContentPadding = 8.dp,
-                bottomContentPadding = 8.dp,
+                bottomContentPadding = bottomContentPadding,
                 thumbColor = MaterialTheme.colorScheme.primary
             )
             CollectionBackToTopButton(
                 visible = showUnknownGroupBackToTop,
                 onClick = { unknownGroupScope.launch { unknownGroupListState.animateScrollToItem(0) } },
-                bottomPadding = 16.dp
+                bottomPadding = bottomContentPadding
             )
             }
         } else {
@@ -612,11 +686,12 @@ internal fun UnknownFacesCollectionView(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
+            val gridBottomPadding = if (selectionMode && selectedKeys.isNotEmpty()) 12.dp else bottomContentPadding
             LazyVerticalGrid(
                 state = unknownGridState,
                 columns = GridCells.Fixed(3),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = gridBottomPadding),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -735,21 +810,26 @@ internal fun UnknownFacesCollectionView(
             CollectionBackToTopButton(
                 visible = showUnknownGridBackToTop,
                 onClick = { unknownGridScope.launch { unknownGridState.animateScrollToItem(0) } },
-                bottomPadding = 16.dp
+                bottomPadding = gridBottomPadding
             )
             }
         }
 
         if (selectionMode && selectedKeys.isNotEmpty()) {
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth()
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 4.dp,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = bottomContentPadding)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

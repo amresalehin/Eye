@@ -14,6 +14,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -268,7 +269,9 @@ internal fun HiddenPeopleManagementView(
     onBack: () -> Unit,
     onInspectPerson: (PersonSummary) -> Unit,
     onRestorePerson: (PersonSummary) -> Unit,
-    onRestoreAll: () -> Unit
+    onRestoreAll: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
+    bottomContentPadding: Dp = PEOPLE_FLOATING_BAR_CLEARANCE
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         PeopleFloatingTopBar(
@@ -293,7 +296,10 @@ internal fun HiddenPeopleManagementView(
 
         if (hiddenPeople.isEmpty()) {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(bottom = bottomContentPadding),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -314,12 +320,11 @@ internal fun HiddenPeopleManagementView(
                 }
             }
         } else {
-            val hiddenListState = rememberLazyListState()
             val hiddenScope = rememberCoroutineScope()
-            val showHiddenBackToTop by remember(hiddenListState) {
+            val showHiddenBackToTop by remember(listState) {
                 derivedStateOf {
-                    hiddenListState.firstVisibleItemIndex > 0 ||
-                        hiddenListState.firstVisibleItemScrollOffset > 0
+                    listState.firstVisibleItemIndex > 0 ||
+                        listState.firstVisibleItemScrollOffset > 0
                 }
             }
             Box(
@@ -327,67 +332,79 @@ internal fun HiddenPeopleManagementView(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-            LazyColumn(
-                state = hiddenListState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(hiddenPeople, key = { it.id }) { person ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onInspectPerson(person) }
-                    ) {
-                        Row(
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 6.dp,
+                        bottom = bottomContentPadding
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(hiddenPeople, key = { it.id }) { person ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onInspectPerson(person) }
                         ) {
-                            PersonAvatar(person = person, size = 46.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (person.isNamed) person.displayName else "Unnamed",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${person.faceCount}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = { onRestorePerson(person) },
-                                shape = CircleShape,
-                                modifier = Modifier.height(36.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Text("Restore", style = MaterialTheme.typography.labelMedium)
+                                PersonAvatar(person = person, size = 48.dp)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = if (person.isNamed) person.displayName else "Unnamed",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (person.faceCount == 1) "1 photo" else "${person.faceCount} photos",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { onRestorePerson(person) },
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Text("Restore", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }
                 }
-            }
-            HomeFastScrollbar(
-                listState = hiddenListState,
-                topContentPadding = 8.dp,
-                bottomContentPadding = 8.dp,
-                thumbColor = MaterialTheme.colorScheme.primary
-            )
-            CollectionBackToTopButton(
-                visible = showHiddenBackToTop,
-                onClick = { hiddenScope.launch { hiddenListState.animateScrollToItem(0) } },
-                bottomPadding = 16.dp
-            )
+                HomeFastScrollbar(
+                    listState = listState,
+                    topContentPadding = 6.dp,
+                    bottomContentPadding = bottomContentPadding,
+                    thumbColor = MaterialTheme.colorScheme.primary
+                )
+                CollectionBackToTopButton(
+                    visible = showHiddenBackToTop,
+                    onClick = { hiddenScope.launch { listState.animateScrollToItem(0) } },
+                    bottomPadding = bottomContentPadding
+                )
             }
         }
     }

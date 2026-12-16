@@ -78,6 +78,29 @@ class UnknownFacesEngineTest {
     }
 
     @Test
+    fun groupDuplicateUnknownFaces_returnsAllQualifiedIdentityCandidates() {
+        val unknown = face("content://media/all-candidates")
+        val prototypes = (1..5).map { index ->
+            NamedPersonPrototype(
+                personId = "person_$index",
+                displayName = "Person $index",
+                centroids = listOf(floatArrayOf(1f, index * 0.01f, 0f, 0f))
+            )
+        }
+
+        val group = UnknownFacesEngine.groupDuplicateUnknownFaces(
+            faces = listOf(unknown),
+            namedPrototypes = prototypes
+        ).single()
+
+        assertEquals(5, group.suggestions.size)
+        assertEquals(
+            prototypes.map { it.personId }.toSet(),
+            group.suggestions.map { it.personId }.toSet()
+        )
+    }
+
+    @Test
     fun groupDuplicateUnknownFaces_groupsNearIdenticalObservations() {
         val f1 = face("content://media/a", embedding = floatArrayOf(1f, 0.05f, 0f, 0f), quality = 0.85f)
         val f2 = face("content://media/b", embedding = floatArrayOf(0.99f, 0.12f, 0f, 0f), quality = 0.72f)

@@ -1,6 +1,13 @@
 package com.amresalehin.emregallery.ui
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -8,11 +15,21 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.SearchOff
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
@@ -20,6 +37,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.face.PersonSummary
@@ -51,7 +69,8 @@ internal fun PeopleMainBrowseContent(
     onOpenIndexStatus: () -> Unit,
     onClearMainFilters: () -> Unit,
     onClearSearchQuery: () -> Unit,
-    onSelectPerson: (String) -> Unit
+    onSelectPerson: (String) -> Unit,
+    bottomContentPadding: Dp = PEOPLE_FLOATING_BAR_CLEARANCE
 ) {
     if (isMainPhotoSearchActive) {
         val mainDensity = LocalDensity.current
@@ -73,7 +92,12 @@ internal fun PeopleMainBrowseContent(
             LazyColumn(
                 state = mainSearchListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = bottomContentPadding
+                ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item(key = "people_search_results_header") {
@@ -98,7 +122,7 @@ internal fun PeopleMainBrowseContent(
                             Icon(
                                 imageVector = Icons.Default.SearchOff,
                                 contentDescription = null,
-                                modifier = Modifier.size(44.dp),
+                                modifier = Modifier.size(36.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
@@ -107,9 +131,7 @@ internal fun PeopleMainBrowseContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
-                            TextButton(
-                                onClick = onClearMainFilters
-                            ) {
+                            TextButton(onClick = onClearMainFilters) {
                                 Text("Clear filters")
                             }
                         }
@@ -170,45 +192,45 @@ internal fun PeopleMainBrowseContent(
             HomeFastScrollbar(
                 listState = mainSearchListState,
                 topContentPadding = 8.dp,
-                bottomContentPadding = 28.dp,
+                bottomContentPadding = bottomContentPadding,
                 thumbColor = MaterialTheme.colorScheme.primary
             )
             CollectionBackToTopButton(
                 visible = showMainSearchBackToTop,
                 onClick = { coroutineScope.launch { mainSearchListState.animateScrollToItem(0) } },
-                bottomPadding = 20.dp
+                bottomPadding = bottomContentPadding
             )
         }
     } else if (sortedMatchingPeople.isEmpty()) {
         Box(
-            modifier = Modifier.fillMaxSize().padding(28.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 28.dp)
+                .padding(bottom = bottomContentPadding),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
                     Icons.Default.Face,
                     contentDescription = null,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(36.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = if (searchQuery.isBlank()) "No face groups found yet" else "No matching people",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = if (searchQuery.isBlank()) "Scan photos in Index Status to identify people and group their faces." else "Try another name or clear your search.",
+                    text = if (searchQuery.isBlank()) "No people yet" else "No matching people",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
                 if (searchQuery.isBlank()) {
-                    Button(onClick = onOpenIndexStatus) {
-                        Text("Open Index Status")
+                    Button(
+                        shape = CircleShape,
+                        onClick = onOpenIndexStatus
+                    ) {
+                        Text("Index Status")
                     }
                 } else {
                     TextButton(onClick = onClearSearchQuery) {
@@ -223,7 +245,12 @@ internal fun PeopleMainBrowseContent(
                 state = peopleGridState,
                 columns = GridCells.Fixed(3),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 12.dp,
+                    bottom = bottomContentPadding
+                ),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -281,7 +308,7 @@ internal fun PeopleMainBrowseContent(
             CollectionBackToTopButton(
                 visible = showPeopleBackToTop,
                 onClick = { coroutineScope.launch { peopleGridState.animateScrollToItem(0) } },
-                bottomPadding = 20.dp
+                bottomPadding = bottomContentPadding
             )
         }
     }

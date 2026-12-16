@@ -85,7 +85,7 @@ for ABI in "${ABI_LIST[@]}"; do
   export READELF="${TOOLCHAIN}/bin/llvm-readelf"
   export OBJDUMP="${TOOLCHAIN}/bin/llvm-objdump"
   export STRIP="${TOOLCHAIN}/bin/llvm-strip"
-  export CFLAGS="-O2 -fPIC -D__ANDROID_API__=${ANDROID_API} -D_DEFAULT_SOURCE"
+  export CFLAGS="-O2 -fPIC -D_DEFAULT_SOURCE"
   export LDFLAGS="-Wl,-z,max-page-size=16384"
 
   pushd "$BUILD_SRC" >/dev/null
@@ -101,8 +101,8 @@ for ABI in "${ABI_LIST[@]}"; do
     --with-objdump="$OBJDUMP" \
     -Dbyteorder=12345678 \
     -Duseshrplib=false \
-    -Duseithreads=false \
-    -Dusemultiplicity=false \
+    -Uuseithreads \
+    -Uusemultiplicity \
     -Dstatic_ext="Fcntl File/Glob IO POSIX Encode Time/HiRes" \
     -Ddisable_ext="B DB_File Devel/Peek GDBM_File NDBM_File ODBM_File Opcode PerlIO/mmap PerlIO/via SDBM_File Sys/Hostname Sys/Syslog Thread threads threads/shared Tie/Hash/NamedCapture Unicode/Collate Unicode/Normalize I18N/Langinfo Time/Piece"
 

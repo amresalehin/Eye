@@ -676,22 +676,27 @@ fun PeopleScreen(
         )
     }
 
-    val allPersonMedia = remember(selectedPersonId, photoByUri, personMediaIndex, personFaces, selectedEngineId, dataRefreshTick) {
-        selectedPersonId?.let { id ->
-            val urisFromIndex = personMediaIndex[id]?.mediaUris.orEmpty()
-            val uris = if (urisFromIndex.isNotEmpty()) {
-                urisFromIndex
-            } else {
-                personFaces.map { it.mediaUri }.toSet()
-            }
-            uris.mapNotNull { photoByUri[it] }
-                .distinctBy { it.uri }
-                .sortedByDescending { PeopleSearchEngine.effectiveCaptureTimeMillis(it) }
-        }.orEmpty()
+    // Prefer cached personMediaIndex URIs so arriving personFaces SQLite reads never trigger
+    // a redundant full media/grid rebuild when the index already has this person's photos.
+    val indexedPersonUris = remember(selectedPersonId, personMediaIndex) {
+        selectedPersonId?.let { id -> personMediaIndex[id]?.mediaUris }.orEmpty()
+    }
+    val fallbackPersonUris = remember(selectedPersonId, indexedPersonUris.isEmpty(), personFaces) {
+        if (selectedPersonId != null && indexedPersonUris.isEmpty()) {
+            personFaces.mapTo(LinkedHashSet()) { it.mediaUri }
+        } else {
+            emptySet()
+        }
+    }
+    val activePersonUris = if (indexedPersonUris.isNotEmpty()) indexedPersonUris else fallbackPersonUris
+    val allPersonMedia = remember(selectedPersonId, photoByUri, activePersonUris) {
+        if (selectedPersonId == null || activePersonUris.isEmpty()) emptyList()
+        else activePersonUris.mapNotNull { photoByUri[it] }
     }
 
-    val detailKnownPlaces = remember(allPersonMedia, placeByUri) {
-        PeopleSearchEngine.buildLocationOptions(allPersonMedia, placeByUri)
+    val detailKnownPlaces = remember(allPersonMedia, placeByUri, detailSearchQuery.isNotBlank()) {
+        if (detailSearchQuery.isBlank() || allPersonMedia.isEmpty()) emptyList()
+        else PeopleSearchEngine.buildLocationOptions(allPersonMedia, placeByUri)
     }
     val detailOtherPeople = remember(visiblePeople, selectedPersonId) {
         visiblePeople.filter { it.id != selectedPersonId }
@@ -732,10 +737,10 @@ fun PeopleScreen(
             detailDateRangeFilter != null
     }
 
-    val detailBaseMedia by produceState<List<MediaItem>>(
-        initialValue = if (!hasActiveDetailFilters) allPersonMedia else emptyList(),
+    // Only run async filtering when filters are active; unfiltered person detail resolves on frame 0.
+    val filteredDetailMedia by produceState<List<MediaItem>>(
+        initialValue = emptyList(),
         selectedPersonId,
-        allPersonMedia,
         hasActiveDetailFilters,
         photoByUri,
         personMediaIndex,
@@ -743,19 +748,16 @@ fun PeopleScreen(
         activeDetailCoPersonIds,
         activeDetailLocation,
         activeDetailDateRangeMillis,
-        personFaces
+        fallbackPersonUris
     ) {
         val anchorId = selectedPersonId
-        if (anchorId == null) {
+        if (anchorId == null || !hasActiveDetailFilters) {
             value = emptyList()
-        } else if (!hasActiveDetailFilters) {
-            value = allPersonMedia
         } else {
             if (detailSearchQuery.isNotBlank()) {
                 delay(50L)
             }
             value = withContext(Dispatchers.Default) {
-                val anchorFallbackUris = personFaces.mapTo(HashSet()) { it.mediaUri }
                 PeopleSearchEngine.filterPeoplePhotos(
                     photoByUri = photoByUri,
                     personMediaIndex = personMediaIndex,
@@ -764,34 +766,45 @@ fun PeopleScreen(
                     locationQuery = activeDetailLocation,
                     dateRangeMillis = activeDetailDateRangeMillis,
                     fallbackUriLookup = { id ->
-                        if (id == anchorId) anchorFallbackUris else emptySet()
+                        if (id == anchorId) fallbackPersonUris else emptySet()
                     }
                 )
             }
         }
     }
-    val detailYearGroups = remember(detailBaseMedia) {
-        PeopleSearchEngine.groupPersonMediaByYear(detailBaseMedia)
+    val detailBaseMedia = if (!hasActiveDetailFilters) allPersonMedia else filteredDetailMedia
+
+    val detailYearGroups by produceState<List<PersonYearGroup>>(
+        initialValue = emptyList(),
+        detailBaseMedia
+    ) {
+        value = if (detailBaseMedia.isEmpty()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                PeopleSearchEngine.groupPersonMediaByYear(detailBaseMedia)
+            }
+        }
     }
     LaunchedEffect(detailYearGroups, selectedDetailYear) {
         val yr = selectedDetailYear
-        if (yr != null && detailYearGroups.none { it.year == yr }) {
+        if (yr != null && detailYearGroups.isNotEmpty() && detailYearGroups.none { it.year == yr }) {
             selectedDetailYear = null
             if (personDetailTab == PersonDetailTab.YEARS) {
                 personDetailTab = PersonDetailTab.ALL
             }
         }
     }
-    val detailMedia = remember(detailBaseMedia, personDetailTab, selectedDetailYear, personFaces, detailYearGroups) {
-        when (personDetailTab) {
-            PersonDetailTab.HIGHLIGHTS -> PeopleSearchEngine.buildPersonHighlights(detailBaseMedia, personFaces)
-            PersonDetailTab.YEARS -> {
-                val yr = selectedDetailYear
-                if (yr != null) detailYearGroups.firstOrNull { it.year == yr }?.media.orEmpty()
-                else detailBaseMedia
-            }
-            PersonDetailTab.ALL -> detailBaseMedia
+    val detailMedia = when (personDetailTab) {
+        PersonDetailTab.HIGHLIGHTS -> remember(detailBaseMedia, personFaces) {
+            PeopleSearchEngine.buildPersonHighlights(detailBaseMedia, personFaces)
         }
+        PersonDetailTab.YEARS -> remember(detailBaseMedia, selectedDetailYear, detailYearGroups) {
+            val yr = selectedDetailYear
+            if (yr != null) detailYearGroups.firstOrNull { it.year == yr }?.media.orEmpty()
+            else detailBaseMedia
+        }
+        PersonDetailTab.ALL -> detailBaseMedia
     }
 
     var detailPinchGridColumns by remember {
@@ -815,8 +828,40 @@ fun PeopleScreen(
     val detailListState = remember(selectedPersonId) { LazyListState() }
     val collapsedDayLabels = remember(selectedPersonId) { mutableStateListOf<String>() }
 
-    val detailGroupedRows by produceState<List<Pair<DayGroup, List<List<MediaItem>>>>>(
-        initialValue = emptyList(),
+    fun computeDetailGroupedRows(items: List<MediaItem>): List<Pair<DayGroup, List<List<MediaItem>>>> {
+        if (items.isEmpty()) return emptyList()
+        val sorted = when (detailSortOrder) {
+            "date_asc", "date_taken_asc" -> items.sortedWith(
+                compareBy({ if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }, { it.id })
+            )
+            "date_added_asc" -> items.sortedWith(compareBy({ it.dateAddedSeconds * 1000L }, { it.id }))
+            "date_added_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.dateAddedSeconds * 1000L }.thenBy { it.id })
+            "name_asc" -> items.sortedWith(compareBy({ it.name.lowercase(Locale.getDefault()) }, { it.id }))
+            "name_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.getDefault()) }.thenBy { it.id })
+            "size_asc" -> items.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
+            "size_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
+            "random" -> com.amresalehin.emregallery.data.RandomSortOrder.sortMedia(items)
+            else -> items.sortedWith(
+                compareByDescending<MediaItem> { if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }.thenBy { it.id }
+            )
+        }
+        val groups = groupMediaBy(sorted, detailGroupBy, detailFolderSortOrder)
+        return if (detailListView) {
+            groups.map { group -> group to emptyList() }
+        } else {
+            buildGroupedRows(
+                groups = groups,
+                columns = detailPinchGridColumns,
+                isTrueMosaic = isDetailTrueMosaic
+            )
+        }
+    }
+
+    // Build rows synchronously on frame 0 for typical person sizes (<= 500 items); offload larger
+    // collections to a single background pass without an intermediate blank hop.
+    val useSyncDetailGrouping = detailMedia.size <= 500
+    val syncDetailGroupedRows = remember(
+        useSyncDetailGrouping,
         detailMedia,
         detailSortOrder,
         detailGroupBy,
@@ -825,34 +870,28 @@ fun PeopleScreen(
         isDetailTrueMosaic,
         detailListView
     ) {
-        value = withContext(Dispatchers.Default) {
-            val sorted = when (detailSortOrder) {
-                "date_asc", "date_taken_asc" -> detailMedia.sortedWith(
-                    compareBy({ if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }, { it.id })
-                )
-                "date_added_asc" -> detailMedia.sortedWith(compareBy({ it.dateAddedSeconds * 1000L }, { it.id }))
-                "date_added_desc" -> detailMedia.sortedWith(compareByDescending<MediaItem> { it.dateAddedSeconds * 1000L }.thenBy { it.id })
-                "name_asc" -> detailMedia.sortedWith(compareBy({ it.name.lowercase(Locale.getDefault()) }, { it.id }))
-                "name_desc" -> detailMedia.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.getDefault()) }.thenBy { it.id })
-                "size_asc" -> detailMedia.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
-                "size_desc" -> detailMedia.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
-                "random" -> com.amresalehin.emregallery.data.RandomSortOrder.sortMedia(detailMedia)
-                else -> detailMedia.sortedWith(
-                    compareByDescending<MediaItem> { if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }.thenBy { it.id }
-                )
-            }
-            val groups = groupMediaBy(sorted, detailGroupBy, detailFolderSortOrder)
-            if (detailListView) {
-                groups.map { group -> group to emptyList() }
-            } else {
-                buildGroupedRows(
-                    groups = groups,
-                    columns = detailPinchGridColumns,
-                    isTrueMosaic = isDetailTrueMosaic
-                )
+        if (useSyncDetailGrouping) computeDetailGroupedRows(detailMedia) else emptyList()
+    }
+    val asyncDetailGroupedRows by produceState<List<Pair<DayGroup, List<List<MediaItem>>>>>(
+        initialValue = emptyList(),
+        useSyncDetailGrouping,
+        detailMedia,
+        detailSortOrder,
+        detailGroupBy,
+        detailFolderSortOrder,
+        detailPinchGridColumns,
+        isDetailTrueMosaic,
+        detailListView
+    ) {
+        value = if (useSyncDetailGrouping || detailMedia.isEmpty()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                computeDetailGroupedRows(detailMedia)
             }
         }
     }
+    val detailGroupedRows = if (useSyncDetailGrouping) syncDetailGroupedRows else asyncDetailGroupedRows
     val detailViewerOrderedMedia = remember(detailGroupedRows, detailListView) {
         if (detailListView) {
             detailGroupedRows.flatMap { (group, _) -> group.items }
@@ -860,7 +899,9 @@ fun PeopleScreen(
             flattenHomeGridRows(detailGroupedRows)
         }
     }
-    val collapsedLabelSet = collapsedDayLabels.toSet()
+    val collapsedLabelSet by remember(collapsedDayLabels) {
+        derivedStateOf { collapsedDayLabels.toSet() }
+    }
     val detailLeadingCount = if (selectedPerson != null) 1 else 0
     val detailScrollbarSections by produceState<List<FastScrollSection>>(
         initialValue = emptyList(),

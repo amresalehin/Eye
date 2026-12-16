@@ -56,6 +56,7 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.files.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -487,7 +488,9 @@ fun FilesScreen(
         }
     }
 
-    // Optional inline folder size calculation backed by persistent SQLite cache
+    // Optional inline folder size calculation backed by persistent SQLite cache:
+    // publish cached sizes immediately, then walk uncached subfolders progressively and cancellably
+    // so navigating into a large folder is never starved by background FUSE walks.
     LaunchedEffect(entries, showFolderSizes, isCurrentSaf) {
         if (!showFolderSizes || isCurrentSaf) {
             folderSizesMap = emptyMap()
@@ -495,41 +498,61 @@ fun FilesScreen(
         }
         val dirs = entries.filter { it.isDirectory }.take(40)
         if (dirs.isEmpty()) return@LaunchedEffect
-        val computed = withContext(Dispatchers.IO) {
+
+        val (cachedMap, uncachedDirs) = withContext(Dispatchers.IO) {
             val db = FileExplorerDatabase.getInstance(context)
             val map = LinkedHashMap<String, Long>()
+            val missing = mutableListOf<FileEntry>()
             for (dir in dirs) {
                 val cached = db.getCachedFolderSize(dir.path)
                 if (cached != null) {
                     map[dir.path] = cached
                 } else {
-                    val info = FileExplorerEngine.inspectProperties(dir, includeSha256 = false)
-                    map[dir.path] = info.recursiveSizeBytes
-                    db.saveCachedFolderSize(dir.path, info.recursiveSizeBytes, info.fileCount, info.folderCount)
+                    missing.add(dir)
                 }
             }
-            map
+            map to missing
         }
-        folderSizesMap = computed
+        if (cachedMap.isNotEmpty()) {
+            folderSizesMap = cachedMap.toMap()
+        }
+        if (uncachedDirs.isEmpty()) return@LaunchedEffect
+
+        // Let the folder UI and thumbnails settle before starting recursive FUSE walks.
+        delay(200L)
+        val liveMap = LinkedHashMap<String, Long>(cachedMap)
+        for (dir in uncachedDirs) {
+            ensureActive()
+            val size = withContext(Dispatchers.IO) {
+                ensureActive()
+                val info = FileExplorerEngine.inspectProperties(dir, includeSha256 = false)
+                FileExplorerDatabase.getInstance(context)
+                    .saveCachedFolderSize(dir.path, info.recursiveSizeBytes, info.fileCount, info.folderCount)
+                info.recursiveSizeBytes
+            }
+            liveMap[dir.path] = size
+            folderSizesMap = liveMap.toMap()
+        }
     }
 
-    val groupedEntries by produceState(
-        initialValue = if (groupBy == FileGroupBy.NONE) {
-            if (entries.isEmpty()) emptyList() else listOf(FileEntryGroup(key = "all", title = null, entries = entries))
-        } else {
-            emptyList()
-        },
+    val flatGroupedEntries = remember(entries, groupBy) {
+        if (groupBy != FileGroupBy.NONE || entries.isEmpty()) emptyList()
+        else listOf(FileEntryGroup(key = "all", title = null, entries = entries))
+    }
+    val asyncGroupedEntries by produceState<List<FileEntryGroup>>(
+        initialValue = emptyList(),
         key1 = entries,
         key2 = groupBy
     ) {
-        value = if (groupBy == FileGroupBy.NONE) {
-            if (entries.isEmpty()) emptyList() else listOf(FileEntryGroup(key = "all", title = null, entries = entries))
+        value = if (groupBy == FileGroupBy.NONE || entries.isEmpty()) {
+            emptyList()
         } else {
             withContext(Dispatchers.Default) {
                 FileExplorerEngine.groupEntries(entries, groupBy)
             }
         }
     }
+    val groupedEntries = if (groupBy == FileGroupBy.NONE) flatGroupedEntries else asyncGroupedEntries
 
     // Load properties when requested
     LaunchedEffect(propertiesTarget) {

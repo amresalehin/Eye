@@ -11,8 +11,14 @@ import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.provider.Settings
+import android.system.Os
+import android.system.OsConstants
 import com.amresalehin.emregallery.data.MediaItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -86,6 +92,7 @@ object FileExplorerEngine {
 
     private val searchIndexCache = ConcurrentHashMap<String, CachedSearchIndex>()
     private val sqliteSyncMutex = Mutex()
+    private val backgroundSnapshotScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private const val MTP_FORMAT_ASSOCIATION = 0x3001 // 12289 (directories in MediaStore.Files)
 
     private data class CategoryCacheKey(
@@ -264,8 +271,41 @@ object FileExplorerEngine {
         computeChildCount: Boolean = false,
         computeFolderSize: Boolean = false
     ): FileEntry {
-        val isDir = file.isDirectory
-        val name = file.name.ifBlank { file.absolutePath }
+        val absPath = file.absolutePath
+        val name = file.name.ifBlank { absPath }
+
+        // Single POSIX stat() syscall collapses isDirectory + length + lastModified + canRead + canWrite
+        // from 5 separate FUSE IPC round-trips down to 1 on Android 11+ shared storage.
+        val stat = try {
+            Os.stat(absPath)
+        } catch (_: Throwable) {
+            null
+        }
+
+        val isDir: Boolean
+        val rawSizeBytes: Long
+        val lastModifiedMillis: Long
+        val canRead: Boolean
+        val canWrite: Boolean
+        if (stat != null) {
+            val mode = stat.st_mode
+            isDir = OsConstants.S_ISDIR(mode)
+            rawSizeBytes = if (isDir) 0L else stat.st_size.coerceAtLeast(0L)
+            lastModifiedMillis = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                stat.st_mtim.tv_sec * 1000L + stat.st_mtim.tv_nsec / 1_000_000L
+            } else {
+                stat.st_mtime * 1000L
+            }
+            canRead = (mode and (OsConstants.S_IRUSR or OsConstants.S_IRGRP or OsConstants.S_IROTH)) != 0
+            canWrite = (mode and (OsConstants.S_IWUSR or OsConstants.S_IWGRP or OsConstants.S_IWOTH)) != 0
+        } else {
+            isDir = file.isDirectory
+            rawSizeBytes = if (isDir) 0L else runCatching { file.length() }.getOrDefault(0L)
+            lastModifiedMillis = runCatching { file.lastModified() }.getOrDefault(0L)
+            canRead = runCatching { file.canRead() }.getOrDefault(false)
+            canWrite = runCatching { file.canWrite() }.getOrDefault(false)
+        }
+
         val ext = if (isDir) "" else name.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val mime = if (isDir) "inode/directory" else resolveMimeType(ext)
         val category = if (isDir) FileCategory.ALL else classifyCategory(ext)
@@ -277,20 +317,20 @@ object FileExplorerEngine {
         val sizeBytes = if (isDir) {
             if (computeFolderSize) computeShallowOrRecursiveFolderSize(file) else 0L
         } else {
-            runCatching { file.length() }.getOrDefault(0L)
+            rawSizeBytes
         }
         return FileEntry(
-            path = file.absolutePath,
+            path = absPath,
             name = name,
             isDirectory = isDir,
             sizeBytes = sizeBytes,
-            lastModifiedMillis = runCatching { file.lastModified() }.getOrDefault(0L),
+            lastModifiedMillis = lastModifiedMillis,
             extension = ext,
             mimeType = mime,
             childCount = childCount,
             isHidden = name.startsWith("."),
-            canRead = runCatching { file.canRead() }.getOrDefault(false),
-            canWrite = runCatching { file.canWrite() }.getOrDefault(false),
+            canRead = canRead,
+            canWrite = canWrite,
             category = category
         )
     }
@@ -1052,20 +1092,23 @@ object FileExplorerEngine {
                 return indexedRows
             }
         }
-        // First visit to a folder with no snapshot yet: read live, persist to SQLite for all future launches.
+        // First visit to a folder with no snapshot yet: read live and return immediately,
+        // persisting the SQLite snapshot asynchronously so large folders never wait on DB writes.
         val dirFile = File(cleanDir)
         val dirMtime = runCatching { dirFile.lastModified() }.getOrDefault(0L)
         val allChildren = listDirectory(cleanDir, showHidden = true, sortOrder = sortOrder)
-        runCatching {
-            db.replaceDirectoryChildren(
-                rootPath = rootPath,
-                directoryPath = cleanDir,
-                children = allChildren,
-                dirLastModifiedMillis = dirMtime
-            )
-        }
         val filtered = if (showHidden) allChildren else allChildren.filter { !it.isHidden }
         directoryMemoryCache[cacheKey] = filtered
+        backgroundSnapshotScope.launch {
+            runCatching {
+                db.replaceDirectoryChildren(
+                    rootPath = rootPath,
+                    directoryPath = cleanDir,
+                    children = allChildren,
+                    dirLastModifiedMillis = dirMtime
+                )
+            }
+        }
         return filtered
     }
 
@@ -1097,18 +1140,20 @@ object FileExplorerEngine {
             }
         }
         val allChildren = listDirectory(cleanDir, showHidden = true, sortOrder = sortOrder)
-        runCatching {
-            db.replaceDirectoryChildren(
-                rootPath = rootPath,
-                directoryPath = cleanDir,
-                children = allChildren,
-                dirLastModifiedMillis = dirMtime
-            )
-        }
         // Clear any stale cached sort/hidden variants for this directory
         directoryMemoryCache.keys.removeIf { it.directoryPath == cleanDir }
         val filtered = if (showHidden) allChildren else allChildren.filter { !it.isHidden }
         directoryMemoryCache[DirectoryCacheKey(cleanDir, showHidden, sortOrder)] = filtered
+        backgroundSnapshotScope.launch {
+            runCatching {
+                db.replaceDirectoryChildren(
+                    rootPath = rootPath,
+                    directoryPath = cleanDir,
+                    children = allChildren,
+                    dirLastModifiedMillis = dirMtime
+                )
+            }
+        }
         return filtered
     }
 

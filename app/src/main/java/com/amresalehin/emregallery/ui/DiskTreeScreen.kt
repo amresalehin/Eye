@@ -1,9 +1,15 @@
 package com.amresalehin.emregallery.ui
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -33,6 +39,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
@@ -64,6 +71,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,6 +87,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -345,12 +354,12 @@ fun DiskTreeScreen(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     tonalElevation = 6.dp,
                     shadowElevation = 10.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    shape = RoundedCornerShape(24.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    shape = RoundedCornerShape(28.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -405,6 +414,14 @@ fun DiskTreeScreen(
                         }
                     }
                 }
+            } else {
+                TreeBottomNavigationBar(
+                    activeMode = viewMode,
+                    onSelectMode = { viewMode = it },
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
             }
         }
     ) { innerPadding ->
@@ -413,26 +430,17 @@ fun DiskTreeScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Mode Switcher Pills + Volume Selector
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                DiskTreeViewMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = viewMode == mode,
-                        onClick = { viewMode = mode },
-                        label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
-                        shape = CircleShape,
-                        colors = selectedChipColors
-                    )
-                }
-                val localVolumes = remember(volumes) { volumes.filter { !it.isSafVolume } }
-                if (localVolumes.size > 1) {
+            // Volume Selector (when multiple local volumes exist)
+            val localVolumes = remember(volumes) { volumes.filter { !it.isSafVolume } }
+            if (localVolumes.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     localVolumes.forEach { vol ->
                         FilterChip(
                             selected = activeRootPath == vol.rootPath,
@@ -1351,5 +1359,111 @@ private fun extensionBlockColor(extension: String, isDirectory: Boolean): Color 
         "apk", "aab", "dex", "so" -> Color(0xFF546E7A)
         "json", "csv", "tsv", "xml", "yaml", "yml", "xlsx", "db" -> Color(0xFF2E7D32)
         else -> Color(0xFF455A64)
+    }
+}
+
+
+@Composable
+private fun TreeBottomNavigationBar(
+    activeMode: DiskTreeViewMode,
+    onSelectMode: (DiskTreeViewMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val items = listOf(
+        Triple(DiskTreeViewMode.TREE, "Tree", Icons.Default.Folder),
+        Triple(DiskTreeViewMode.FILES, "Files", Icons.Default.InsertDriveFile),
+        Triple(DiskTreeViewMode.EXTENSIONS, "Types", Icons.Default.BarChart),
+        Triple(DiskTreeViewMode.TREEMAP, "Map", Icons.Default.AutoAwesomeMosaic)
+    )
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 6.dp,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .testTag("tree_bottom_navigation_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { (mode, label, icon) ->
+                val selected = activeMode == mode
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val scale by animateFloatAsState(
+                    targetValue = if (isPressed) 0.94f else 1.0f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh),
+                    label = "tree_nav_item_press"
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = ripple(bounded = true, radius = 32.dp),
+                            onClick = { onSelectMode(mode) }
+                        )
+                        .padding(vertical = 4.dp)
+                        .testTag("tree_nav_${label.lowercase(Locale.ROOT)}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                Color.Transparent
+                            },
+                            modifier = Modifier
+                                .height(30.dp)
+                                .width(if (selected) 52.dp else 36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = if (selected) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
     }
 }

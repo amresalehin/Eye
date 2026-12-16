@@ -10,7 +10,6 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import android.util.LruCache
 import coil.Coil
 import coil.ImageLoader
 import coil.annotation.ExperimentalCoilApi
@@ -551,7 +550,11 @@ class FaceThumbnailFetcher(
         private val globalGeneration = AtomicInteger(0)
         private val uriGeneration = ConcurrentHashMap<String, AtomicInteger>()
         private val trackedKeysByUri = ConcurrentHashMap<String, MutableSet<String>>()
-        private val rawDimensionsCache = LruCache<String, Pair<Int, Int>>(2048)
+        private const val MAX_RAW_DIMENSIONS_ENTRIES = 2048
+        private val rawDimensionsCache = object : LinkedHashMap<String, Pair<Int, Int>>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Int, Int>>?): Boolean =
+                size > MAX_RAW_DIMENSIONS_ENTRIES
+        }
 
         /**
          * Canonical cache key shared by Coil's RAM cache, Coil's DiskCache, and all UI surfaces
@@ -579,12 +582,17 @@ class FaceThumbnailFetcher(
 
         /** Clears lightweight in-memory dimension metadata without invalidating Coil's disk cache. */
         fun clearMetadataCache() {
-            synchronized(rawDimensionsCache) { rawDimensionsCache.evictAll() }
+            synchronized(rawDimensionsCache) { rawDimensionsCache.clear() }
         }
 
         fun trimMemory(level: Int) {
             synchronized(rawDimensionsCache) {
-                rawDimensionsCache.trimToSize(rawDimensionsCache.size() / 2)
+                val targetSize = rawDimensionsCache.size / 2
+                val iterator = rawDimensionsCache.entries.iterator()
+                while (rawDimensionsCache.size > targetSize && iterator.hasNext()) {
+                    iterator.next()
+                    iterator.remove()
+                }
             }
         }
 

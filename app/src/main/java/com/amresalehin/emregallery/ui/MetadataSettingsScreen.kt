@@ -214,12 +214,13 @@ fun MetadataSettingsScreen(
             .background(MaterialTheme.colorScheme.background)
             .testTag("metadata_settings_screen")
     ) {
+        val hasFloatingSubTabs = activeTab == 0 || activeTab == 1
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = statusBarTop + 68.dp,
+                top = statusBarTop + if (hasFloatingSubTabs) 120.dp else 68.dp,
                 bottom = 100.dp + navBottomPadding
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -633,72 +634,80 @@ fun MetadataSettingsScreen(
             }
         }
 
-        // Floating Top Bar (Back + Floating Tab Switching Pills, no redundant header)
-        Row(
+        // Floating Top Bar + Dedicated Floating Tab Switcher Row below it
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Surface(
-                onClick = onBack,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp,
-                border = cardBorder,
-                modifier = Modifier.size(44.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp)
+                Surface(
+                    onClick = onBack,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    border = cardBorder,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    border = cardBorder
+                ) {
+                    Text(
+                        text = "Metadata",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                     )
                 }
-            }
 
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                when (activeTab) {
-                    0 -> {
-                        val subTabs = listOf(
-                            "Details & GPS",
-                            "Camera & Exposure",
-                            activeSingleMetadata?.let { "Raw Tags (${it.allTags.size})" } ?: "Raw Tags"
-                        )
-                        MetadataFloatingTabPillBar(
-                            tabs = subTabs,
-                            selectedIndex = editorSubTab,
-                            onSelect = { editorSubTab = it },
-                            cardBorder = cardBorder,
-                            modifier = Modifier.testTag("metadata_edit_tab_switcher")
-                        )
-                    }
-
-                    1 -> {
-                        MetadataFloatingTabPillBar(
-                            tabs = EXIFTOOL_WORKBENCH_TABS,
-                            selectedIndex = cliSubTab,
-                            onSelect = { cliSubTab = it },
-                            cardBorder = cardBorder,
-                            modifier = Modifier.testTag("metadata_cli_tab_switcher")
-                        )
-                    }
-                }
-            }
-
-            if (activeTab == 2 || activeTab == 3) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (activeTab == 2 && recentBatches.isNotEmpty()) {
+                if (activeTab == 2 || activeTab == 3) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (activeTab == 2 && recentBatches.isNotEmpty()) {
+                            Surface(
+                                onClick = { showClearHistoryConfirm = true },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                tonalElevation = 6.dp,
+                                shadowElevation = 8.dp,
+                                border = cardBorder,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.DeleteSweep,
+                                        contentDescription = "Clear edit history",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
                         Surface(
-                            onClick = { showClearHistoryConfirm = true },
+                            onClick = { if (!isAuditing) refreshAuditAndHistory() },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                             tonalElevation = 6.dp,
@@ -708,33 +717,51 @@ fun MetadataSettingsScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    Icons.Default.DeleteSweep,
-                                    contentDescription = "Clear edit history",
-                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    Icons.Default.Refresh,
+                                    contentDescription = if (activeTab == 2) "Refresh history" else "Refresh metadata audit",
+                                    tint = if (!isAuditing) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                    },
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
                     }
-                    Surface(
-                        onClick = { if (!isAuditing) refreshAuditAndHistory() },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                        tonalElevation = 6.dp,
-                        shadowElevation = 8.dp,
-                        border = cardBorder,
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Default.Refresh,
-                                contentDescription = if (activeTab == 2) "Refresh history" else "Refresh metadata audit",
-                                tint = if (!isAuditing) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                },
-                                modifier = Modifier.size(20.dp)
+                } else {
+                    Spacer(Modifier.size(44.dp))
+                }
+            }
+
+            if (hasFloatingSubTabs) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when (activeTab) {
+                        0 -> {
+                            val subTabs = listOf(
+                                "Details & GPS",
+                                "Camera & Exposure",
+                                activeSingleMetadata?.let { "Raw Tags (${it.allTags.size})" } ?: "Raw Tags"
+                            )
+                            MetadataFloatingTabPillBar(
+                                tabs = subTabs,
+                                selectedIndex = editorSubTab,
+                                onSelect = { editorSubTab = it },
+                                cardBorder = cardBorder,
+                                modifier = Modifier.testTag("metadata_edit_tab_switcher")
+                            )
+                        }
+
+                        1 -> {
+                            MetadataFloatingTabPillBar(
+                                tabs = EXIFTOOL_WORKBENCH_TABS,
+                                selectedIndex = cliSubTab,
+                                onSelect = { cliSubTab = it },
+                                cardBorder = cardBorder,
+                                modifier = Modifier.testTag("metadata_cli_tab_switcher")
                             )
                         }
                     }

@@ -93,7 +93,6 @@ fun AlbumsScreen(
 ) {
     val context = LocalContext.current
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
-    val isBusy = isProcessingActive
     val rawActiveEngineId by remember(context) {
         FaceRecognitionSettings.activeEngineFlow(context)
     }.collectAsStateWithLifecycle()
@@ -107,7 +106,6 @@ fun AlbumsScreen(
     var detectedPeople by remember(selectedEngineId, restoreVersion) {
         mutableStateOf(faceStore.getCachedVisiblePeople(selectedEngineId).orEmpty())
     }
-    var engineMenuExpanded by remember { mutableStateOf(false) }
     var savedStackCount by remember { mutableIntStateOf(0) }
     var albumMediaData by remember { mutableStateOf(AlbumsScreenMediaData()) }
     var albumToRename by remember { mutableStateOf<CustomAlbum?>(null) }
@@ -467,7 +465,7 @@ fun AlbumsScreen(
             }
         }
 
-        // 1. People card: single row, very large clickable faces, model dropdown pill, and 'See all >'
+        // 1. People card: single row, very large clickable faces, header matching other cards, and 'See all >'
         item(key = "collections_people", contentType = "collections_people") {
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -485,7 +483,7 @@ fun AlbumsScreen(
                         .padding(vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Header Row: Model selector pill on left, "See all >" on right
+                    // Header Row: face icon, "People", count, and "See all >" pill
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -493,73 +491,28 @@ fun AlbumsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Model Dropdown Pill
-                        Box {
-                            Surface(
-                                shape = RoundedCornerShape(24.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .clickable(enabled = !isBusy) { engineMenuExpanded = true }
-                                    .testTag("album_face_model_chip")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Face,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Text(
-                                        text = if (selectedEngineId == com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID) "YOLO5Face" else "Buffalo-L",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Default.KeyboardArrowDown,
-                                        contentDescription = "Select engine",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-
-                            DropdownMenu(
-                                expanded = engineMenuExpanded && !isBusy,
-                                onDismissRequest = { engineMenuExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Buffalo-L") },
-                                    enabled = !isBusy,
-                                    trailingIcon = if (selectedEngineId == com.amresalehin.emregallery.face.BuffaloLFaceEngine.ENGINE_ID) {
-                                        { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
-                                    } else null,
-                                    onClick = {
-                                        engineMenuExpanded = false
-                                        if (!FaceProcessingCoordinator.isBusy(context)) {
-                                            FaceRecognitionSettings.setActiveEngine(context, com.amresalehin.emregallery.face.BuffaloLFaceEngine.ENGINE_ID)
-                                        }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("YOLO5Face + MobileFaceNet") },
-                                    enabled = !isBusy,
-                                    trailingIcon = if (selectedEngineId == com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID) {
-                                        { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
-                                    } else null,
-                                    onClick = {
-                                        engineMenuExpanded = false
-                                        if (!FaceProcessingCoordinator.isBusy(context)) {
-                                            FaceRecognitionSettings.setActiveEngine(context, com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID)
-                                        }
-                                    }
-                                )
-                            }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Face,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Text(
+                                text = "People",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = detectedPeople.size.toString(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Normal,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
 
                         // "See all >" Pill

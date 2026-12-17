@@ -122,21 +122,11 @@ fun AlbumsScreen(
         else customAlbums.sortedByDescending { it.id in pinnedAlbums }
     }
 
-    val standardVisibleUris = remember(media, hidden, inBin, archive, hiddenFolders) {
-        GalleryMediaFilter.filterStandardVisible(
-            media = media,
-            hidden = hidden,
-            inBin = inBin,
-            archive = archive,
-            hiddenFolders = hiddenFolders
-        ).mapTo(HashSet()) { it.uri }
-    }
-    val visibleMediaSignature = remember(standardVisibleUris) { standardVisibleUris.hashCode() }
     var lastAppliedFaceVersion by remember(selectedEngineId, restoreVersion) { mutableLongStateOf(-1L) }
-    var lastAppliedMediaSignature by remember(selectedEngineId, restoreVersion) { mutableIntStateOf(Int.MIN_VALUE) }
 
-    // Face database reads and update subscriptions are needed only while Albums is visible.
-    LaunchedEffect(isVisible, selectedEngineId, restoreVersion, visibleMediaSignature) {
+    // Keep Discovery's People card as lightweight as Album/Folder cards: read only the cached
+    // visible people summary list off-thread without scanning the full media library or personMediaIndex.
+    LaunchedEffect(isVisible, selectedEngineId, restoreVersion) {
         if (!isVisible) return@LaunchedEffect
         fun prewarmPeopleAvatars(people: List<PersonSummary>) {
             val appCtx = context.applicationContext
@@ -160,70 +150,22 @@ fun AlbumsScreen(
         }
         suspend fun refreshPeople() {
             val v = FaceStoreEvents.currentVersion()
-            val sig = visibleMediaSignature
-            val uris = standardVisibleUris
-            // Stage 1: Publish lightweight person summaries immediately so avatars paint
-            // right away instead of waiting behind the full personMediaIndex SQLite scan.
-            if (detectedPeople.isEmpty()) {
-                val quickPeople = withContext(Dispatchers.IO) {
-                    faceStore.loadVisiblePeopleCached(engineId = selectedEngineId)
-                }
-                if (quickPeople.isNotEmpty()) {
-                    detectedPeople = quickPeople
-                    prewarmPeopleAvatars(quickPeople)
-                }
-            }
-            // Stage 2: Load & cache the full PeopleScreen snapshot so counts are accurate
-            // AND tapping People / any avatar opens PeopleScreen with an instant cache hit.
             val resolved = withContext(Dispatchers.IO) {
-                if (uris.isEmpty()) {
-                    faceStore.loadVisiblePeopleCached(engineId = selectedEngineId)
-                } else {
-                    val snapshot = faceStore.loadPeopleScreenSnapshotCached(
-                        engineId = selectedEngineId,
-                        availableUris = uris,
-                        mediaSignature = sig
-                    )
-                    sortPeopleSummaries(
-                        resolveVisiblePeopleSummaries(
-                            allPeople = snapshot.people,
-                            personMediaIndex = snapshot.mediaIndex,
-                            availableUris = uris,
-                            hasLoadedMediaIndex = true
-                        ),
-                        sortBy = "count",
-                        sortDirection = "desc"
-                    )
-                }
+                faceStore.loadVisiblePeopleCached(engineId = selectedEngineId)
             }
             detectedPeople = resolved
             prewarmPeopleAvatars(resolved)
             lastAppliedFaceVersion = v
-            lastAppliedMediaSignature = sig
         }
         val currentVersion = FaceStoreEvents.currentVersion()
-        val cachedSnapshot = faceStore.getCachedPeopleScreenSnapshot(selectedEngineId)
-        if (cachedSnapshot != null && standardVisibleUris.isNotEmpty()) {
-            val resolvedCached = sortPeopleSummaries(
-                resolveVisiblePeopleSummaries(
-                    allPeople = cachedSnapshot.people,
-                    personMediaIndex = cachedSnapshot.mediaIndex,
-                    availableUris = standardVisibleUris,
-                    hasLoadedMediaIndex = true
-                ),
-                sortBy = "count",
-                sortDirection = "desc"
-            )
-            if (resolvedCached.isNotEmpty() || cachedSnapshot.mediaSignature == visibleMediaSignature) {
-                detectedPeople = resolvedCached
-                prewarmPeopleAvatars(resolvedCached)
+        val cachedPeople = faceStore.getCachedVisiblePeople(selectedEngineId)
+        if (cachedPeople != null) {
+            if (detectedPeople != cachedPeople) {
+                detectedPeople = cachedPeople
             }
-            lastAppliedFaceVersion = cachedSnapshot.version
-            lastAppliedMediaSignature = cachedSnapshot.mediaSignature
-        } else if (detectedPeople.isEmpty()) {
-            faceStore.getCachedVisiblePeople(selectedEngineId)?.let { cached ->
-                detectedPeople = cached
-                prewarmPeopleAvatars(cached)
+            prewarmPeopleAvatars(cachedPeople)
+            if (faceStore.isVisiblePeopleCacheFresh(selectedEngineId)) {
+                lastAppliedFaceVersion = currentVersion
             }
         }
         kotlinx.coroutines.coroutineScope {
@@ -231,15 +173,13 @@ fun AlbumsScreen(
                 FaceStoreEvents.versionFlow
                     .debounce(150L)
                     .collectLatest { version ->
-                        if (version != lastAppliedFaceVersion || visibleMediaSignature != lastAppliedMediaSignature) {
+                        if (version != lastAppliedFaceVersion) {
                             refreshPeople()
                         }
                     }
             }
             if (lastAppliedFaceVersion != currentVersion ||
-                lastAppliedMediaSignature != visibleMediaSignature ||
-                !faceStore.isVisiblePeopleCacheFresh(selectedEngineId) ||
-                cachedSnapshot == null
+                !faceStore.isVisiblePeopleCacheFresh(selectedEngineId)
             ) {
                 refreshPeople()
             }

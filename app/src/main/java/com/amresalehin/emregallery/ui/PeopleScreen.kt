@@ -138,7 +138,6 @@ fun PeopleScreen(
     val reloadScope = rememberCoroutineScope()
     val reloadGeneration = remember { AtomicInteger(0) }
     val activeReloadJob = remember { AtomicReference<Job?>(null) }
-    val activeSecondaryJob = remember { AtomicReference<Job?>(null) }
     val pendingReloadDirty = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     var lastAppliedStoreVersion by remember(selectedEngineId, restoreVersion) {
         mutableLongStateOf(initialSnapshot?.version ?: -1L)
@@ -171,7 +170,6 @@ fun PeopleScreen(
     var personFaces by remember(selectedPersonId, selectedEngineId, restoreVersion) { mutableStateOf<List<StoredFace>>(emptyList()) }
     var personClusters by remember(selectedPersonId, selectedEngineId, restoreVersion) { mutableStateOf<List<FaceClusterSummary>>(emptyList()) }
     var hasLoadedPersonFaces by remember(selectedPersonId, selectedEngineId, restoreVersion) { mutableStateOf(false) }
-    var hasLoadedSecondaryData by remember(selectedEngineId, restoreVersion) { mutableStateOf(false) }
     var isBulkManagingPersonFaces by remember(selectedPersonId) { mutableStateOf(false) }
     var facesToAssign by remember { mutableStateOf<List<FaceKey>?>(null) }
     var assignTargetFace by remember { mutableStateOf<StoredFace?>(null) }
@@ -268,29 +266,6 @@ fun PeopleScreen(
                         lastAppliedStoreVersion = maxOf(snapshot.version, versionBefore)
                         lastAppliedMediaSignature = sig
                         if (changed || forceRefresh) dataRefreshTick++
-
-                        // Stage 2: Deferred secondary metrics (O(N^2) duplicate suggestions for person detail review)
-                        val secondaryJob = reloadScope.launch {
-                            val indexingActive = FaceProcessingCoordinator.isBusy(context)
-                            val loadedDuplicates = withContext(Dispatchers.IO) {
-                                if (indexingActive) {
-                                    duplicateSuggestions
-                                } else {
-                                    runCatching {
-                                        store.findDuplicatePersonSuggestions(
-                                            engineId = engineId,
-                                            maxCosineDistance = 0.48f,
-                                            limit = 60
-                                        )
-                                    }.getOrDefault(duplicateSuggestions)
-                                }
-                            }
-                            if (engineId == selectedEngineId) {
-                                duplicateSuggestions = loadedDuplicates
-                                hasLoadedSecondaryData = true
-                            }
-                        }
-                        activeSecondaryJob.getAndSet(secondaryJob)?.cancel()
                     }
                 } while (pendingReloadDirty.getAndSet(false) && request == reloadGeneration.get())
             } finally {
@@ -353,33 +328,54 @@ fun PeopleScreen(
         hasLoadedPersonFaces = true
     }
 
-    LaunchedEffect(isVisible, photoByUri, personMediaIndex.size) {
-        if (!isVisible) return@LaunchedEffect
-        val indexedUris = buildSet {
-            personMediaIndex.values.forEach { addAll(it.mediaUris) }
+    // Load O(N^2) duplicate-person suggestions lazily only when inspecting a person detail view.
+    LaunchedEffect(selectedPersonId != null, selectedEngineId, dataRefreshTick, restoreVersion) {
+        if (selectedPersonId == null) return@LaunchedEffect
+        if (FaceProcessingCoordinator.isBusy(context)) return@LaunchedEffect
+        val engineId = selectedEngineId
+        val loadedDuplicates = withContext(Dispatchers.IO) {
+            runCatching {
+                store.findDuplicatePersonSuggestions(
+                    engineId = engineId,
+                    maxCosineDistance = 0.48f,
+                    limit = 60
+                )
+            }.getOrDefault(duplicateSuggestions)
         }
-        val candidateUris = if (indexedUris.isNotEmpty()) {
-            indexedUris.filter { it in photoByUri }
-        } else {
-            photoByUri.keys.toList()
+        if (engineId == selectedEngineId) {
+            duplicateSuggestions = loadedDuplicates
         }
-        if (candidateUris.isEmpty()) return@LaunchedEffect
+    }
 
-        // Populate immediately from already-cached reverse-geocoded places.
-        val initialPlaces = LinkedHashMap<String, String>()
-        for (uri in candidateUris) {
-            PlaceLocationResolver.getCachedPlace(uri)?.let { initialPlaces[uri] = it }
-        }
-        if (initialPlaces.isNotEmpty()) {
-            placeByUri = initialPlaces
-        }
-
+    // Defer GPS cache reads and reverse-geocoding until the user actually searches or filters by location.
+    val needsLocationIndex = isVisible && (
+        showLocationPickerSheet ||
+            selectedLocationFilter != null ||
+            detailLocationFilter != null ||
+            searchQuery.isNotBlank() ||
+            detailSearchQuery.isNotBlank()
+        )
+    LaunchedEffect(needsLocationIndex, photoByUri, personMediaIndex.size) {
+        if (!needsLocationIndex) return@LaunchedEffect
         isLoadingLocations = true
         try {
             val resolved = withContext(Dispatchers.IO) {
+                val indexedUris = buildSet {
+                    personMediaIndex.values.forEach { addAll(it.mediaUris) }
+                }
+                val candidateUris = if (indexedUris.isNotEmpty()) {
+                    indexedUris.filter { it in photoByUri }
+                } else {
+                    photoByUri.keys.toList()
+                }
+                if (candidateUris.isEmpty()) return@withContext emptyMap<String, String>()
+
                 PlaceLocationResolver.hydrateFromDisk(context.applicationContext)
                 val customPlaceStore = com.amresalehin.emregallery.data.CustomPlaceStore.getInstance(context.applicationContext)
-                val map = LinkedHashMap<String, String>(initialPlaces)
+                val map = LinkedHashMap<String, String>()
+                for (uri in candidateUris) {
+                    PlaceLocationResolver.getCachedPlace(uri)?.let { map[uri] = it }
+                }
                 val cachedGps = runCatching { locationCache.loadAll() }.getOrDefault(emptyMap())
                 var uncachedLookups = 0
                 val maxUncachedLookups = 25
@@ -412,7 +408,9 @@ fun PeopleScreen(
                 }
                 map
             }
-            placeByUri = resolved
+            if (resolved.isNotEmpty()) {
+                placeByUri = resolved
+            }
         } finally {
             isLoadingLocations = false
         }
@@ -451,8 +449,7 @@ fun PeopleScreen(
                 }
             }
             if (lastAppliedStoreVersion != currentVersion ||
-                lastAppliedMediaSignature != mediaSignature ||
-                !hasLoadedSecondaryData
+                lastAppliedMediaSignature != mediaSignature
             ) {
                 reload(forceRefresh = false)
             }

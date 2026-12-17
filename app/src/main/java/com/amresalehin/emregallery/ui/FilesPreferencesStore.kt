@@ -49,7 +49,9 @@ object FilesPreferencesStore {
     private const val KEY_FOLDER_OVERRIDES = "per_folder_display_overrides"
     private const val KEY_SAVED_TABS = "saved_explorer_tabs"
     private const val KEY_ACTIVE_TAB_ID = "saved_active_tab_id"
+    private const val KEY_RECENT_SEARCHES = "files_recent_searches"
     private const val MAX_RECENT_DIRECTORIES = 8
+    private const val MAX_RECENT_SEARCHES = 10
     private const val MAX_FOLDER_OVERRIDES = 200
 
     private fun prefs(context: Context) =
@@ -323,5 +325,57 @@ object FilesPreferencesStore {
     fun clearRecentDirectories(context: Context) {
         FileExplorerDatabase.getInstance(context).clearRecentFolders()
         prefs(context).edit().remove(KEY_RECENT_DIRECTORIES).apply()
+    }
+
+    // -------------------------------------------------------------------------
+    // Recent File Explorer Searches
+    // -------------------------------------------------------------------------
+
+    fun loadRecentSearches(context: Context): List<String> {
+        val raw = prefs(context).getString(KEY_RECENT_SEARCHES, null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            val result = ArrayList<String>(array.length().coerceAtMost(MAX_RECENT_SEARCHES))
+            val seen = HashSet<String>()
+            for (i in 0 until array.length()) {
+                val q = array.optString(i).trim()
+                if (q.isNotEmpty() && seen.add(q.lowercase())) {
+                    result.add(q)
+                    if (result.size >= MAX_RECENT_SEARCHES) break
+                }
+            }
+            result
+        }.getOrDefault(emptyList())
+    }
+
+    fun recordRecentSearch(context: Context, query: String): List<String> {
+        val clean = query.trim()
+        if (clean.length < 2) return loadRecentSearches(context)
+        val updated = ArrayList<String>(MAX_RECENT_SEARCHES)
+        updated.add(clean)
+        for (existing in loadRecentSearches(context)) {
+            if (!existing.equals(clean, ignoreCase = true)) {
+                updated.add(existing)
+                if (updated.size >= MAX_RECENT_SEARCHES) break
+            }
+        }
+        saveRecentSearches(context, updated)
+        return updated
+    }
+
+    fun removeRecentSearch(context: Context, query: String): List<String> {
+        val updated = loadRecentSearches(context).filterNot { it.equals(query, ignoreCase = true) }
+        saveRecentSearches(context, updated)
+        return updated
+    }
+
+    fun clearRecentSearches(context: Context) {
+        prefs(context).edit().remove(KEY_RECENT_SEARCHES).apply()
+    }
+
+    private fun saveRecentSearches(context: Context, queries: List<String>) {
+        val array = JSONArray()
+        queries.take(MAX_RECENT_SEARCHES).forEach { array.put(it) }
+        prefs(context).edit().putString(KEY_RECENT_SEARCHES, array.toString()).apply()
     }
 }

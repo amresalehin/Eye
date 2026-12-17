@@ -117,11 +117,13 @@ data class FileSearchFilter(
     val modifiedAfterMillis: Long? = null,
     val modifiedBeforeMillis: Long? = null,
     val category: FileCategory? = null,
+    val foldersOnly: Boolean = false,
     val includeSubfolders: Boolean = true,
     val showHidden: Boolean = false
 ) {
     val hasActiveConstraints: Boolean
         get() = useRegex ||
+            foldersOnly ||
             minSizeBytes != null ||
             maxSizeBytes != null ||
             modifiedAfterMillis != null ||

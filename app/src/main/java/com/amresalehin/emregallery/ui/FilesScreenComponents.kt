@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Archive
@@ -106,7 +107,7 @@ fun FilesFloatingTopBar(
     canNavigateUp: Boolean,
     isSearchActive: Boolean,
     searchQuery: String,
-    searchRecursive: Boolean,
+    searchPlaceholder: String = "Search in $title…",
     tabCount: Int,
     isCurrentBookmarked: Boolean,
     showHidden: Boolean,
@@ -116,7 +117,7 @@ fun FilesFloatingTopBar(
     onNavigateUp: () -> Unit,
     onSearchToggle: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    onToggleSearchRecursive: () -> Unit,
+    onSearchSubmit: (String) -> Unit = {},
     onOpenViewOptions: () -> Unit,
     onOpenTabs: () -> Unit,
     onToggleHidden: () -> Unit,
@@ -132,130 +133,120 @@ fun FilesFloatingTopBar(
 
     LaunchedEffect(isSearchActive) {
         if (isSearchActive) {
-            focusRequester.requestFocus()
+            runCatching { focusRequester.requestFocus() }
         }
     }
 
     if (isSearchActive) {
+        val textColor = MaterialTheme.colorScheme.onSurface
+        val secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 4.dp,
-            shadowElevation = 8.dp,
+            tonalElevation = 1.dp,
+            shadowElevation = 4.dp,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
             modifier = modifier
                 .fillMaxWidth()
+                .height(52.dp)
                 .testTag("files_floating_search_bar")
         ) {
-            Column(
+            Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 4.dp, end = 6.dp, top = 2.dp, bottom = 8.dp)
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                IconButton(
+                    onClick = {
+                        keyboardController?.hide()
+                        onSearchToggle()
+                    },
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .size(44.dp)
+                        .testTag("files_search_close_button")
                 ) {
-                    IconButton(
-                        onClick = {
-                            keyboardController?.hide()
-                            onSearchToggle()
-                        },
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = textColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = null,
+                    tint = secondaryColor,
+                    modifier = Modifier
+                        .padding(start = 2.dp, end = 8.dp)
+                        .size(20.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = searchPlaceholder,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                            color = secondaryColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = textColor,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Normal
+                        ),
+                        cursorBrush = SolidColor(textColor),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                keyboardController?.hide()
+                                if (searchQuery.isNotBlank()) {
+                                    onSearchSubmit(searchQuery.trim())
+                                }
+                            }
+                        ),
                         modifier = Modifier
-                            .size(44.dp)
-                            .testTag("files_search_close_button")
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                            .testTag("files_search_input")
+                    )
+                }
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(
+                        onClick = { onSearchQueryChange("") },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("files_search_clear_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
-                            contentDescription = "Close search",
-                            tint = MaterialTheme.colorScheme.onSurface
+                            contentDescription = "Clear search",
+                            modifier = Modifier.size(18.dp),
+                            tint = secondaryColor
                         )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = "Search in $title…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = onSearchQueryChange,
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(
-                                onSearch = { keyboardController?.hide() }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester)
-                                .testTag("files_search_input")
-                        )
-                    }
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onSearchQueryChange("") },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("files_search_clear_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Clear,
-                                contentDescription = "Clear search",
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
                 }
-                Row(
+                IconButton(
+                    onClick = onOpenViewOptions,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .size(40.dp)
+                        .testTag("files_search_view_options")
                 ) {
-                    FilterChip(
-                        selected = searchRecursive,
-                        onClick = onToggleSearchRecursive,
-                        label = {
-                            Text(
-                                text = "Include subfolders",
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        },
-                        leadingIcon = if (searchRecursive) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        shape = CircleShape,
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer
-                        ),
-                        modifier = Modifier.testTag("files_search_recursive_chip")
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "View, sort and group options",
+                        modifier = Modifier.size(20.dp),
+                        tint = textColor
                     )
                 }
             }

@@ -167,11 +167,16 @@ fun FilesScreen(
     var folderOverrides by remember { mutableStateOf(FilesPreferencesStore.loadAllFolderOverrides(context)) }
     var applySortToFolderOnly by remember { mutableStateOf(false) }
 
-    // Search state (Solid-Explorer-grade filters + wildcards/regex/boolean)
+    // Search state (unified single source of truth via FileSearchFilter + persisted recent searches)
     var isSearchActive by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var searchRecursiveEnabled by remember { mutableStateOf(true) }
     var searchFilter by remember { mutableStateOf(FileSearchFilter()) }
+    var recentSearches by remember { mutableStateOf(FilesPreferencesStore.loadRecentSearches(context)) }
+    val closeSearch: () -> Unit = {
+        isSearchActive = false
+        searchQuery = ""
+        searchFilter = FileSearchFilter()
+    }
 
     var categoryCounts by remember {
         mutableStateOf(
@@ -344,7 +349,7 @@ fun FilesScreen(
         }
     }
 
-    // Load directory / category / search results (supports SAF + advanced search)
+    // Load directory / category / search results (supports SAF + fast indexed FTS4/fuzzy search)
     LaunchedEffect(
         isVisible,
         isOnLanding,
@@ -355,7 +360,6 @@ fun FilesScreen(
         activeCategory,
         isSearchActive,
         searchQuery,
-        searchRecursiveEnabled,
         searchFilter,
         refreshNonce,
         resumeTick
@@ -369,7 +373,16 @@ fun FilesScreen(
             isRefreshing = false
             return@LaunchedEffect
         }
-        val searchIsActive = isSearchActive && (searchQuery.isNotBlank() || searchFilter.hasActiveConstraints)
+        val searchHasInput = isSearchActive && (searchQuery.isNotBlank() || searchFilter.hasActiveConstraints)
+        if (isSearchActive && !searchHasInput) {
+            entries = emptyList()
+            folderSizesMap = emptyMap()
+            selectedPaths = emptySet()
+            isLoading = false
+            isRefreshing = false
+            return@LaunchedEffect
+        }
+        val searchIsActive = searchHasInput
         if (!searchIsActive && activeCategory != null) {
             val rootForCat = if (SafStorageBridge.isSafPath(activeVolumeRoot)) initialRoot else activeVolumeRoot
             val hotCached = FileExplorerEngine.peekCachedCategory(rootForCat, activeCategory, showHidden, sortOrder)
@@ -421,29 +434,40 @@ fun FilesScreen(
             }
         }
 
-        isLoading = true
+        if (!searchIsActive) {
+            isLoading = true
+        }
         val loaded = withContext(Dispatchers.IO) {
             when {
                 searchIsActive -> {
-                    delay(250)
-                    val searchRoot = if (activeTab.isOnLanding) activeVolumeRoot else currentPath
+                    if (searchQuery.isNotBlank()) {
+                        delay(90)
+                    }
+                    val searchRoot = if (activeTab.isOnLanding || activeCategory != null) activeVolumeRoot else currentPath
+                    val effectiveFilter = searchFilter.copy(
+                        includeSubfolders = searchFilter.includeSubfolders || activeTab.isOnLanding || activeCategory != null,
+                        showHidden = showHidden
+                    )
                     if (SafStorageBridge.isSafPath(searchRoot)) {
-                        val q = searchQuery.trim().lowercase(Locale.ROOT)
-                        SafStorageBridge.listSafDirectory(context, searchRoot, showHidden, sortOrder)
-                            .filter { q.isBlank() || it.name.lowercase(Locale.ROOT).contains(q) }
-                    } else {
-                        val effectiveFilter = searchFilter.copy(
-                            includeSubfolders = searchRecursiveEnabled || activeTab.isOnLanding,
-                            showHidden = showHidden
+                        val compiled = FileExplorerSearchEngine.compile(searchQuery, effectiveFilter)
+                        val safEntries = SafStorageBridge.listSafDirectory(context, searchRoot, showHidden, sortOrder)
+                        val ranked = FileExplorerSearchEngine.filterAndRank(
+                            candidates = safEntries,
+                            compiled = compiled,
+                            scopeRootPath = searchRoot,
+                            maxResults = 500
                         )
+                        if (compiled.hasTextQuery) ranked else FileExplorerEngine.sortEntries(ranked, sortOrder)
+                    } else {
                         val raw = FileExplorerEngine.searchAdvancedWithIndex(
                             context = context,
                             rootPath = toolScanRoot,
                             scopePath = searchRoot,
                             query = searchQuery,
-                            filter = effectiveFilter
+                            filter = effectiveFilter,
+                            maxResults = 500
                         )
-                        FileExplorerEngine.sortEntries(raw, sortOrder)
+                        if (searchQuery.isNotBlank()) raw else FileExplorerEngine.sortEntries(raw, sortOrder)
                     }
                 }
                 activeCategory != null -> {
@@ -621,9 +645,11 @@ fun FilesScreen(
     }
 
     fun openEntry(entry: FileEntry) {
+        if (isSearchActive && searchQuery.isNotBlank()) {
+            recentSearches = FilesPreferencesStore.recordRecentSearch(context, searchQuery)
+        }
         if (entry.isDirectory) {
-            isSearchActive = false
-            searchQuery = ""
+            closeSearch()
             navigateToPath(entry.path)
             return
         }
@@ -748,10 +774,7 @@ fun FilesScreen(
             activeToolScreen != null -> activeToolScreen = null
             showTabSwitcher -> showTabSwitcher = false
             isSelectionMode -> selectedPaths = emptySet()
-            isSearchActive -> {
-                isSearchActive = false
-                searchQuery = ""
-            }
+            isSearchActive -> closeSearch()
             navigateUp() -> Unit
             else -> onBack()
         }
@@ -786,6 +809,10 @@ fun FilesScreen(
                 .statusBarsPadding()
         ) {
             // Eye-consistent Floating Pill Top Bar
+            val searchPlaceholder = when {
+                activeTab.isOnLanding && activeCategory == null -> "Search files, folders, ext:pdf…"
+                else -> "Search in $currentFolderName…"
+            }
             FilesFloatingTopBar(
                 title = currentFolderName,
                 subtitle = when {
@@ -796,7 +823,7 @@ fun FilesScreen(
                 canNavigateUp = !isOnLanding,
                 isSearchActive = isSearchActive,
                 searchQuery = searchQuery,
-                searchRecursive = searchRecursiveEnabled,
+                searchPlaceholder = searchPlaceholder,
                 tabCount = tabs.size,
                 isCurrentBookmarked = isCurrentBookmarked,
                 showHidden = showHidden,
@@ -805,11 +832,31 @@ fun FilesScreen(
                 onMenuClick = onOpenMenu,
                 onNavigateUp = { navigateUp() },
                 onSearchToggle = {
-                    isSearchActive = !isSearchActive
-                    if (!isSearchActive) searchQuery = ""
+                    if (isSearchActive) {
+                        closeSearch()
+                    } else {
+                        searchFilter = FileSearchFilter(
+                            category = activeCategory?.takeIf {
+                                it != FileCategory.ALL &&
+                                    it != FileCategory.LARGE_FILES &&
+                                    it != FileCategory.RECENT
+                            },
+                            minSizeBytes = if (activeCategory == FileCategory.LARGE_FILES) 50L * 1024L * 1024L else null,
+                            modifiedAfterMillis = if (activeCategory == FileCategory.RECENT) {
+                                System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L
+                            } else {
+                                null
+                            },
+                            includeSubfolders = true,
+                            showHidden = showHidden
+                        )
+                        isSearchActive = true
+                    }
                 },
                 onSearchQueryChange = { searchQuery = it },
-                onToggleSearchRecursive = { searchRecursiveEnabled = !searchRecursiveEnabled },
+                onSearchSubmit = { submitted ->
+                    recentSearches = FilesPreferencesStore.recordRecentSearch(context, submitted)
+                },
                 onOpenViewOptions = {
                     applySortToFolderOnly = currentFolderOverride != null
                     showSortSheet = true
@@ -837,7 +884,7 @@ fun FilesScreen(
                     }
                 },
                 onNewTab = { openNewTab() },
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
 
             // Permission fallback banner
@@ -879,12 +926,13 @@ fun FilesScreen(
                 }
             }
 
-            // Advanced Search Filter Bar (when search is active)
+            // Consistent monochrome floating filter pills (when search is active)
             if (isSearchActive) {
                 FileAdvancedSearchFilterBar(
                     filter = searchFilter,
                     onFilterChange = { searchFilter = it },
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                    showScopePill = !activeTab.isOnLanding && activeCategory == null,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
                 )
             }
 
@@ -904,8 +952,7 @@ fun FilesScreen(
                     rootLabel = storageVolumes.firstOrNull { it.rootPath == activeVolumeRoot }?.name ?: "Internal",
                     currentPath = currentPath,
                     onSelectPath = { target ->
-                        isSearchActive = false
-                        searchQuery = ""
+                        closeSearch()
                         navigateToPath(target, activeVolumeRoot)
                     }
                 )
@@ -1018,7 +1065,29 @@ fun FilesScreen(
                     )
                 }
 
-                if (isOnLanding) {
+                val isSearchIdle = isSearchActive && searchQuery.isBlank() && !searchFilter.hasActiveConstraints
+                if (isSearchIdle) {
+                    FileSearchIdlePanel(
+                        recentSearches = recentSearches,
+                        onSelectRecent = { q ->
+                            searchQuery = q
+                            recentSearches = FilesPreferencesStore.recordRecentSearch(context, q)
+                        },
+                        onRemoveRecent = { q ->
+                            recentSearches = FilesPreferencesStore.removeRecentSearch(context, q)
+                        },
+                        onClearAllRecent = {
+                            FilesPreferencesStore.clearRecentSearches(context)
+                            recentSearches = emptyList()
+                        },
+                        onApplyQuickPreset = { presetQuery, presetFilter ->
+                            searchQuery = presetQuery
+                            searchFilter = presetFilter
+                        },
+                        baseFilter = searchFilter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (isOnLanding) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
                             state = landingListState,

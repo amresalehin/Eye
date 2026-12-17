@@ -164,6 +164,76 @@ class FileExplorerDatabase(context: Context) :
             )
             """.trimIndent()
         )
+        createSearchFtsTable(db)
+    }
+
+    private fun createSearchFtsTable(db: SQLiteDatabase) {
+        val created = runCatching {
+            db.execSQL(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS indexed_files_fts USING fts4(
+                    name_tokens,
+                    path_tokens,
+                    extension,
+                    tokenize=unicode61,
+                    prefix='1,2,3'
+                )
+                """.trimIndent()
+            )
+            true
+        }.getOrDefault(false)
+        if (!created) {
+            runCatching {
+                db.execSQL(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS indexed_files_fts USING fts4(
+                        name_tokens,
+                        path_tokens,
+                        extension
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+    }
+
+    private fun hasSearchFtsTable(db: SQLiteDatabase): Boolean =
+        runCatching {
+            db.rawQuery(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='indexed_files_fts' LIMIT 1",
+                null
+            ).use { it.moveToFirst() }
+        }.getOrDefault(false)
+
+    private fun rebuildSearchFts(db: SQLiteDatabase) {
+        if (!hasSearchFtsTable(db)) return
+        runCatching {
+            db.delete("indexed_files_fts", null, null)
+            val insertStmt = db.compileStatement(
+                "INSERT INTO indexed_files_fts(rowid, name_tokens, path_tokens, extension) VALUES (?, ?, ?, ?)"
+            )
+            try {
+                db.rawQuery(
+                    "SELECT rowid, name, parent_path, extension FROM indexed_files",
+                    null
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val rowId = cursor.getLong(0)
+                        val name = cursor.getString(1) ?: ""
+                        val parentPath = cursor.getString(2) ?: ""
+                        val ext = cursor.getString(3) ?: ""
+                        insertStmt.clearBindings()
+                        insertStmt.bindLong(1, rowId)
+                        insertStmt.bindString(2, FileExplorerSearchEngine.buildSearchableTokens(name))
+                        insertStmt.bindString(3, FileExplorerSearchEngine.buildSearchableTokens(parentPath))
+                        insertStmt.bindString(4, ext.lowercase())
+                        insertStmt.executeInsert()
+                    }
+                }
+            } finally {
+                insertStmt.close()
+            }
+        }
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -174,6 +244,10 @@ class FileExplorerDatabase(context: Context) :
         }
         if (oldVersion < 3) {
             createIndexedTables(db)
+        }
+        if (oldVersion < 4) {
+            createSearchFtsTable(db)
+            rebuildSearchFts(db)
         }
     }
 
@@ -226,6 +300,13 @@ class FileExplorerDatabase(context: Context) :
         val db = writableDatabase
         db.beginTransactionNonExclusive()
         try {
+            val ftsAvailable = hasSearchFtsTable(db)
+            if (ftsAvailable) {
+                db.execSQL(
+                    "DELETE FROM indexed_files_fts WHERE rowid IN (SELECT rowid FROM indexed_files WHERE root_path = ?)",
+                    arrayOf(rootPath)
+                )
+            }
             db.delete("indexed_files", "root_path = ?", arrayOf(rootPath))
             val stmt = db.compileStatement(
                 """
@@ -236,29 +317,48 @@ class FileExplorerDatabase(context: Context) :
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """.trimIndent()
             )
+            val ftsStmt = if (ftsAvailable) {
+                db.compileStatement(
+                    "INSERT INTO indexed_files_fts(rowid, name_tokens, path_tokens, extension) VALUES (?, ?, ?, ?)"
+                )
+            } else {
+                null
+            }
             var fileCount = 0
             var totalBytes = 0L
-            for (entry in entries) {
-                val parentPath = parentDirOf(entry.path, rootPath)
-                stmt.clearBindings()
-                stmt.bindString(1, entry.path)
-                stmt.bindString(2, rootPath)
-                stmt.bindString(3, parentPath)
-                stmt.bindString(4, entry.name)
-                stmt.bindLong(5, if (entry.isDirectory) 1L else 0L)
-                stmt.bindLong(6, entry.sizeBytes.coerceAtLeast(0L))
-                stmt.bindLong(7, entry.lastModifiedMillis)
-                stmt.bindString(8, entry.extension)
-                stmt.bindString(9, entry.mimeType)
-                stmt.bindLong(10, if (entry.isHidden) 1L else 0L)
-                stmt.bindString(11, entry.category.name)
-                stmt.executeInsert()
-                if (!entry.isDirectory) {
-                    fileCount++
-                    totalBytes += entry.sizeBytes.coerceAtLeast(0L)
+            try {
+                for (entry in entries) {
+                    val parentPath = parentDirOf(entry.path, rootPath)
+                    stmt.clearBindings()
+                    stmt.bindString(1, entry.path)
+                    stmt.bindString(2, rootPath)
+                    stmt.bindString(3, parentPath)
+                    stmt.bindString(4, entry.name)
+                    stmt.bindLong(5, if (entry.isDirectory) 1L else 0L)
+                    stmt.bindLong(6, entry.sizeBytes.coerceAtLeast(0L))
+                    stmt.bindLong(7, entry.lastModifiedMillis)
+                    stmt.bindString(8, entry.extension)
+                    stmt.bindString(9, entry.mimeType)
+                    stmt.bindLong(10, if (entry.isHidden) 1L else 0L)
+                    stmt.bindString(11, entry.category.name)
+                    val rowId = stmt.executeInsert()
+                    if (ftsStmt != null && rowId > 0L) {
+                        ftsStmt.clearBindings()
+                        ftsStmt.bindLong(1, rowId)
+                        ftsStmt.bindString(2, FileExplorerSearchEngine.buildSearchableTokens(entry.name))
+                        ftsStmt.bindString(3, FileExplorerSearchEngine.buildSearchableTokens(parentPath))
+                        ftsStmt.bindString(4, entry.extension.lowercase())
+                        ftsStmt.executeInsert()
+                    }
+                    if (!entry.isDirectory) {
+                        fileCount++
+                        totalBytes += entry.sizeBytes.coerceAtLeast(0L)
+                    }
                 }
+            } finally {
+                stmt.close()
+                ftsStmt?.close()
             }
-            stmt.close()
 
             writeCheckpointRow(
                 db = db,
@@ -292,16 +392,40 @@ class FileExplorerDatabase(context: Context) :
         val db = writableDatabase
         db.beginTransactionNonExclusive()
         try {
+            val ftsAvailable = hasSearchFtsTable(db)
             if (deletedPaths.isNotEmpty()) {
-                val delStmt = db.compileStatement("DELETE FROM indexed_files WHERE path = ?")
-                for (path in deletedPaths) {
-                    delStmt.clearBindings()
-                    delStmt.bindString(1, path)
-                    delStmt.executeUpdateDelete()
+                val delFtsStmt = if (ftsAvailable) {
+                    db.compileStatement(
+                        "DELETE FROM indexed_files_fts WHERE rowid IN (SELECT rowid FROM indexed_files WHERE path = ?)"
+                    )
+                } else {
+                    null
                 }
-                delStmt.close()
+                val delStmt = db.compileStatement("DELETE FROM indexed_files WHERE path = ?")
+                try {
+                    for (path in deletedPaths) {
+                        if (delFtsStmt != null) {
+                            delFtsStmt.clearBindings()
+                            delFtsStmt.bindString(1, path)
+                            delFtsStmt.executeUpdateDelete()
+                        }
+                        delStmt.clearBindings()
+                        delStmt.bindString(1, path)
+                        delStmt.executeUpdateDelete()
+                    }
+                } finally {
+                    delFtsStmt?.close()
+                    delStmt.close()
+                }
             }
             if (upserts.isNotEmpty()) {
+                val delOldFtsStmt = if (ftsAvailable) {
+                    db.compileStatement(
+                        "DELETE FROM indexed_files_fts WHERE rowid IN (SELECT rowid FROM indexed_files WHERE path = ?)"
+                    )
+                } else {
+                    null
+                }
                 val upsertStmt = db.compileStatement(
                     """
                     INSERT OR REPLACE INTO indexed_files(
@@ -311,23 +435,48 @@ class FileExplorerDatabase(context: Context) :
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """.trimIndent()
                 )
-                for (entry in upserts) {
-                    val parentPath = parentDirOf(entry.path, rootPath)
-                    upsertStmt.clearBindings()
-                    upsertStmt.bindString(1, entry.path)
-                    upsertStmt.bindString(2, rootPath)
-                    upsertStmt.bindString(3, parentPath)
-                    upsertStmt.bindString(4, entry.name)
-                    upsertStmt.bindLong(5, if (entry.isDirectory) 1L else 0L)
-                    upsertStmt.bindLong(6, entry.sizeBytes.coerceAtLeast(0L))
-                    upsertStmt.bindLong(7, entry.lastModifiedMillis)
-                    upsertStmt.bindString(8, entry.extension)
-                    upsertStmt.bindString(9, entry.mimeType)
-                    upsertStmt.bindLong(10, if (entry.isHidden) 1L else 0L)
-                    upsertStmt.bindString(11, entry.category.name)
-                    upsertStmt.executeInsert()
+                val ftsStmt = if (ftsAvailable) {
+                    db.compileStatement(
+                        "INSERT INTO indexed_files_fts(rowid, name_tokens, path_tokens, extension) VALUES (?, ?, ?, ?)"
+                    )
+                } else {
+                    null
                 }
-                upsertStmt.close()
+                try {
+                    for (entry in upserts) {
+                        val parentPath = parentDirOf(entry.path, rootPath)
+                        if (delOldFtsStmt != null) {
+                            delOldFtsStmt.clearBindings()
+                            delOldFtsStmt.bindString(1, entry.path)
+                            delOldFtsStmt.executeUpdateDelete()
+                        }
+                        upsertStmt.clearBindings()
+                        upsertStmt.bindString(1, entry.path)
+                        upsertStmt.bindString(2, rootPath)
+                        upsertStmt.bindString(3, parentPath)
+                        upsertStmt.bindString(4, entry.name)
+                        upsertStmt.bindLong(5, if (entry.isDirectory) 1L else 0L)
+                        upsertStmt.bindLong(6, entry.sizeBytes.coerceAtLeast(0L))
+                        upsertStmt.bindLong(7, entry.lastModifiedMillis)
+                        upsertStmt.bindString(8, entry.extension)
+                        upsertStmt.bindString(9, entry.mimeType)
+                        upsertStmt.bindLong(10, if (entry.isHidden) 1L else 0L)
+                        upsertStmt.bindString(11, entry.category.name)
+                        val rowId = upsertStmt.executeInsert()
+                        if (ftsStmt != null && rowId > 0L) {
+                            ftsStmt.clearBindings()
+                            ftsStmt.bindLong(1, rowId)
+                            ftsStmt.bindString(2, FileExplorerSearchEngine.buildSearchableTokens(entry.name))
+                            ftsStmt.bindString(3, FileExplorerSearchEngine.buildSearchableTokens(parentPath))
+                            ftsStmt.bindString(4, entry.extension.lowercase())
+                            ftsStmt.executeInsert()
+                        }
+                    }
+                } finally {
+                    delOldFtsStmt?.close()
+                    upsertStmt.close()
+                    ftsStmt?.close()
+                }
             }
 
             var fileCount = 0
@@ -398,6 +547,14 @@ class FileExplorerDatabase(context: Context) :
         val db = writableDatabase
         db.beginTransactionNonExclusive()
         try {
+            val ftsAvailable = hasSearchFtsTable(db)
+            val delOldFtsStmt = if (ftsAvailable) {
+                db.compileStatement(
+                    "DELETE FROM indexed_files_fts WHERE rowid IN (SELECT rowid FROM indexed_files WHERE path = ?)"
+                )
+            } else {
+                null
+            }
             val stmt = db.compileStatement(
                 """
                 INSERT OR REPLACE INTO indexed_files(
@@ -407,23 +564,48 @@ class FileExplorerDatabase(context: Context) :
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """.trimIndent()
             )
-            for (entry in entries) {
-                val parentPath = parentDirOf(entry.path, rootPath)
-                stmt.clearBindings()
-                stmt.bindString(1, entry.path)
-                stmt.bindString(2, rootPath)
-                stmt.bindString(3, parentPath)
-                stmt.bindString(4, entry.name)
-                stmt.bindLong(5, if (entry.isDirectory) 1L else 0L)
-                stmt.bindLong(6, entry.sizeBytes.coerceAtLeast(0L))
-                stmt.bindLong(7, entry.lastModifiedMillis)
-                stmt.bindString(8, entry.extension)
-                stmt.bindString(9, entry.mimeType)
-                stmt.bindLong(10, if (entry.isHidden) 1L else 0L)
-                stmt.bindString(11, entry.category.name)
-                stmt.executeInsert()
+            val ftsStmt = if (ftsAvailable) {
+                db.compileStatement(
+                    "INSERT INTO indexed_files_fts(rowid, name_tokens, path_tokens, extension) VALUES (?, ?, ?, ?)"
+                )
+            } else {
+                null
             }
-            stmt.close()
+            try {
+                for (entry in entries) {
+                    val parentPath = parentDirOf(entry.path, rootPath)
+                    if (delOldFtsStmt != null) {
+                        delOldFtsStmt.clearBindings()
+                        delOldFtsStmt.bindString(1, entry.path)
+                        delOldFtsStmt.executeUpdateDelete()
+                    }
+                    stmt.clearBindings()
+                    stmt.bindString(1, entry.path)
+                    stmt.bindString(2, rootPath)
+                    stmt.bindString(3, parentPath)
+                    stmt.bindString(4, entry.name)
+                    stmt.bindLong(5, if (entry.isDirectory) 1L else 0L)
+                    stmt.bindLong(6, entry.sizeBytes.coerceAtLeast(0L))
+                    stmt.bindLong(7, entry.lastModifiedMillis)
+                    stmt.bindString(8, entry.extension)
+                    stmt.bindString(9, entry.mimeType)
+                    stmt.bindLong(10, if (entry.isHidden) 1L else 0L)
+                    stmt.bindString(11, entry.category.name)
+                    val rowId = stmt.executeInsert()
+                    if (ftsStmt != null && rowId > 0L) {
+                        ftsStmt.clearBindings()
+                        ftsStmt.bindLong(1, rowId)
+                        ftsStmt.bindString(2, FileExplorerSearchEngine.buildSearchableTokens(entry.name))
+                        ftsStmt.bindString(3, FileExplorerSearchEngine.buildSearchableTokens(parentPath))
+                        ftsStmt.bindString(4, entry.extension.lowercase())
+                        ftsStmt.executeInsert()
+                    }
+                }
+            } finally {
+                delOldFtsStmt?.close()
+                stmt.close()
+                ftsStmt?.close()
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -435,13 +617,20 @@ class FileExplorerDatabase(context: Context) :
         val db = writableDatabase
         db.beginTransactionNonExclusive()
         try {
+            val ftsAvailable = hasSearchFtsTable(db)
             for (rawPath in paths) {
                 val clean = rawPath.trimEnd('/')
                 if (clean.isEmpty()) continue
+                if (ftsAvailable) {
+                    db.execSQL(
+                        "DELETE FROM indexed_files_fts WHERE rowid IN (SELECT rowid FROM indexed_files WHERE path = ? OR (path >= ? AND path < ?))",
+                        arrayOf(clean, "$clean/", "${clean}0")
+                    )
+                }
                 db.delete(
                     "indexed_files",
-                    "path = ? OR path LIKE ?",
-                    arrayOf(clean, "$clean/%")
+                    "path = ? OR (path >= ? AND path < ?)",
+                    arrayOf(clean, "$clean/", "${clean}0")
                 )
                 db.delete(
                     "folder_size_cache",
@@ -651,8 +840,22 @@ class FileExplorerDatabase(context: Context) :
         val db = writableDatabase
         db.beginTransactionNonExclusive()
         try {
+            val ftsAvailable = hasSearchFtsTable(db)
+            if (ftsAvailable) {
+                db.execSQL(
+                    "DELETE FROM indexed_files_fts WHERE rowid IN (SELECT rowid FROM indexed_files WHERE parent_path = ?)",
+                    arrayOf(cleanParent)
+                )
+            }
             db.delete("indexed_files", "parent_path = ?", arrayOf(cleanParent))
             if (children.isNotEmpty()) {
+                val delOldFtsStmt = if (ftsAvailable) {
+                    db.compileStatement(
+                        "DELETE FROM indexed_files_fts WHERE rowid IN (SELECT rowid FROM indexed_files WHERE path = ?)"
+                    )
+                } else {
+                    null
+                }
                 val stmt = db.compileStatement(
                     """
                     INSERT OR REPLACE INTO indexed_files(
@@ -662,22 +865,47 @@ class FileExplorerDatabase(context: Context) :
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """.trimIndent()
                 )
-                for (entry in children) {
-                    stmt.clearBindings()
-                    stmt.bindString(1, entry.path)
-                    stmt.bindString(2, rootPath)
-                    stmt.bindString(3, cleanParent)
-                    stmt.bindString(4, entry.name)
-                    stmt.bindLong(5, if (entry.isDirectory) 1L else 0L)
-                    stmt.bindLong(6, entry.sizeBytes.coerceAtLeast(0L))
-                    stmt.bindLong(7, entry.lastModifiedMillis)
-                    stmt.bindString(8, entry.extension)
-                    stmt.bindString(9, entry.mimeType)
-                    stmt.bindLong(10, if (entry.isHidden) 1L else 0L)
-                    stmt.bindString(11, entry.category.name)
-                    stmt.executeInsert()
+                val ftsStmt = if (ftsAvailable) {
+                    db.compileStatement(
+                        "INSERT INTO indexed_files_fts(rowid, name_tokens, path_tokens, extension) VALUES (?, ?, ?, ?)"
+                    )
+                } else {
+                    null
                 }
-                stmt.close()
+                try {
+                    for (entry in children) {
+                        if (delOldFtsStmt != null) {
+                            delOldFtsStmt.clearBindings()
+                            delOldFtsStmt.bindString(1, entry.path)
+                            delOldFtsStmt.executeUpdateDelete()
+                        }
+                        stmt.clearBindings()
+                        stmt.bindString(1, entry.path)
+                        stmt.bindString(2, rootPath)
+                        stmt.bindString(3, cleanParent)
+                        stmt.bindString(4, entry.name)
+                        stmt.bindLong(5, if (entry.isDirectory) 1L else 0L)
+                        stmt.bindLong(6, entry.sizeBytes.coerceAtLeast(0L))
+                        stmt.bindLong(7, entry.lastModifiedMillis)
+                        stmt.bindString(8, entry.extension)
+                        stmt.bindString(9, entry.mimeType)
+                        stmt.bindLong(10, if (entry.isHidden) 1L else 0L)
+                        stmt.bindString(11, entry.category.name)
+                        val rowId = stmt.executeInsert()
+                        if (ftsStmt != null && rowId > 0L) {
+                            ftsStmt.clearBindings()
+                            ftsStmt.bindLong(1, rowId)
+                            ftsStmt.bindString(2, FileExplorerSearchEngine.buildSearchableTokens(entry.name))
+                            ftsStmt.bindString(3, FileExplorerSearchEngine.buildSearchableTokens(cleanParent))
+                            ftsStmt.bindString(4, entry.extension.lowercase())
+                            ftsStmt.executeInsert()
+                        }
+                    }
+                } finally {
+                    delOldFtsStmt?.close()
+                    stmt.close()
+                    ftsStmt?.close()
+                }
             }
             val snap = ContentValues().apply {
                 put("directory_path", cleanParent)
@@ -698,10 +926,11 @@ class FileExplorerDatabase(context: Context) :
     ): List<FileEntry> {
         val cleanScope = scopePath.trimEnd('/')
         val where = StringBuilder("root_path = ?")
-        val args = ArrayList<String>(3).apply { add(rootPath) }
+        val args = ArrayList<String>(4).apply { add(rootPath) }
         if (cleanScope != rootPath.trimEnd('/')) {
-            where.append(" AND path LIKE ?")
-            args.add("$cleanScope/%")
+            where.append(" AND path >= ? AND path < ?")
+            args.add("$cleanScope/")
+            args.add("${cleanScope}0")
         }
         if (!showHidden) {
             where.append(" AND is_hidden = 0")
@@ -719,6 +948,171 @@ class FileExplorerDatabase(context: Context) :
             }
             list
         }
+    }
+
+    /**
+     * High-speed SQLite-pushed search using FTS4 (`indexed_files_fts`) and B-tree index range scans
+     * (`path >= ? AND path < ?` or `parent_path = ?`), avoiding full-table JVM deserialization.
+     */
+    fun searchIndexedFiles(
+        rootPath: String,
+        scopePath: String,
+        includeSubfolders: Boolean,
+        hints: FileSearchSqlHints,
+        largeFileThresholdBytes: Long,
+        recentCutoffMillis: Long,
+        useFts: Boolean = true,
+        useLikePreFilter: Boolean = false,
+        limit: Int = 2_000
+    ): List<FileEntry> {
+        val db = readableDatabase
+        val ftsExpr = if (useFts && hints.canUseFtsFastPath && hasSearchFtsTable(db)) {
+            hints.ftsMatchExpression
+        } else {
+            null
+        }
+        val cleanScope = scopePath.trimEnd('/').ifEmpty { "/" }
+        val cleanRoot = rootPath.trimEnd('/').ifEmpty { "/" }
+
+        val fromClause = if (ftsExpr != null) {
+            "indexed_files_fts fts INNER JOIN indexed_files f ON f.rowid = fts.rowid"
+        } else {
+            "indexed_files f"
+        }
+
+        val where = StringBuilder("f.root_path = ?")
+        val args = ArrayList<String>(12).apply { add(rootPath) }
+
+        if (ftsExpr != null) {
+            where.append(" AND fts MATCH ?")
+            args.add(ftsExpr)
+        }
+
+        if (!includeSubfolders) {
+            where.append(" AND f.parent_path = ?")
+            args.add(cleanScope)
+        } else if (cleanScope != cleanRoot) {
+            where.append(" AND f.path >= ? AND f.path < ?")
+            args.add("$cleanScope/")
+            args.add("${cleanScope}0")
+        }
+
+        if (!hints.showHidden) {
+            where.append(" AND f.is_hidden = 0")
+        }
+        if (hints.foldersOnly) {
+            where.append(" AND f.is_directory = 1")
+        } else if (hints.filesOnly) {
+            where.append(" AND f.is_directory = 0")
+        }
+
+        if (hints.extensions.isNotEmpty()) {
+            where.append(" AND f.is_directory = 0 AND f.extension IN (")
+            hints.extensions.forEachIndexed { idx, ext ->
+                if (idx > 0) where.append(',')
+                where.append('?')
+                args.add(ext)
+            }
+            where.append(')')
+        }
+
+        val cat = hints.category
+        if (cat != null && cat != FileCategory.ALL) {
+            where.append(" AND f.is_directory = 0")
+            when (cat) {
+                FileCategory.LARGE_FILES -> {
+                    where.append(" AND f.size_bytes >= ?")
+                    args.add(largeFileThresholdBytes.toString())
+                }
+                FileCategory.RECENT -> {
+                    where.append(" AND f.last_modified_millis >= ?")
+                    args.add(recentCutoffMillis.toString())
+                }
+                else -> {
+                    where.append(" AND f.category = ?")
+                    args.add(cat.name)
+                }
+            }
+        }
+
+        if (hints.minSizeBytes != null) {
+            where.append(" AND f.is_directory = 0 AND f.size_bytes >= ?")
+            args.add(hints.minSizeBytes.toString())
+        }
+        if (hints.maxSizeBytes != null) {
+            where.append(" AND f.is_directory = 0 AND f.size_bytes <= ?")
+            args.add(hints.maxSizeBytes.toString())
+        }
+        if (hints.modifiedAfterMillis != null) {
+            where.append(" AND f.last_modified_millis >= ?")
+            args.add(hints.modifiedAfterMillis.toString())
+        }
+        if (hints.modifiedBeforeMillis != null) {
+            where.append(" AND f.last_modified_millis <= ?")
+            args.add(hints.modifiedBeforeMillis.toString())
+        }
+
+        for (pathFragment in hints.pathContains) {
+            val escaped = escapeSqlLike(pathFragment)
+            where.append(" AND LOWER(f.path) LIKE ? ESCAPE '\\'")
+            args.add("%$escaped%")
+        }
+
+        if (ftsExpr == null && useLikePreFilter && hints.likeTokens.isNotEmpty()) {
+            for (token in hints.likeTokens) {
+                val escaped = escapeSqlLike(token)
+                where.append(" AND (LOWER(f.name) LIKE ? ESCAPE '\\' OR LOWER(f.parent_path) LIKE ? ESCAPE '\\')")
+                args.add("%$escaped%")
+                args.add("%$escaped%")
+            }
+        }
+
+        val limitClause = if (limit > 0) " LIMIT $limit" else ""
+        val sql = """
+            SELECT f.path, f.name, f.is_directory, f.size_bytes, f.last_modified_millis,
+                   f.extension, f.mime_type, f.is_hidden, f.category
+            FROM $fromClause
+            WHERE $where
+            ORDER BY f.is_directory DESC, f.last_modified_millis DESC$limitClause
+        """.trimIndent()
+
+        return runCatching {
+            db.rawQuery(sql, args.toTypedArray()).use { cursor ->
+                val list = ArrayList<FileEntry>(cursor.count.coerceAtLeast(0))
+                while (cursor.moveToNext()) {
+                    list.add(cursor.toFileEntry())
+                }
+                list
+            }
+        }.getOrElse {
+            if (ftsExpr != null) {
+                // Graceful fallback if FTS4 syntax or table encounters an unexpected issue
+                searchIndexedFiles(
+                    rootPath = rootPath,
+                    scopePath = scopePath,
+                    includeSubfolders = includeSubfolders,
+                    hints = hints,
+                    largeFileThresholdBytes = largeFileThresholdBytes,
+                    recentCutoffMillis = recentCutoffMillis,
+                    useFts = false,
+                    useLikePreFilter = true,
+                    limit = limit
+                )
+            } else {
+                emptyList()
+            }
+        }
+    }
+
+    private fun escapeSqlLike(value: String): String {
+        val sb = StringBuilder(value.length + 4)
+        for (ch in value) {
+            when (ch) {
+                '\\', '%', '_' -> sb.append('\\').append(ch)
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
     }
 
     // -------------------------------------------------------------------------
@@ -990,7 +1384,7 @@ class FileExplorerDatabase(context: Context) :
 
     companion object {
         const val DATABASE_NAME = "eye_file_explorer.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
 
         @Volatile
         private var instance: FileExplorerDatabase? = null

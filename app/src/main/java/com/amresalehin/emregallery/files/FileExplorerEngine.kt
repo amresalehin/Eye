@@ -551,114 +551,20 @@ object FileExplorerEngine {
         }
     }
 
-    /**
-     * Evaluates Solid-Explorer-grade query expressions against a filename:
-     * - Regex mode when [useRegex] is true (case-insensitive).
-     * - Otherwise supports OR (`|`), negation (`!term`), and wildcards (`*` and `?`),
-     *   with plain substring matching for tokens without wildcards.
-     */
-    private data class CompiledSearchToken(
-        val expression: String,
-        val negated: Boolean,
-        val globRegex: Regex?
-    )
-
-    /**
-     * Compile regex/glob operators once per search instead of once per filesystem entry.
-     */
-    private fun compileSearchPredicate(rawQuery: String, useRegex: Boolean): (String) -> Boolean {
-        val trimmed = rawQuery.trim()
-        if (trimmed.isEmpty()) return { true }
-
-        if (useRegex) {
-            val pattern = runCatching { Regex(trimmed, RegexOption.IGNORE_CASE) }.getOrNull()
-                ?: return { false }
-            return { name -> pattern.containsMatchIn(name) }
-        }
-
-        val branches = trimmed.split('|').mapNotNull { branch ->
-            val tokens = branch.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-            if (tokens.isEmpty()) {
-                null
-            } else {
-                tokens.map { token ->
-                    val negated = token.startsWith("!") && token.length > 1
-                    val expression = (if (negated) token.substring(1) else token).lowercase(Locale.ROOT)
-                    CompiledSearchToken(
-                        expression = expression,
-                        negated = negated,
-                        globRegex = if (expression.contains('*') || expression.contains('?')) {
-                            globToRegex(expression)
-                        } else {
-                            null
-                        }
-                    )
-                }
-            }
-        }
-        if (branches.isEmpty()) return { true }
-
-        return { name ->
-            val lowerName = name.lowercase(Locale.ROOT)
-            branches.any { tokens ->
-                tokens.all { token ->
-                    val matched = token.globRegex?.matches(lowerName)
-                        ?: lowerName.contains(token.expression)
-                    if (token.negated) !matched else matched
-                }
-            }
-        }
-    }
-
-    fun matchesSearchQuery(name: String, rawQuery: String, useRegex: Boolean = false): Boolean =
-        compileSearchPredicate(rawQuery, useRegex)(name)
-
-    private fun globToRegex(glob: String): Regex {
-        val sb = StringBuilder(glob.length + 8)
-        sb.append('^')
-        for (ch in glob) {
-            when (ch) {
-                '*' -> sb.append(".*")
-                '?' -> sb.append('.')
-                '.', '(', ')', '+', '|', '^', '$', '@', '%', '[', ']', '{', '}', '\\' -> {
-                    sb.append('\\').append(ch)
-                }
-                else -> sb.append(ch)
-            }
-        }
-        sb.append('$')
-        return Regex(sb.toString(), RegexOption.IGNORE_CASE)
+    fun matchesSearchQuery(name: String, rawQuery: String, useRegex: Boolean = false): Boolean {
+        val compiled = FileExplorerSearchEngine.compile(rawQuery, FileSearchFilter(useRegex = useRegex))
+        return FileExplorerSearchEngine.matchesNameOnly(name, compiled)
     }
 
     fun matchesSearchFilter(entry: FileEntry, filter: FileSearchFilter): Boolean {
-        if (!filter.showHidden && entry.isHidden) return false
-        if (filter.category != null && filter.category != FileCategory.ALL) {
-            if (entry.isDirectory) return false
-            val matchesCat = when (filter.category) {
-                FileCategory.LARGE_FILES -> entry.sizeBytes >= LARGE_FILE_THRESHOLD_BYTES
-                FileCategory.RECENT -> (System.currentTimeMillis() - entry.lastModifiedMillis) <= RECENT_WINDOW_MILLIS
-                else -> entry.category == filter.category
-            }
-            if (!matchesCat) return false
-        }
-        if (filter.minSizeBytes != null) {
-            if (entry.isDirectory || entry.sizeBytes < filter.minSizeBytes) return false
-        }
-        if (filter.maxSizeBytes != null) {
-            if (entry.isDirectory || entry.sizeBytes > filter.maxSizeBytes) return false
-        }
-        if (filter.modifiedAfterMillis != null && entry.lastModifiedMillis < filter.modifiedAfterMillis) {
-            return false
-        }
-        if (filter.modifiedBeforeMillis != null && entry.lastModifiedMillis > filter.modifiedBeforeMillis) {
-            return false
-        }
-        return true
+        val compiled = FileExplorerSearchEngine.compile("", filter)
+        return FileExplorerSearchEngine.matchesStructuredFilter(entry, compiled)
     }
 
     /**
-     * Indexed + live-fallback search supporting Solid Explorer query operators (`*`, `?`, `|`, `!`),
-     * regex mode, and combinable size/date/category filters (even with an empty query string).
+     * Indexed + live-fallback search supporting fuzzy/diacritic matching, parent-path matching,
+     * inline operators (`ext:`, `type:`, `is:`, `size:`, `in:`, `date:`, `after:`, `before:`),
+     * Solid Explorer operators (`*`, `?`, `|`, `!`), regex mode, and relevance ranking.
      */
     suspend fun searchAdvanced(
         rootPath: String,
@@ -666,47 +572,50 @@ object FileExplorerEngine {
         filter: FileSearchFilter,
         maxResults: Int = MAX_SEARCH_RESULTS
     ): List<FileEntry> {
-        val cleanQuery = query.trim()
-        if (cleanQuery.isEmpty() && !filter.hasActiveConstraints) return emptyList()
+        val now = System.currentTimeMillis()
+        val compiled = FileExplorerSearchEngine.compile(query, filter, now)
+        val effFilter = compiled.effectiveFilter
+        if (!compiled.hasTextQuery && !effFilter.hasActiveConstraints &&
+            compiled.extensions.isEmpty() && !compiled.filesOnly &&
+            compiled.pathIncludes.isEmpty() && compiled.pathExcludes.isEmpty()
+        ) {
+            return emptyList()
+        }
         val root = File(rootPath)
         if (!root.exists() || !root.isDirectory) return emptyList()
-        val matchesName = compileSearchPredicate(cleanQuery, filter.useRegex)
 
-        if (!filter.includeSubfolders) {
+        if (!effFilter.includeSubfolders) {
             val children = root.listFiles().orEmpty()
-            return children.asSequence()
-                .filter { filter.showHidden || !it.name.startsWith(".") }
-                .map { toFileEntry(it, computeChildCount = false) }
-                .filter { matchesSearchFilter(it, filter) && matchesName(it.name) }
-                .take(maxResults)
-                .sortedWith(
-                    compareByDescending<FileEntry> { it.isDirectory }
-                        .thenByDescending { it.lastModifiedMillis }
-                )
-                .toList()
+            val entries = ArrayList<FileEntry>(children.size)
+            for (child in children) {
+                if (!effFilter.showHidden && child.name.startsWith(".")) continue
+                entries.add(toFileEntry(child, computeChildCount = false))
+            }
+            return FileExplorerSearchEngine.filterAndRank(
+                candidates = entries,
+                compiled = compiled,
+                scopeRootPath = rootPath,
+                maxResults = maxResults,
+                nowMillis = now
+            )
         }
 
         // Fast-path: query warm in-memory index if fresh
-        val cacheKey = "$rootPath|${filter.showHidden}"
-        val now = System.currentTimeMillis()
+        val cacheKey = "$rootPath|${effFilter.showHidden}"
         val cached = searchIndexCache[cacheKey]
         if (cached != null && (now - cached.builtAtMillis) <= SEARCH_INDEX_TTL_MS) {
-            val results = ArrayList<FileEntry>()
-            for (entry in cached.entries) {
-                coroutineContext.ensureActive()
-                if (matchesSearchFilter(entry, filter) && matchesName(entry.name)) {
-                    results.add(entry)
-                    if (results.size >= maxResults) break
-                }
-            }
-            return results.sortedWith(
-                compareByDescending<FileEntry> { it.isDirectory }
-                    .thenByDescending { it.lastModifiedMillis }
+            coroutineContext.ensureActive()
+            return FileExplorerSearchEngine.filterAndRank(
+                candidates = cached.entries,
+                compiled = compiled,
+                scopeRootPath = rootPath,
+                maxResults = maxResults,
+                nowMillis = now
             )
         }
 
         // Live walk + populate warm index for instant follow-up filter tweaks
-        val results = mutableListOf<FileEntry>()
+        val matchedCandidates = ArrayList<FileEntry>(256)
         val indexedAll = ArrayList<FileEntry>(1024)
         var indexTruncated = false
         val visited = HashSet<String>()
@@ -722,38 +631,37 @@ object FileExplorerEngine {
             val children = current.listFiles() ?: continue
             for (child in children) {
                 if ((visitedEntries++ and 31) == 0) coroutineContext.ensureActive()
-                if (!filter.showHidden && child.name.startsWith(".")) continue
+                if (!effFilter.showHidden && child.name.startsWith(".")) continue
                 val entry = toFileEntry(child, computeChildCount = false)
                 if (indexedAll.size < SEARCH_INDEX_MAX_ENTRIES) {
                     indexedAll.add(entry)
                 } else {
                     indexTruncated = true
                 }
-                if (results.size < maxResults &&
-                    matchesSearchFilter(entry, filter) &&
-                    matchesName(entry.name)
-                ) {
-                    results.add(entry)
+                if (FileExplorerSearchEngine.scoreEntry(entry, compiled, rootPath, now) > 0) {
+                    matchedCandidates.add(entry)
                 }
                 if (child.isDirectory && !shouldSkipSystemDir(child) && FileExplorerHardening.isSafeToTraverse(child, visited)) {
                     stack.addLast(child)
                 }
             }
-            if (results.size >= maxResults && indexTruncated) break
         }
 
         if (!indexTruncated) {
             searchIndexCache[cacheKey] = CachedSearchIndex(
                 rootPath = rootPath,
-                includeHidden = filter.showHidden,
+                includeHidden = effFilter.showHidden,
                 builtAtMillis = System.currentTimeMillis(),
                 entries = indexedAll
             )
         }
 
-        return results.sortedWith(
-            compareByDescending<FileEntry> { it.isDirectory }
-                .thenByDescending { it.lastModifiedMillis }
+        return FileExplorerSearchEngine.filterAndRank(
+            candidates = matchedCandidates,
+            compiled = compiled,
+            scopeRootPath = rootPath,
+            maxResults = maxResults,
+            nowMillis = now
         )
     }
 
@@ -1383,24 +1291,99 @@ object FileExplorerEngine {
         filter: FileSearchFilter,
         maxResults: Int = MAX_SEARCH_RESULTS
     ): List<FileEntry> {
-        val cleanQuery = query.trim()
-        if (cleanQuery.isEmpty() && !filter.hasActiveConstraints) return emptyList()
-        if (filter.includeSubfolders) {
+        val now = System.currentTimeMillis()
+        val compiled = FileExplorerSearchEngine.compile(query, filter, now)
+        val effFilter = compiled.effectiveFilter
+        if (!compiled.hasTextQuery && !effFilter.hasActiveConstraints &&
+            compiled.extensions.isEmpty() && !compiled.filesOnly &&
+            compiled.pathIncludes.isEmpty() && compiled.pathExcludes.isEmpty()
+        ) {
+            return emptyList()
+        }
+        if (effFilter.includeSubfolders) {
             val db = FileExplorerDatabase.getInstance(context)
             if (db.hasSyncedRoot(rootPath)) {
-                val matchesName = compileSearchPredicate(cleanQuery, filter.useRegex)
-                val candidates = db.queryAllUnderPath(rootPath, scopePath, filter.showHidden)
-                val results = ArrayList<FileEntry>()
-                for (entry in candidates) {
-                    coroutineContext.ensureActive()
-                    if (matchesSearchFilter(entry, filter) && matchesName(entry.name)) {
-                        results.add(entry)
-                        if (results.size >= maxResults) break
-                    }
+                val hints = compiled.sqlHints
+                val recentCutoff = now - RECENT_WINDOW_MILLIS
+                val fastLimit = if (maxResults == Int.MAX_VALUE) 5_000 else (maxResults * 4).coerceIn(500, 5_000)
+
+                coroutineContext.ensureActive()
+                val stage1 = when {
+                    hints.canUseFtsFastPath -> db.searchIndexedFiles(
+                        rootPath = rootPath,
+                        scopePath = scopePath,
+                        includeSubfolders = true,
+                        hints = hints,
+                        largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
+                        recentCutoffMillis = recentCutoff,
+                        useFts = true,
+                        useLikePreFilter = false,
+                        limit = fastLimit
+                    )
+                    hints.likeTokens.isNotEmpty() -> db.searchIndexedFiles(
+                        rootPath = rootPath,
+                        scopePath = scopePath,
+                        includeSubfolders = true,
+                        hints = hints,
+                        largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
+                        recentCutoffMillis = recentCutoff,
+                        useFts = false,
+                        useLikePreFilter = true,
+                        limit = fastLimit
+                    )
+                    else -> db.searchIndexedFiles(
+                        rootPath = rootPath,
+                        scopePath = scopePath,
+                        includeSubfolders = true,
+                        hints = hints,
+                        largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
+                        recentCutoffMillis = recentCutoff,
+                        useFts = false,
+                        useLikePreFilter = false,
+                        limit = if (compiled.hasTextQuery) 25_000 else maxResults.coerceAtMost(25_000)
+                    )
                 }
-                return results.sortedWith(
-                    compareByDescending<FileEntry> { it.isDirectory }
-                        .thenByDescending { it.lastModifiedMillis }
+
+                coroutineContext.ensureActive()
+                val stage1Ranked = FileExplorerSearchEngine.filterAndRank(
+                    candidates = stage1,
+                    compiled = compiled,
+                    scopeRootPath = scopePath,
+                    maxResults = maxResults,
+                    nowMillis = now
+                )
+
+                // Stage 2: Fuzzy / diacritic / mid-word substring fallback when fast FTS/LIKE
+                // returns few hits (e.g. typos like "invocie" or accents like "resume" -> "résumé").
+                val needFuzzyFallback = stage1Ranked.size < 25 &&
+                    hints.supportsFuzzyFallback &&
+                    (hints.canUseFtsFastPath || hints.likeTokens.isNotEmpty())
+                if (!needFuzzyFallback) {
+                    return stage1Ranked
+                }
+
+                coroutineContext.ensureActive()
+                val fallbackPool = db.searchIndexedFiles(
+                    rootPath = rootPath,
+                    scopePath = scopePath,
+                    includeSubfolders = true,
+                    hints = hints,
+                    largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
+                    recentCutoffMillis = recentCutoff,
+                    useFts = false,
+                    useLikePreFilter = false,
+                    limit = 15_000
+                )
+                coroutineContext.ensureActive()
+                val merged = LinkedHashMap<String, FileEntry>(stage1.size + fallbackPool.size)
+                for (e in stage1) merged[e.path] = e
+                for (e in fallbackPool) merged.putIfAbsent(e.path, e)
+                return FileExplorerSearchEngine.filterAndRank(
+                    candidates = merged.values,
+                    compiled = compiled,
+                    scopeRootPath = scopePath,
+                    maxResults = maxResults,
+                    nowMillis = now
                 )
             }
         }

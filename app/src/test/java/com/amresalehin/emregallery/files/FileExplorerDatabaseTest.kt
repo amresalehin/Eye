@@ -300,4 +300,59 @@ class FileExplorerDatabaseTest {
 
         db2.close()
     }
+
+    @Test
+    fun searchIndexedFilesUsesFtsAndSqlPushdownAcrossScopeAndSync() {
+        val db = openFreshDb()
+        val rootPath = "/storage/emulated/0"
+        val now = System.currentTimeMillis()
+        db.replaceRootIndex(
+            rootPath = rootPath,
+            entries = listOf(
+                FileEntry("$rootPath/Docs", "Docs", true, 0L, now, "", "inode/directory"),
+                FileEntry("$rootPath/Docs/MyBudget_2026.xlsx", "MyBudget_2026.xlsx", false, 20L * 1024L * 1024L, now, "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", category = FileCategory.DOCUMENTS),
+                FileEntry("$rootPath/Downloads/invoice_2026.pdf", "invoice_2026.pdf", false, 2L * 1024L * 1024L, now - 1_000L, "pdf", "application/pdf", category = FileCategory.DOCUMENTS),
+                FileEntry("$rootPath/Downloads/.secret_budget.txt", ".secret_budget.txt", false, 100L, now, "txt", "text/plain", isHidden = true, category = FileCategory.DOCUMENTS)
+            ),
+            syncedAtMillis = now
+        )
+
+        // FTS4 camelCase + underscore token match with hidden excluded
+        val compiled = FileExplorerSearchEngine.compile("budget 2026", FileSearchFilter(showHidden = false), now)
+        val ftsHits = db.searchIndexedFiles(
+            rootPath = rootPath,
+            scopePath = rootPath,
+            includeSubfolders = true,
+            hints = compiled.sqlHints,
+            largeFileThresholdBytes = 50L * 1024L * 1024L,
+            recentCutoffMillis = now - 7L * 24L * 60L * 60L * 1000L
+        )
+        assertEquals(listOf("MyBudget_2026.xlsx"), ftsHits.map { it.name })
+
+        // Scope isolation (only under Downloads)
+        val scopedCompiled = FileExplorerSearchEngine.compile("2026", FileSearchFilter(showHidden = false), now)
+        val downloadsOnly = db.searchIndexedFiles(
+            rootPath = rootPath,
+            scopePath = "$rootPath/Downloads",
+            includeSubfolders = true,
+            hints = scopedCompiled.sqlHints,
+            largeFileThresholdBytes = 50L * 1024L * 1024L,
+            recentCutoffMillis = now - 7L * 24L * 60L * 60L * 1000L
+        )
+        assertEquals(listOf("invoice_2026.pdf"), downloadsOnly.map { it.name })
+
+        // Incremental delete keeps FTS4 in sync
+        db.deletePathsAndDescendants(listOf("$rootPath/Docs/MyBudget_2026.xlsx"))
+        val afterDelete = db.searchIndexedFiles(
+            rootPath = rootPath,
+            scopePath = rootPath,
+            includeSubfolders = true,
+            hints = compiled.sqlHints,
+            largeFileThresholdBytes = 50L * 1024L * 1024L,
+            recentCutoffMillis = now - 7L * 24L * 60L * 60L * 1000L
+        )
+        assertTrue(afterDelete.isEmpty())
+
+        db.close()
+    }
 }

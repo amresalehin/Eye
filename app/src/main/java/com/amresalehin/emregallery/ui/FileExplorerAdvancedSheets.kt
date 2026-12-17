@@ -17,8 +17,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
@@ -67,7 +77,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -276,123 +289,342 @@ fun FileConflictResolutionDialog(
 }
 
 @Composable
+private fun FileSearchFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    leadingIcon: ImageVector? = null,
+    showClearOnSelected: Boolean = false,
+    onClear: (() -> Unit)? = null,
+    testTag: String = "",
+    modifier: Modifier = Modifier
+) {
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.inverseSurface
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.inverseOnSurface
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val borderColor = if (selected) {
+        MaterialTheme.colorScheme.inverseSurface
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .height(34.dp)
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
+    ) {
+        val showClose = onClear != null || (selected && showClearOnSelected)
+        Row(
+            modifier = Modifier.padding(
+                start = if (leadingIcon != null) 10.dp else 12.dp,
+                end = if (showClose) 8.dp else 12.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = if (selected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1
+            )
+            if (showClose) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Clear $label",
+                    tint = contentColor.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .size(14.dp)
+                        .then(
+                            if (onClear != null) {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onClear)
+                            } else {
+                                Modifier
+                            }
+                        )
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun FileAdvancedSearchFilterBar(
     filter: FileSearchFilter,
     onFilterChange: (FileSearchFilter) -> Unit,
+    showScopePill: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val scroll = rememberScrollState()
+    val hasSizeFilter = filter.minSizeBytes != null || filter.maxSizeBytes != null
     val sizePresetLabel = when (filter.minSizeBytes) {
         100L * 1024L * 1024L -> "> 100 MB"
         50L * 1024L * 1024L -> "> 50 MB"
         10L * 1024L * 1024L -> "> 10 MB"
-        else -> if (filter.maxSizeBytes == 1024L * 1024L) "< 1 MB" else "Any size"
+        else -> if (filter.maxSizeBytes == 1024L * 1024L) "< 1 MB" else "Size"
     }
     val now = System.currentTimeMillis()
+    val hasDateFilter = filter.modifiedAfterMillis != null
     val datePresetLabel = when {
-        filter.modifiedAfterMillis == null -> "Any date"
-        (now - filter.modifiedAfterMillis) <= 30L * 60L * 60L * 1000L -> "Last 24h"
-        (now - filter.modifiedAfterMillis) <= 8L * 24L * 60L * 60L * 1000L -> "Last 7d"
-        else -> "Last 30d"
+        filter.modifiedAfterMillis == null -> "Date"
+        (now - filter.modifiedAfterMillis) <= 30L * 60L * 60L * 1000L -> "24h"
+        (now - filter.modifiedAfterMillis) <= 8L * 24L * 60L * 60L * 1000L -> "7d"
+        else -> "30d"
     }
-    val typeLabel = filter.category?.takeIf { it != FileCategory.ALL }?.label ?: "Any type"
 
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(scroll)
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (showScopePill) {
+            FileSearchFilterPill(
+                label = "Subfolders",
+                selected = filter.includeSubfolders,
+                onClick = { onFilterChange(filter.copy(includeSubfolders = !filter.includeSubfolders)) },
+                leadingIcon = Icons.Default.Layers,
+                testTag = "files_search_recursive_chip"
+            )
+        }
+        FileSearchFilterPill(
+            label = "Folders",
+            selected = filter.foldersOnly,
+            onClick = {
+                val nextFolders = !filter.foldersOnly
+                onFilterChange(
+                    filter.copy(
+                        foldersOnly = nextFolders,
+                        category = if (nextFolders) null else filter.category
+                    )
+                )
+            },
+            leadingIcon = Icons.Default.Folder,
+            showClearOnSelected = true,
+            testTag = "files_search_pill_folders"
+        )
+        val categoryPills = listOf(
+            Triple(FileCategory.IMAGES, "Images", Icons.Default.Image),
+            Triple(FileCategory.VIDEOS, "Videos", Icons.Default.Videocam),
+            Triple(FileCategory.DOCUMENTS, "Docs", Icons.Default.Description),
+            Triple(FileCategory.AUDIO, "Audio", Icons.Default.Audiotrack),
+            Triple(FileCategory.ARCHIVES, "Archives", Icons.Default.Archive),
+            Triple(FileCategory.APKS, "APKs", Icons.Default.Apps)
+        )
+        for ((cat, label, icon) in categoryPills) {
+            val isSelected = filter.category == cat
+            FileSearchFilterPill(
+                label = label,
+                selected = isSelected,
+                onClick = {
+                    onFilterChange(
+                        filter.copy(
+                            category = if (isSelected) null else cat,
+                            foldersOnly = false
+                        )
+                    )
+                },
+                leadingIcon = icon,
+                showClearOnSelected = true,
+                testTag = "files_search_pill_${cat.name.lowercase(Locale.ROOT)}"
+            )
+        }
+        FileSearchFilterPill(
+            label = sizePresetLabel,
+            selected = hasSizeFilter,
+            onClick = {
+                val next = when {
+                    filter.minSizeBytes == null && filter.maxSizeBytes == null ->
+                        filter.copy(minSizeBytes = 10L * 1024L * 1024L, maxSizeBytes = null, foldersOnly = false)
+                    filter.minSizeBytes == 10L * 1024L * 1024L ->
+                        filter.copy(minSizeBytes = 50L * 1024L * 1024L, maxSizeBytes = null, foldersOnly = false)
+                    filter.minSizeBytes == 50L * 1024L * 1024L ->
+                        filter.copy(minSizeBytes = 100L * 1024L * 1024L, maxSizeBytes = null, foldersOnly = false)
+                    filter.minSizeBytes == 100L * 1024L * 1024L ->
+                        filter.copy(minSizeBytes = null, maxSizeBytes = 1024L * 1024L, foldersOnly = false)
+                    else -> filter.copy(minSizeBytes = null, maxSizeBytes = null)
+                }
+                onFilterChange(next)
+            },
+            leadingIcon = Icons.Default.Storage,
+            onClear = if (hasSizeFilter) {
+                { onFilterChange(filter.copy(minSizeBytes = null, maxSizeBytes = null)) }
+            } else {
+                null
+            },
+            testTag = "files_search_pill_size"
+        )
+        FileSearchFilterPill(
+            label = datePresetLabel,
+            selected = hasDateFilter,
+            onClick = {
+                val cur = filter.modifiedAfterMillis
+                val nextAfter = when {
+                    cur == null -> System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+                    (System.currentTimeMillis() - cur) <= 30L * 60L * 60L * 1000L ->
+                        System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L
+                    (System.currentTimeMillis() - cur) <= 8L * 24L * 60L * 60L * 1000L ->
+                        System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
+                    else -> null
+                }
+                onFilterChange(filter.copy(modifiedAfterMillis = nextAfter))
+            },
+            leadingIcon = Icons.Default.DateRange,
+            onClear = if (hasDateFilter) {
+                { onFilterChange(filter.copy(modifiedAfterMillis = null, modifiedBeforeMillis = null)) }
+            } else {
+                null
+            },
+            testTag = "files_search_pill_date"
+        )
+        FileSearchFilterPill(
+            label = "Regex",
+            selected = filter.useRegex,
+            onClick = { onFilterChange(filter.copy(useRegex = !filter.useRegex)) },
+            showClearOnSelected = true,
+            testTag = "files_search_pill_regex"
+        )
+        if (filter.hasActiveConstraints) {
+            FileSearchFilterPill(
+                label = "Reset",
+                selected = false,
+                onClick = {
+                    onFilterChange(
+                        FileSearchFilter(
+                            includeSubfolders = filter.includeSubfolders,
+                            showHidden = filter.showHidden
+                        )
+                    )
+                },
+                leadingIcon = Icons.Default.Close,
+                testTag = "files_search_pill_reset"
+            )
+        }
+    }
+}
+
+@Composable
+fun FileSearchIdlePanel(
+    recentSearches: List<String>,
+    onSelectRecent: (String) -> Unit,
+    onRemoveRecent: (String) -> Unit,
+    onClearAllRecent: () -> Unit,
+    onApplyQuickPreset: (query: String, filter: FileSearchFilter) -> Unit,
+    baseFilter: FileSearchFilter,
+    modifier: Modifier = Modifier
+) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(scroll),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FilterChip(
-                selected = filter.includeSubfolders,
-                onClick = { onFilterChange(filter.copy(includeSubfolders = !filter.includeSubfolders)) },
-                label = { Text("Subfolders") }
-            )
-            FilterChip(
-                selected = filter.useRegex,
-                onClick = { onFilterChange(filter.copy(useRegex = !filter.useRegex)) },
-                label = { Text("Regex") }
-            )
-            FilterChip(
-                selected = filter.minSizeBytes != null || filter.maxSizeBytes != null,
-                onClick = {
-                    val next = when {
-                        filter.minSizeBytes == null && filter.maxSizeBytes == null ->
-                            filter.copy(minSizeBytes = 10L * 1024L * 1024L, maxSizeBytes = null)
-                        filter.minSizeBytes == 10L * 1024L * 1024L ->
-                            filter.copy(minSizeBytes = 50L * 1024L * 1024L, maxSizeBytes = null)
-                        filter.minSizeBytes == 50L * 1024L * 1024L ->
-                            filter.copy(minSizeBytes = 100L * 1024L * 1024L, maxSizeBytes = null)
-                        filter.minSizeBytes == 100L * 1024L * 1024L ->
-                            filter.copy(minSizeBytes = null, maxSizeBytes = 1024L * 1024L)
-                        else -> filter.copy(minSizeBytes = null, maxSizeBytes = null)
-                    }
-                    onFilterChange(next)
-                },
-                label = { Text(sizePresetLabel) }
-            )
-            FilterChip(
-                selected = filter.modifiedAfterMillis != null,
-                onClick = {
-                    val cur = filter.modifiedAfterMillis
-                    val nextAfter = when {
-                        cur == null -> System.currentTimeMillis() - 24L * 60L * 60L * 1000L
-                        (System.currentTimeMillis() - cur) <= 30L * 60L * 60L * 1000L ->
-                            System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L
-                        (System.currentTimeMillis() - cur) <= 8L * 24L * 60L * 60L * 1000L ->
-                            System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
-                        else -> null
-                    }
-                    onFilterChange(filter.copy(modifiedAfterMillis = nextAfter))
-                },
-                label = { Text(datePresetLabel) }
-            )
-            FilterChip(
-                selected = filter.category != null && filter.category != FileCategory.ALL,
-                onClick = {
-                    val order = listOf(
-                        null,
-                        FileCategory.IMAGES,
-                        FileCategory.VIDEOS,
-                        FileCategory.AUDIO,
-                        FileCategory.DOCUMENTS,
-                        FileCategory.ARCHIVES,
-                        FileCategory.APKS
+        if (recentSearches.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Recent searches",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    val idx = order.indexOf(filter.category)
-                    val nextCat = order[(idx + 1) % order.size]
-                    onFilterChange(filter.copy(category = nextCat))
-                },
-                label = { Text(typeLabel) }
-            )
-            if (filter.hasActiveConstraints) {
-                TextButton(
-                    onClick = {
-                        onFilterChange(
-                            FileSearchFilter(
-                                includeSubfolders = filter.includeSubfolders,
-                                showHidden = filter.showHidden
-                            )
+                    Text(
+                        text = "Clear",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onClearAllRecent)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    for (recent in recentSearches) {
+                        FileSearchFilterPill(
+                            label = recent,
+                            selected = false,
+                            onClick = { onSelectRecent(recent) },
+                            leadingIcon = Icons.Default.History,
+                            onClear = { onRemoveRecent(recent) }
                         )
                     }
-                ) {
-                    Text("Reset")
                 }
             }
         }
-        Text(
-            text = if (filter.useRegex) "Regex mode active (case-insensitive)" else "Operators: * wildcard · ? char · | OR · ! exclude",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 4.dp)
-        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Quick search",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val quickPresets = listOf(
+                Triple("Large > 50 MB", Icons.Default.Storage) {
+                    onApplyQuickPreset("", baseFilter.copy(minSizeBytes = 50L * 1024L * 1024L, maxSizeBytes = null, foldersOnly = false))
+                },
+                Triple("Last 7 days", Icons.Default.DateRange) {
+                    onApplyQuickPreset("", baseFilter.copy(modifiedAfterMillis = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L))
+                },
+                Triple("PDFs", Icons.Default.Description) {
+                    onApplyQuickPreset("ext:pdf", baseFilter)
+                },
+                Triple("APKs", Icons.Default.Apps) {
+                    onApplyQuickPreset("", baseFilter.copy(category = FileCategory.APKS, foldersOnly = false))
+                },
+                Triple("Folders", Icons.Default.Folder) {
+                    onApplyQuickPreset("", baseFilter.copy(foldersOnly = true, category = null))
+                }
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for ((label, icon, action) in quickPresets) {
+                    FileSearchFilterPill(
+                        label = label,
+                        selected = false,
+                        onClick = action,
+                        leadingIcon = icon
+                    )
+                }
+            }
+        }
     }
 }
 

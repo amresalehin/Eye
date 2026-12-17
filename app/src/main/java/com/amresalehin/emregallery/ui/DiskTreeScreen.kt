@@ -43,6 +43,8 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
@@ -59,7 +61,9 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
@@ -72,8 +76,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -103,11 +105,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -314,12 +318,6 @@ fun DiskTreeScreen(
             else -> null
         }
     }
-
-    val selectedChipColors = FilterChipDefaults.filterChipColors(
-        selectedContainerColor = MaterialTheme.colorScheme.inverseSurface,
-        selectedLabelColor = MaterialTheme.colorScheme.inverseOnSurface,
-        selectedLeadingIconColor = MaterialTheme.colorScheme.inverseOnSurface
-    )
 
     Scaffold(
         modifier = Modifier
@@ -545,20 +543,10 @@ fun DiskTreeScreen(
 
                     DiskTreeViewMode.FILES -> {
                         TreeFilesViewContent(
-                            snapshot = activeSnapshot,
                             files = filteredFiles,
-                            useRegex = fileUseRegex,
-                            extensionFilter = extensionFilter,
-                            minSizeBytes = minSizeBytes,
-                            duplicatesOnly = duplicatesOnly,
                             groupBy = groupBy,
                             layoutMode = layoutMode,
                             selectedPaths = selectedPaths,
-                            selectedChipColors = selectedChipColors,
-                            onToggleRegex = { fileUseRegex = !fileUseRegex },
-                            onClearExtension = { extensionFilter = null },
-                            onMinSizeChange = { minSizeBytes = it },
-                            onToggleDuplicates = { duplicatesOnly = !duplicatesOnly },
                             onToggleSelect = { path ->
                                 selectedPaths = if (path in selectedPaths) selectedPaths - path else selectedPaths + path
                             },
@@ -601,17 +589,36 @@ fun DiskTreeScreen(
             layoutMode = layoutMode,
             showInlineTreemap = showInlineTreemap,
             showTreemapOption = viewMode == DiskTreeViewMode.TREE,
-            onSelectSortField = { field ->
-                if (sortField == field) {
-                    sortAscending = !sortAscending
-                } else {
-                    sortField = field
-                    sortAscending = (field == DiskTreeSortField.NAME)
-                }
+            isFilesMode = viewMode == DiskTreeViewMode.FILES,
+            duplicateGroupCount = activeSnapshot?.duplicateGroups?.size ?: 0,
+            extensionFilter = extensionFilter,
+            minSizeBytes = minSizeBytes,
+            duplicatesOnly = duplicatesOnly,
+            useRegex = fileUseRegex,
+            onSelectSort = { field, ascending ->
+                sortField = field
+                sortAscending = ascending
             },
             onSelectGroupBy = { groupBy = it },
             onSelectLayoutMode = { layoutMode = it },
             onToggleInlineTreemap = { showInlineTreemap = it },
+            onMinSizeChange = { minSizeBytes = it },
+            onToggleDuplicates = { duplicatesOnly = it },
+            onToggleRegex = { fileUseRegex = it },
+            onClearExtension = { extensionFilter = null },
+            onResetDefaults = {
+                layoutMode = DiskTreeLayoutMode.LIST
+                sortField = DiskTreeSortField.SIZE
+                sortAscending = false
+                groupBy = DiskTreeGroupBy.NONE
+                showInlineTreemap = true
+                if (viewMode == DiskTreeViewMode.FILES) {
+                    minSizeBytes = 0L
+                    duplicatesOnly = false
+                    fileUseRegex = false
+                    extensionFilter = null
+                }
+            },
             onDismiss = { showViewOptionsSheet = false }
         )
     }
@@ -829,113 +836,48 @@ private fun TreeHierarchyContent(
 
 @Composable
 private fun TreeFilesViewContent(
-    snapshot: DiskTreeSnapshot,
     files: List<DiskTreeNode>,
-    useRegex: Boolean,
-    extensionFilter: String?,
-    minSizeBytes: Long,
-    duplicatesOnly: Boolean,
     groupBy: DiskTreeGroupBy,
     layoutMode: DiskTreeLayoutMode,
     selectedPaths: Set<String>,
-    selectedChipColors: androidx.compose.material3.SelectableChipColors,
-    onToggleRegex: () -> Unit,
-    onClearExtension: () -> Unit,
-    onMinSizeChange: (Long) -> Unit,
-    onToggleDuplicates: () -> Unit,
     onToggleSelect: (String) -> Unit,
     onInspectNode: (DiskTreeNode) -> Unit,
     onOpenFile: (DiskTreeNode) -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Quick Filters: Size thresholds, Duplicates, Regex, Extension chip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (extensionFilter != null) {
-                FilterChip(
-                    selected = true,
-                    onClick = onClearExtension,
-                    label = { Text(".$extensionFilter ×", style = MaterialTheme.typography.labelSmall) },
-                    shape = CircleShape,
-                    colors = selectedChipColors
-                )
-            }
-            FilterChip(
-                selected = duplicatesOnly,
-                onClick = onToggleDuplicates,
-                label = {
+    val cappedFiles = remember(files) { files.take(500) }
+    val groupedFiles = remember(cappedFiles, groupBy) {
+        groupDiskTreeNodes(cappedFiles, groupBy)
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(if (layoutMode == DiskTreeLayoutMode.COMPACT) 4.dp else 6.dp)
+    ) {
+        groupedFiles.forEach { (groupTitle, groupNodes) ->
+            if (groupTitle != null) {
+                item(key = "files_group_$groupTitle") {
                     Text(
-                        "Duplicates (${snapshot.duplicateGroups.size})",
-                        style = MaterialTheme.typography.labelSmall
+                        text = "$groupTitle (${groupNodes.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp)
                     )
-                },
-                shape = CircleShape,
-                colors = selectedChipColors
-            )
-            FilterChip(
-                selected = useRegex,
-                onClick = onToggleRegex,
-                label = { Text("Regex", style = MaterialTheme.typography.labelSmall) },
-                shape = CircleShape,
-                colors = selectedChipColors
-            )
-            val sizeOptions = listOf(
-                0L to "All sizes",
-                10L * 1024 * 1024 to ">10 MB",
-                100L * 1024 * 1024 to ">100 MB",
-                500L * 1024 * 1024 to ">500 MB"
-            )
-            sizeOptions.forEach { (bytes, label) ->
-                FilterChip(
-                    selected = minSizeBytes == bytes,
-                    onClick = { onMinSizeChange(bytes) },
-                    label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                    shape = CircleShape,
-                    colors = selectedChipColors
-                )
+                }
             }
-        }
-
-        val cappedFiles = remember(files) { files.take(500) }
-        val groupedFiles = remember(cappedFiles, groupBy) {
-            groupDiskTreeNodes(cappedFiles, groupBy)
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(if (layoutMode == DiskTreeLayoutMode.COMPACT) 4.dp else 6.dp)
-        ) {
-            groupedFiles.forEach { (groupTitle, groupNodes) ->
-                if (groupTitle != null) {
-                    item(key = "files_group_$groupTitle") {
-                        Text(
-                            text = "$groupTitle (${groupNodes.size})",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp)
-                        )
-                    }
-                }
-                items(groupNodes, key = { it.path }) { node ->
-                    DiskTreeRowItem(
-                        node = node,
-                        isSelected = node.path in selectedPaths,
-                        showParentPath = true,
-                        compact = layoutMode == DiskTreeLayoutMode.COMPACT,
-                        onClick = {
-                            if (selectedPaths.isNotEmpty()) onToggleSelect(node.path) else onOpenFile(node)
-                        },
-                        onLongClick = { onToggleSelect(node.path) },
-                        onInfoClick = { onInspectNode(node) }
-                    )
-                }
+            items(groupNodes, key = { it.path }) { node ->
+                DiskTreeRowItem(
+                    node = node,
+                    isSelected = node.path in selectedPaths,
+                    showParentPath = true,
+                    compact = layoutMode == DiskTreeLayoutMode.COMPACT,
+                    onClick = {
+                        if (selectedPaths.isNotEmpty()) onToggleSelect(node.path) else onOpenFile(node)
+                    },
+                    onLongClick = { onToggleSelect(node.path) },
+                    onInfoClick = { onInspectNode(node) }
+                )
             }
         }
     }
@@ -1500,10 +1442,21 @@ private fun DiskTreeViewOptionsSheet(
     layoutMode: DiskTreeLayoutMode,
     showInlineTreemap: Boolean,
     showTreemapOption: Boolean,
-    onSelectSortField: (DiskTreeSortField) -> Unit,
+    isFilesMode: Boolean,
+    duplicateGroupCount: Int,
+    extensionFilter: String?,
+    minSizeBytes: Long,
+    duplicatesOnly: Boolean,
+    useRegex: Boolean,
+    onSelectSort: (DiskTreeSortField, Boolean) -> Unit,
     onSelectGroupBy: (DiskTreeGroupBy) -> Unit,
     onSelectLayoutMode: (DiskTreeLayoutMode) -> Unit,
     onToggleInlineTreemap: (Boolean) -> Unit,
+    onMinSizeChange: (Long) -> Unit,
+    onToggleDuplicates: (Boolean) -> Unit,
+    onToggleRegex: (Boolean) -> Unit,
+    onClearExtension: () -> Unit,
+    onResetDefaults: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1523,7 +1476,7 @@ private fun DiskTreeViewOptionsSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // 1. View section
+            // 1. View section (matching HomeViewOptionsBottomSheet & FileExplorerViewOptionsSheet)
             Text(
                 text = "View",
                 style = MaterialTheme.typography.titleMedium,
@@ -1535,84 +1488,25 @@ private fun DiskTreeViewOptionsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(
-                    Triple(DiskTreeLayoutMode.LIST, "List", Icons.Default.ViewAgenda),
-                    Triple(DiskTreeLayoutMode.COMPACT, "Compact", Icons.Default.Notes)
-                ).forEach { (mode, label, icon) ->
-                    val selected = layoutMode == mode
-                    Surface(
-                        onClick = { onSelectLayoutMode(mode) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                        ),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
+                DiskTreeViewModeOptionTile(
+                    label = "List",
+                    icon = Icons.Default.ViewAgenda,
+                    selected = layoutMode == DiskTreeLayoutMode.LIST,
+                    testTag = "tree_view_option_list",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectLayoutMode(DiskTreeLayoutMode.LIST) }
+                )
+                DiskTreeViewModeOptionTile(
+                    label = "Compact",
+                    icon = Icons.Default.Notes,
+                    selected = layoutMode == DiskTreeLayoutMode.COMPACT,
+                    testTag = "tree_view_option_compact",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectLayoutMode(DiskTreeLayoutMode.COMPACT) }
+                )
             }
 
-            if (showTreemapOption) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggleInlineTreemap(!showInlineTreemap) }
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesomeMosaic,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "Inline treemap",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                        Switch(
-                            checked = showInlineTreemap,
-                            onCheckedChange = onToggleInlineTreemap
-                        )
-                    }
-                }
-            }
-
-            // 2. Sort By section
+            // 2. Sort By section (matching HomeViewOptionsBottomSheet & FileExplorerViewOptionsSheet cards)
             Text(
                 text = "Sort By",
                 style = MaterialTheme.typography.titleMedium,
@@ -1620,54 +1514,119 @@ private fun DiskTreeViewOptionsSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                DiskTreeSortField.entries.chunked(2).forEach { rowFields ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            val sortFields = listOf(
+                Triple(DiskTreeSortField.SIZE, "Size", Icons.Default.Storage),
+                Triple(DiskTreeSortField.ALLOCATED, "Allocated", Icons.Default.BarChart),
+                Triple(DiskTreeSortField.FILES, "Files", Icons.Default.InsertDriveFile),
+                Triple(DiskTreeSortField.MODIFIED, "Modified", Icons.Default.CalendarMonth),
+                Triple(DiskTreeSortField.NAME, "Name", Icons.Default.SortByAlpha)
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                sortFields.forEach { (field, label, icon) ->
+                    val isSelected = sortField == field
+                    Surface(
+                        onClick = {
+                            if (!isSelected) {
+                                val defaultAsc = field == DiskTreeSortField.NAME
+                                onSelectSort(field, defaultAsc)
+                            } else {
+                                onSelectSort(field, !sortAscending)
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = if (isSelected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        },
+                        modifier = Modifier
+                            .width(84.dp)
+                            .height(82.dp)
+                            .testTag("tree_sort_card_${field.name.lowercase(Locale.ROOT)}")
                     ) {
-                        rowFields.forEach { field ->
-                            val selected = sortField == field
-                            Surface(
-                                onClick = { onSelectSortField(field) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                                ),
-                                modifier = Modifier.weight(1f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 7.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp),
+                                    tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.10f) else Color.Transparent)
+                                        .padding(horizontal = 2.dp, vertical = 2.dp)
                                 ) {
-                                    Text(
-                                        text = field.label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    if (selected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable { onSelectSort(field, true) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
                                         Icon(
-                                            imageVector = if (sortAscending) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
-                                            contentDescription = if (sortAscending) "Ascending" else "Descending",
-                                            tint = MaterialTheme.colorScheme.inverseOnSurface,
-                                            modifier = Modifier.size(16.dp)
+                                            imageVector = Icons.Default.ArrowUpward,
+                                            contentDescription = "Ascending",
+                                            modifier = Modifier.size(13.dp),
+                                            tint = if (isSelected && sortAscending) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                            }
+                                        )
+                                    }
+                                    Spacer(Modifier.height(2.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable { onSelectSort(field, false) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowDownward,
+                                            contentDescription = "Descending",
+                                            modifier = Modifier.size(13.dp),
+                                            tint = if (isSelected && !sortAscending) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                            }
                                         )
                                     }
                                 }
                             }
-                        }
-                        if (rowFields.size == 1) {
-                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }
             }
 
-            // 3. Group By section
+            // 3. Group By section (matching HomeViewOptionsBottomSheet & FileExplorerViewOptionsSheet cards)
             Text(
                 text = "Group By",
                 style = MaterialTheme.typography.titleMedium,
@@ -1675,34 +1634,378 @@ private fun DiskTreeViewOptionsSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
+            val groupOptions = listOf(
+                Triple(DiskTreeGroupBy.NONE, "None", Icons.Default.Block),
+                Triple(DiskTreeGroupBy.TYPE, "Type", Icons.Default.Apps),
+                Triple(DiskTreeGroupBy.SIZE, "Size", Icons.Default.Storage)
+            )
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                DiskTreeGroupBy.entries.forEach { option ->
-                    val selected = groupBy == option
+                groupOptions.forEach { (option, label, icon) ->
+                    val isSelected = groupBy == option
                     Surface(
                         onClick = { onSelectGroupBy(option) },
                         shape = RoundedCornerShape(14.dp),
-                        color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                        ),
-                        modifier = Modifier.weight(1f)
+                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = if (isSelected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        },
+                        modifier = Modifier
+                            .width(68.dp)
+                            .height(72.dp)
+                            .testTag("tree_group_card_${option.name.lowercase(Locale.ROOT)}")
                     ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
-                            contentAlignment = Alignment.Center
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                                tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.height(6.dp))
                             Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
+                }
+            }
+
+            // 4. Filter section (Files mode: Min Size + Duplicates / Regex / Active Extension)
+            if (isFilesMode) {
+                Text(
+                    text = "Min Size",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                val sizeOptions = listOf(
+                    0L to "All",
+                    10L * 1024 * 1024 to ">10 MB",
+                    100L * 1024 * 1024 to ">100 MB",
+                    500L * 1024 * 1024 to ">500 MB"
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    sizeOptions.forEach { (bytes, label) ->
+                        val isSelected = minSizeBytes == bytes
+                        Surface(
+                            onClick = { onMinSizeChange(bytes) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = if (isSelected) {
+                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+                            } else {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Display & Filter toggles (matching HomeViewOptionsBottomSheet switch cards)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (showTreemapOption) {
+                    Surface(
+                        onClick = { onToggleInlineTreemap(!showInlineTreemap) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesomeMosaic,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Inline Treemap",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Switch(
+                                checked = showInlineTreemap,
+                                onCheckedChange = onToggleInlineTreemap
+                            )
+                        }
+                    }
+                }
+
+                if (isFilesMode) {
+                    if (extensionFilter != null) {
+                        Surface(
+                            onClick = onClearExtension,
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Description,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Type: .$extensionFilter",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Clear type filter",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        onClick = { onToggleDuplicates(!duplicatesOnly) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CompareArrows,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Duplicates Only ($duplicateGroupCount)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Switch(
+                                checked = duplicatesOnly,
+                                onCheckedChange = onToggleDuplicates
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { onToggleRegex(!useRegex) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Regex Search",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Switch(
+                                checked = useRegex,
+                                onCheckedChange = onToggleRegex
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 6. Reset to Default pill (matching HomeViewOptionsBottomSheet & FileExplorerViewOptionsSheet)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = onResetDefaults,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("tree_reset_view_options_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.RestartAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Reset to Default",
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiskTreeViewModeOptionTile(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+        border = if (selected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        },
+        modifier = modifier
+            .height(64.dp)
+            .testTag(testTag)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(21.dp)
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = label,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (selected) {
+                    Spacer(Modifier.width(3.dp))
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Selected",
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
         }

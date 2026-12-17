@@ -61,8 +61,9 @@ fun MetadataSettingsScreen(
 
     val mediaByUri = remember(media) { media.associateBy { it.uri } }
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Edit, 1 = CLI, 2 = Settings
-    var editorSubTab by remember { mutableIntStateOf(0) } // 0 = Quick Edit, 1 = Camera & Exposure, 2 = Raw Tags
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Edit, 1 = CLI, 2 = History, 3 = Settings
+    var editorSubTab by remember { mutableIntStateOf(0) } // 0 = Details & GPS, 1 = Camera & Exposure, 2 = Raw Tags
+    var cliSubTab by remember { mutableIntStateOf(0) } // 0..6 = EXIFTOOL_WORKBENCH_TABS
 
     var writeMode by remember { mutableStateOf(SidecarSyncManager.getDefaultWriteMode(context)) }
     var autoSidecar by remember { mutableStateOf(SidecarSyncManager.isAutoSidecarEnabled(context)) }
@@ -79,7 +80,8 @@ fun MetadataSettingsScreen(
 
     var showMediaPicker by remember { mutableStateOf(false) }
     var showFullEditorSheet by remember { mutableStateOf(false) }
-    var showUndoHistoryDialog by remember { mutableStateOf(false) }
+    var showClearHistoryConfirm by remember { mutableStateOf(false) }
+    var revertingBatchId by remember { mutableStateOf<String?>(null) }
     var editingRawTag by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
     var pendingC2paPatch by remember { mutableStateOf<MetadataEditPatch?>(null) }
     var isSavingEditor by remember { mutableStateOf(false) }
@@ -101,7 +103,7 @@ fun MetadataSettingsScreen(
                 val (a, h) = withContext(Dispatchers.IO) {
                     val store = UnifiedMetadataStore.getInstance(context)
                     val undo = MetadataUndoStore.getInstance(context)
-                    store.computeAuditSummary() to undo.listRecentBatches(15)
+                    store.computeAuditSummary() to undo.listRecentBatches(100)
                 }
                 audit = a
                 recentBatches = h
@@ -204,6 +206,7 @@ fun MetadataSettingsScreen(
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+    val historyDateFormat = remember { SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH) }
 
     Box(
         Modifier
@@ -221,8 +224,8 @@ fun MetadataSettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Target Selection Bar (only shown when items are selected on Editor tab, or on ExifTool tab)
-            if ((activeTab == 0 && selectedItems.isNotEmpty()) || activeTab == 1) {
+            // Target Selection Bar (shown on Edit and CLI tabs only once items are selected)
+            if ((activeTab == 0 || activeTab == 1) && selectedItems.isNotEmpty()) {
                 item(key = "target_selector") {
                     TargetMediaSelectionCard(
                         selectedItems = selectedItems,
@@ -236,78 +239,17 @@ fun MetadataSettingsScreen(
 
             when (activeTab) {
                 // ──────────────────────────────────────────────────────────────
-                // TAB 0: METADATA EDITOR (Quick Edit / Camera & Exposure / Raw Tags)
+                // TAB 0: METADATA EDITOR (Details & GPS / Camera & Exposure / Raw Tags)
                 // ──────────────────────────────────────────────────────────────
                 0 -> {
-                    item(key = "editor_subtabs") {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(3.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    val subTabs = listOf(
-                                        0 to "Details & GPS",
-                                        1 to "Camera & Exposure",
-                                        2 to (activeSingleMetadata?.let { "Raw Tags (${it.allTags.size})" } ?: "Raw Tags")
-                                    )
-                                    subTabs.forEach { (idx, label) ->
-                                        val selected = editorSubTab == idx
-                                        Surface(
-                                            onClick = { editorSubTab = idx },
-                                            shape = CircleShape,
-                                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     if (selectedItems.isEmpty()) {
-                        item(key = "empty_selection") {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = cardBorder
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(20.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = "Select one or more photos or videos to inspect and edit metadata.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Button(onClick = { showMediaPicker = true }, enabled = media.isNotEmpty()) {
-                                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Pick Media")
-                                    }
-                                }
-                            }
+                        item(key = "empty_selection_edit") {
+                            MetadataEmptySelectionCard(
+                                message = "Select one or more photos or videos to inspect and edit metadata.",
+                                hasMedia = media.isNotEmpty(),
+                                cardBorder = cardBorder,
+                                onPickClick = { showMediaPicker = true }
+                            )
                         }
                     } else {
                         when (editorSubTab) {
@@ -352,24 +294,141 @@ fun MetadataSettingsScreen(
                 }
 
                 // ──────────────────────────────────────────────────────────────
-                // TAB 1: EXIFTOOL WORKBENCH
+                // TAB 1: EXIFTOOL WORKBENCH (matches Edit screen media picker)
                 // ──────────────────────────────────────────────────────────────
                 1 -> {
-                    item(key = "exiftool_workbench") {
-                        ExifToolWorkbenchSection(
-                            allMedia = media,
-                            selectedItems = selectedItems,
-                            writeMode = writeMode,
-                            cardBorder = cardBorder,
-                            onOperationCompleted = { refreshAuditAndHistory() }
-                        )
+                    if (selectedItems.isEmpty()) {
+                        item(key = "empty_selection_cli") {
+                            MetadataEmptySelectionCard(
+                                message = "Select one or more photos or videos to run ExifTool commands and batch tools.",
+                                hasMedia = media.isNotEmpty(),
+                                cardBorder = cardBorder,
+                                onPickClick = { showMediaPicker = true }
+                            )
+                        }
+                    } else {
+                        item(key = "exiftool_workbench") {
+                            ExifToolWorkbenchSection(
+                                activeTool = cliSubTab,
+                                allMedia = media,
+                                selectedItems = selectedItems,
+                                writeMode = writeMode,
+                                cardBorder = cardBorder,
+                                onOperationCompleted = { refreshAuditAndHistory() }
+                            )
+                        }
                     }
                 }
 
                 // ──────────────────────────────────────────────────────────────
-                // TAB 2: SETTINGS, AUDIT & UNDO HISTORY
+                // TAB 2: EDIT HISTORY (Dedicated Bottom Bar Screen)
                 // ──────────────────────────────────────────────────────────────
                 2 -> {
+                    if (recentBatches.isEmpty()) {
+                        item(key = "history_empty") {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = cardBorder
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(28.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        Icons.Default.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Text(
+                                        text = "No metadata edits recorded yet.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        items(recentBatches, key = { it.batchId }) { batch ->
+                            val isReverting = revertingBatchId == batch.batchId
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = cardBorder
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = batch.summary,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${batch.itemCount} item(s) · ${historyDateFormat.format(Date(batch.createdAtMillis))}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        enabled = revertingBatchId == null,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        onClick = {
+                                            revertingBatchId = batch.batchId
+                                            scope.launch {
+                                                val count = withContext(Dispatchers.IO) {
+                                                    MetadataWriteEngine.revertBatch(context, batch.batchId, mediaByUri)
+                                                }
+                                                revertingBatchId = null
+                                                Toast.makeText(context, "Reverted $count item(s)", Toast.LENGTH_SHORT).show()
+                                                refreshAuditAndHistory()
+                                            }
+                                        }
+                                    ) {
+                                        if (isReverting) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.Default.Restore,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Revert")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ──────────────────────────────────────────────────────────────
+                // TAB 3: SETTINGS & AUDIT
+                // ──────────────────────────────────────────────────────────────
+                3 -> {
                     // Write Strategy & Sidecars Card
                     item(key = "metadata_write_strategy") {
                         Surface(
@@ -570,92 +629,18 @@ fun MetadataSettingsScreen(
                         }
                     }
 
-                    // Inline Undo History Card
-                    item(key = "metadata_undo_history") {
-                        val fmt = remember { SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH) }
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = cardBorder
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Recent Edit History",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    if (recentBatches.isNotEmpty()) {
-                                        TextButton(onClick = { showUndoHistoryDialog = true }) {
-                                            Text("View All")
-                                        }
-                                    }
-                                }
-                                if (recentBatches.isEmpty()) {
-                                    Text(
-                                        text = "No metadata edits recorded yet.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                } else {
-                                    recentBatches.take(5).forEach { batch ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = batch.summary,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = "${batch.itemCount} item(s) · ${fmt.format(Date(batch.createdAtMillis))}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            TextButton(
-                                                onClick = {
-                                                    scope.launch {
-                                                        val count = withContext(Dispatchers.IO) {
-                                                            MetadataWriteEngine.revertBatch(context, batch.batchId, mediaByUri)
-                                                        }
-                                                        Toast.makeText(context, "Reverted $count item(s)", Toast.LENGTH_SHORT).show()
-                                                        refreshAuditAndHistory()
-                                                    }
-                                                }
-                                            ) {
-                                                Text("Revert")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
 
-        // Floating Top Bar matching StorageAndDataScreen
+        // Floating Top Bar (Back + Floating Tab Switching Pills, no redundant header)
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
@@ -677,67 +662,87 @@ fun MetadataSettingsScreen(
                 }
             }
 
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp,
-                border = cardBorder
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "Metadata & Sidecars",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                )
-            }
+                when (activeTab) {
+                    0 -> {
+                        val subTabs = listOf(
+                            "Details & GPS",
+                            "Camera & Exposure",
+                            activeSingleMetadata?.let { "Raw Tags (${it.allTags.size})" } ?: "Raw Tags"
+                        )
+                        MetadataFloatingTabPillBar(
+                            tabs = subTabs,
+                            selectedIndex = editorSubTab,
+                            onSelect = { editorSubTab = it },
+                            cardBorder = cardBorder,
+                            modifier = Modifier.testTag("metadata_edit_tab_switcher")
+                        )
+                    }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    onClick = { showUndoHistoryDialog = true },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                    tonalElevation = 6.dp,
-                    shadowElevation = 8.dp,
-                    border = cardBorder,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Default.History,
-                            contentDescription = "Undo history",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
+                    1 -> {
+                        MetadataFloatingTabPillBar(
+                            tabs = EXIFTOOL_WORKBENCH_TABS,
+                            selectedIndex = cliSubTab,
+                            onSelect = { cliSubTab = it },
+                            cardBorder = cardBorder,
+                            modifier = Modifier.testTag("metadata_cli_tab_switcher")
                         )
                     }
                 }
-                Surface(
-                    onClick = { if (!isAuditing) refreshAuditAndHistory() },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                    tonalElevation = 6.dp,
-                    shadowElevation = 8.dp,
-                    border = cardBorder,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = "Refresh metadata audit",
-                            tint = if (!isAuditing) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
+            }
+
+            if (activeTab == 2 || activeTab == 3) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (activeTab == 2 && recentBatches.isNotEmpty()) {
+                        Surface(
+                            onClick = { showClearHistoryConfirm = true },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                            tonalElevation = 6.dp,
+                            shadowElevation = 8.dp,
+                            border = cardBorder,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.DeleteSweep,
+                                    contentDescription = "Clear edit history",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        onClick = { if (!isAuditing) refreshAuditAndHistory() },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        tonalElevation = 6.dp,
+                        shadowElevation = 8.dp,
+                        border = cardBorder,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = if (activeTab == 2) "Refresh history" else "Refresh metadata audit",
+                                tint = if (!isAuditing) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Floating Bottom Navigation Bar (Edit / CLI / Settings)
+        // Floating Bottom Navigation Bar (Edit / CLI / History / Settings)
         MetadataBottomNavigationBar(
             activeTab = activeTab,
             onSelectTab = { activeTab = it },
@@ -776,14 +781,37 @@ fun MetadataSettingsScreen(
         )
     }
 
-    // Undo History Dialog
-    if (showUndoHistoryDialog) {
-        MetadataUndoHistoryDialog(
-            allMediaByUri = mediaByUri,
-            onDismiss = { showUndoHistoryDialog = false },
-            onReverted = { count ->
-                Toast.makeText(context, "Reverted $count item(s)", Toast.LENGTH_SHORT).show()
-                refreshAuditAndHistory()
+    // Clear History Confirmation Dialog
+    if (showClearHistoryConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryConfirm = false },
+            icon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
+            title = { Text("Clear Edit History?") },
+            text = {
+                Text(
+                    "This removes all saved undo snapshots. Previously applied metadata edits will remain on your files."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearHistoryConfirm = false
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                MetadataUndoStore.getInstance(context).clearAll()
+                            }
+                            Toast.makeText(context, "Metadata edit history cleared", Toast.LENGTH_SHORT).show()
+                            refreshAuditAndHistory()
+                        }
+                    }
+                ) {
+                    Text("Clear")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryConfirm = false }) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -850,6 +878,91 @@ fun MetadataSettingsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun MetadataFloatingTabPillBar(
+    tabs: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    cardBorder: BorderStroke,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        border = cardBorder,
+        modifier = modifier.height(44.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEachIndexed { idx, label ->
+                val selected = selectedIndex == idx
+                Surface(
+                    onClick = { onSelect(idx) },
+                    shape = CircleShape,
+                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                    modifier = Modifier.fillMaxHeight()
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.inverseOnSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetadataEmptySelectionCard(
+    message: String,
+    hasMedia: Boolean,
+    cardBorder: BorderStroke,
+    onPickClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = cardBorder
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(onClick = onPickClick, enabled = hasMedia) {
+                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Pick Media")
+            }
+        }
     }
 }
 
@@ -1481,7 +1594,8 @@ private fun MetadataBottomNavigationBar(
     val items = listOf(
         Triple(0, "Edit", Icons.Default.Edit),
         Triple(1, "CLI", Icons.Default.DesktopWindows),
-        Triple(2, "Settings", Icons.Default.Settings)
+        Triple(2, "History", Icons.Default.History),
+        Triple(3, "Settings", Icons.Default.Settings)
     )
     Surface(
         shape = RoundedCornerShape(28.dp),

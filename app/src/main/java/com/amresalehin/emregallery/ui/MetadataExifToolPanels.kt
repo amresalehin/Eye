@@ -69,8 +69,19 @@ internal fun MetadataChoicePill(
     }
 }
 
+internal val EXIFTOOL_WORKBENCH_TABS = listOf(
+    "Command",
+    "Dates",
+    "Clone",
+    "Strip",
+    "GPX",
+    "Export & .xmp",
+    "Presets"
+)
+
 @Composable
 internal fun ExifToolWorkbenchSection(
+    activeTool: Int,
     allMedia: List<MediaItem>,
     selectedItems: List<MediaItem>,
     writeMode: MetadataWriteMode,
@@ -80,13 +91,8 @@ internal fun ExifToolWorkbenchSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var activeTool by remember { mutableIntStateOf(0) }
     var busyLabel by remember { mutableStateOf<String?>(null) }
     var progressPair by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-
-    val toolTabs = remember {
-        listOf("Command", "Dates", "Clone", "Strip", "GPX", "Export & .xmp", "Presets")
-    }
 
     fun runBusy(label: String, block: suspend () -> String) {
         if (busyLabel != null) return
@@ -105,21 +111,6 @@ internal fun ExifToolWorkbenchSection(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            toolTabs.forEachIndexed { index, title ->
-                MetadataChoicePill(
-                    label = title,
-                    selected = activeTool == index,
-                    onClick = { activeTool = index }
-                )
-            }
-        }
-
         if (busyLabel != null) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),

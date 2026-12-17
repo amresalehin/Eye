@@ -5,8 +5,6 @@ import android.graphics.BitmapFactory
 import androidx.annotation.Keep
 import android.os.Environment
 import android.util.Log
-import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -108,10 +106,7 @@ object GalleryDlEngine {
     fun init(context: Context) {
         if (isInitialized) return
         try {
-            if (!Python.isStarted()) {
-                Python.start(AndroidPlatform(context.applicationContext))
-            }
-            isInitialized = Python.isStarted()
+            isInitialized = PythonRuntimeBridge.start(context.applicationContext)
             if (isInitialized) {
                 Log.d(TAG, "Chaquopy Python SDK and gallery-dl runtime initialized successfully")
             }
@@ -122,7 +117,7 @@ object GalleryDlEngine {
 
     fun isAvailable(): Boolean {
         return try {
-            Python.isStarted()
+            PythonRuntimeBridge.isStarted()
         } catch (_: Throwable) {
             false
         }
@@ -143,9 +138,7 @@ object GalleryDlEngine {
         }
 
         return try {
-            val py = Python.getInstance()
-            val runner = py.getModule("gallery_dl_runner")
-            val statusJson = runner.callAttr("get_engine_status").toString()
+            val statusJson = PythonRuntimeBridge.callGalleryDlRunner("get_engine_status")
             val json = JSONObject(statusJson)
 
             val sitesList = mutableListOf<GalleryDlSite>()
@@ -203,9 +196,7 @@ object GalleryDlEngine {
         }
 
         return try {
-            val py = Python.getInstance()
-            val runner = py.getModule("gallery_dl_runner")
-            val checkJson = runner.callAttr("check_support", url.trim()).toString()
+            val checkJson = PythonRuntimeBridge.callGalleryDlRunner("check_support", url.trim())
             val json = JSONObject(checkJson)
             val enginesJson = json.optJSONArray("engines")
             val engines = buildSet {
@@ -373,16 +364,13 @@ object GalleryDlEngine {
         }
 
         try {
-            val py = Python.getInstance()
-            val runner = py.getModule("gallery_dl_runner")
-
             val optsJson = JSONObject().apply {
                 options.userAgent?.let { put("user_agent", it) }
                 options.cookies?.let { put("cookies", it) }
                 put("timeout", options.timeoutSeconds)
             }.toString()
 
-            val rawResult = runner.callAttr(methodName, url.trim(), optsJson).toString()
+            val rawResult = PythonRuntimeBridge.callGalleryDlRunner(methodName, url.trim(), optsJson)
             val root = JSONObject(rawResult)
 
             val success = root.optBoolean("success", false)
@@ -447,8 +435,6 @@ object GalleryDlEngine {
         }
 
         try {
-            val py = Python.getInstance()
-            val runner = py.getModule("gallery_dl_runner")
             val optsJson = JSONObject().apply {
                 options.userAgent?.let { put("user_agent", it) }
                 options.cookies?.let { put("cookies", it) }
@@ -456,7 +442,7 @@ object GalleryDlEngine {
                 put("max_bytes", maxBytes)
             }.toString()
 
-            val raw = runner.callAttr("fetch_page_html", url.trim(), optsJson).toString()
+            val raw = PythonRuntimeBridge.callGalleryDlRunner("fetch_page_html", url.trim(), optsJson)
             val json = JSONObject(raw)
             PythonPageResponse(
                 isSuccessful = json.optBoolean("success", false),
@@ -675,14 +661,12 @@ object GalleryDlEngine {
         }
 
         val candidateAudioUrls = AndroidMediaMuxer.tryResolveRedditAudioUrls(mediaUrl)
-        val py = Python.getInstance()
-        val runner = py.getModule("gallery_dl_runner")
 
         for (audioUrl in candidateAudioUrls) {
             val audioTempFile = File(videoFile.parentFile ?: context.cacheDir, "${videoFile.nameWithoutExtension}_reddit_audio.m4a")
             runCatching { if (audioTempFile.exists()) audioTempFile.delete() }
             val rawJson = runCatching {
-                runner.callAttr(
+                PythonRuntimeBridge.callGalleryDlRunner(
                     "download_media_file_detailed",
                     audioUrl,
                     audioTempFile.absolutePath,
@@ -691,7 +675,7 @@ object GalleryDlEngine {
                     effectiveCookies ?: "",
                     headersJson,
                     null
-                ).toString()
+                )
             }.getOrNull()
             val ok = rawJson?.let { runCatching { JSONObject(it).optBoolean("success", false) }.getOrDefault(false) } == true
             if (ok && audioTempFile.exists() && audioTempFile.length() > 0L) {
@@ -799,9 +783,7 @@ object GalleryDlEngine {
                 PythonProgressBridge(onProgress)
             } else null
 
-            val py = Python.getInstance()
-            val runner = py.getModule("gallery_dl_runner")
-            val rawResult = runner.callAttr(
+            val rawResult = PythonRuntimeBridge.callGalleryDlRunner(
                 "download_media_file_detailed",
                 mediaUrl,
                 targetFile.absolutePath,
@@ -810,7 +792,7 @@ object GalleryDlEngine {
                 effectiveCookies ?: "",
                 headersJson,
                 progressBridge
-            ).toString()
+            )
 
             val resultJson = runCatching { JSONObject(rawResult) }.getOrNull()
             val success = resultJson?.optBoolean("success", false) == true

@@ -1,7 +1,6 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("com.chaquo.python")
 }
 
 val requestedAbis = project.findProperty("abiFilters")
@@ -16,6 +15,27 @@ val buildLlamaNative = project.findProperty("buildLlamaNative")
     ?.toString()
     ?.toBooleanStrictOrNull()
     ?: true
+
+val hasPython310 = providers.exec {
+    isIgnoreExitValue = true
+    commandLine(
+        "sh",
+        "-c",
+        "for py in python3.10 python3 python; do " +
+            "\"\$py\" -c \"import sys; sys.exit(0 if sys.version_info[:2] == (3, 10) else 1)\" >/dev/null 2>&1 && " +
+            "\"\$py\" -m pip --version >/dev/null 2>&1 && exit 0; " +
+            "done; exit 1"
+    )
+}.result.get().exitValue == 0
+
+val enableChaquopy = providers.gradleProperty("enableChaquopy")
+    .map { it.trim().toBooleanStrictOrNull() }
+    .orNull
+    ?: hasPython310
+
+if (enableChaquopy) {
+    apply(from = "chaquopy.gradle")
+}
 
 val localLlamaCppDir = rootProject.file("third_party/llama.cpp")
 
@@ -141,6 +161,12 @@ android {
     }
     buildFeatures { compose = true }
 
+    sourceSets {
+        getByName("main") {
+            kotlin.directories.add(if (enableChaquopy) "src/chaquopy/java" else "src/noChaquopy/java")
+        }
+    }
+
     // Robolectric downloads Android framework jars at test runtime. Use the
     // Google-hosted Maven Central mirror instead of repo1.maven.org, which
     // is intermittently unreachable from hosted CI runners.
@@ -229,16 +255,4 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
-}
-
-chaquopy {
-    defaultConfig {
-        version = "3.10"
-        pip {
-            // Pin extractor versions for reproducible builds.
-            // Note: yt-dlp >= 2026.10.26 requires Python 3.11+; bump chaquopy.defaultConfig.version when upgrading yt-dlp.
-            install("gallery-dl==1.32.22")
-            install("yt-dlp==2026.10.21")
-        }
-    }
 }

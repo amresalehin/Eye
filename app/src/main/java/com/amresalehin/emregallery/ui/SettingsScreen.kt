@@ -71,7 +71,7 @@ fun SettingsScreen(
             SettingsTileEntry(
                 title = "People",
                 routeKey = "People",
-                icon = Icons.Default.People,
+                icon = Icons.Default.Person,
                 keywords = listOf("People", "Faces", "Persons", "Clusters")
             ),
             SettingsTileEntry(

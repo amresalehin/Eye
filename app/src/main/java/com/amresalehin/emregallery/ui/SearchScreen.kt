@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -189,6 +190,12 @@ fun SearchScreen(
     // Treat filtered Discovery destinations as result screens as well.
     val isResultsScreen = stage == SearchStage.RESULTS ||
         (!filterState.isDefault && stage == SearchStage.DISCOVERY)
+    val submittedResultsListState = rememberLazyListState()
+    val showResultFilterRow = rememberAutoHideFilterRow(
+        listState = submittedResultsListState,
+        enabled = isResultsScreen,
+        resetKey = query to filterState
+    )
 
     LaunchedEffect(initialFilter) {
         if (initialFilter != null) {
@@ -537,7 +544,7 @@ fun SearchScreen(
 
             // Keep quick filters visible while browsing submitted results, even with the keyboard dismissed.
             AnimatedVisibility(
-                visible = WindowInsets.isImeVisible || isResultsScreen,
+                visible = WindowInsets.isImeVisible || (isResultsScreen && showResultFilterRow),
                 enter = expandVertically(tween(200)) + fadeIn(tween(150)),
                 exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
             ) {
@@ -722,6 +729,7 @@ fun SearchScreen(
                             query = query,
                             resultsData = displayedResultsData,
                             isSearching = isSearchRunning,
+                            resultsListState = submittedResultsListState,
                             gridColumns = gridColumns,
                             sortOrder = sortOrder,
                             groupBy = groupBy,
@@ -1661,6 +1669,7 @@ private fun SubmittedResultsContent(
     query: String,
     resultsData: SearchResultData,
     isSearching: Boolean,
+    resultsListState: LazyListState,
     gridColumns: Int,
     sortOrder: String,
     groupBy: String,
@@ -1697,7 +1706,6 @@ private fun SubmittedResultsContent(
     }
 
     // Share the same lazy-list state and fast scrollbar behaviour as Home.
-    val resultsListState = rememberLazyListState()
     val resultsScope = rememberCoroutineScope()
     var selectedResultUris by remember(results) { mutableStateOf<Set<String>>(emptySet()) }
     val slideSelectionController = remember(results) { HomeSlideSelectionController() }

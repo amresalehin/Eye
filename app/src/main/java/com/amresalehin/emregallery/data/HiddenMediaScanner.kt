@@ -191,7 +191,7 @@ object HiddenMediaScanner {
         for (root in roots) {
             if (!root.exists() || !root.isDirectory || !root.canRead()) continue
             val stack = ArrayDeque<DirNode>()
-            stack.addLast(DirNode(root, initialRelativePath, initialInsideHiddenTree, 0))
+            stack.addLast(DirNode(root, "", false, 0))
 
             while (stack.isNotEmpty()) {
                 val node = stack.removeLast()
@@ -330,7 +330,7 @@ object HiddenMediaScanner {
         for (root in roots) {
             if (!root.exists() || !root.isDirectory || !root.canRead()) continue
             val stack = ArrayDeque<DirNode>()
-            stack.addLast(DirNode(root, "", false, 0))
+            stack.addLast(DirNode(root, initialRelativePath, initialInsideHiddenTree, 0))
 
             while (stack.isNotEmpty()) {
                 val node = stack.removeLast()

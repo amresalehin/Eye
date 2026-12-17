@@ -945,8 +945,8 @@ fun FilesScreen(
                 )
             }
 
-            // Breadcrumb bar (only inside storage paths, not on landing page)
-            if (!isOnLanding && activeCategory == null && !isCurrentSaf) {
+            // Breadcrumb bar (only inside storage paths, not on landing page or active search)
+            if (!isOnLanding && !isSearchActive && activeCategory == null && !isCurrentSaf) {
                 PathBreadcrumbBar(
                     rootPath = activeVolumeRoot,
                     rootLabel = storageVolumes.firstOrNull { it.rootPath == activeVolumeRoot }?.name ?: "Internal",
@@ -960,7 +960,7 @@ fun FilesScreen(
 
             // Persistent clipboard paste banner (routed through background FileTransferManager with conflict resolution)
             val activeClipboard = clipboard
-            if (activeClipboard != null && !isOnLanding && activeCategory == null && !isCurrentSaf) {
+            if (activeClipboard != null && !isOnLanding && !isSearchActive && activeCategory == null && !isCurrentSaf) {
                 ClipboardBanner(
                     clipboard = activeClipboard,
                     isBusy = isBusyOperation,

@@ -158,34 +158,47 @@ fun DuplicateFinderScreen(
     onOpenEntry: ((FileEntry) -> Unit)? = null,
     onJumpToFolder: ((String) -> Unit)? = null,
     onRefreshExplorer: ((List<String>) -> Unit)? = null,
-    onMessage: ((String) -> Unit)? = null
+    onMessage: ((String) -> Unit)? = null,
+    screenTitle: String = "Duplicates",
+    allowedModes: List<KrokietScanMode> = listOf(KrokietScanMode.DUPLICATES),
+    initialMode: KrokietScanMode = allowedModes.firstOrNull() ?: KrokietScanMode.DUPLICATES,
+    screenTestTag: String = "files_tool_screen_duplicates"
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dateFormatter = remember { SimpleDateFormat("d MMM yyyy", Locale.ENGLISH) }
     val listState = rememberLazyListState()
 
-    var config by remember(rootPath, showHidden) {
+    val effectiveModes = remember(allowedModes) {
+        allowedModes.ifEmpty { listOf(KrokietScanMode.DUPLICATES) }
+    }
+    val canSwitchModes = effectiveModes.size > 1
+    val resolvedInitialMode = remember(effectiveModes, initialMode) {
+        if (initialMode in effectiveModes) initialMode else effectiveModes.first()
+    }
+
+    var config by remember(rootPath, showHidden, resolvedInitialMode) {
         mutableStateOf(
             DuplicateScanConfig(
                 includedDirectories = listOf(rootPath),
-                includeHidden = showHidden
+                includeHidden = showHidden,
+                mode = resolvedInitialMode
             )
         )
     }
     var sortOption by remember { mutableStateOf(DuplicateSortOption.RECLAIMABLE_DESC) }
     var searchQuery by remember { mutableStateOf("") }
 
-    var hasStartedScan by remember(rootPath) { mutableStateOf(false) }
+    var hasStartedScan by remember(rootPath, resolvedInitialMode) { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var busyAction by remember { mutableStateOf(false) }
     var scanJob by remember { mutableStateOf<Job?>(null) }
     var progress by remember { mutableStateOf<DuplicateScanProgress?>(null) }
-    var summary by remember(rootPath) { mutableStateOf<DuplicateScanSummary?>(null) }
-    var groups by remember(rootPath) { mutableStateOf<List<DuplicateGroup>>(emptyList()) }
-    var flatItems by remember(rootPath) { mutableStateOf<List<KrokietFlatItem>>(emptyList()) }
-    var selectedPaths by remember(rootPath) { mutableStateOf<Set<String>>(emptySet()) }
-    var errorMessage by remember(rootPath) { mutableStateOf<String?>(null) }
+    var summary by remember(rootPath, resolvedInitialMode) { mutableStateOf<DuplicateScanSummary?>(null) }
+    var groups by remember(rootPath, resolvedInitialMode) { mutableStateOf<List<DuplicateGroup>>(emptyList()) }
+    var flatItems by remember(rootPath, resolvedInitialMode) { mutableStateOf<List<KrokietFlatItem>>(emptyList()) }
+    var selectedPaths by remember(rootPath, resolvedInitialMode) { mutableStateOf<Set<String>>(emptySet()) }
+    var errorMessage by remember(rootPath, resolvedInitialMode) { mutableStateOf<String?>(null) }
 
     var showConfigSheet by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -337,14 +350,14 @@ fun DuplicateFinderScreen(
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .testTag("files_tool_screen_duplicates"),
+                .testTag(screenTestTag),
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 FileToolFloatingTopBar(
-                    title = "Duplicates",
+                    title = screenTitle,
                     subtitle = when {
                         scanning -> progress?.phase?.label ?: "Scanning…"
-                        !hasStartedScan -> config.mode.label
+                        !hasStartedScan -> if (canSwitchModes) config.mode.label else null
                         config.mode.isGrouped -> "${groups.size} groups · ${formatBytes(totalReclaimable)}"
                         else -> "${flatItems.size} items · ${formatBytes(totalReclaimable)}"
                     },
@@ -357,18 +370,20 @@ fun DuplicateFinderScreen(
                     searchPlaceholder = "Filter results by name or path…",
                     searchEnabled = hasStartedScan && !scanning && hasResults,
                     actions = {
-                        IconButton(
-                            onClick = { showModeSidebar = true },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("duplicate_sidebar_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Menu,
-                                contentDescription = "Scan modes",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
+                        if (canSwitchModes) {
+                            IconButton(
+                                onClick = { showModeSidebar = true },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("duplicate_sidebar_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Menu,
+                                    contentDescription = "Scan modes",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                         IconButton(
                             onClick = { showConfigSheet = true },
@@ -708,7 +723,7 @@ fun DuplicateFinderScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             // 1. Scan Mode Card
-                            item(key = "mode_card") {
+                            if (canSwitchModes) item(key = "mode_card") {
                                 Surface(
                                     onClick = { showModeSidebar = true },
                                     shape = RoundedCornerShape(20.dp),
@@ -1338,9 +1353,10 @@ fun DuplicateFinderScreen(
             }
         }
 
-        DuplicateModeSidebar(
+        if (canSwitchModes) DuplicateModeSidebar(
             visible = showModeSidebar,
             activeMode = config.mode,
+            allowedModes = effectiveModes,
             enabled = !scanning,
             onSelectMode = { mode ->
                 showModeSidebar = false
@@ -2676,27 +2692,32 @@ private fun MoveDuplicatesDialog(defaultDest: String, count: Int, onConfirm: (St
 private fun DuplicateModeSidebar(
     visible: Boolean,
     activeMode: KrokietScanMode,
+    allowedModes: List<KrokietScanMode>,
     enabled: Boolean,
     onSelectMode: (KrokietScanMode) -> Unit,
     onClose: () -> Unit
 ) {
-    val sections = listOf(
+    val allowedSet = remember(allowedModes) { allowedModes.toSet() }
+    val sections = remember(allowedSet) {
         listOf(
-            Triple(KrokietScanMode.DUPLICATES, "Duplicates", Icons.Default.Layers),
-            Triple(KrokietScanMode.SIMILAR_IMAGES, "Similar Images", Icons.Default.PhotoLibrary),
-            Triple(KrokietScanMode.SIMILAR_VIDEOS, "Similar Videos", Icons.Default.Videocam),
-            Triple(KrokietScanMode.SAME_MUSIC, "Same Music", Icons.Default.MusicNote)
-        ),
-        listOf(
-            Triple(KrokietScanMode.BIG_FILES, "Big Files", Icons.Default.Storage),
-            Triple(KrokietScanMode.EMPTY_FILES, "Empty Files", Icons.Default.InsertDriveFile),
-            Triple(KrokietScanMode.TEMPORARY_FILES, "Temp Files", Icons.Default.DeleteSweep)
-        ),
-        listOf(
-            Triple(KrokietScanMode.BAD_EXTENSIONS, "Bad Extensions", Icons.Default.Warning),
-            Triple(KrokietScanMode.BROKEN_FILES, "Broken Files", Icons.Default.ErrorOutline)
-        )
-    )
+            listOf(
+                Triple(KrokietScanMode.DUPLICATES, "Duplicates", Icons.Default.Layers),
+                Triple(KrokietScanMode.SIMILAR_IMAGES, "Similar Images", Icons.Default.PhotoLibrary),
+                Triple(KrokietScanMode.SIMILAR_VIDEOS, "Similar Videos", Icons.Default.Videocam),
+                Triple(KrokietScanMode.SAME_MUSIC, "Same Music", Icons.Default.MusicNote)
+            ),
+            listOf(
+                Triple(KrokietScanMode.BIG_FILES, "Big Files", Icons.Default.Storage),
+                Triple(KrokietScanMode.EMPTY_FILES, "Empty Files", Icons.Default.InsertDriveFile),
+                Triple(KrokietScanMode.TEMPORARY_FILES, "Temp Files", Icons.Default.DeleteSweep)
+            ),
+            listOf(
+                Triple(KrokietScanMode.BAD_EXTENSIONS, "Bad Extensions", Icons.Default.Warning),
+                Triple(KrokietScanMode.BROKEN_FILES, "Broken Files", Icons.Default.ErrorOutline)
+            )
+        ).map { section -> section.filter { it.first in allowedSet } }
+            .filter { it.isNotEmpty() }
+    }
 
     AnimatedVisibility(
         visible = visible,

@@ -16,6 +16,8 @@ enum class FileCategory(val label: String) {
 
 enum class FileExplorerToolScreen(val title: String) {
     DUPLICATES("Duplicate Finder"),
+    ALIKE("Alike"),
+    CLEANER("Cleaner"),
     BIN("Recycle Bin"),
     SAF("Storage Access & SAF"),
     APP_MANAGER("App Manager"),

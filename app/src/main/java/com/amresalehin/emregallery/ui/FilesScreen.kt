@@ -1038,6 +1038,8 @@ fun FilesScreen(
                                     onSelectCategory = { cat -> updateActiveTab { it.copy(activeCategory = cat) } },
                                     onSelectBookmark = { bm -> navigateToPath(bm.path) },
                                     onOpenDuplicates = { activeToolScreen = FileExplorerToolScreen.DUPLICATES },
+                                    onOpenAlike = { activeToolScreen = FileExplorerToolScreen.ALIKE },
+                                    onOpenCleaner = { activeToolScreen = FileExplorerToolScreen.CLEANER },
                                     onOpenTrash = { activeToolScreen = FileExplorerToolScreen.BIN },
                                     onOpenAppManager = { activeToolScreen = FileExplorerToolScreen.APP_MANAGER },
                                     onOpenStorageAccess = { activeToolScreen = FileExplorerToolScreen.SAF },
@@ -1315,10 +1317,42 @@ fun FilesScreen(
 
         // Dedicated full-screen tool screens (Duplicate, Bin, SAF, App Manager)
         when (activeToolScreen) {
-            FileExplorerToolScreen.DUPLICATES -> {
+            FileExplorerToolScreen.DUPLICATES,
+            FileExplorerToolScreen.ALIKE,
+            FileExplorerToolScreen.CLEANER -> {
+                val (toolTitle, toolModes, toolTag) = when (activeToolScreen) {
+                    FileExplorerToolScreen.ALIKE -> Triple(
+                        "Alike",
+                        listOf(
+                            KrokietScanMode.SIMILAR_IMAGES,
+                            KrokietScanMode.SIMILAR_VIDEOS,
+                            KrokietScanMode.SAME_MUSIC
+                        ),
+                        "files_tool_screen_alike"
+                    )
+                    FileExplorerToolScreen.CLEANER -> Triple(
+                        "Cleaner",
+                        listOf(
+                            KrokietScanMode.BIG_FILES,
+                            KrokietScanMode.EMPTY_FILES,
+                            KrokietScanMode.TEMPORARY_FILES,
+                            KrokietScanMode.BAD_EXTENSIONS,
+                            KrokietScanMode.BROKEN_FILES
+                        ),
+                        "files_tool_screen_cleaner"
+                    )
+                    else -> Triple(
+                        "Duplicates",
+                        listOf(KrokietScanMode.DUPLICATES),
+                        "files_tool_screen_duplicates"
+                    )
+                }
                 DuplicateFinderScreen(
                     rootPath = toolScanRoot,
                     showHidden = showHidden,
+                    screenTitle = toolTitle,
+                    allowedModes = toolModes,
+                    screenTestTag = toolTag,
                     onDeletePaths = { paths ->
                         activeToolScreen = null
                         scope.launch {
@@ -2020,6 +2054,8 @@ private fun FilesRootDashboard(
     onSelectCategory: (FileCategory) -> Unit,
     onSelectBookmark: (QuickBookmark) -> Unit,
     onOpenDuplicates: () -> Unit,
+    onOpenAlike: () -> Unit,
+    onOpenCleaner: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenAppManager: () -> Unit,
     onOpenStorageAccess: () -> Unit,
@@ -2265,6 +2301,8 @@ private fun FilesRootDashboard(
             )
             FilesQuickToolsRow(
                 onOpenDuplicates = onOpenDuplicates,
+                onOpenAlike = onOpenAlike,
+                onOpenCleaner = onOpenCleaner,
                 onOpenAppManager = onOpenAppManager,
                 onOpenTree = onOpenTree,
                 onOpenConvert = onOpenConvert

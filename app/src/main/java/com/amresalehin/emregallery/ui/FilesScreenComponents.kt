@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.DriveFileMove
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
@@ -644,6 +646,8 @@ private data class FilesQuickToolTile(
 @Composable
 fun FilesQuickToolsRow(
     onOpenDuplicates: () -> Unit,
+    onOpenAlike: () -> Unit,
+    onOpenCleaner: () -> Unit,
     onOpenAppManager: () -> Unit,
     onOpenTree: () -> Unit,
     onOpenConvert: () -> Unit,
@@ -652,7 +656,9 @@ fun FilesQuickToolsRow(
     val tileBackground = MaterialTheme.colorScheme.surfaceContainerHigh
     val tileTint = MaterialTheme.colorScheme.onSurface
     val tools = listOf(
-        FilesQuickToolTile("Duplicate", "Find copies", Icons.Default.Layers, onOpenDuplicates, "files_tool_duplicates"),
+        FilesQuickToolTile("Duplicate", "Exact copies", Icons.Default.Layers, onOpenDuplicates, "files_tool_duplicates"),
+        FilesQuickToolTile("Alike", "Images, video & music", Icons.Default.PhotoLibrary, onOpenAlike, "files_tool_alike"),
+        FilesQuickToolTile("Cleaner", "Big, empty, temp & broken", Icons.Default.DeleteSweep, onOpenCleaner, "files_tool_cleaner"),
         FilesQuickToolTile("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager"),
         FilesQuickToolTile("Tree", "Disk space analyzer", Icons.Default.AutoAwesomeMosaic, onOpenTree, "files_tool_tree"),
         FilesQuickToolTile("Convert", "Format converter", Icons.Default.CompareArrows, onOpenConvert, "files_tool_convert")

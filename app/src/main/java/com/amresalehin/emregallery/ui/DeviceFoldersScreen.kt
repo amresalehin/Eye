@@ -220,7 +220,8 @@ fun DeviceFoldersScreen(
     visibleHiddenFolders: Set<String> = emptySet(),
     onFolderVisibilityChange: (String, Boolean) -> Unit = { _, _ -> },
     onHiddenFolderVisibilityChange: (String, Boolean) -> Unit = { _, _ -> },
-    scanHiddenFoldersNonce: Int = 0
+    showHiddenFoldersOnly: Boolean = false,
+    onSelectFolderDestination: (Destination) -> Unit = {}
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val searchFocusRequester = remember { FocusRequester() }
@@ -290,20 +291,14 @@ fun DeviceFoldersScreen(
         }
     }
 
-    LaunchedEffect(scanHiddenFoldersNonce) {
-        if (scanHiddenFoldersNonce > 0) {
-            triggerHiddenFolderScan(userInitiated = true)
-        }
-    }
-
-    LaunchedEffect(allFilesGranted) {
-        if (allFilesGranted) {
+    LaunchedEffect(allFilesGranted, showHiddenFoldersOnly) {
+        if (allFilesGranted && showHiddenFoldersOnly) {
             val cached = DeviceHiddenFolderCache.getCached(context)
             if (discoveredHiddenMedia.isEmpty() && cached.isNotEmpty()) {
                 discoveredHiddenMedia = cached
             }
-            // Only populate silently once when no cached hidden folders exist yet in this session;
-            // explicit refreshes happen via pull-to-refresh or "List Hidden Folders".
+            // Discovery is scoped to the dedicated Hidden screen. The ordinary Device Folders
+            // screen never launches a hidden-file scan merely because it was opened.
             if (cached.isEmpty() && !DeviceHiddenFolderCache.hasScannedThisSession) {
                 triggerHiddenFolderScan(userInitiated = false)
             }
@@ -414,10 +409,23 @@ fun DeviceFoldersScreen(
             else -> folders.sortedBy { it.name.lowercase(Locale.getDefault()) }
         }
     }
-    val filteredFolders = remember(sortedFolders, searchQuery) {
+    val pageFolders = remember(
+        sortedFolders,
+        hiddenOnlyFolderKeys,
+        hiddenFolders,
+        visibleHiddenKeys,
+        showHiddenFoldersOnly
+    ) {
+        sortedFolders.filter { folder ->
+            val key = normalizeDeviceFolderPath(folder.path).lowercase(Locale.ROOT)
+            val hidden = key in hiddenOnlyFolderKeys || !isFolderVisible(folder.path)
+            hidden == showHiddenFoldersOnly
+        }
+    }
+    val filteredFolders = remember(pageFolders, searchQuery) {
         val query = searchQuery.trim()
-        if (query.isBlank()) sortedFolders
-        else sortedFolders.filter { folder ->
+        if (query.isBlank()) pageFolders
+        else pageFolders.filter { folder ->
             FuzzySearchMatcher.matchesAny(query, folder.name, folder.path, folder.parentName)
         }
     }
@@ -552,12 +560,13 @@ fun DeviceFoldersScreen(
 
     val combinedRefreshing = isRefreshing || isUserRefreshingHidden
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.statusBarsPadding())
         CollectionBrowserSearchBar(
             query = searchQuery,
             onQueryChange = { searchQuery = it },
-            placeholder = "Search folders…",
+            placeholder = if (showHiddenFoldersOnly) "Search hidden folders…" else "Search folders…",
             onBack = {
                 if (searchQuery.isNotEmpty()) {
                     searchQuery = ""
@@ -577,7 +586,7 @@ fun DeviceFoldersScreen(
             onRefresh = {
                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                 onRefresh?.invoke()
-                if (allFilesGranted) {
+                if (showHiddenFoldersOnly && allFilesGranted) {
                     triggerHiddenFolderScan(userInitiated = true)
                 }
             },
@@ -591,7 +600,7 @@ fun DeviceFoldersScreen(
                 )
             }
         ) {
-            val contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp)
+            val contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp)
             if (filteredFolders.isEmpty()) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -613,16 +622,20 @@ fun DeviceFoldersScreen(
                         )
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            if (folders.isEmpty()) "No device folders found" else "No matching folders",
+                            when {
+                                showHiddenFoldersOnly -> if (filteredFolders.isEmpty()) "No hidden folders found" else "No matching folders"
+                                folders.isEmpty() -> "No device folders found"
+                                else -> "No matching folders"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            if (folders.isEmpty()) {
-                                "Folders appear here when accessible photos or videos are found on your device."
-                            } else {
-                                "Try another folder name or path."
+                            when {
+                                showHiddenFoldersOnly -> "Hidden folders discovered on your device appear here."
+                                folders.isEmpty() -> "Folders appear here when accessible photos or videos are found on your device."
+                                else -> "Try another folder name or path."
                             },
                             textAlign = TextAlign.Center,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -716,6 +729,98 @@ fun DeviceFoldersScreen(
                     )
                 }
             }
+        }
+        DeviceFoldersFloatingNavigationBar(
+            hiddenSelected = showHiddenFoldersOnly,
+            onSelect = onSelectFolderDestination,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        )
+    }
+}
+
+@Composable
+private fun DeviceFoldersFloatingNavigationBar(
+    hiddenSelected: Boolean,
+    onSelect: (Destination) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 6.dp,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .testTag("device_folders_floating_navigation")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DeviceFoldersNavigationItem(
+                label = "Folders",
+                icon = Icons.Default.Folder,
+                selected = !hiddenSelected,
+                testTag = "device_folders_nav_folders",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelect(Destination.DEVICE_FOLDERS) }
+            )
+            DeviceFoldersNavigationItem(
+                label = "Hidden",
+                icon = Icons.Default.FolderOff,
+                selected = hiddenSelected,
+                testTag = "device_folders_nav_hidden",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelect(Destination.HIDDEN_FOLDERS) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeviceFoldersNavigationItem(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+        modifier = modifier
+            .fillMaxHeight()
+            .padding(vertical = 4.dp)
+            .testTag(testTag)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

@@ -426,7 +426,7 @@ fun GalleryDestinationHost(
             )
         }
 
-        Destination.DEVICE_FOLDERS -> {
+        Destination.DEVICE_FOLDERS, Destination.HIDDEN_FOLDERS -> {
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
             val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
             val foldersPresentation by viewModel.prefsSlices.deviceFoldersCatalogue.collectAsStateWithLifecycle()
@@ -451,7 +451,7 @@ fun GalleryDestinationHost(
                 isRefreshing = mediaState.isRefreshing,
                 onRefresh = { viewModel.refreshMedia(userInitiated = true) },
                 onBack = onBack,
-                onOpenFolder = { folderPath -> viewModel.openDeviceFolder(folderPath, Destination.DEVICE_FOLDERS) },
+                onOpenFolder = { folderPath -> viewModel.openDeviceFolder(folderPath, destination) },
                 folderSortOrder = foldersPresentation.sortOrder,
                 groupBy = foldersPresentation.groupBy,
                 gridColumns = foldersPresentation.gridColumns,
@@ -467,7 +467,8 @@ fun GalleryDestinationHost(
                 onHiddenFolderVisibilityChange = { path, visible ->
                     viewModel.setHiddenGalleryFolderVisible(path, visible)
                 },
-                scanHiddenFoldersNonce = modalState.hiddenFolderScanNonce
+                showHiddenFoldersOnly = destination == Destination.HIDDEN_FOLDERS,
+                onSelectFolderDestination = { viewModel.navigation.navigateTo(it) }
             )
         }
 

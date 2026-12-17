@@ -32,14 +32,22 @@ internal fun rememberAutoHideFilterRow(
         var previousOffset = listState.firstVisibleItemScrollOffset
 
         snapshotFlow {
-            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
-        }.distinctUntilChanged().collect { (currentIndex, currentOffset) ->
-            val nextVisibility = resolveAutoHideFilterRowVisibility(
-                previousIndex = previousIndex,
-                previousOffset = previousOffset,
-                currentIndex = currentIndex,
-                currentOffset = currentOffset
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                listState.isScrollInProgress
             )
+        }.distinctUntilChanged().collect { (currentIndex, currentOffset, isScrolling) ->
+            val nextVisibility = when {
+                currentIndex == 0 && currentOffset == 0 -> true
+                !isScrolling -> null
+                else -> resolveAutoHideFilterRowVisibility(
+                    previousIndex = previousIndex,
+                    previousOffset = previousOffset,
+                    currentIndex = currentIndex,
+                    currentOffset = currentOffset
+                )
+            }
             if (nextVisibility != null) {
                 isVisible = nextVisibility
             }

@@ -99,6 +99,69 @@ object HiddenMediaScanner {
     }
 
     /**
+     * Loads every hidden media item inside one selected Device Folders entry.
+     *
+     * This deliberately scans only the requested subtree. Folder covers are discovered with a
+     * one-item-per-folder scan, so they must not be mistaken for the folder's complete contents.
+     */
+    suspend fun scanHiddenMediaInFolder(
+        context: Context,
+        folderRelativePath: String,
+        existingMedia: List<MediaItem>
+    ): List<MediaItem> = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+        val segments = folderRelativePath
+            .replace('\\', '/')
+            .split('/')
+            .filter { it.isNotBlank() }
+        if (segments.isEmpty() || segments.any { it == "." || it == ".." }) {
+            return@withContext emptyList()
+        }
+        val normalizedPath = segments.joinToString("/")
+        val results = ArrayList<MediaItem>()
+        for (storageRoot in collectStorageRoots(context)) {
+            val canonicalRoot = runCatching { storageRoot.canonicalFile }.getOrNull() ?: continue
+            val targetDir = runCatching { File(canonicalRoot, normalizedPath).canonicalFile }.getOrNull()
+                ?: continue
+            val rootPrefix = canonicalRoot.path.trimEnd(File.separatorChar) + File.separator
+            if (!targetDir.path.startsWith(rootPrefix) || !targetDir.isDirectory || !targetDir.canRead()) {
+                continue
+            }
+
+            val alreadyFound = if (results.isEmpty()) existingMedia else existingMedia + results
+            results += scanRoots(
+                roots = listOf(targetDir),
+                existingMedia = alreadyFound,
+                yieldForUi = true,
+                initialRelativePath = normalizedPath,
+                initialInsideHiddenTree = isInsideHiddenTree(canonicalRoot, segments)
+            )
+        }
+        results.sortedByDescending { it.dateTakenMillis }
+    }
+
+    private fun isInsideHiddenTree(storageRoot: File, segments: List<String>): Boolean {
+        var current = storageRoot
+        val pathParts = ArrayList<String>(segments.size)
+        var insideHiddenTree = false
+        for (segment in segments) {
+            // A .nomedia marker in any ancestor hides the selected folder's entire subtree.
+            if (!insideHiddenTree && current.list()?.any { it.equals(".nomedia", ignoreCase = true) } == true) {
+                insideHiddenTree = true
+            }
+            pathParts += segment
+            val relativePath = pathParts.joinToString("/")
+            if (segment.startsWith(".") ||
+                relativePath.equals("Android/media", ignoreCase = true) ||
+                relativePath.startsWith("Android/media/", ignoreCase = true)
+            ) {
+                insideHiddenTree = true
+            }
+            current = File(current, segment)
+        }
+        return insideHiddenTree
+    }
+
+    /**
      * Fast, UI-priority hidden folder discovery for Device Folders.
      *
      * Runs on [Dispatchers.IO] (never queued behind OCR/AI/Face background indexers and never
@@ -128,7 +191,7 @@ object HiddenMediaScanner {
         for (root in roots) {
             if (!root.exists() || !root.isDirectory || !root.canRead()) continue
             val stack = ArrayDeque<DirNode>()
-            stack.addLast(DirNode(root, "", false, 0))
+            stack.addLast(DirNode(root, initialRelativePath, initialInsideHiddenTree, 0))
 
             while (stack.isNotEmpty()) {
                 val node = stack.removeLast()
@@ -247,7 +310,9 @@ object HiddenMediaScanner {
     internal suspend fun scanRoots(
         roots: List<File>,
         existingMedia: List<MediaItem>,
-        yieldForUi: Boolean = true
+        yieldForUi: Boolean = true,
+        initialRelativePath: String = "",
+        initialInsideHiddenTree: Boolean = false
     ): List<MediaItem> {
         val existingByPathAndName = HashSet<String>(existingMedia.size * 2)
         val existingUris = HashSet<String>(existingMedia.size)

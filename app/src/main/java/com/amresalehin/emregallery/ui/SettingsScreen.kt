@@ -66,12 +66,6 @@ fun SettingsScreen(
     val allTiles = remember {
         listOf(
             SettingsTileEntry(
-                title = "View",
-                routeKey = "View Options",
-                icon = Icons.Default.Visibility,
-                keywords = listOf("View Options", "Hidden Folders", "Individual Folders", "Visibility")
-            ),
-            SettingsTileEntry(
                 title = "AI",
                 routeKey = "AI & API Key",
                 icon = Icons.Outlined.AutoAwesome,

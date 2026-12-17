@@ -427,10 +427,27 @@ fun GalleryDestinationHost(
         }
 
         Destination.DEVICE_FOLDERS -> {
+            val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
+            val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
             val foldersPresentation by viewModel.prefsSlices.deviceFoldersCatalogue.collectAsStateWithLifecycle()
-            val visibleMedia = visibleMediaState.homeVisibleMedia
+            val deviceFolderMedia = remember(media, collections.hidden, collections.inBin, collections.archive) {
+                GalleryMediaFilter.filterStandardVisible(
+                    media = media,
+                    hidden = collections.hidden,
+                    inBin = collections.inBin,
+                    archive = collections.archive,
+                    hiddenFolders = emptySet()
+                )
+            }
+            val folderPaths = remember(media) {
+                media.asSequence()
+                    .map { normalizeDeviceFolderPath(it.relativePath) }
+                    .distinct()
+                    .sortedBy { it.lowercase(java.util.Locale.ROOT) }
+                    .toList()
+            }
             DeviceFoldersScreen(
-                media = visibleMedia,
+                media = deviceFolderMedia,
                 isRefreshing = mediaState.isRefreshing,
                 onRefresh = { viewModel.refreshMedia(userInitiated = true) },
                 onBack = onBack,
@@ -440,7 +457,17 @@ fun GalleryDestinationHost(
                 gridColumns = foldersPresentation.gridColumns,
                 gridStyle = foldersPresentation.gridStyle,
                 listViewSelected = foldersPresentation.listView,
-                onOpenViewOptions = { viewModel.navigation.setHomeViewOptionsVisible(true) }
+                onOpenViewOptions = { viewModel.navigation.setHomeViewOptionsVisible(true) },
+                folderPaths = folderPaths,
+                hiddenFolders = generalPrefs.hiddenFolders,
+                visibleHiddenFolders = generalPrefs.visibleHiddenFolders,
+                onFolderVisibilityChange = { path, visible ->
+                    viewModel.setGalleryFolderVisible(path, visible)
+                },
+                onHiddenFolderVisibilityChange = { path, visible ->
+                    viewModel.setHiddenGalleryFolderVisible(path, visible)
+                },
+                scanHiddenFoldersNonce = modalState.hiddenFolderScanNonce
             )
         }
 
@@ -493,7 +520,6 @@ fun GalleryDestinationHost(
         }
 
         Destination.SETTINGS,
-        Destination.VIEW_OPTIONS,
         Destination.LIBRARY_OVERVIEW,
         Destination.INDEXING_STATUS,
         Destination.OCR_SETTINGS,

@@ -18,7 +18,6 @@ enum class Destination {
     ALBUM_CATALOG,
     TAG_TREE,
     SETTINGS,
-    VIEW_OPTIONS,
     LIBRARY_OVERVIEW,
     INDEXING_STATUS,
     OCR_SETTINGS,

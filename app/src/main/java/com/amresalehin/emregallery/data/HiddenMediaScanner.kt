@@ -99,7 +99,7 @@ object HiddenMediaScanner {
     }
 
     /**
-     * Fast, UI-priority hidden folder discovery for View Options.
+     * Fast, UI-priority hidden folder discovery for Device Folders.
      *
      * Runs on [Dispatchers.IO] (never queued behind OCR/AI/Face background indexers and never
      * paused while the user scrolls), emits at most one representative cover [MediaItem] per

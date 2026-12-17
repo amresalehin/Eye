@@ -5,7 +5,6 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,7 +51,6 @@ fun GalleryUtilityDestinationHost(
                         "Metadata & Sidecars" -> viewModel.navigation.navigateTo(Destination.METADATA_SETTINGS)
                         "Storage & Clear Data" -> viewModel.navigation.navigateTo(Destination.STORAGE_DATA)
                         "About" -> viewModel.navigation.navigateTo(Destination.ABOUT)
-                        "View Options" -> viewModel.navigation.navigateTo(Destination.VIEW_OPTIONS)
                         "Inbox" -> viewModel.navigation.navigateTo(Destination.MEDIA_INBOX)
                     }
                 },
@@ -61,39 +59,6 @@ fun GalleryUtilityDestinationHost(
                         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
                     )
                 },
-            )
-        }
-
-        Destination.VIEW_OPTIONS -> {
-            val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
-            val viewOptionsPresentation by viewModel.prefsSlices.viewOptions.collectAsStateWithLifecycle()
-            val folderPaths = remember(media) {
-                media.asSequence()
-                    .map { normalizeDeviceFolderPath(it.relativePath) }
-                    .distinct()
-                    .sortedBy { it.lowercase(java.util.Locale.ROOT) }
-                    .toList()
-            }
-            ViewOptionsScreen(
-                folderPaths = folderPaths,
-                hiddenFolders = generalPrefs.hiddenFolders,
-                visibleHiddenFolders = generalPrefs.visibleHiddenFolders,
-                onFolderVisibilityChange = { path, visible ->
-                    viewModel.setGalleryFolderVisible(path, visible)
-                },
-                onHiddenFolderVisibilityChange = { path, visible ->
-                    viewModel.setHiddenGalleryFolderVisible(path, visible)
-                },
-                onBack = onBack,
-                media = media,
-                folderSortOrder = viewOptionsPresentation.sortOrder,
-                groupBy = viewOptionsPresentation.groupBy,
-                gridColumns = viewOptionsPresentation.gridColumns,
-                gridStyle = viewOptionsPresentation.gridStyle,
-                listViewSelected = viewOptionsPresentation.listView,
-                onOpenViewOptions = { viewModel.navigation.setHomeViewOptionsVisible(true) },
-                onOpenFolder = { folderPath -> viewModel.openDeviceFolder(folderPath, Destination.VIEW_OPTIONS) },
-                scanHiddenFoldersNonce = modalState.hiddenFolderScanNonce
             )
         }
 

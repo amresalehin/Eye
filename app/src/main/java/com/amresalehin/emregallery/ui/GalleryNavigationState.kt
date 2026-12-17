@@ -515,7 +515,6 @@ class GalleryNavigationController {
         )
 
         val SETTINGS_SUB_DESTINATIONS = setOf(
-            Destination.VIEW_OPTIONS,
             Destination.LIBRARY_OVERVIEW,
             Destination.INDEXING_STATUS,
             Destination.OCR_SETTINGS,

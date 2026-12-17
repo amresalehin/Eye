@@ -15,6 +15,7 @@ enum class Destination {
     PEOPLE,
     CONSTELLATION,
     DEVICE_FOLDERS,
+    HIDDEN_FOLDERS,
     ALBUM_CATALOG,
     TAG_TREE,
     SETTINGS,

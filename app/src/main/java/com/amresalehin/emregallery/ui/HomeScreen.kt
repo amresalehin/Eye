@@ -357,6 +357,11 @@ fun HomeScreen(
     }
     val selectionMode = selectedUris.isNotEmpty()
     val isCollectionMediaView = collectionMediaType == "album" || collectionMediaType == "folder"
+    val showCollectionFilterRow = rememberAutoHideFilterRow(
+        listState = listState,
+        enabled = isVisible && isCollectionMediaView,
+        resetKey = collectionMediaType to albumTitle
+    )
     val slideSelectionController = remember(enableSlideSelection) {
         if (enableSlideSelection) HomeSlideSelectionController() else null
     }
@@ -1546,13 +1551,19 @@ fun HomeScreen(
                     focusRequester = collectionSearchFocusRequester,
                     onAdd = if (collectionMediaType == "album") onAddPhotosToAlbum else null
                 )
-                SearchFilterChipsRow(
-                    filterState = collectionFilterState,
-                    onFilterChange = { collectionFilterState = it },
-                    dynamicChips = emptyList(),
-                    onToggleDynamicChip = {},
-                    modifier = Modifier.fillMaxWidth()
-                )
+                AnimatedVisibility(
+                    visible = showCollectionFilterRow,
+                    enter = expandVertically(tween(180)) + fadeIn(tween(140)),
+                    exit = shrinkVertically(tween(180)) + fadeOut(tween(120))
+                ) {
+                    SearchFilterChipsRow(
+                        filterState = collectionFilterState,
+                        onFilterChange = { collectionFilterState = it },
+                        dynamicChips = emptyList(),
+                        onToggleDynamicChip = {},
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }

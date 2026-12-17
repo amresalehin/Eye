@@ -2,6 +2,12 @@ package com.amresalehin.emregallery.ui
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -777,6 +783,11 @@ fun PeopleScreen(
     val isDetailTrueMosaic = normalizedDetailGridStyle == "mosaic"
 
     val detailListState = remember(selectedPersonId) { LazyListState() }
+    val showPersonDetailFilterRow = rememberAutoHideFilterRow(
+        listState = detailListState,
+        enabled = selectedPersonId != null,
+        resetKey = selectedPersonId
+    )
     val collapsedDayLabels = remember(selectedPersonId) { mutableStateListOf<String>() }
 
     fun computeDetailGroupedRows(items: List<MediaItem>): List<Pair<DayGroup, List<List<MediaItem>>>> {
@@ -1406,7 +1417,12 @@ fun PeopleScreen(
             }
             }
 
-            PeopleSearchFilterRow(
+            AnimatedVisibility(
+                visible = showPersonDetailFilterRow,
+                enter = expandVertically(tween(180)) + fadeIn(tween(140)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(120))
+            ) {
+                PeopleSearchFilterRow(
                 selectedPeople = activeDetailCoPeopleSummaries,
                 selectedLocation = activeDetailLocation,
                 selectedDateRangeLabel = activeDetailDateRangeLabel,
@@ -1482,7 +1498,8 @@ fun PeopleScreen(
                     }
                 } else null,
                 modifier = Modifier.padding(bottom = 4.dp)
-            )
+                )
+            }
 
             val detailDensity = LocalDensity.current
             val initialDetailWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(120.dp)

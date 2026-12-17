@@ -61,6 +61,12 @@ object FileExplorerSearchEngine {
         val tokens: List<CompiledToken>
     )
 
+    data class ContentTextHit(
+        val score: Int,
+        val matchStart: Int,
+        val matchLength: Int
+    )
+
     data class CompiledFileSearch(
         val rawQuery: String,
         val useRegex: Boolean,
@@ -129,6 +135,7 @@ object FileExplorerSearchEngine {
         var modifiedAfter = baseFilter.modifiedAfterMillis
         var modifiedBefore = baseFilter.modifiedBeforeMillis
         var showHidden = baseFilter.showHidden
+        var searchContent = baseFilter.searchContent
 
         val rawBranches = splitTopLevelOr(trimmed)
         val compiledBranches = ArrayList<CompiledBranch>(rawBranches.size)
@@ -261,6 +268,28 @@ object FileExplorerSearchEngine {
                                     consumed = false
                                 }
                             }
+                            "content", "text", "body" -> {
+                                if (value.isNotEmpty()) {
+                                    searchContent = true
+                                    val norm = normalizeForMatch(value)
+                                    val globRegex = if (value.contains('*') || value.contains('?')) {
+                                        globToRegex(value.lowercase(Locale.ROOT))
+                                    } else {
+                                        null
+                                    }
+                                    textTokens.add(
+                                        CompiledToken(
+                                            raw = value,
+                                            normalized = norm,
+                                            negated = negatedOp,
+                                            isQuoted = value.contains(' '),
+                                            globRegex = globRegex
+                                        )
+                                    )
+                                } else {
+                                    consumed = false
+                                }
+                            }
                             else -> consumed = false
                         }
                         if (consumed) continue
@@ -298,7 +327,8 @@ object FileExplorerSearchEngine {
             modifiedBeforeMillis = modifiedBefore,
             category = category,
             foldersOnly = foldersOnly,
-            showHidden = showHidden
+            showHidden = showHidden,
+            searchContent = searchContent
         )
 
         val ftsExpr = buildFtsMatchExpression(compiledBranches, pathIncludes)
@@ -566,6 +596,179 @@ object FileExplorerSearchEngine {
             out.add(scored[i].first)
         }
         return out
+    }
+
+    /**
+     * Evaluates [compiled] against extracted file body [text], supporting regex,
+     * OR (`|`), multi-term AND, quoted phrases, wildcards, negation, and diacritic folding.
+     * Returns the match score and the character range of the first positive hit for snippet preview.
+     */
+    /**
+     * Builds an SQLite FTS4 `MATCH` expression targeting `file_content_fts.body` for
+     * O(log N) full-storage content search. Returns `null` when the query uses regex,
+     * leading wildcards, or negation-only terms that require a streaming scan instead.
+     */
+    fun buildContentFtsExpression(compiled: CompiledFileSearch): String? {
+        if (compiled.useRegex || compiled.branches.isEmpty()) return null
+        val branchClauses = ArrayList<String>(compiled.branches.size)
+        for (branch in compiled.branches) {
+            val parts = ArrayList<String>(branch.tokens.size)
+            var hasPositive = false
+            for (token in branch.tokens) {
+                if (token.globRegex != null) return null
+                val words = extractFtsWords(token.normalized)
+                if (words.isEmpty()) continue
+                if (token.negated) {
+                    if (token.isQuoted && words.size > 1) {
+                        parts.add("NOT "${words.joinToString(" ")}"")
+                    } else {
+                        for (w in words) {
+                            parts.add("NOT $w*")
+                        }
+                    }
+                } else {
+                    hasPositive = true
+                    if (token.isQuoted && words.size > 1) {
+                        parts.add(""${words.joinToString(" ")}"")
+                    } else {
+                        for (w in words) {
+                            parts.add("$w*")
+                        }
+                    }
+                }
+            }
+            if (!hasPositive) return null
+            branchClauses.add(parts.joinToString(" "))
+        }
+        return when (branchClauses.size) {
+            0 -> null
+            1 -> branchClauses[0]
+            else -> branchClauses.joinToString(" OR ")
+        }
+    }
+
+    private fun extractFtsWords(normalized: String): List<String> {
+        if (normalized.isEmpty()) return emptyList()
+        val out = ArrayList<String>(4)
+        val cur = StringBuilder()
+        for (ch in normalized) {
+            if (ch.isLetterOrDigit()) {
+                cur.append(ch)
+            } else if (cur.isNotEmpty()) {
+                out.add(cur.toString())
+                cur.setLength(0)
+            }
+        }
+        if (cur.isNotEmpty()) out.add(cur.toString())
+        return out
+    }
+
+    fun matchContentText(
+        text: String,
+        compiled: CompiledFileSearch
+    ): ContentTextHit? {
+        if (!compiled.hasTextQuery || text.isEmpty()) return null
+        if (compiled.useRegex) {
+            val rx = compiled.regex ?: return null
+            val m = rx.find(text) ?: return null
+            val len = (m.range.last - m.range.first + 1).coerceAtLeast(1)
+            return ContentTextHit(score = 720, matchStart = m.range.first, matchLength = len)
+        }
+
+        // Fast case-insensitive path on the original text first; fall back to diacritic-folded text
+        // only when needed so we preserve exact snippet indices on normal ASCII/UTF-8 files.
+        val lowerText = text.lowercase(Locale.ROOT)
+        var lazyNormText: String? = null
+        fun normText(): String {
+            return lazyNormText ?: normalizeForMatch(text).also { lazyNormText = it }
+        }
+
+        var bestHit: ContentTextHit? = null
+        for (branch in compiled.branches) {
+            var branchMatched = true
+            var scoreSum = 0
+            var positiveCount = 0
+            var firstHitStart = -1
+            var firstHitLen = 0
+
+            for (token in branch.tokens) {
+                val rawNeedle = token.raw.lowercase(Locale.ROOT)
+                val normNeedle = token.normalized
+                if (token.negated) {
+                    val found = when {
+                        token.globRegex != null -> token.globRegex.containsMatchIn(lowerText)
+                        rawNeedle.isNotEmpty() && lowerText.contains(rawNeedle) -> true
+                        normNeedle.isNotEmpty() && normNeedle != rawNeedle && normText().contains(normNeedle) -> true
+                        else -> false
+                    }
+                    if (found) {
+                        branchMatched = false
+                        break
+                    }
+                    continue
+                }
+
+                positiveCount++
+                var hitStart = -1
+                var hitLen = 0
+                var tokenScore = 0
+
+                if (token.globRegex != null) {
+                    val m = token.globRegex.find(lowerText)
+                    if (m != null) {
+                        hitStart = m.range.first
+                        hitLen = (m.range.last - m.range.first + 1).coerceAtLeast(1)
+                        tokenScore = 640
+                    }
+                } else {
+                    if (rawNeedle.isNotEmpty()) {
+                        val idx = lowerText.indexOf(rawNeedle)
+                        if (idx >= 0) {
+                            hitStart = idx
+                            hitLen = rawNeedle.length
+                            val boundaryBefore = idx == 0 || !lowerText[idx - 1].isLetterOrDigit()
+                            val afterIdx = idx + rawNeedle.length
+                            val boundaryAfter = afterIdx >= lowerText.length || !lowerText[afterIdx].isLetterOrDigit()
+                            tokenScore = when {
+                                boundaryBefore && boundaryAfter -> 700
+                                boundaryBefore -> 650
+                                else -> 580
+                            }
+                        }
+                    }
+                    if (tokenScore == 0 && normNeedle.isNotEmpty() && normNeedle != rawNeedle) {
+                        val nIdx = normText().indexOf(normNeedle)
+                        if (nIdx >= 0) {
+                            hitStart = nIdx.coerceAtMost((text.length - 1).coerceAtLeast(0))
+                            hitLen = normNeedle.length
+                            tokenScore = 560
+                        }
+                    }
+                }
+
+                if (tokenScore == 0) {
+                    branchMatched = false
+                    break
+                }
+                if (firstHitStart < 0 && hitStart >= 0) {
+                    firstHitStart = hitStart
+                    firstHitLen = hitLen
+                }
+                scoreSum += tokenScore
+            }
+
+            if (branchMatched && positiveCount > 0) {
+                val avgScore = scoreSum / positiveCount
+                if (bestHit == null || avgScore > bestHit.score) {
+                    bestHit = ContentTextHit(
+                        score = avgScore,
+                        matchStart = firstHitStart.coerceAtLeast(0),
+                        matchLength = firstHitLen.coerceAtLeast(1)
+                    )
+                }
+            }
+        }
+        return bestHit
     }
 
     /**

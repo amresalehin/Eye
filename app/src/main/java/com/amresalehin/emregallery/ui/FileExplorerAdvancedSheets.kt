@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -412,6 +413,22 @@ fun FileAdvancedSearchFilterBar(
             )
         }
         FileSearchFilterPill(
+            label = "Content",
+            selected = filter.searchContent,
+            onClick = {
+                val nextContent = !filter.searchContent
+                onFilterChange(
+                    filter.copy(
+                        searchContent = nextContent,
+                        foldersOnly = if (nextContent) false else filter.foldersOnly
+                    )
+                )
+            },
+            leadingIcon = Icons.Default.TextFields,
+            showClearOnSelected = true,
+            testTag = "files_search_pill_content"
+        )
+        FileSearchFilterPill(
             label = "Folders",
             selected = filter.foldersOnly,
             onClick = {
@@ -419,6 +436,7 @@ fun FileAdvancedSearchFilterBar(
                 onFilterChange(
                     filter.copy(
                         foldersOnly = nextFolders,
+                        searchContent = if (nextFolders) false else filter.searchContent,
                         category = if (nextFolders) null else filter.category
                     )
                 )
@@ -508,7 +526,7 @@ fun FileAdvancedSearchFilterBar(
             showClearOnSelected = true,
             testTag = "files_search_pill_regex"
         )
-        if (filter.hasActiveConstraints) {
+        if (filter.hasActiveConstraints || filter.searchContent) {
             FileSearchFilterPill(
                 label = "Reset",
                 selected = false,

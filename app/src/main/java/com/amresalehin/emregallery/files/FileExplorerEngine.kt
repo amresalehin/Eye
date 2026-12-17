@@ -1390,6 +1390,149 @@ object FileExplorerEngine {
         return searchAdvanced(scopePath, query, filter, maxResults)
     }
 
+    /**
+     * Full-storage Everything-speed content search backed by the persistent SQLite FTS4
+     * content index (`file_content_fts`), with zero global file-count cap.
+     *
+     * - Normal queries run in O(log N) via SQLite FTS4 `MATCH` + native `snippet(...)`.
+     * - Regex/wildcard queries stream directly over `file_content_fts` in SQLite without disk/ZIP/PDF re-parsing.
+     * - Automatically kicks off incremental full-storage background indexing if any files are still unindexed.
+     */
+    suspend fun searchFileContents(
+        context: Context,
+        rootPath: String,
+        scopePath: String,
+        query: String,
+        filter: FileSearchFilter,
+        excludePaths: Set<String> = emptySet(),
+        maxResults: Int = 500
+    ): List<FileContentMatch> {
+        val now = System.currentTimeMillis()
+        val compiled = FileExplorerSearchEngine.compile(query, filter, now)
+        val effFilter = compiled.effectiveFilter
+        if (!compiled.hasTextQuery || effFilter.foldersOnly) return emptyList()
+        if (!FileContentSearchEngine.isCategoryCompatibleWithContentSearch(effFilter.category)) {
+            return emptyList()
+        }
+
+        val db = FileExplorerDatabase.getInstance(context)
+        if (db.hasSyncedRoot(rootPath)) {
+            // Ensure background full-storage indexer is running for any new/modified/unindexed files
+            FileContentSearchEngine.startBackgroundIndexing(context, rootPath)
+
+            coroutineContext.ensureActive()
+            val contentFtsExpr = FileExplorerSearchEngine.buildContentFtsExpression(compiled)
+            val recentCutoff = now - RECENT_WINDOW_MILLIS
+
+            val rawMatches = if (!contentFtsExpr.isNullOrBlank()) {
+                val ftsHits = db.searchIndexedContentsFts(
+                    rootPath = rootPath,
+                    scopePath = scopePath,
+                    includeSubfolders = effFilter.includeSubfolders,
+                    hints = compiled.sqlHints,
+                    ftsExpression = contentFtsExpr,
+                    largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
+                    recentCutoffMillis = recentCutoff,
+                    limit = maxResults
+                )
+                if (ftsHits.isNotEmpty() || compiled.pathExcludes.isEmpty()) {
+                    ftsHits
+                } else {
+                    ftsHits
+                }
+            } else {
+                db.scanIndexedContentsInDb(
+                    rootPath = rootPath,
+                    scopePath = scopePath,
+                    includeSubfolders = effFilter.includeSubfolders,
+                    hints = compiled.sqlHints,
+                    compiled = compiled,
+                    largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
+                    recentCutoffMillis = recentCutoff,
+                    limit = maxResults
+                )
+            }
+
+            // Apply pathExcludes and excludePaths cleanly
+            return rawMatches.filter { match ->
+                if (match.entry.path in excludePaths) return@filter false
+                FileExplorerSearchEngine.matchesStructuredFilter(match.entry, compiled, now)
+            }
+        }
+
+        // Fallback before initial root sync finishes: live scan of current folder/scope
+        val candidates = collectLiveContentCandidates(scopePath, compiled, maxCandidates = 2_000, nowMillis = now)
+        val filteredCandidates = if (excludePaths.isEmpty()) {
+            candidates
+        } else {
+            candidates.filter { it.path !in excludePaths }
+        }
+        if (filteredCandidates.isEmpty()) return emptyList()
+
+        return FileContentSearchEngine.searchCandidates(
+            candidates = filteredCandidates,
+            compiled = compiled,
+            maxResults = maxResults,
+            nowMillis = now
+        )
+    }
+
+    private suspend fun collectLiveContentCandidates(
+        scopePath: String,
+        compiled: FileExplorerSearchEngine.CompiledFileSearch,
+        maxCandidates: Int,
+        nowMillis: Long
+    ): List<FileEntry> {
+        val root = File(scopePath)
+        if (!root.exists() || !root.isDirectory) return emptyList()
+        val effFilter = compiled.effectiveFilter
+        if (!effFilter.includeSubfolders) {
+            return root.listFiles().orEmpty()
+                .asSequence()
+                .filter { !it.isDirectory && (effFilter.showHidden || !it.name.startsWith(".")) }
+                .map { toFileEntry(it, computeChildCount = false) }
+                .filter {
+                    FileContentSearchEngine.isContentSearchable(it) &&
+                        FileExplorerSearchEngine.matchesStructuredFilter(it, compiled, nowMillis)
+                }
+                .sortedByDescending { it.lastModifiedMillis }
+                .take(maxCandidates)
+                .toList()
+        }
+
+        val out = ArrayList<FileEntry>(minOf(maxCandidates, 256))
+        val visited = HashSet<String>()
+        val stack = ArrayDeque<File>()
+        if (FileExplorerHardening.isSafeToTraverse(root, visited)) {
+            stack.addLast(root)
+        }
+        var seen = 0
+        while (stack.isNotEmpty() && out.size < maxCandidates) {
+            coroutineContext.ensureActive()
+            val dir = stack.removeFirst()
+            val children = dir.listFiles() ?: continue
+            for (child in children) {
+                if ((seen++ and 31) == 0) coroutineContext.ensureActive()
+                if (!effFilter.showHidden && child.name.startsWith(".")) continue
+                if (child.isDirectory) {
+                    if (!shouldSkipSystemDir(child) && FileExplorerHardening.isSafeToTraverse(child, visited)) {
+                        stack.addLast(child)
+                    }
+                } else {
+                    val entry = toFileEntry(child, computeChildCount = false)
+                    if (FileContentSearchEngine.isContentSearchable(entry) &&
+                        FileExplorerSearchEngine.matchesStructuredFilter(entry, compiled, nowMillis)
+                    ) {
+                        out.add(entry)
+                        if (out.size >= maxCandidates) break
+                    }
+                }
+            }
+        }
+        out.sortByDescending { it.lastModifiedMillis }
+        return out
+    }
+
     suspend fun scanCategoryFiles(
         rootPath: String,
         category: FileCategory,

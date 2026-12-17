@@ -502,10 +502,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     // Home; its Home visibility may be turned off again after this scan.
                     existingMedia = emptyList()
                 )
-                val currentUris = mediaState.value.media.mapTo(HashSet()) { it.uri }
                 hiddenFolderMediaByPath.update { cached ->
                     if (cached.containsKey(key)) cached
-                    else cached + (key to scanned.filterNot { it.uri in currentUris })
+                    else cached + (key to scanned)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

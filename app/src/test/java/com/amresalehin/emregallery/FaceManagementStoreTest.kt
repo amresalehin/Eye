@@ -60,7 +60,7 @@ class FaceManagementStoreTest {
 
         val aliceFaces = store.facesForCluster(pAlice, BuffaloLFaceEngine.ENGINE_ID)
         assertEquals(3, aliceFaces.size)
-        assertEquals(1, store.visiblePeople(BuffaloLFaceEngine.ENGINE_ID).size)
+        assertEquals(1, store.personSummaries(engineId = BuffaloLFaceEngine.ENGINE_ID).size)
     }
 
     @Test

@@ -776,6 +776,7 @@ fun HomeViewOptionsBottomSheet(
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
+                        .weight(1f)
                         .height(48.dp)
                         .testTag("reset_view_options_button")
                 ) {

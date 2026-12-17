@@ -801,8 +801,6 @@ fun HomeViewOptionsBottomSheet(
                         )
                     }
                 }
-
-                }
             }
         }
     }

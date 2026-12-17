@@ -1215,7 +1215,6 @@ private fun ZipBrowserContent(
                             }
                         }
                     }
-                    }
                 }
             }
         }
@@ -1400,6 +1399,7 @@ private fun ApkInspectorContent(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

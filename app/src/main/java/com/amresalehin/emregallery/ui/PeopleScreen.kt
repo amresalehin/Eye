@@ -97,7 +97,8 @@ fun PeopleScreen(
     isVisible: Boolean = true,
     gridColumns: Int = 3,
     gridStyle: String = "square",
-    onOpenPersonMedia: ((MediaItem, List<MediaItem>) -> Unit)? = null
+    onOpenPersonMedia: ((MediaItem, List<MediaItem>) -> Unit)? = null,
+    isMediaCatalogReady: Boolean = true
 ) {
     val context = LocalContext.current
     val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
@@ -459,12 +460,19 @@ fun PeopleScreen(
     }
 
     val hasLoadedMediaIndex = lastAppliedMediaSignature != Int.MIN_VALUE
-    val visiblePeople = remember(allPeople, personMediaIndex, photoByUri, hasLoadedMediaIndex) {
+    val visiblePeople = remember(
+        allPeople,
+        personMediaIndex,
+        photoByUri,
+        hasLoadedMediaIndex,
+        isMediaCatalogReady
+    ) {
         resolveVisiblePeopleSummaries(
             allPeople = allPeople,
             personMediaIndex = personMediaIndex,
             availableUris = photoByUri.keys,
-            hasLoadedMediaIndex = hasLoadedMediaIndex
+            hasLoadedMediaIndex = hasLoadedMediaIndex,
+            isMediaCatalogReady = isMediaCatalogReady
         ).sortedWith(compareByDescending<PersonSummary> { it.faceCount }
             .thenBy { it.displayName.lowercase(Locale.getDefault()) })
     }

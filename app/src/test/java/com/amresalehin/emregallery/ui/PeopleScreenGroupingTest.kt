@@ -178,6 +178,41 @@ class PeopleScreenGroupingTest {
         assertEquals(listOf("p1", "n1", "n2", "u2", "u1"), asc.map { it.id })
     }
 
+
+    @Test
+    fun resolveVisiblePeopleKeepsCachedPeopleAndCoversUntilMediaCatalogIsReady() {
+        val named = person("named", "Alice", 12, named = true).copy(
+            sampleUri = "content://media/older-named-sample",
+            portraitUri = "content://media/older-named-cover",
+            portraitFaceIndex = 4
+        )
+        val unnamed = person("unnamed", "", 5, named = false).copy(
+            sampleUri = "content://media/older-unnamed-sample",
+            portraitUri = "content://media/older-unnamed-cover",
+            portraitFaceIndex = 2
+        )
+
+        val resolved = resolveVisiblePeopleSummaries(
+            allPeople = listOf(named, unnamed),
+            personMediaIndex = emptyMap(),
+            availableUris = setOf("content://media/recent-only"),
+            hasLoadedMediaIndex = true,
+            isMediaCatalogReady = false
+        )
+
+        assertEquals(listOf("named", "unnamed"), resolved.map { it.id })
+        assertEquals(listOf(12, 5), resolved.map { it.faceCount })
+        assertEquals(
+            listOf("content://media/older-named-sample", "content://media/older-unnamed-sample"),
+            resolved.map { it.sampleUri }
+        )
+        assertEquals(
+            listOf("content://media/older-named-cover", "content://media/older-unnamed-cover"),
+            resolved.map { it.portraitUri }
+        )
+        assertEquals(listOf(4, 2), resolved.map { it.portraitFaceIndex })
+    }
+
     @Test
     fun resolveVisiblePeopleKeepsSmallUnnamedGroupsAndUsesUniqueVisiblePhotoCount() {
         val people = listOf(

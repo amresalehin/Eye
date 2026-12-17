@@ -124,9 +124,13 @@ internal fun resolveVisiblePeopleSummaries(
     allPeople: List<PersonSummary>,
     personMediaIndex: Map<String, PersonMediaIndex>,
     availableUris: Set<String>,
-    hasLoadedMediaIndex: Boolean
+    hasLoadedMediaIndex: Boolean,
+    isMediaCatalogReady: Boolean = true
 ): List<PersonSummary> {
     if (allPeople.isEmpty()) return emptyList()
+    // Keep every cached identity and its persisted cover URI while the gallery is still
+    // exposing only its fast recent-media preview. Reconciliation resumes with the full catalogue.
+    if (!isMediaCatalogReady) return allPeople
     return allPeople.mapNotNull { person ->
         val index = personMediaIndex[person.id]
         val photoCount = when {

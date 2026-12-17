@@ -39,6 +39,8 @@ data class MediaLibraryState(
     val media: List<MediaItem> = emptyList(),
     val lockedVaultItems: List<MediaItem> = emptyList(),
     val loading: Boolean = false,
+    /** True only after the complete cached catalogue or a successful live sync is published. */
+    val isCatalogReady: Boolean = false,
     val isRefreshing: Boolean = false,
     val mediaLoadError: Boolean = false,
     val hasMoreMedia: Boolean = false,
@@ -201,13 +203,18 @@ class GalleryMediaLoader(
                 legacy
             }
 
-            if (!hasCompletedLiveSync && cachedCatalog.isNotEmpty() && cachedCatalog.size > mediaStoreItems.size) {
-                mediaStoreItems = cachedCatalog
+            if (!hasCompletedLiveSync && cachedCatalog.isNotEmpty()) {
+                if (cachedCatalog.size > mediaStoreItems.size) {
+                    mediaStoreItems = cachedCatalog
+                }
+                // The fast recent slice is only a first-frame preview. People filtering may
+                // discard valid identities until the full persisted catalogue is available.
                 _state.update {
                     it.copy(
                         media = combinedMedia(),
                         loading = false,
-                        mediaLoadError = false
+                        mediaLoadError = false,
+                        isCatalogReady = true
                     )
                 }
             }
@@ -331,7 +338,8 @@ class GalleryMediaLoader(
                 hasMoreMedia = false,
                 isLoadingMoreMedia = false,
                 isHydratingMediaOutline = false,
-                autoLoadBlockedDestination = null
+                autoLoadBlockedDestination = null,
+                isCatalogReady = true
             )
         }
         true

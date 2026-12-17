@@ -124,6 +124,7 @@ fun GalleryDestinationHost(
         PersistentPeopleHost(
             peopleVisible = baseDestination == Destination.PEOPLE,
             peopleMedia = visibleMediaState.peopleMedia.ifEmpty { visibleMediaState.homeVisibleMedia },
+            isMediaCatalogReady = visibleMediaState.peopleMediaReady,
             activePersonId = navState.activePersonId,
             viewModel = viewModel,
             onOpenInViewer = onOpenInViewer,
@@ -644,6 +645,7 @@ private fun PersistentFilesHost(
 private fun PersistentPeopleHost(
     peopleVisible: Boolean,
     peopleMedia: List<MediaItem>,
+    isMediaCatalogReady: Boolean,
     activePersonId: String?,
     viewModel: GalleryViewModel,
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
@@ -663,6 +665,7 @@ private fun PersistentPeopleHost(
             media = peopleMedia,
             initialPersonId = activePersonId,
             isVisible = peopleVisible,
+            isMediaCatalogReady = isMediaCatalogReady,
             gridColumns = homeAndCollections.home.gridColumns,
             gridStyle = homeAndCollections.home.gridStyle,
             onBack = {

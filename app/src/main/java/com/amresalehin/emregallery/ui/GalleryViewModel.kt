@@ -29,7 +29,8 @@ data class VisibleMediaUiState(
     val visibleMediaForCurrentFilter: List<MediaItem> = emptyList(),
     val visibleMediaLoading: Boolean = false,
     val folderCollectionLoading: Boolean = false,
-    val peopleMedia: List<MediaItem> = emptyList()
+    val peopleMedia: List<MediaItem> = emptyList(),
+    val peopleMediaReady: Boolean = false
 )
 
 private data class VisibleFilterInputs(
@@ -322,18 +323,25 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             combine(
                 combine(
                     navigationState.map { it.hasOpenedPeopleScreen }.distinctUntilChanged(),
-                    mediaState.map { it.media },
+                    mediaState.map { it.media to it.isCatalogReady }.distinctUntilChanged(),
                     prefsSlices.collections
-                ) { hasOpenedPeople, media, collections -> Triple(hasOpenedPeople, media, collections) },
+                ) { hasOpenedPeople, mediaAndReadiness, collections ->
+                    Triple(hasOpenedPeople, mediaAndReadiness, collections)
+                },
                 prefsSlices.general.map { it.hiddenFolders }.distinctUntilChanged()
             ) { base, hiddenFolders -> base to hiddenFolders }
                 .collect { (base, hiddenFolders) ->
-                    val (hasOpenedPeople, media, collections) = base
+                    val (hasOpenedPeople, mediaAndReadiness, collections) = base
+                    val (media, isCatalogReady) = mediaAndReadiness
                     peopleFilterJob?.cancel()
                     if (!hasOpenedPeople) {
-                        _visibleMediaState.update { it.copy(peopleMedia = emptyList()) }
+                        _visibleMediaState.update {
+                            it.copy(peopleMedia = emptyList(), peopleMediaReady = false)
+                        }
                         return@collect
                     }
+                    // Do not let PeopleScreen interpret a partial or stale list as authoritative.
+                    _visibleMediaState.update { it.copy(peopleMediaReady = false) }
                     peopleFilterJob = launch {
                         val filtered = if (media.size <= 150) {
                             GalleryMediaFilter.filterStandardVisible(
@@ -354,7 +362,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                                 )
                             }
                         }
-                        _visibleMediaState.update { it.copy(peopleMedia = filtered) }
+                        _visibleMediaState.update {
+                            it.copy(peopleMedia = filtered, peopleMediaReady = isCatalogReady)
+                        }
                     }
                 }
         }

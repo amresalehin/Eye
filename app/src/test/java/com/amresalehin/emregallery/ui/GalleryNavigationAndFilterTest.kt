@@ -78,6 +78,45 @@ class GalleryNavigationAndFilterTest {
     }
 
     @Test
+    fun hiddenFoldersIsSeparateNavigationDestinationAndFolderOpenReturnsToIt() {
+        val controller = GalleryNavigationController()
+        controller.navigateTo(Destination.DEVICE_FOLDERS)
+        controller.navigateTo(Destination.HIDDEN_FOLDERS, rememberPrevious = false)
+
+        assertEquals(Destination.HIDDEN_FOLDERS, controller.current.destination)
+
+        controller.openDeviceFolder("Pictures/Private", Destination.HIDDEN_FOLDERS)
+        assertEquals("Pictures/Private", controller.current.albumFilter)
+        assertEquals(Destination.HIDDEN_FOLDERS, controller.current.albumFilterReturnDestination)
+        assertTrue(controller.current.isDeviceFolderCollection)
+
+        controller.performBackNavigation()
+        assertEquals(Destination.HIDDEN_FOLDERS, controller.current.destination)
+        assertNull(controller.current.albumFilter)
+        assertFalse(controller.current.isDeviceFolderCollection)
+    }
+
+    @Test
+    fun hiddenFolderDestinationFiltersItsSelectedDevicePath() {
+        val inHiddenFolder = mediaItem(20L, relativePath = "Pictures/Private")
+        val inOtherFolder = mediaItem(21L, relativePath = "DCIM/Camera")
+
+        val filtered = GalleryMediaFilter.filterVisibleMedia(
+            media = listOf(inHiddenFolder, inOtherFolder),
+            hidden = emptySet(),
+            inBin = emptySet(),
+            archive = emptySet(),
+            favourites = emptySet(),
+            albumFilter = "Pictures/Private",
+            albumFilterReturnDestination = Destination.HIDDEN_FOLDERS,
+            customAlbums = emptyList(),
+            isDeviceFolderCollection = false
+        )
+
+        assertEquals(listOf(inHiddenFolder), filtered)
+    }
+
+    @Test
     fun backNavigationClearsSelectionBeforePoppingDestination() {
         val controller = GalleryNavigationController()
         controller.navigateTo(Destination.ALBUMS)

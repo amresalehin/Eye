@@ -220,7 +220,8 @@ fun GalleryApp(
         val filter = navState.albumFilter
         if (filter == null ||
             navState.isDeviceFolderCollection ||
-            navState.albumFilterReturnDestination == Destination.DEVICE_FOLDERS
+            navState.albumFilterReturnDestination == Destination.DEVICE_FOLDERS ||
+            navState.albumFilterReturnDestination == Destination.HIDDEN_FOLDERS
         ) {
             null
         } else {

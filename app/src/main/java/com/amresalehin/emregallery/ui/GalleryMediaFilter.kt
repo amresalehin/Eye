@@ -87,7 +87,9 @@ object GalleryMediaFilter {
         hiddenFolders: Set<String> = emptySet()
     ): List<MediaItem> {
         val nowCutoff = nowMillis - RECENTLY_ADDED_WINDOW_MILLIS
-        val isFolderScope = isDeviceFolderCollection || albumFilterReturnDestination == Destination.DEVICE_FOLDERS
+        val isFolderScope = isDeviceFolderCollection ||
+            albumFilterReturnDestination == Destination.DEVICE_FOLDERS ||
+            albumFilterReturnDestination == Destination.HIDDEN_FOLDERS
         // Resolve the custom album once (O(M)) instead of scanning customAlbums for every media item (O(N*M)).
         val matchedCustomAlbum = if (!isFolderScope && albumFilter != null && albumFilter !in SPECIAL_FILTER_KEYS) {
             customAlbums.firstOrNull {
@@ -203,7 +205,7 @@ object GalleryMediaFilter {
         isDeviceFolderCollection: Boolean
     ): String? = when {
         isDeviceFolderCollection && albumFilter != null -> "folder"
-        albumFilter != null && albumFilterReturnDestination == Destination.DEVICE_FOLDERS -> "folder"
+        albumFilter != null && albumFilterReturnDestination in setOf(Destination.DEVICE_FOLDERS, Destination.HIDDEN_FOLDERS) -> "folder"
         activeCustomAlbum != null -> "album"
         else -> null
     }
@@ -214,7 +216,7 @@ object GalleryMediaFilter {
         albumFilterReturnDestination: Destination,
         isDeviceFolderCollection: Boolean
     ): String? {
-        if (isDeviceFolderCollection || albumFilterReturnDestination == Destination.DEVICE_FOLDERS) {
+        if (isDeviceFolderCollection || albumFilterReturnDestination in setOf(Destination.DEVICE_FOLDERS, Destination.HIDDEN_FOLDERS)) {
             return albumFilter
         }
         return activeCustomAlbum?.fullPath ?: when (albumFilter) {

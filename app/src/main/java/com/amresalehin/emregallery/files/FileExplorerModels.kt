@@ -248,3 +248,13 @@ data class QuickBookmark(
     val path: String,
     val isCustom: Boolean = false
 )
+
+@Immutable
+data class TextFileChunk(
+    val text: String,
+    val startOffset: Long,
+    val endOffset: Long,
+    val totalBytes: Long,
+    val hasMore: Boolean,
+    val isFullFile: Boolean
+)

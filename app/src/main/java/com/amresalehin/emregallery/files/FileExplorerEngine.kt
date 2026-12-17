@@ -27,6 +27,7 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
@@ -57,6 +58,7 @@ object FileExplorerEngine {
     private const val SQLITE_INDEX_FRESHNESS_MS = 5L * 60L * 1000L // 5 minutes
     private const val SEARCH_INDEX_MAX_ENTRIES = 150_000
     const val MAX_TEXT_EDITOR_BYTES = 512L * 1024L // 512 KB safe inline editor cap
+    const val LARGE_TEXT_CHUNK_BYTES = 128 * 1024 // 128 KB page size for large text files
 
     // Aligned with FileExplorerHardening.RICH_MIME_TYPES (includes all camera RAW & modern image formats)
     private val IMAGE_EXTENSIONS = setOf(
@@ -1981,6 +1983,141 @@ object FileExplorerEngine {
             error("File is larger than 512 KB; open with an external editor")
         }
         file.readText(Charsets.UTF_8)
+    }
+
+    /**
+     * Reads a text file either in full (when <= [MAX_TEXT_EDITOR_BYTES] at offset 0 with default
+     * page size) or as a UTF-8-safe, newline-aligned chunk for arbitrarily large files.
+     */
+    fun readTextChunk(
+        path: String,
+        offset: Long = 0L,
+        maxBytes: Int = LARGE_TEXT_CHUNK_BYTES
+    ): Result<TextFileChunk> = runCatching {
+        val file = File(path)
+        if (!file.exists() || !file.isFile) error("File not found")
+        val totalBytes = file.length()
+        if (totalBytes <= 0L) {
+            return@runCatching TextFileChunk(
+                text = "",
+                startOffset = 0L,
+                endOffset = 0L,
+                totalBytes = 0L,
+                hasMore = false,
+                isFullFile = true
+            )
+        }
+
+        val safeOffset = offset.coerceIn(0L, totalBytes)
+        val requestedBytes = maxBytes.coerceAtLeast(16)
+        if (safeOffset == 0L && totalBytes <= MAX_TEXT_EDITOR_BYTES && maxBytes >= LARGE_TEXT_CHUNK_BYTES) {
+            return@runCatching TextFileChunk(
+                text = file.readText(Charsets.UTF_8),
+                startOffset = 0L,
+                endOffset = totalBytes,
+                totalBytes = totalBytes,
+                hasMore = false,
+                isFullFile = true
+            )
+        }
+
+        if (safeOffset >= totalBytes) {
+            return@runCatching TextFileChunk(
+                text = "",
+                startOffset = totalBytes,
+                endOffset = totalBytes,
+                totalBytes = totalBytes,
+                hasMore = false,
+                isFullFile = false
+            )
+        }
+
+        val toRead = minOf(totalBytes - safeOffset, requestedBytes.toLong()).toInt()
+        val buffer = ByteArray(toRead)
+        var bytesRead = 0
+        RandomAccessFile(file, "r").use { raf ->
+            raf.seek(safeOffset)
+            while (bytesRead < toRead) {
+                val read = raf.read(buffer, bytesRead, toRead - bytesRead)
+                if (read <= 0) break
+                bytesRead += read
+            }
+        }
+
+        if (bytesRead <= 0) {
+            return@runCatching TextFileChunk(
+                text = "",
+                startOffset = safeOffset,
+                endOffset = safeOffset,
+                totalBytes = totalBytes,
+                hasMore = safeOffset < totalBytes,
+                isFullFile = false
+            )
+        }
+
+        val reachedEof = safeOffset + bytesRead >= totalBytes
+        var leadingSkip = 0
+        if (safeOffset > 0L) {
+            while (leadingSkip < bytesRead && leadingSkip < 3 && (buffer[leadingSkip].toInt() and 0xC0) == 0x80) {
+                leadingSkip++
+            }
+        }
+
+        var validEnd = if (reachedEof) {
+            bytesRead
+        } else {
+            trimIncompleteTrailingUtf8(buffer, leadingSkip, bytesRead)
+        }
+
+        if (!reachedEof) {
+            val minLineSnap = leadingSkip + (validEnd - leadingSkip) / 2
+            var idx = validEnd - 1
+            while (idx >= minLineSnap) {
+                if (buffer[idx] == '\n'.code.toByte()) {
+                    validEnd = idx + 1
+                    break
+                }
+                idx--
+            }
+        }
+
+        if (validEnd <= leadingSkip) {
+            leadingSkip = 0
+            validEnd = bytesRead
+        }
+
+        val actualStart = safeOffset + leadingSkip
+        val actualEnd = safeOffset + validEnd
+        TextFileChunk(
+            text = String(buffer, leadingSkip, validEnd - leadingSkip, Charsets.UTF_8),
+            startOffset = actualStart,
+            endOffset = actualEnd,
+            totalBytes = totalBytes,
+            hasMore = actualEnd < totalBytes,
+            isFullFile = false
+        )
+    }
+
+    private fun trimIncompleteTrailingUtf8(buffer: ByteArray, start: Int, end: Int): Int {
+        if (end <= start) return end
+        val scanFloor = maxOf(start, end - 4)
+        var i = end - 1
+        while (i >= scanFloor) {
+            val b = buffer[i].toInt() and 0xFF
+            if ((b and 0xC0) != 0x80) {
+                val expectedLength = when {
+                    (b and 0x80) == 0x00 -> 1
+                    (b and 0xE0) == 0xC0 -> 2
+                    (b and 0xF0) == 0xE0 -> 3
+                    (b and 0xF8) == 0xF0 -> 4
+                    else -> 1
+                }
+                val available = end - i
+                return if (available < expectedLength && i > start) i else end
+            }
+            i--
+        }
+        return end
     }
 
     fun writeTextFile(path: String, content: String): Result<Unit> = runCatching {

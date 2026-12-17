@@ -422,4 +422,77 @@ class FileExplorerEngineTest {
         assertEquals(650, scanned.size)
     }
 
+
+    @Test
+    fun readTextChunkLoadsSmallFileInFull() {
+        val file = tempFolder.newFile("small.txt")
+        val expected = "Hello world\nSecond line\n"
+        file.writeText(expected, Charsets.UTF_8)
+
+        val chunk = FileExplorerEngine.readTextChunk(file.absolutePath).getOrThrow()
+        assertTrue(chunk.isFullFile)
+        assertFalse(chunk.hasMore)
+        assertEquals(0L, chunk.startOffset)
+        assertEquals(file.length(), chunk.endOffset)
+        assertEquals(file.length(), chunk.totalBytes)
+        assertEquals(expected, chunk.text)
+    }
+
+    @Test
+    fun readTextChunkPagesFilesLargerThan512KbWithoutDataLoss() {
+        val file = tempFolder.newFile("large_log.log")
+        val sb = StringBuilder()
+        // ~650 KB of structured log lines (> 512 KB MAX_TEXT_EDITOR_BYTES)
+        for (i in 1..10_000) {
+            sb.append("2026-12-17T10:00:00Z INFO [worker-$i] Processed event payload #$i successfully\n")
+        }
+        val expected = sb.toString()
+        file.writeText(expected, Charsets.UTF_8)
+        assertTrue(file.length() > FileExplorerEngine.MAX_TEXT_EDITOR_BYTES)
+
+        val reconstructed = StringBuilder()
+        var offset = 0L
+        var pages = 0
+        while (true) {
+            val chunk = FileExplorerEngine.readTextChunk(file.absolutePath, offset = offset).getOrThrow()
+            assertFalse(chunk.isFullFile)
+            assertTrue(chunk.endOffset > chunk.startOffset)
+            reconstructed.append(chunk.text)
+            pages++
+            if (!chunk.hasMore) {
+                assertEquals(file.length(), chunk.endOffset)
+                break
+            }
+            offset = chunk.endOffset
+        }
+
+        assertTrue(pages >= 5)
+        assertEquals(expected, reconstructed.toString())
+    }
+
+    @Test
+    fun readTextChunkPreservesMultiByteUtf8AcrossChunkBoundaries() {
+        val file = tempFolder.newFile("utf8_large.txt")
+        // Mix of 1-byte ASCII, 3-byte Bengali, and 4-byte emoji without newlines
+        val pattern = "Aবাংলা😀"
+        val expected = pattern.repeat(400)
+        file.writeText(expected, Charsets.UTF_8)
+
+        val reconstructed = StringBuilder()
+        var offset = 0L
+        while (true) {
+            val chunk = FileExplorerEngine.readTextChunk(
+                path = file.absolutePath,
+                offset = offset,
+                maxBytes = 65
+            ).getOrThrow()
+            assertFalse(chunk.text.contains('\uFFFD'))
+            reconstructed.append(chunk.text)
+            if (!chunk.hasMore) break
+            assertTrue(chunk.endOffset > offset)
+            offset = chunk.endOffset
+        }
+
+        assertEquals(expected, reconstructed.toString())
+    }
 }

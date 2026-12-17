@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -74,6 +76,7 @@ import com.amresalehin.emregallery.files.FileExplorerToolsEngine
 import com.amresalehin.emregallery.files.GanderBridge
 import com.amresalehin.emregallery.files.HexChunk
 import com.amresalehin.emregallery.files.PdfDocumentSession
+import com.amresalehin.emregallery.files.TextFileChunk
 import com.amresalehin.emregallery.files.UniversalFilePreviewEngine
 import com.amresalehin.emregallery.files.ZipEntryInfo
 import kotlinx.coroutines.Dispatchers
@@ -1484,6 +1487,37 @@ private fun HexViewerContent(
 
 // --- 6. Text / Code / CSV / JSON Viewer & Editor ---
 
+private const val LARGE_TEXT_MAX_LINE_SEGMENT_CHARS = 4096
+
+private fun splitForLargeTextViewer(
+    text: String,
+    maxSegmentChars: Int = LARGE_TEXT_MAX_LINE_SEGMENT_CHARS
+): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val result = ArrayList<String>()
+    var lineStart = 0
+    val len = text.length
+    while (lineStart <= len) {
+        val nextNewline = text.indexOf('\n', lineStart)
+        val lineEnd = if (nextNewline >= 0) nextNewline else len
+        val trimmedEnd = if (lineEnd > lineStart && text[lineEnd - 1] == '\r') lineEnd - 1 else lineEnd
+        val lineLength = trimmedEnd - lineStart
+        if (lineLength <= maxSegmentChars) {
+            result.add(text.substring(lineStart, trimmedEnd))
+        } else {
+            var segStart = lineStart
+            while (segStart < trimmedEnd) {
+                val segEnd = minOf(segStart + maxSegmentChars, trimmedEnd)
+                result.add(text.substring(segStart, segEnd))
+                segStart = segEnd
+            }
+        }
+        if (nextNewline < 0) break
+        lineStart = nextNewline + 1
+    }
+    return result
+}
+
 @Composable
 private fun TextEditorContent(
     entry: FileEntry,
@@ -1497,17 +1531,30 @@ private fun TextEditorContent(
     var loadError by remember(entry.path) { mutableStateOf<String?>(null) }
     var savedText by remember(entry.path) { mutableStateOf("") }
     var content by remember(entry.path) { mutableStateOf("") }
+    var currentChunk by remember(entry.path) { mutableStateOf<TextFileChunk?>(null) }
+    var pageStartOffsets by remember(entry.path) { mutableStateOf(listOf(0L)) }
+    var pageIndex by remember(entry.path) { mutableIntStateOf(0) }
     var showSearchBar by remember(entry.path) { mutableStateOf(false) }
     var searchQuery by remember(entry.path) { mutableStateOf("") }
     var formatError by remember(entry.path) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(entry.path) {
+    val currentOffset = pageStartOffsets.getOrElse(pageIndex) { 0L }
+    val largeTextListState = rememberLazyListState()
+
+    LaunchedEffect(entry.path, currentOffset) {
         loading = true
         loadError = null
-        withContext(Dispatchers.IO) { FileExplorerEngine.readTextFile(entry.path) }
-            .onSuccess { text ->
-                savedText = text
-                content = text
+        formatError = null
+        withContext(Dispatchers.IO) {
+            FileExplorerEngine.readTextChunk(entry.path, offset = currentOffset)
+        }
+            .onSuccess { chunk ->
+                currentChunk = chunk
+                savedText = chunk.text
+                content = chunk.text
+                if (!chunk.isFullFile) {
+                    largeTextListState.scrollToItem(0)
+                }
             }
             .onFailure { err ->
                 loadError = err.message ?: "Unable to read text file."
@@ -1515,7 +1562,10 @@ private fun TextEditorContent(
         loading = false
     }
 
-    val hasChanges = !loading && loadError == null && content != savedText
+    val isLargePagedMode = currentChunk?.let { !it.isFullFile }
+        ?: (entry.sizeBytes > FileExplorerEngine.MAX_TEXT_EDITOR_BYTES)
+    val canEditInline = entry.canWrite && !isLargePagedMode
+    val hasChanges = !loading && loadError == null && canEditInline && content != savedText
     val isJson = entry.extension.equals("json", ignoreCase = true) || entry.name.endsWith(".json", ignoreCase = true)
     val isCsv = entry.extension.equals("csv", ignoreCase = true) || entry.extension.equals("tsv", ignoreCase = true)
     var showCsvTable by remember(entry.path) { mutableStateOf(isCsv) }
@@ -1527,6 +1577,9 @@ private fun TextEditorContent(
         } else {
             emptyList()
         }
+    }
+    val largeTextLines = remember(content, isLargePagedMode) {
+        if (isLargePagedMode) splitForLargeTextViewer(content) else emptyList()
     }
     val lineCount = remember(content) { if (content.isEmpty()) 0 else content.count { it == '\n' } + 1 }
     val matchCount = remember(content, searchQuery) {
@@ -1545,11 +1598,16 @@ private fun TextEditorContent(
         }
     }
 
+    val activeChunk = currentChunk
+
     FileViewerFloatingScaffold(
         title = entry.name,
         subtitle = when {
             loading -> "Loading…"
             loadError != null -> formatBytes(entry.sizeBytes)
+            isLargePagedMode && activeChunk != null -> {
+                "Page ${pageIndex + 1} · ${formatBytes(activeChunk.startOffset)}–${formatBytes(activeChunk.endOffset)} / ${formatBytes(activeChunk.totalBytes)}"
+            }
             else -> buildString {
                 append("$lineCount lines · ${content.length} chars")
                 if (hasChanges) append(" · Unsaved")
@@ -1557,7 +1615,7 @@ private fun TextEditorContent(
         },
         subtitleColor = if (hasChanges) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         onBack = onBack,
-        badge = if (!entry.canWrite) {
+        badge = if (!canEditInline) {
             {
                 Surface(
                     shape = CircleShape,
@@ -1575,7 +1633,7 @@ private fun TextEditorContent(
                             tint = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         Text(
-                            text = "Read-only",
+                            text = if (isLargePagedMode) "Large file · Read-only" else "Read-only",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
@@ -1592,12 +1650,16 @@ private fun TextEditorContent(
                     IconButton(onClick = { showCsvTable = !showCsvTable }, modifier = Modifier.size(38.dp)) {
                         Icon(
                             imageVector = if (showCsvTable) Icons.Default.Edit else Icons.Default.GridView,
-                            contentDescription = if (showCsvTable) "Edit raw text" else "Table preview",
+                            contentDescription = if (showCsvTable) {
+                                if (canEditInline) "Edit raw text" else "View raw text"
+                            } else {
+                                "Table preview"
+                            },
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
-                if (isJson && entry.canWrite) {
+                if (isJson && canEditInline) {
                     IconButton(
                         onClick = {
                             formatError = null
@@ -1617,14 +1679,50 @@ private fun TextEditorContent(
             IconButton(onClick = onOpenExternal, modifier = Modifier.size(38.dp)) {
                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open externally", modifier = Modifier.size(20.dp))
             }
-            if (!loading && loadError == null && entry.canWrite && hasChanges) {
+            if (!loading && loadError == null && canEditInline && hasChanges) {
                 FloatingPillActionButton(
                     label = "Save",
                     icon = Icons.Default.Check,
                     onClick = { onSave(content) { savedText = content } }
                 )
             }
-        }
+        },
+        bottomBar = if (!loading && loadError == null && isLargePagedMode && activeChunk != null) {
+            {
+                val progressPercent = if (activeChunk.totalBytes <= 0L) {
+                    100
+                } else {
+                    ((activeChunk.endOffset * 100L) / activeChunk.totalBytes).toInt().coerceIn(0, 100)
+                }
+                TextButton(
+                    enabled = pageIndex > 0,
+                    onClick = { pageIndex = (pageIndex - 1).coerceAtLeast(0) }
+                ) {
+                    Icon(Icons.Default.KeyboardArrowLeft, contentDescription = null)
+                    Text("Prev")
+                }
+                Text(
+                    text = "Page ${pageIndex + 1} · $progressPercent%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                )
+                TextButton(
+                    enabled = activeChunk.hasMore,
+                    onClick = {
+                        val nextOffset = activeChunk.endOffset
+                        val nextIdx = pageIndex + 1
+                        if (nextIdx >= pageStartOffsets.size) {
+                            pageStartOffsets = pageStartOffsets + nextOffset
+                        }
+                        pageIndex = nextIdx
+                    }
+                ) {
+                    Text("Next")
+                    Icon(Icons.Default.KeyboardArrowRight, contentDescription = null)
+                }
+            }
+        } else null
     ) { contentPadding ->
         Column(
             modifier = Modifier
@@ -1663,7 +1761,9 @@ private fun TextEditorContent(
                                     onValueChange = { searchQuery = it },
                                     singleLine = true,
                                     shape = CircleShape,
-                                    placeholder = { Text("Find in file…") },
+                                    placeholder = {
+                                        Text(if (isLargePagedMode) "Find in current page…" else "Find in file…")
+                                    },
                                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                                     trailingIcon = {
                                         if (searchQuery.isNotEmpty()) {
@@ -1764,16 +1864,63 @@ private fun TextEditorContent(
                                 }
                             }
                         }
+                    } else if (isLargePagedMode) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    start = 14.dp,
+                                    end = 14.dp,
+                                    top = 6.dp,
+                                    bottom = contentPadding.calculateBottomPadding()
+                                )
+                        ) {
+                            SelectionContainer {
+                                LazyColumn(
+                                    state = largeTextListState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    itemsIndexed(largeTextLines) { _, line ->
+                                        val isMatch = searchQuery.isNotEmpty() && line.contains(searchQuery, ignoreCase = true)
+                                        Text(
+                                            text = if (line.isEmpty()) " " else line,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 13.sp,
+                                                lineHeight = 19.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(
+                                                    color = if (isMatch) {
+                                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                                    } else {
+                                                        Color.Transparent
+                                                    },
+                                                    shape = RoundedCornerShape(4.dp)
+                                                )
+                                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         OutlinedTextField(
                             value = content,
                             onValueChange = {
-                                if (entry.canWrite) {
+                                if (canEditInline) {
                                     content = it
                                     formatError = null
                                 }
                             },
-                            readOnly = !entry.canWrite,
+                            readOnly = !canEditInline,
                             shape = RoundedCornerShape(20.dp),
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 fontFamily = FontFamily.Monospace,

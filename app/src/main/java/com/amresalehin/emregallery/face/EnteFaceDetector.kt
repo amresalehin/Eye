@@ -49,7 +49,6 @@ class EnteFaceDetector(
 
     companion object {
         const val INPUT_SIZE = EnteFaceConstants.DETECT_SIZE // 640
-        private const val MAX_CANDIDATES = 500
         private const val MAX_OUTPUT_FACES = 100
 
         /**

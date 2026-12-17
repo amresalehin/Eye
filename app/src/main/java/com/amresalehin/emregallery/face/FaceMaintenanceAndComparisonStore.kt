@@ -2,21 +2,9 @@ package com.amresalehin.emregallery.face
 
 import android.content.ContentValues
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import android.graphics.RectF
 import android.net.Uri
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.abs
-import kotlin.math.sqrt
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 
 internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterStore) {
 
@@ -516,78 +504,4 @@ internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterS
         }
     }
 
-
-    /**
-     * Remember that a named identity was rejected for each face in an unknown-face group.
-     * The source ID format intentionally matches FaceIngestionStore so later recognition
-     * passes also exclude the rejected person for these observations.
-     */
-    @Synchronized
-    fun rejectUnknownFaceIdentityMatch(
-        faces: Collection<Pair<String, Int>>,
-        personId: String,
-        engineId: String
-    ): Int {
-        if (personId.isBlank() || engineId.isBlank()) return 0
-        val uniqueFaces = faces.distinct()
-        if (uniqueFaces.isEmpty()) return 0
-
-        val db = store.writableDatabase
-        var recorded = 0
-        db.beginTransaction()
-        try {
-            for ((mediaUri, faceIndex) in uniqueFaces) {
-                val sourceId = "$engineId#$mediaUri#$faceIndex"
-                store.dbHelpers.recordFeedback(
-                    db = db,
-                    type = "REJECTED_MATCH",
-                    sourceId = sourceId,
-                    targetId = personId,
-                    engineId = engineId
-                )
-                recorded++
-            }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
-        return recorded
-    }
-
-    /**
-     * Load persisted rejected identity pairs for the supplied observations.
-     * Queries are chunked to remain below SQLite's bind-parameter limit on large libraries.
-     */
-    fun getRejectedUnknownFaceIdentityMatches(
-        faces: Collection<Pair<String, Int>>,
-        engineId: String
-    ): Map<Pair<String, Int>, Set<String>> {
-        if (engineId.isBlank() || faces.isEmpty()) return emptyMap()
-
-        val requestedFaces = faces as? Set<Pair<String, Int>> ?: faces.toHashSet()
-        val prefix = "${engineId}#"
-        val result = LinkedHashMap<Pair<String, Int>, MutableSet<String>>()
-        val db = store.readableDatabase
-        // Single-pass scan over REJECTED_MATCH rows (typically tiny) avoids chunking thousands of
-        // unknown face keys into repeated SQL IN (...) clauses when opening the Unknown tab.
-        db.rawQuery(
-            """SELECT source_id, target_id FROM face_feedback
-               WHERE engine_id=? AND feedback_type='REJECTED_MATCH'""".trimIndent(),
-            arrayOf(engineId)
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                val sourceId = cursor.getString(0) ?: continue
-                if (!sourceId.startsWith(prefix)) continue
-                val sep = sourceId.lastIndexOf('#')
-                if (sep <= prefix.length) continue
-                val mediaUri = sourceId.substring(prefix.length, sep)
-                val faceIndex = sourceId.substring(sep + 1).toIntOrNull() ?: continue
-                val face = mediaUri to faceIndex
-                if (face !in requestedFaces) continue
-                val targetId = cursor.getString(1) ?: continue
-                result.getOrPut(face) { linkedSetOf() }.add(targetId)
-            }
-        }
-        return result.mapValues { it.value.toSet() }
-    }
 }

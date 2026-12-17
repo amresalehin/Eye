@@ -1,22 +1,10 @@
 package com.amresalehin.emregallery.face
 
 import android.content.ContentValues
-import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import android.graphics.RectF
-import android.net.Uri
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.sqrt
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 
 internal class FaceReclusteringStore(private val store: FaceClusterStore) {
 
@@ -508,9 +496,6 @@ internal class FaceReclusteringStore(private val store: FaceClusterStore) {
     }
 
     @Synchronized
-    fun reclusterAll(maxDistance: Float = 0.60f): Int = reclusterAllSafely(maxDistance)
-
-    @Synchronized
     fun resetClustersOnly(engineId: String = BuffaloLFaceEngine.ENGINE_ID) = FaceProcessingCoordinator.withProcessing(
         operationId = "resetClustersOnly_${System.nanoTime()}",
         type = FaceProcessingOperation.FACE_DB_MUTATION,
@@ -534,32 +519,6 @@ internal class FaceReclusteringStore(private val store: FaceClusterStore) {
         } finally {
             db.endTransaction()
         }
-        store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
-    }
-
-    @Synchronized
-    fun clearAllFaceData() {
-        val db = store.writableDatabase
-        db.beginTransaction()
-        try {
-            db.delete("faces", null, null)
-            db.delete("clusters", null, null)
-            db.delete("people", null, null)
-            db.delete("face_feedback", null, null)
-            db.delete("review_suggestions", null, null)
-            db.delete("indexed_media", null, null)
-            db.delete("face_metrics_v2", null, null)
-            db.delete("grouping_state", null, null)
-            db.delete("dismissed_face_boxes", null, null)
-            db.delete("pet_detections", null, null)
-            db.delete("video_face_tracks", null, null)
-            db.delete("correction_history", null, null)
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
-        runCatching { com.amresalehin.emregallery.data.FaceThumbnailFetcher.clearAll(store.appContext) }
         store.cache.clearPeopleMemoryCache()
         FaceStoreEvents.notifyAllUpdated()
     }

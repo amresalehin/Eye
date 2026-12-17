@@ -6,7 +6,7 @@ import kotlin.math.sqrt
 
 /**
  * Dedicated vector math algorithms for face embeddings:
- * normalization, cosine distance, Euclidean distance, and byte buffer serialization.
+ * normalization, cosine distance, and byte buffer serialization.
  */
 object FaceVectorMath {
 
@@ -21,16 +21,6 @@ object FaceVectorMath {
         var similarity = 0f
         for (i in a.indices) similarity += a[i] * b[i]
         return (1f - similarity).coerceAtLeast(0f)
-    }
-
-    fun euclideanDistance(a: FloatArray, b: FloatArray): Float {
-        if (a.size != b.size) return Float.POSITIVE_INFINITY
-        var sum = 0.0
-        for (i in a.indices) {
-            val diff = (a[i] - b[i]).toDouble()
-            sum += diff * diff
-        }
-        return sqrt(sum).toFloat()
     }
 
     fun floatsToBytes(values: FloatArray): ByteArray {

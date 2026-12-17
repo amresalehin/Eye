@@ -1,9 +1,7 @@
 package com.amresalehin.emregallery.ui
 
-import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -18,24 +16,17 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -45,9 +36,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PhotoMapLocationCache
 import com.amresalehin.emregallery.data.PlaceLocationResolver
@@ -63,7 +51,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
@@ -72,7 +59,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.face.FaceProcessingCoordinator
 import com.amresalehin.emregallery.face.FaceProcessingOperation
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items as rowItems
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -85,7 +71,6 @@ import com.amresalehin.emregallery.face.FaceClusterSummary
 import com.amresalehin.emregallery.face.NamedPersonPrototype
 import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.face.RawFaceDetection
-import com.amresalehin.emregallery.face.ReviewSuggestion
 import com.amresalehin.emregallery.face.StoredFace
 import java.util.Locale
 
@@ -1943,11 +1928,6 @@ fun PeopleScreen(
             } else {
                 "People appearing together"
             },
-            subtitle = if (selectedPersonId != null) {
-                "Select one or more people appearing in the same photos"
-            } else {
-                "Select people to find photos where they appear together"
-            },
             allPeople = visiblePeople,
             pinnedPersonIds = pinnedIds,
             initialSelectedIds = initialSelection,
@@ -2206,7 +2186,6 @@ fun PeopleScreen(
     if (activeFacesToSplit != null && activeFacesToSplit.isNotEmpty()) {
         SplitIntoNewPersonDialog(
             title = "New person",
-            description = "",
             onDismiss = { facesToSplit = null },
             onConfirm = { newName ->
                 val keys = activeFacesToSplit

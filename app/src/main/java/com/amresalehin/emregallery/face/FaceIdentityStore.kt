@@ -1,20 +1,8 @@
 package com.amresalehin.emregallery.face
 
 import android.content.ContentValues
-import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.graphics.RectF
-import android.net.Uri
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.abs
-import kotlin.math.sqrt
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -69,12 +57,6 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
             store.cache.clearPeopleMemoryCache()
             FaceStoreEvents.scheduleNotifyAllUpdated()
         }
-    }
-
-    @Synchronized
-    fun renameCluster(clusterId: String, name: String) {
-        val personId = store.dbHelpers.getPersonIdForCluster(clusterId) ?: clusterId
-        renamePerson(personId, name)
     }
 
     @Synchronized

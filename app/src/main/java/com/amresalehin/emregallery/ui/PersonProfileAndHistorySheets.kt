@@ -1,20 +1,10 @@
 package com.amresalehin.emregallery.ui
 
-import android.graphics.Bitmap
-import android.graphics.RectF
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -30,40 +20,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.amresalehin.emregallery.face.CorrectionHistoryEntry
 import com.amresalehin.emregallery.face.DuplicatePersonSuggestion
-import com.amresalehin.emregallery.face.FaceClusterSummary
-import com.amresalehin.emregallery.face.FaceImageDecoder
-import com.amresalehin.emregallery.face.NamedPersonPrototype
 import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.face.ReviewSuggestion
 import com.amresalehin.emregallery.face.StoredFace
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
 
 /**
  * Person profile & preferences sheet (Name, Relationship, Aliases, Birthday, Pin, Me, Pet, Show less).
@@ -490,8 +454,7 @@ internal fun CorrectionHistorySheet(
  * Minimal per-person confirmation prompt ("Is this <Name>?") shown at the top of a
  * person's detail screen when duplicate-cluster merge candidates or borderline face
  * review suggestions exist for that person. Matches the exact card shape, typography,
- * similarity pill, and circular-pill action buttons of FaceReviewQueueView and
- * DuplicateMergeSuggestionsSheet.
+ * similarity pill, and circular-pill action buttons of DuplicateMergeSuggestionsSheet.
  */
 @Composable
 internal fun PersonDetailSuggestionPromptCard(

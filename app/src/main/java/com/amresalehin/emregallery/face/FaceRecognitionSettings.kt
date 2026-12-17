@@ -38,23 +38,11 @@ object FaceRecognitionSettings {
     fun isAutoPetRecognitionEnabled(context: Context): Boolean =
         preferences(context).getBoolean(KEY_AUTO_PET_RECOGNITION, true)
 
-    fun setAutoPetRecognitionEnabled(context: Context, enabled: Boolean) {
-        preferences(context).edit().putBoolean(KEY_AUTO_PET_RECOGNITION, enabled).apply()
-    }
-
     fun isVideoRecognitionEnabled(context: Context): Boolean =
         preferences(context).getBoolean(KEY_VIDEO_RECOGNITION, true)
 
-    fun setVideoRecognitionEnabled(context: Context, enabled: Boolean) {
-        preferences(context).edit().putBoolean(KEY_VIDEO_RECOGNITION, enabled).apply()
-    }
-
     fun isContextualIntelligenceEnabled(context: Context): Boolean =
         preferences(context).getBoolean(KEY_CONTEXTUAL_INTELLIGENCE, true)
-
-    fun setContextualIntelligenceEnabled(context: Context, enabled: Boolean) {
-        preferences(context).edit().putBoolean(KEY_CONTEXTUAL_INTELLIGENCE, enabled).apply()
-    }
 
     private val _activeEngineFlow = MutableStateFlow(BuffaloLFaceEngine.ENGINE_ID)
     private val _faceRecognitionEnabledFlow = MutableStateFlow(true)
@@ -171,12 +159,6 @@ object FaceRecognitionSettings {
         FaceStoreEvents.notifyPeopleUpdated()
     }
 
-    const val KEY_CPU_THROTTLE_MODE = "cpu_throttle_mode"
-    const val THROTTLE_UNCONSTRAINED = "unconstrained"
-    const val THROTTLE_TURBO = "turbo"
-    const val THROTTLE_BALANCED = "balanced"
-    const val THROTTLE_ECO = "eco"
-
     const val KEY_INDEX_ALL_FOLDERS = "face_index_all_folders"
     const val KEY_SELECTED_FOLDERS = "face_index_selected_folders"
 
@@ -201,13 +183,6 @@ object FaceRecognitionSettings {
         return relativePath.trim().trim('/').ifBlank { "Internal storage" }
     }
 
-    fun isMediaInFaceIndexingFolders(context: Context, relativePath: String): Boolean {
-        if (isIndexAllFolders(context)) return true
-        val selected = getSelectedFolders(context)
-        if (selected.isEmpty()) return true
-        return selected.contains(normalizeFolderPath(relativePath))
-    }
-
     fun <T> filterMediaForFaceIndexing(
         context: Context,
         media: List<T>,
@@ -222,29 +197,4 @@ object FaceRecognitionSettings {
         }
     }
 
-    /**
-     * Turbo is enforced for every installation, including devices with an older saved
-     * Eco/Balanced preference. The preference is migrated so any UI reading it also sees Turbo.
-     */
-    fun cpuThrottleMode(context: Context): String {
-        val prefs = preferences(context)
-        if (prefs.getString(KEY_CPU_THROTTLE_MODE, null) != THROTTLE_TURBO) {
-            prefs.edit().putString(KEY_CPU_THROTTLE_MODE, THROTTLE_TURBO).apply()
-        }
-        return THROTTLE_TURBO
-    }
-
-    /** Retained for compatibility with existing callers; requests cannot lower the mode. */
-    fun setCpuThrottleMode(context: Context, mode: String) {
-        preferences(context).edit().putString(KEY_CPU_THROTTLE_MODE, THROTTLE_TURBO).apply()
-    }
-
-    /**
-     * No artificial per-item cooldowns: indexing runs at full application-level throughput.
-     * Android and device firmware retain control of hardware thermal protection.
-     */
-    fun cpuThrottleCooldownMillis(context: Context): Long {
-        cpuThrottleMode(context)
-        return 0L
-    }
 }

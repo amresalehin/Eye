@@ -1,22 +1,9 @@
 package com.amresalehin.emregallery.face
 
 import android.content.ContentValues
-import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.RectF
-import android.net.Uri
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.abs
-import kotlin.math.sqrt
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 
 internal class FacePetAndVideoStore(private val store: FaceClusterStore) {
 
@@ -133,64 +120,6 @@ internal class FacePetAndVideoStore(private val store: FaceClusterStore) {
             store.cache.clearPeopleMemoryCache()
             FaceStoreEvents.notifyAllUpdated()
         }
-    }
-
-    fun getPetDetectionsForPerson(
-        personId: String,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID
-    ): List<PetDetection> {
-        val out = mutableListOf<PetDetection>()
-        store.readableDatabase.rawQuery(
-            """SELECT media_uri, pet_index, species, breed_hint, confidence, detection_source,
-                      embedding, box_left, box_top, box_right, box_bottom
-               FROM pet_detections WHERE person_id=? AND engine_id=?
-               ORDER BY created_at DESC, rowid DESC""".trimIndent(),
-            arrayOf(personId, engineId)
-        ).use { c ->
-            while (c.moveToNext()) {
-                val blob = if (c.isNull(6)) null else c.getBlob(6)
-                out += PetDetection(
-                    mediaUri = c.getString(0),
-                    petIndex = c.getInt(1),
-                    species = PetSpecies.fromLabel(c.getString(2)),
-                    breedHint = c.getString(3).orEmpty(),
-                    confidence = c.getFloat(4),
-                    detectionSource = c.getString(5).orEmpty(),
-                    visualEmbedding = blob?.let { FaceVectorMath.bytesToFloats(it) } ?: FloatArray(0),
-                    bounds = RectF(c.getFloat(7), c.getFloat(8), c.getFloat(9), c.getFloat(10))
-                )
-            }
-        }
-        return out
-    }
-
-    fun getPetDetectionsForMedia(
-        mediaUri: String,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID
-    ): List<PetDetection> {
-        val out = mutableListOf<PetDetection>()
-        store.readableDatabase.rawQuery(
-            """SELECT media_uri, pet_index, species, breed_hint, confidence, detection_source,
-                      embedding, box_left, box_top, box_right, box_bottom
-               FROM pet_detections WHERE media_uri=? AND engine_id=?
-               ORDER BY pet_index ASC""".trimIndent(),
-            arrayOf(mediaUri, engineId)
-        ).use { c ->
-            while (c.moveToNext()) {
-                val blob = if (c.isNull(6)) null else c.getBlob(6)
-                out += PetDetection(
-                    mediaUri = c.getString(0),
-                    petIndex = c.getInt(1),
-                    species = PetSpecies.fromLabel(c.getString(2)),
-                    breedHint = c.getString(3).orEmpty(),
-                    confidence = c.getFloat(4),
-                    detectionSource = c.getString(5).orEmpty(),
-                    visualEmbedding = blob?.let { FaceVectorMath.bytesToFloats(it) } ?: FloatArray(0),
-                    bounds = RectF(c.getFloat(7), c.getFloat(8), c.getFloat(9), c.getFloat(10))
-                )
-            }
-        }
-        return out
     }
 
     @Synchronized
@@ -360,43 +289,6 @@ internal class FacePetAndVideoStore(private val store: FaceClusterStore) {
             locations = locs,
             mediaUris = uris
         )
-    }
-
-    internal fun loadCandidateClusterContexts(
-        db: SQLiteDatabase,
-        engineId: String
-    ): Map<String, CandidateClusterContext> {
-        val timesByPerson = HashMap<String, MutableList<Long>>()
-        val locsByPerson = HashMap<String, MutableList<Pair<Double, Double>>>()
-        val urisByPerson = HashMap<String, MutableSet<String>>()
-        db.rawQuery(
-            """SELECT f.person_id, f.media_uri, COALESCE(m.capture_time_ms, 0), m.latitude, m.longitude
-               FROM faces f
-               LEFT JOIN indexed_media m ON f.media_uri = m.media_uri AND m.engine_id = f.engine_id
-               WHERE f.engine_id=? AND f.person_id IS NOT NULL""".trimIndent(),
-            arrayOf(engineId)
-        ).use { c ->
-            while (c.moveToNext()) {
-                val pId = c.getString(0) ?: continue
-                val uri = c.getString(1) ?: continue
-                val ts = c.getLong(2)
-                val lat = if (c.isNull(3)) null else c.getDouble(3)
-                val lon = if (c.isNull(4)) null else c.getDouble(4)
-                urisByPerson.getOrPut(pId) { HashSet() }.add(uri)
-                if (ts > 0L) timesByPerson.getOrPut(pId) { mutableListOf() }.add(ts)
-                if (lat != null && lon != null && RecognitionContextScorer.isValidCoordinate(lat, lon)) {
-                    locsByPerson.getOrPut(pId) { mutableListOf() }.add(lat to lon)
-                }
-            }
-        }
-        return urisByPerson.keys.associateWith { pId ->
-            CandidateClusterContext(
-                personId = pId,
-                captureTimesMillis = timesByPerson[pId].orEmpty(),
-                locations = locsByPerson[pId].orEmpty(),
-                mediaUris = urisByPerson[pId].orEmpty()
-            )
-        }
     }
 
 }

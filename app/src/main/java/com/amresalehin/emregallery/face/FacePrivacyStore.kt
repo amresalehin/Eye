@@ -1,22 +1,6 @@
 package com.amresalehin.emregallery.face
 
 import android.content.ContentValues
-import android.content.Context
-import android.database.sqlite.SQLiteDatabase
-import android.graphics.RectF
-import android.net.Uri
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.abs
-import kotlin.math.sqrt
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 
 internal class FacePrivacyStore(private val store: FaceClusterStore) {
 
@@ -77,24 +61,6 @@ internal class FacePrivacyStore(private val store: FaceClusterStore) {
         FaceStoreEvents.notifyAllUpdated()
     }
 
-    @Synchronized
-    fun setPersonAllowRecognition(personId: String, allow: Boolean) {
-        val current = getPersonPrivacy(personId)
-        setPersonPrivacy(personId, allow, current.allowMemories, current.allowSearch)
-    }
-
-    @Synchronized
-    fun setPersonAllowMemories(personId: String, allow: Boolean) {
-        val current = getPersonPrivacy(personId)
-        setPersonPrivacy(personId, current.allowRecognition, allow, current.allowSearch)
-    }
-
-    @Synchronized
-    fun setPersonAllowSearch(personId: String, allow: Boolean) {
-        val current = getPersonPrivacy(personId)
-        setPersonPrivacy(personId, current.allowRecognition, current.allowMemories, allow)
-    }
-
     fun getPersonPrivacy(personId: String): PersonPrivacySettings {
         return store.readableDatabase.rawQuery(
             "SELECT COALESCE(allow_recognition, 1), COALESCE(allow_memories, 1), COALESCE(allow_search, 1) FROM people WHERE id=?",
@@ -110,42 +76,6 @@ internal class FacePrivacyStore(private val store: FaceClusterStore) {
                 PersonPrivacySettings()
             }
         }
-    }
-
-    fun getRecognitionDisabledPersonIds(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Set<String> {
-        val out = LinkedHashSet<String>()
-        store.readableDatabase.rawQuery(
-            "SELECT id FROM people WHERE engine_id=? AND COALESCE(allow_recognition, 1) = 0",
-            arrayOf(engineId)
-        ).use { c -> while (c.moveToNext()) out += c.getString(0) }
-        return out
-    }
-
-    fun getMemoriesDisabledPersonIds(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Set<String> {
-        val out = LinkedHashSet<String>()
-        store.readableDatabase.rawQuery(
-            "SELECT id FROM people WHERE engine_id=? AND COALESCE(allow_memories, 1) = 0",
-            arrayOf(engineId)
-        ).use { c -> while (c.moveToNext()) out += c.getString(0) }
-        return out
-    }
-
-    fun getMemoriesDisabledPersonNames(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Set<String> {
-        val out = LinkedHashSet<String>()
-        store.readableDatabase.rawQuery(
-            "SELECT name FROM people WHERE engine_id=? AND COALESCE(allow_memories, 1) = 0 AND TRIM(name) != ''",
-            arrayOf(engineId)
-        ).use { c -> while (c.moveToNext()) out += c.getString(0).trim() }
-        return out
-    }
-
-    fun getSearchDisabledPersonIds(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Set<String> {
-        val out = LinkedHashSet<String>()
-        store.readableDatabase.rawQuery(
-            "SELECT id FROM people WHERE engine_id=? AND COALESCE(allow_search, 1) = 0",
-            arrayOf(engineId)
-        ).use { c -> while (c.moveToNext()) out += c.getString(0) }
-        return out
     }
 
     /**

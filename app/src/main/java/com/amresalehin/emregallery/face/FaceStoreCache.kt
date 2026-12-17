@@ -53,17 +53,6 @@ internal class FaceStoreCache {
         coversEnsuredVersionByEngine.clear()
     }
 
-    /** Drop only engine-scoped people/list caches; media face entries are version-checked on read. */
-    fun invalidateEngine(engineId: String) {
-        summaryCacheByEngine.remove(engineId)
-        peopleScreenCacheByEngine.remove(engineId)
-        rawMediaIndexCacheByEngine.remove(engineId)
-        namedPrototypesCacheByEngine.remove(engineId)
-        coversEnsuredVersionByEngine.remove(engineId)
-        // Duplicate suggestions are global; clear so merge/assign results cannot look stale.
-        duplicateSuggestionsCache.clear()
-    }
-
     fun getCachedVisiblePeople(engineId: String): List<PersonSummary>? {
         val entry = summaryCacheByEngine[engineId] ?: return null
         return if (entry.version == FaceStoreEvents.currentVersion()) entry.visiblePeople else null
@@ -79,8 +68,4 @@ internal class FaceStoreCache {
         return if (entry.version == FaceStoreEvents.currentVersion()) entry else null
     }
 
-    fun isPeopleScreenSnapshotFresh(engineId: String, mediaSignature: Int): Boolean {
-        val entry = peopleScreenCacheByEngine[engineId] ?: return false
-        return entry.version == FaceStoreEvents.currentVersion() && entry.mediaSignature == mediaSignature
-    }
 }

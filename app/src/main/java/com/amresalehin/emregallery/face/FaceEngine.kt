@@ -176,12 +176,6 @@ object FaceEngineRegistry {
         return synchronized(factories) { factories[engineId] }
     }
 
-    fun getActiveFactory(): FaceEngineFactory {
-        return synchronized(factories) {
-            factories[activeEngineId] ?: BuffaloLFaceEngineFactory
-        }
-    }
-
     fun setActiveEngine(engineId: String): Boolean {
         if (FaceProcessingCoordinator.isBusy()) {
             return false

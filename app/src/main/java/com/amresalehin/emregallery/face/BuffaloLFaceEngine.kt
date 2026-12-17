@@ -4,26 +4,21 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
 import android.os.StatFs
-import android.util.Log
-import androidx.exifinterface.media.ExifInterface
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
 import java.io.BufferedInputStream
 import java.io.File
-import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.FloatBuffer
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -200,7 +195,6 @@ class BuffaloLFaceEngine private constructor(
         val result = FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension) ?: return null
         return DecodedImage(result.bitmap, result.originalWidth, result.originalHeight)
     }
-
 
     /** SCRFD-10GF: 640px input, BGR channel order with (pixel - 127.5) / 128 normalization. */
     private fun detect(bitmap: Bitmap): List<FaceDetection> {

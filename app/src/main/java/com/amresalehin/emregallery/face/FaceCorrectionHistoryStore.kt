@@ -1,20 +1,9 @@
 package com.amresalehin.emregallery.face
 
 import android.content.ContentValues
-import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.graphics.RectF
-import android.net.Uri
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
-import kotlin.math.sqrt
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -91,10 +80,6 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
         }
         return out
     }
-
-    fun getLatestRecoverableCorrection(
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID
-    ): CorrectionHistoryEntry? = getCorrectionHistory(engineId, includeReverted = false, limit = 1).firstOrNull()
 
     /**
      * Recovers and reverses a persisted correction by ID, even after an app restart.
@@ -254,12 +239,6 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
             FaceStoreEvents.notifyAllUpdated()
         }
         return undone
-    }
-
-    @Synchronized
-    fun undoLastCorrection(engineId: String = BuffaloLFaceEngine.ENGINE_ID): CorrectionHistoryEntry? {
-        val latest = getLatestRecoverableCorrection(engineId) ?: return null
-        return if (undoCorrectionById(latest.id)) latest else null
     }
 
     @Synchronized

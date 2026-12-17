@@ -2,10 +2,8 @@ package com.amresalehin.emregallery.face
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Matrix
 import android.graphics.RectF
 import android.net.Uri
-import androidx.exifinterface.media.ExifInterface
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import java.io.File
@@ -219,7 +217,6 @@ class EnteFaceEngine private constructor(
         val result = FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension) ?: return null
         return DecodedImage(result.bitmap, result.originalWidth, result.originalHeight)
     }
-
 
     override fun close() {
         synchronized(decodedCache) {

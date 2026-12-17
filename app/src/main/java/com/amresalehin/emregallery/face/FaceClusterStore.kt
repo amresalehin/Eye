@@ -100,9 +100,6 @@ class FaceClusterStore(context: Context) :
     fun getCachedPeopleScreenSnapshot(engineId: String): CachedPeopleScreenSnapshot? =
         cache.getCachedPeopleScreenSnapshot(engineId)
 
-    fun isPeopleScreenSnapshotFresh(engineId: String, mediaSignature: Int): Boolean =
-        cache.isPeopleScreenSnapshotFresh(engineId, mediaSignature)
-
     fun loadPeopleScreenSnapshotCached(
         engineId: String,
         availableUris: Collection<String>,
@@ -130,9 +127,6 @@ class FaceClusterStore(context: Context) :
 
     fun getMediaIndexedInfo(uri: String, engineId: String = BuffaloLFaceEngine.ENGINE_ID): MediaIndexedInfo? =
         indexingStatusStore.getMediaIndexedInfo(uri, engineId)
-
-    fun clearMediaFaces(mediaUri: String, engineId: String = BuffaloLFaceEngine.ENGINE_ID) =
-        indexingStatusStore.clearMediaFaces(mediaUri, engineId)
 
     fun getFailedMedia(engineId: String = BuffaloLFaceEngine.ENGINE_ID): List<Pair<String, String?>> =
         indexingStatusStore.getFailedMedia(engineId)
@@ -235,9 +229,6 @@ class FaceClusterStore(context: Context) :
     fun renamePerson(personId: String, name: String) =
         identityStore.renamePerson(personId, name)
 
-    fun renameCluster(clusterId: String, name: String) =
-        identityStore.renameCluster(clusterId, name)
-
     fun mergePeople(sourcePersonId: String, targetPersonId: String): Boolean =
         identityStore.mergePeople(sourcePersonId, targetPersonId)
 
@@ -290,19 +281,6 @@ class FaceClusterStore(context: Context) :
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
     ): List<FaceClusterSummary> =
         identityStore.clustersForPerson(personId, engineId)
-
-    fun countUnknownFaces(
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
-        availableUris: Set<String>? = null
-    ): Int =
-        queryStore.countUnknownFaces(engineId, availableUris)
-
-    fun getUnknownFaces(
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
-        availableUris: Set<String>? = null,
-        includeEmbeddings: Boolean = true
-    ): List<StoredFace> =
-        queryStore.getUnknownFaces(engineId, availableUris, includeEmbeddings)
 
     fun getFaceEmbeddings(
         faces: Collection<Pair<String, Int>>,
@@ -407,27 +385,8 @@ class FaceClusterStore(context: Context) :
     fun acceptSuggestion(suggestionId: String): Boolean =
         maintenanceStore.acceptSuggestion(suggestionId)
 
-    fun acceptSuggestions(suggestionIds: Collection<String>): Int =
-        maintenanceStore.acceptSuggestions(suggestionIds)
-
     fun rejectSuggestion(suggestionId: String): Boolean =
         maintenanceStore.rejectSuggestion(suggestionId)
-
-    fun rejectSuggestions(suggestionIds: Collection<String>): Int =
-        maintenanceStore.rejectSuggestions(suggestionIds)
-
-    fun rejectUnknownFaceIdentityMatch(
-        faces: Collection<Pair<String, Int>>,
-        personId: String,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID
-    ): Int =
-        maintenanceStore.rejectUnknownFaceIdentityMatch(faces, personId, engineId)
-
-    fun getRejectedUnknownFaceIdentityMatches(
-        faces: Collection<Pair<String, Int>>,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID
-    ): Map<Pair<String, Int>, Set<String>> =
-        maintenanceStore.getRejectedUnknownFaceIdentityMatches(faces, engineId)
 
     fun reclusterAllSafely(
         maxDistance: Float = 0.60f,
@@ -436,27 +395,14 @@ class FaceClusterStore(context: Context) :
     ): Int =
         reclusteringStore.reclusterAllSafely(maxDistance, engineId, modelVersion)
 
-    fun reclusterAll(maxDistance: Float = 0.60f): Int =
-        reclusteringStore.reclusterAll(maxDistance)
-
     fun resetClustersOnly(engineId: String = BuffaloLFaceEngine.ENGINE_ID) =
         reclusteringStore.resetClustersOnly(engineId)
-
-    fun clearAllFaceData() =
-        reclusteringStore.clearAllFaceData()
 
     fun getPersonName(personId: String): String =
         dbHelpers.getPersonName(personId)
 
     fun ensurePersonForFace(mediaUri: String, faceIndex: Int, engineId: String): String =
         manualEditStore.ensurePersonForFace(mediaUri, faceIndex, engineId)
-
-    fun dismissFace(
-        mediaUri: String,
-        faceIndex: Int,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID
-    ): Boolean =
-        manualEditStore.dismissFace(mediaUri, faceIndex, engineId)
 
     fun dismissFaces(
         faces: Collection<Pair<String, Int>>,
@@ -586,29 +532,8 @@ class FaceClusterStore(context: Context) :
     ) =
         privacyStore.setPersonPrivacy(personId, allowRecognition, allowMemories, allowSearch, recordHistory)
 
-    fun setPersonAllowRecognition(personId: String, allow: Boolean) =
-        privacyStore.setPersonAllowRecognition(personId, allow)
-
-    fun setPersonAllowMemories(personId: String, allow: Boolean) =
-        privacyStore.setPersonAllowMemories(personId, allow)
-
-    fun setPersonAllowSearch(personId: String, allow: Boolean) =
-        privacyStore.setPersonAllowSearch(personId, allow)
-
     fun getPersonPrivacy(personId: String): PersonPrivacySettings =
         privacyStore.getPersonPrivacy(personId)
-
-    fun getRecognitionDisabledPersonIds(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Set<String> =
-        privacyStore.getRecognitionDisabledPersonIds(engineId)
-
-    fun getMemoriesDisabledPersonIds(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Set<String> =
-        privacyStore.getMemoriesDisabledPersonIds(engineId)
-
-    fun getMemoriesDisabledPersonNames(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Set<String> =
-        privacyStore.getMemoriesDisabledPersonNames(engineId)
-
-    fun getSearchDisabledPersonIds(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Set<String> =
-        privacyStore.getSearchDisabledPersonIds(engineId)
 
     fun getMemoryExcludedMediaUris(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Set<String> =
         privacyStore.getMemoryExcludedMediaUris(engineId)
@@ -619,18 +544,6 @@ class FaceClusterStore(context: Context) :
         maxDistance: Float = PetRecognitionEngine.DEFAULT_PET_CLUSTER_DISTANCE
     ): String? =
         petAndVideoStore.addOrClusterPetDetection(detection, engineId, maxDistance)
-
-    fun getPetDetectionsForPerson(
-        personId: String,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID
-    ): List<PetDetection> =
-        petAndVideoStore.getPetDetectionsForPerson(personId, engineId)
-
-    fun getPetDetectionsForMedia(
-        mediaUri: String,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID
-    ): List<PetDetection> =
-        petAndVideoStore.getPetDetectionsForMedia(mediaUri, engineId)
 
     fun saveVideoFaceTracks(
         mediaUri: String,
@@ -651,12 +564,6 @@ class FaceClusterStore(context: Context) :
     ): Map<String, MediaRecognitionContext> =
         petAndVideoStore.loadMediaRecognitionContexts(db, engineId)
 
-    internal fun loadCandidateClusterContexts(
-        db: SQLiteDatabase,
-        engineId: String
-    ): Map<String, CandidateClusterContext> =
-        petAndVideoStore.loadCandidateClusterContexts(db, engineId)
-
     internal fun recordCorrectionHistory(
         db: SQLiteDatabase,
         engineId: String,
@@ -673,16 +580,8 @@ class FaceClusterStore(context: Context) :
     ): List<CorrectionHistoryEntry> =
         correctionHistoryStore.getCorrectionHistory(engineId, includeReverted, limit)
 
-    fun getLatestRecoverableCorrection(
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID
-    ): CorrectionHistoryEntry? =
-        correctionHistoryStore.getLatestRecoverableCorrection(engineId)
-
     fun undoCorrectionById(correctionId: String): Boolean =
         correctionHistoryStore.undoCorrectionById(correctionId)
-
-    fun undoLastCorrection(engineId: String = BuffaloLFaceEngine.ENGINE_ID): CorrectionHistoryEntry? =
-        correctionHistoryStore.undoLastCorrection(engineId)
 
     fun clearCorrectionHistory(engineId: String = BuffaloLFaceEngine.ENGINE_ID) =
         correctionHistoryStore.clearCorrectionHistory(engineId)

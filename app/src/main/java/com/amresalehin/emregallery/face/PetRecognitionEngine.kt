@@ -1,8 +1,6 @@
 package com.amresalehin.emregallery.face
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.RectF
 import com.amresalehin.emregallery.ai.AiMediaAnalysis
 import com.amresalehin.emregallery.ai.AiMetadataStore
@@ -12,7 +10,6 @@ import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.semantic.SemanticModelManager
 import com.amresalehin.emregallery.semantic.SemanticVectorMath
 import java.util.Locale
-import kotlin.math.sqrt
 
 /**
  * Distinct animal species supported by automatic pet recognition.
@@ -281,46 +278,6 @@ object PetRecognitionEngine {
             detectionSource = SOURCE_SEMANTIC_VISION,
             visualEmbedding = normImage
         )
-    }
-
-    /**
-     * Extracts a compact 48-dimensional L2-normalized color/spatial visual descriptor from a Bitmap
-     * for appearance-based pet clustering when CLIP/SigLIP embeddings are unavailable.
-     */
-    fun extractBitmapVisualDescriptor(bitmap: Bitmap): FloatArray {
-        val binsPerChannel = 4 // 4x4x4 would be 64; we use 3x16 = 48 (center + global RGB histograms)
-        val descriptor = FloatArray(binsPerChannel * 3 * 2) // 24 global + 24 center-weighted
-        val w = bitmap.width.coerceAtLeast(1)
-        val h = bitmap.height.coerceAtLeast(1)
-        val stepX = (w / 32).coerceAtLeast(1)
-        val stepY = (h / 32).coerceAtLeast(1)
-        val cLeft = (w * 0.2f).toInt()
-        val cRight = (w * 0.8f).toInt()
-        val cTop = (h * 0.2f).toInt()
-        val cBottom = (h * 0.8f).toInt()
-
-        var y = 0
-        while (y < h) {
-            var x = 0
-            while (x < w) {
-                val pixel = bitmap.getPixel(x, y)
-                val rBin = (Color.red(pixel) * binsPerChannel / 256).coerceIn(0, binsPerChannel - 1)
-                val gBin = (Color.green(pixel) * binsPerChannel / 256).coerceIn(0, binsPerChannel - 1)
-                val bBin = (Color.blue(pixel) * binsPerChannel / 256).coerceIn(0, binsPerChannel - 1)
-                descriptor[rBin] += 1f
-                descriptor[binsPerChannel + gBin] += 1f
-                descriptor[binsPerChannel * 2 + bBin] += 1f
-                if (x in cLeft..cRight && y in cTop..cBottom) {
-                    val base = binsPerChannel * 3
-                    descriptor[base + rBin] += 1.5f
-                    descriptor[base + binsPerChannel + gBin] += 1.5f
-                    descriptor[base + binsPerChannel * 2 + bBin] += 1.5f
-                }
-                x += stepX
-            }
-            y += stepY
-        }
-        return FaceClusterStore.normalize(descriptor)
     }
 
     /**

@@ -56,16 +56,6 @@ class FacePipelineFixesTest {
         val p1 = store.facesForMedia("content://media/u1").first().personId!!
         store.renamePerson(p1, "Alice")
 
-        assertEquals(1, store.countUnknownFaces(BuffaloLFaceEngine.ENGINE_ID))
-        assertEquals(
-            1,
-            store.countUnknownFaces(BuffaloLFaceEngine.ENGINE_ID, setOf("content://media/u2"))
-        )
-        assertEquals(
-            0,
-            store.countUnknownFaces(BuffaloLFaceEngine.ENGINE_ID, setOf("content://media/u1"))
-        )
-
         val lightFaces = store.facesForCluster(c1, BuffaloLFaceEngine.ENGINE_ID, includeEmbeddings = false)
         assertEquals(1, lightFaces.size)
         assertEquals(0, lightFaces.first().embedding.size)

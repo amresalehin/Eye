@@ -1,31 +1,17 @@
 package com.amresalehin.emregallery.face
 
-import android.content.ContentValues
-import android.content.Context
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
 import android.graphics.RectF
-import android.net.Uri
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.UUID
-import kotlin.math.abs
-import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.json.JSONArray
-import org.json.JSONObject
-
 
 /**
  * Event bus for notifying UI observers when media face records or clusters change.
@@ -78,51 +64,13 @@ object FaceStoreEvents {
     private const val COALESCE_MS = 64L
     private val notifyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val pendingAll = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val pendingPeople = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val pendingMedia = ConcurrentHashMap.newKeySet<String>()
 
     fun scheduleNotifyAllUpdated() {
         if (!pendingAll.compareAndSet(false, true)) return
         notifyScope.launch {
             delay(COALESCE_MS)
             pendingAll.set(false)
-            // Absorb any people/media schedules issued in the same window.
-            pendingPeople.set(false)
-            pendingMedia.clear()
             notifyAllUpdated()
-        }
-    }
-
-    fun scheduleNotifyPeopleUpdated() {
-        if (pendingAll.get()) return
-        if (!pendingPeople.compareAndSet(false, true)) return
-        notifyScope.launch {
-            delay(COALESCE_MS)
-            if (pendingAll.get()) {
-                pendingPeople.set(false)
-                return@launch
-            }
-            pendingPeople.set(false)
-            notifyPeopleUpdated()
-        }
-    }
-
-    private val mediaFlushScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
-
-    fun scheduleNotifyMediaUpdated(uri: String) {
-        if (uri.isBlank() || pendingAll.get()) return
-        pendingMedia.add(uri)
-        if (!mediaFlushScheduled.compareAndSet(false, true)) return
-        notifyScope.launch {
-            delay(COALESCE_MS)
-            mediaFlushScheduled.set(false)
-            if (pendingAll.get()) {
-                pendingMedia.clear()
-                return@launch
-            }
-            val batch = pendingMedia.toList()
-            pendingMedia.clear()
-            batch.forEach { notifyMediaUpdated(it) }
         }
     }
 }
@@ -260,7 +208,6 @@ data class FaceClusterSummary(
     val faceCount: Int,
     val sampleUri: String?
 )
-
 
 data class NamedPersonPrototype(
     val personId: String,

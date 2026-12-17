@@ -1,21 +1,9 @@
 package com.amresalehin.emregallery.face
 
 import android.content.ContentValues
-import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.RectF
-import android.net.Uri
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.abs
-import kotlin.math.sqrt
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import org.json.JSONArray
 import org.json.JSONObject
 
 internal class FaceManualEditStore(private val store: FaceClusterStore) {
@@ -107,16 +95,6 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
         FaceStoreEvents.scheduleNotifyAllUpdated()
         return newPersonId
     }
-
-    /**
-     * Dismisses a single false/incorrect face detection from the store.
-     */
-    @Synchronized
-    fun dismissFace(
-        mediaUri: String,
-        faceIndex: Int,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID
-    ): Boolean = dismissFaces(listOf(mediaUri to faceIndex), engineId) > 0
 
     /**
      * Dismisses one or more false/incorrect face detections, records their boxes in

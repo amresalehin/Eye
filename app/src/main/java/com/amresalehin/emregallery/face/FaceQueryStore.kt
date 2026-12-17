@@ -1,22 +1,7 @@
 package com.amresalehin.emregallery.face
 
-import android.content.ContentValues
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import android.graphics.RectF
-import android.net.Uri
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.abs
-import kotlin.math.sqrt
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 
 internal class FaceQueryStore(private val store: FaceClusterStore) {
 
@@ -79,106 +64,6 @@ internal class FaceQueryStore(private val store: FaceClusterStore) {
                 loadVisiblePeopleCached(activeEngine)
             }
         }
-    }
-
-    /**
-     * Lightweight count of unidentified faces (unassigned or belonging to unnamed, non-hidden groups).
-     * Never reads or deserializes embedding BLOBs.
-     */
-    fun countUnknownFaces(
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
-        availableUris: Set<String>? = null
-    ): Int {
-        if (availableUris == null) {
-            return store.readableDatabase.rawQuery(
-                """SELECT COUNT(*)
-                   FROM faces f
-                   LEFT JOIN people p ON f.person_id = p.id
-                   WHERE f.engine_id = ?
-                     AND (
-                         f.person_id IS NULL
-                         OR (
-                             COALESCE(p.is_hidden, 0) = 0
-                             AND (COALESCE(TRIM(p.name), '') = '' OR LOWER(TRIM(p.name)) = 'unknown')
-                         )
-                     )""".trimIndent(),
-                arrayOf(engineId)
-            ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
-        }
-        if (availableUris.isEmpty()) return 0
-        var count = 0
-        store.readableDatabase.rawQuery(
-            """SELECT f.media_uri
-               FROM faces f
-               LEFT JOIN people p ON f.person_id = p.id
-               WHERE f.engine_id = ?
-                 AND (
-                     f.person_id IS NULL
-                     OR (
-                         COALESCE(p.is_hidden, 0) = 0
-                         AND (COALESCE(TRIM(p.name), '') = '' OR LOWER(TRIM(p.name)) = 'unknown')
-                     )
-                 )""".trimIndent(),
-            arrayOf(engineId)
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                val uri = cursor.getString(0) ?: continue
-                if (uri in availableUris) count++
-            }
-        }
-        return count
-    }
-
-    /**
-     * Returns all unidentified faces (unassigned or belonging to unnamed, non-hidden groups)
-     * for the dedicated Unknown Faces collection.
-     */
-    fun getUnknownFaces(
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
-        availableUris: Set<String>? = null,
-        includeEmbeddings: Boolean = true
-    ): List<StoredFace> {
-        val result = mutableListOf<StoredFace>()
-        val embeddingColumn = if (includeEmbeddings) "f.embedding" else "NULL"
-        store.readableDatabase.rawQuery(
-            """SELECT f.media_uri, f.face_index, f.cluster_id, $embeddingColumn, f.person_id,
-                      f.box_left, f.box_top, f.box_right, f.box_bottom, f.detection_confidence,
-                      f.quality_score, f.engine_id, f.model_version
-               FROM faces f
-               LEFT JOIN people p ON f.person_id = p.id
-               WHERE f.engine_id = ?
-                 AND (
-                     f.person_id IS NULL
-                     OR (
-                         COALESCE(p.is_hidden, 0) = 0
-                         AND (COALESCE(TRIM(p.name), '') = '' OR LOWER(TRIM(p.name)) = 'unknown')
-                     )
-                 )
-               ORDER BY f.created_at DESC, f.media_uri DESC, f.face_index ASC""".trimIndent(),
-            arrayOf(engineId)
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                val uri = cursor.getString(0)
-                if (availableUris != null && uri !in availableUris) continue
-                val emb = if (includeEmbeddings && !cursor.isNull(3)) FaceVectorMath.bytesToFloats(cursor.getBlob(3)) else FloatArray(0)
-                result += StoredFace(
-                    mediaUri = uri,
-                    faceIndex = cursor.getInt(1),
-                    clusterId = cursor.getString(2).orEmpty(),
-                    embedding = emb,
-                    personId = if (cursor.isNull(4)) null else cursor.getString(4),
-                    boxLeft = cursor.getFloat(5),
-                    boxTop = cursor.getFloat(6),
-                    boxRight = cursor.getFloat(7),
-                    boxBottom = cursor.getFloat(8),
-                    confidence = cursor.getFloat(9),
-                    quality = cursor.getFloat(10),
-                    engineId = cursor.getString(11).orEmpty(),
-                    modelVersion = cursor.getString(12).orEmpty()
-                )
-            }
-        }
-        return result
     }
 
     /**

@@ -8,7 +8,6 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import java.util.zip.ZipInputStream
 
 enum class EnteModelState {
     NOT_DOWNLOADED,

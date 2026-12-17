@@ -44,19 +44,6 @@ class FaceManagementStoreTest {
     }
 
     @Test
-    fun unknownFacesReturnsUnassignedAndUnnamedExcludingHidden() {
-        val pNamed = addFaceAndPersonId("content://media/1", 1)
-        store.renamePerson(pNamed, "Alice")
-
-        addFaceAndPersonId("content://media/2", 2)
-        val pHidden = addFaceAndPersonId("content://media/3", 3)
-        store.setPersonHidden(pHidden, true)
-
-        val unknown = store.getUnknownFaces(BuffaloLFaceEngine.ENGINE_ID)
-        assertEquals(listOf("content://media/2"), unknown.map { it.mediaUri })
-    }
-
-    @Test
     fun manualFaceAssignmentAndBulkReassignmentMoveFacesCleanly() {
         val pAlice = addFaceAndPersonId("content://media/1", 1)
         store.renamePerson(pAlice, "Alice")
@@ -73,7 +60,7 @@ class FaceManagementStoreTest {
 
         val aliceFaces = store.facesForCluster(pAlice, BuffaloLFaceEngine.ENGINE_ID)
         assertEquals(3, aliceFaces.size)
-        assertTrue(store.getUnknownFaces(BuffaloLFaceEngine.ENGINE_ID).isEmpty())
+        assertEquals(1, store.visiblePeople(BuffaloLFaceEngine.ENGINE_ID).size)
     }
 
     @Test
@@ -118,8 +105,9 @@ class FaceManagementStoreTest {
         )
         assertEquals(2, dismissed)
 
-        val remaining = store.getUnknownFaces(BuffaloLFaceEngine.ENGINE_ID)
-        assertEquals(listOf("content://media/keep"), remaining.map { it.mediaUri })
+        assertTrue(store.facesForMedia("content://media/false1", BuffaloLFaceEngine.ENGINE_ID).isEmpty())
+        assertTrue(store.facesForMedia("content://media/false2", BuffaloLFaceEngine.ENGINE_ID).isEmpty())
+        assertEquals(1, store.facesForMedia("content://media/keep", BuffaloLFaceEngine.ENGINE_ID).size)
     }
 
     @Test

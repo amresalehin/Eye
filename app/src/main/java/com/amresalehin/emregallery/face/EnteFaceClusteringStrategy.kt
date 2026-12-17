@@ -1,6 +1,5 @@
 package com.amresalehin.emregallery.face
 
-import android.database.sqlite.SQLiteDatabase
 import android.graphics.RectF
 import java.util.UUID
 
@@ -641,12 +640,4 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
         return workingClusters.size
     }
 
-    private fun computeMeanNormalized(embeddings: List<FloatArray>, dim: Int): FloatArray {
-        val sum = FloatArray(dim)
-        for (emb in embeddings) {
-            val norm = FaceClusterStore.normalize(emb)
-            for (i in 0 until dim) sum[i] += norm[i]
-        }
-        return FaceClusterStore.normalize(sum)
-    }
 }

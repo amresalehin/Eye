@@ -1,22 +1,8 @@
 package com.amresalehin.emregallery.face
 
 import android.content.ContentValues
-import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.RectF
-import android.net.Uri
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.abs
-import kotlin.math.sqrt
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 
 internal class FaceIndexingStatusStore(private val store: FaceClusterStore) {
 
@@ -119,39 +105,6 @@ internal class FaceIndexingStatusStore(private val store: FaceClusterStore) {
                 )
             } else null
         }
-    }
-
-    @Synchronized
-    fun clearMediaFaces(mediaUri: String, engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
-        val db = store.writableDatabase
-        db.beginTransaction()
-        try {
-            val affectedClusters = store.dbHelpers.collectAffectedClustersForQuery(
-                db = db,
-                whereClause = "media_uri=? AND engine_id=? AND cluster_id IS NOT NULL",
-                whereArgs = arrayOf(mediaUri, engineId)
-            )
-            db.delete("faces", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
-            db.delete("indexed_media", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
-            db.delete("review_suggestions", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
-            db.delete("face_metrics_v2", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
-            db.delete("pet_detections", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
-            db.delete("video_face_tracks", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
-            val clearCover = ContentValues().apply {
-                putNull("cover_media_uri")
-                putNull("cover_face_id")
-                putNull("cover_face_index")
-                put("updated_at", System.currentTimeMillis())
-            }
-            db.update("people", clearCover, "cover_media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
-            store.dbHelpers.reconcileAfterFaceDeletion(db, affectedClusters, setOf(engineId))
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
-        runCatching { com.amresalehin.emregallery.data.FaceThumbnailFetcher.invalidate(mediaUri, store.appContext) }
-        store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyMediaUpdated(mediaUri)
     }
 
     fun getFailedMedia(engineId: String = BuffaloLFaceEngine.ENGINE_ID): List<Pair<String, String?>> {

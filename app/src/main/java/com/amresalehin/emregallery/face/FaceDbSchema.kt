@@ -11,19 +11,6 @@ object FaceDbSchema {
     const val DATABASE_NAME = "face_index.db"
     const val DATABASE_VERSION = 6
 
-    const val TABLE_PEOPLE = "people"
-    const val TABLE_CLUSTERS = "clusters"
-    const val TABLE_FACES = "faces"
-    const val TABLE_INDEXED_MEDIA = "indexed_media"
-    const val TABLE_FACE_FEEDBACK = "face_feedback"
-    const val TABLE_REVIEW_SUGGESTIONS = "review_suggestions"
-    const val TABLE_FACE_METRICS_V2 = "face_metrics_v2"
-    const val TABLE_GROUPING_STATE = "grouping_state"
-    const val TABLE_DISMISSED_FACE_BOXES = "dismissed_face_boxes"
-    const val TABLE_PET_DETECTIONS = "pet_detections"
-    const val TABLE_VIDEO_FACE_TRACKS = "video_face_tracks"
-    const val TABLE_CORRECTION_HISTORY = "correction_history"
-
     fun createAll(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE people (

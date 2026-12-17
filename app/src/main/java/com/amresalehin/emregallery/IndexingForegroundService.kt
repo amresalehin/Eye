@@ -465,9 +465,6 @@ class IndexingForegroundService : Service() {
         var attempted = 0
         var failedCount = 0
         var lastFailureMessage: String? = null
-        // Unconstrained operation: do not artificially clamp cooldown to at least 30ms.
-        // Uses the configured throttle cooldown (0ms for unconstrained/turbo).
-        val cooldown = FaceRecognitionSettings.cpuThrottleCooldownMillis(this)
         if (isDeepRead) {
             com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
                 activeNativeVlmUsers.incrementAndGet()
@@ -539,9 +536,6 @@ class IndexingForegroundService : Service() {
                 updateState(task = TASK_OCR, processed = completed, total = photos.size)
                 if (attempted % 4 == 0 || attempted == pending.size) {
                     postProgress(TASK_OCR, "OCR", "$completed / ${photos.size}", completed, photos.size)
-                }
-                if (cooldown > 0L) {
-                    delay(cooldown)
                 }
                 kotlinx.coroutines.yield()
             }

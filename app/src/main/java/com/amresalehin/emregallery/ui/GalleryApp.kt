@@ -1,7 +1,6 @@
 package com.amresalehin.emregallery.ui
 
 import android.content.Context
-import android.content.ContextWrapper
 import android.os.Build
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
@@ -44,7 +43,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.amresalehin.emregallery.AppNotifications
 import com.amresalehin.emregallery.BrowserTabOpenRequest
 import com.amresalehin.emregallery.LaunchState
-import com.amresalehin.emregallery.MainActivity
 import com.amresalehin.emregallery.NotificationTargetOpenRequest
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.CancellationException
@@ -73,8 +71,6 @@ fun GalleryApp(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val mainActivity = remember(context) { context.findMainActivity() }
-    val isInPipMode = mainActivity?.isInPipMode == true
     val scope = rememberCoroutineScope()
 
     val mediaState by viewModel.mediaState.collectAsStateWithLifecycle()
@@ -337,7 +333,6 @@ fun GalleryApp(
                 navState = navState,
                 activeCollectionMediaType = activeCollectionMediaType,
                 visibleMediaForCurrentFilter = visibleMediaState.visibleMediaForCurrentFilter,
-                isInPipMode = isInPipMode,
                 bottomContentPadding = bottomContentPadding,
                 viewerTransitionProgress = viewerTransitionProgress,
                 snackbarHostState = snackbarHostState,
@@ -378,7 +373,6 @@ fun GalleryApp(
         navState = navState,
         prefsSlices = viewModel.prefsSlices,
         allMedia = mediaState.media,
-        isInPipMode = isInPipMode,
         prefs = viewModel.prefs,
         snackbarHostState = snackbarHostState,
         onSetupLockedPin = { viewModel.navigation.navigateTo(Destination.LOCKED_FOLDER) },
@@ -392,11 +386,3 @@ fun GalleryApp(
     )
 }
 
-private fun Context.findMainActivity(): MainActivity? {
-    var current: Context = this
-    while (current is ContextWrapper) {
-        if (current is MainActivity) return current
-        current = current.baseContext
-    }
-    return current as? MainActivity
-}

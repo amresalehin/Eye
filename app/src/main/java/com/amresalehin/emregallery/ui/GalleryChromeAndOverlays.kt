@@ -46,7 +46,6 @@ fun BoxScope.GalleryChromeAndOverlays(
     navState: GalleryNavigationState,
     activeCollectionMediaType: String?,
     visibleMediaForCurrentFilter: List<MediaItem>,
-    isInPipMode: Boolean,
     bottomContentPadding: Dp,
     viewerTransitionProgress: Animatable<Float, AnimationVector1D>,
     snackbarHostState: SnackbarHostState,
@@ -76,7 +75,7 @@ fun BoxScope.GalleryChromeAndOverlays(
     val showEdgeBlurs by remember(destination) {
         derivedStateOf { (destination != Destination.VIEWER) || viewerTransitionProgress.value < 0.99f }
     }
-    if (showEdgeBlurs && !isInPipMode) {
+    if (showEdgeBlurs) {
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -260,19 +259,17 @@ fun BoxScope.GalleryChromeAndOverlays(
         }
     }
 
-    if (!isInPipMode) {
-        SideNavigationDrawer(
-            visible = navState.showSidePanel,
-            destination = destination,
-            albumFilter = navState.albumFilter,
-            onNavigate = onNavigateFromDrawer,
-            onOpenBrowser = onOpenBrowser,
-            onClose = onCloseSidePanel
-        )
-    }
+    SideNavigationDrawer(
+        visible = navState.showSidePanel,
+        destination = destination,
+        albumFilter = navState.albumFilter,
+        onNavigate = onNavigateFromDrawer,
+        onOpenBrowser = onOpenBrowser,
+        onClose = onCloseSidePanel
+    )
 
     if (navState.hasOpenedAlbumBrowser) {
-        val isBrowserActive = navState.isAlbumBrowserVisible && !isInPipMode
+        val isBrowserActive = navState.isAlbumBrowserVisible
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -294,14 +291,12 @@ fun BoxScope.GalleryChromeAndOverlays(
         }
     }
 
-    if (!isInPipMode) {
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = bottomContentPadding)
-        )
-    }
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = bottomContentPadding)
+    )
 
     if (bulkMetadataEditItems.isNotEmpty()) {
         MetadataEditorBottomSheet(

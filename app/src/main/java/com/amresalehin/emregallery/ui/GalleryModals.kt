@@ -69,7 +69,6 @@ fun GalleryModalsHost(
     navState: GalleryNavigationState,
     prefsSlices: GalleryPreferencesStateHolder,
     allMedia: List<MediaItem>,
-    isInPipMode: Boolean,
     prefs: PreferencesRepository,
     snackbarHostState: SnackbarHostState,
     onSetupLockedPin: () -> Unit,
@@ -83,7 +82,7 @@ fun GalleryModalsHost(
 ) {
     val scope = rememberCoroutineScope()
 
-    if (modalState.showLockedFolderSetupPrompt && !isInPipMode) {
+    if (modalState.showLockedFolderSetupPrompt) {
         AlertDialog(
             onDismissRequest = { modalState.showLockedFolderSetupPrompt = false },
             icon = { Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
@@ -118,7 +117,7 @@ fun GalleryModalsHost(
         )
     }
 
-    if (modalState.showCreateAlbumDialog && !isInPipMode) {
+    if (modalState.showCreateAlbumDialog) {
         val customAlbums by prefsSlices.customAlbums.collectAsStateWithLifecycle()
         CreateAlbumDialog(
             presetParent = modalState.createAlbumPresetParent,
@@ -148,7 +147,7 @@ fun GalleryModalsHost(
     }
 
     val activeMediaForAlbum = modalState.mediaItemsForAddToAlbum
-    if (modalState.showAddToAlbumSheet && activeMediaForAlbum.isNotEmpty() && !isInPipMode) {
+    if (modalState.showAddToAlbumSheet && activeMediaForAlbum.isNotEmpty()) {
         val customAlbums by prefsSlices.customAlbums.collectAsStateWithLifecycle()
         AddToAlbumBottomSheet(
             items = activeMediaForAlbum,
@@ -187,7 +186,7 @@ fun GalleryModalsHost(
     }
 
     val activeAlbumForPicker = modalState.showAddPhotosPickerForAlbum
-    if (activeAlbumForPicker != null && !isInPipMode) {
+    if (activeAlbumForPicker != null) {
         val collections by prefsSlices.collections.collectAsStateWithLifecycle()
         val liveAlbum = collections.customAlbums.firstOrNull { it.id == activeAlbumForPicker.id }
         if (liveAlbum == null) {
@@ -223,7 +222,6 @@ fun GalleryModalsHost(
 
     val destination = navState.destination
     if (navState.showHomeViewOptionsSheet &&
-        !isInPipMode &&
         (destination != Destination.LOCKED_FOLDER || navState.isLockedFolderUnlocked)
     ) {
         val homeAndCollections by prefsSlices.homeAndCollections.collectAsStateWithLifecycle()

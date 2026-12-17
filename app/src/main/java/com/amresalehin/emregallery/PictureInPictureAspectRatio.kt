@@ -1,6 +1,13 @@
 package com.amresalehin.emregallery
 
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import kotlin.math.roundToInt
+
+internal fun Context.supportsPictureInPicture(): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
 /**
  * Converts encoded video dimensions into the dimensions seen by the viewer.
@@ -52,7 +59,7 @@ internal fun safePictureInPictureAspectRatio(
 /**
  * Android 12+ should only auto-enter PiP while a visible video frame is ready and playback
  * is actively running (never in audio-only mode). Manual PiP entry is intentionally governed
- * by a less restrictive predicate in MainActivity so paused videos can still enter PiP.
+ * by a less restrictive predicate so paused videos can still enter PiP.
  */
 internal data class PictureInPictureVideoGeometry(
     val width: Int,
@@ -163,12 +170,20 @@ internal fun shouldAutoEnterPictureInPicture(
         !isPreparing &&
         !isAudioOnly
 
-
 /**
- * In the single-Activity PiP model, PiP is a multi-window state.
- * Do not treat it as ordinary backgrounding and pause the active player.
+ * PiP is a multi-window state. Do not treat it as ordinary backgrounding and pause the player.
  */
 internal fun shouldPausePlaybackForLifecycle(
     isInPictureInPictureMode: Boolean,
     isInMultiWindowMode: Boolean
 ): Boolean = !isInPictureInPictureMode && !isInMultiWindowMode
+
+/**
+ * When Android dismisses a PiP window (user drags to X or taps close), it moves the Activity
+ * below STARTED before dispatching onPictureInPictureModeChanged(false). Finish and remove
+ * the dedicated PiP task instead of leaving a stopped background player alive.
+ */
+internal fun shouldFinishPipActivityOnModeChange(
+    isInPictureInPictureMode: Boolean,
+    isLifecycleAtLeastStarted: Boolean
+): Boolean = !isInPictureInPictureMode && !isLifecycleAtLeastStarted

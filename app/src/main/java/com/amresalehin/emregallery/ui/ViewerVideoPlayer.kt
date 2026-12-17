@@ -261,6 +261,19 @@ class ViewerVideoState(
     @Volatile private var localHighResolutionVideo = false
     @Volatile private var playIntent = initialPlayIntent
     @Volatile private var onPlayIntentChangeCallback: ((Boolean) -> Unit)? = onPlayIntentChange
+    @Volatile var isHandedOffToPip: Boolean = false
+        private set
+
+    fun prepareForPictureInPictureHandoff() {
+        isHandedOffToPip = true
+        onPlayIntentChangeCallback = null
+        isFullscreen = false
+    }
+
+    fun cancelPictureInPictureHandoff(onPlayIntentChange: (Boolean) -> Unit) {
+        isHandedOffToPip = false
+        onPlayIntentChangeCallback = onPlayIntentChange
+    }
     private var fallbackStartPositionMs = 0L
     private var fallbackAttempted = false
     private var media3Released = false
@@ -1623,6 +1636,7 @@ fun rememberViewerVideoState(
             com.amresalehin.emregallery.data.VaultCrypto.isVaultUri(context, Uri.parse(uri))
     }
 
+    val appContext = remember(context) { context.applicationContext }
     val media3Player = remember(uri, isVideo, isAudio, mimeType, prefersLibVlc) {
         if ((isVideo || isAudio) && !prefersLibVlc) {
             runCatching {
@@ -1637,13 +1651,13 @@ fun rememberViewerVideoState(
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
                 val upstreamFactory = if (isLocal) {
-                    DefaultDataSource.Factory(context)
+                    DefaultDataSource.Factory(appContext)
                 } else {
                     val httpFactory = OkHttpDataSource.Factory(OkHttpDownloader.client)
                         .setUserAgent(OkHttpDownloader.DEFAULT_USER_AGENT)
-                    DefaultDataSource.Factory(context, httpFactory)
+                    DefaultDataSource.Factory(appContext, httpFactory)
                 }
-                val mediaSourceFactory = DefaultMediaSourceFactory(context)
+                val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
                     .setDataSourceFactory(upstreamFactory)
                 val sourceType = PlaybackSourceResolver.resolve(uri, mimeType)
                 val mediaItem = Media3MediaItem.Builder()
@@ -1656,7 +1670,7 @@ fun rememberViewerVideoState(
                         }
                     }
                     .build()
-                ExoPlayer.Builder(context)
+                ExoPlayer.Builder(appContext)
                     .setMediaSourceFactory(mediaSourceFactory)
                     .setLoadControl(loadControl)
                     .build()
@@ -1696,11 +1710,16 @@ fun rememberViewerVideoState(
     }
 
     DisposableEffect(state) {
-        onDispose { state.releasePlayback() }
+        onDispose {
+            if (!state.isHandedOffToPip) {
+                state.releasePlayback()
+            }
+        }
     }
 
     DisposableEffect(lifecycleOwner, state) {
         val observer = LifecycleEventObserver { _, event ->
+            if (state.isHandedOffToPip) return@LifecycleEventObserver
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
                     val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&

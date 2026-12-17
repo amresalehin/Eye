@@ -177,11 +177,52 @@ class ViewerPlaybackStateTest {
     }
 
     @Test
-    fun singleActivityPiPDoesNotPausePlaybackWhileInPipOrMultiWindow() {
+    fun pipLifecycleDoesNotPausePlaybackWhileInPipOrMultiWindow() {
         assertFalse(shouldPausePlaybackForLifecycle(true, true))
         assertFalse(shouldPausePlaybackForLifecycle(false, true))
         assertFalse(shouldPausePlaybackForLifecycle(true, false))
         assertTrue(shouldPausePlaybackForLifecycle(false, false))
+    }
+
+    @Test
+    fun pipActivityFinishesOnlyWhenDismissedBelowStarted() {
+        assertTrue(shouldFinishPipActivityOnModeChange(isInPictureInPictureMode = false, isLifecycleAtLeastStarted = false))
+        assertFalse(shouldFinishPipActivityOnModeChange(isInPictureInPictureMode = false, isLifecycleAtLeastStarted = true))
+        assertFalse(shouldFinishPipActivityOnModeChange(isInPictureInPictureMode = true, isLifecycleAtLeastStarted = false))
+        assertFalse(shouldFinishPipActivityOnModeChange(isInPictureInPictureMode = true, isLifecycleAtLeastStarted = true))
+    }
+
+    @Test
+    fun pipPlaybackSessionStagesConsumesAndCancelsCleanly() {
+        PipPlaybackSession.clearForTesting()
+        val state = ViewerVideoState(
+            isVideo = true,
+            initialPlayIntent = true,
+            onPlayIntentChange = {}
+        )
+        val sessionId = PipPlaybackSession.stage(
+            state = state,
+            videoWidth = 1920,
+            videoHeight = 1080,
+            videoRotationDegrees = 0,
+            containerBounds = null
+        )
+        assertNull(PipPlaybackSession.consume(sessionId + 1L))
+        val payload = PipPlaybackSession.consume(sessionId)
+        assertNotNull(payload)
+        assertSame(state, payload!!.state)
+        assertNull(PipPlaybackSession.consume(sessionId))
+
+        val cancelledId = PipPlaybackSession.stage(
+            state = state,
+            videoWidth = 1080,
+            videoHeight = 1920,
+            videoRotationDegrees = 90,
+            containerBounds = null
+        )
+        assertFalse(PipPlaybackSession.cancel(cancelledId + 1L))
+        assertTrue(PipPlaybackSession.cancel(cancelledId))
+        assertNull(PipPlaybackSession.consume(cancelledId))
     }
 
     @Test

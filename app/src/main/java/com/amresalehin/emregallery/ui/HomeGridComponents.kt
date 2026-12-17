@@ -752,20 +752,28 @@ internal fun HomeFastScrollbar(
                 ) {
                 }
             }
-            val liveDragSectionProvider: () -> FastScrollSection? = {
+            val liveGroupSectionProvider: () -> FastScrollSection? = {
                 val dragIdx = dragTargetItemIndexState.intValue
                 if (dragging && dragIdx >= 0) {
                     findActiveFastScrollSection(sections, dragIdx)
-                        ?: findActiveFastScrollSection(previewSections, dragIdx)
                 } else {
-                    activeGroupSectionState.value ?: activeSortPreviewSectionState.value
+                    activeGroupSectionState.value
+                }
+            }
+            val livePreviewSectionProvider: () -> FastScrollSection? = {
+                val dragIdx = dragTargetItemIndexState.intValue
+                if (dragging && dragIdx >= 0) {
+                    findActiveFastScrollSection(previewSections, dragIdx)
+                        ?: findActiveFastScrollSection(sections, dragIdx)
+                } else {
+                    activeSortPreviewSectionState.value ?: activeGroupSectionState.value
                 }
             }
             if (dragging && scrollbarGeometry.canScroll && sections.isNotEmpty()) {
                 FastScrollbarMilestoneLabels(
                     sections = sections,
                     geometry = scrollbarGeometry,
-                    activeSectionProvider = liveDragSectionProvider,
+                    activeSectionProvider = liveGroupSectionProvider,
                     viewportHeightPx = viewportHeightPx
                 )
             }
@@ -773,7 +781,7 @@ internal fun HomeFastScrollbar(
                 visible = dragging || normalScrollPillVisible,
                 isFastScrollDragging = dragging,
                 canScroll = scrollbarGeometry.canScroll,
-                activeSectionProvider = liveDragSectionProvider,
+                activeSectionProvider = livePreviewSectionProvider,
                 scrollbarMetricsState = scrollbarMetricsState,
                 dragThumbTopState = dragThumbTopState,
                 viewportHeightPx = viewportHeightPx,
@@ -1117,7 +1125,7 @@ internal fun HomeFastGridScrollbar(
             visible = dragging || scrollbarVisible,
             isFastScrollDragging = dragging,
             canScroll = scrollbarGeometry.canScroll,
-            activeSectionProvider = { activeGroupSection ?: activePreviewSection },
+            activeSectionProvider = { activePreviewSection ?: activeGroupSection },
             scrollbarMetricsState = scrollbarMetricsState,
             dragThumbTopState = dragThumbTopState,
             viewportHeightPx = viewportHeightPx,
@@ -1441,7 +1449,7 @@ internal fun HomeFastStaggeredGridScrollbar(
             FastScrollbarMilestoneLabels(
                 sections = sections,
                 geometry = scrollbarGeometry,
-                activeSectionProvider = { activeGroupSection ?: activePreviewSection },
+                activeSectionProvider = { activeGroupSection },
                 viewportHeightPx = viewportHeightPx
             )
         }
@@ -1449,7 +1457,7 @@ internal fun HomeFastStaggeredGridScrollbar(
             visible = dragging || scrollbarVisible,
             isFastScrollDragging = dragging,
             canScroll = scrollbarGeometry.canScroll,
-            activeSectionProvider = { activeGroupSection ?: activePreviewSection },
+            activeSectionProvider = { activePreviewSection ?: activeGroupSection },
             scrollbarMetricsState = scrollbarMetricsState,
             dragThumbTopState = dragThumbTopState,
             viewportHeightPx = viewportHeightPx,
@@ -1529,6 +1537,7 @@ private fun BoxScope.FastScrollbarPreviewPill(
 ) {
     if (!visible || !canScroll) return
     val previewSection = activeSectionProvider() ?: return
+    if (previewSection.label.isBlank()) return
     Surface(
         modifier = Modifier
             .align(if (isFastScrollDragging) Alignment.TopEnd else Alignment.TopCenter)

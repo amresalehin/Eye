@@ -941,8 +941,11 @@ fun FilesScreen(
             val fileGridState = rememberLazyGridState()
             val nonLandingBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-            val fastScrollSections = remember(groupedEntries, entries) {
-                buildFileExplorerFastScrollSections(groupedEntries, entries)
+            val fastScrollSections = remember(groupedEntries) {
+                buildFileExplorerGroupSections(groupedEntries)
+            }
+            val fastScrollPreviewSections = remember(groupedEntries, sortOrder) {
+                buildFileExplorerSortPreviewSections(groupedEntries, sortOrder)
             }
 
             LaunchedEffect(currentPath, activeCategory, isSearchActive) {
@@ -1123,7 +1126,8 @@ fun FilesScreen(
                             topContentPadding = 6.dp,
                             bottomContentPadding = nonLandingBottomInset + 24.dp,
                             thumbColor = MaterialTheme.colorScheme.primary,
-                            sections = fastScrollSections
+                            sections = fastScrollSections,
+                            previewSections = fastScrollPreviewSections
                         )
                     }
                 } else {
@@ -1195,7 +1199,8 @@ fun FilesScreen(
                         HomeFastGridScrollbar(
                             gridState = fileGridState,
                             thumbColor = MaterialTheme.colorScheme.primary,
-                            sections = fastScrollSections
+                            sections = fastScrollSections,
+                            previewSections = fastScrollPreviewSections
                         )
                     }
                 }
@@ -3037,33 +3042,70 @@ private fun resolveFileVisualStyle(entry: FileEntry): Triple<ImageVector, Color,
     return Triple(icon, iconTint, containerColor)
 }
 
-private fun buildFileExplorerFastScrollSections(
-    groupedEntries: List<FileEntryGroup>,
-    flatEntries: List<FileEntry>
+internal fun fastScrollInitialLabel(name: String): String {
+    val trimmed = name.trim()
+    if (trimmed.isEmpty()) return ""
+    val codePoint = Character.codePointAt(trimmed, 0)
+    val firstGlyph = String(Character.toChars(codePoint))
+    return if (Character.isLetter(codePoint)) firstGlyph.uppercase(Locale.getDefault()) else firstGlyph
+}
+
+private fun buildFileExplorerGroupSections(
+    groupedEntries: List<FileEntryGroup>
 ): List<FastScrollSection> {
-    if (groupedEntries.isEmpty() || flatEntries.isEmpty()) return emptyList()
-    val hasExplicitGroups = groupedEntries.any { it.title != null }
-    if (hasExplicitGroups) {
-        val sections = ArrayList<FastScrollSection>(groupedEntries.size)
-        var itemIndex = 0
-        for (group in groupedEntries) {
-            val title = group.title
-            if (title != null) {
-                sections += FastScrollSection(itemIndex = itemIndex, label = title)
-                itemIndex += 1
-            }
-            itemIndex += group.entries.size
+    if (groupedEntries.isEmpty() || groupedEntries.none { it.title != null }) return emptyList()
+    val sections = ArrayList<FastScrollSection>(groupedEntries.size)
+    var itemIndex = 0
+    for (group in groupedEntries) {
+        val title = group.title
+        if (title != null) {
+            sections += FastScrollSection(itemIndex = itemIndex, label = title)
+            itemIndex += 1
         }
-        return sections
+        itemIndex += group.entries.size
+    }
+    return sections
+}
+
+private fun buildFileExplorerSortPreviewSections(
+    groupedEntries: List<FileEntryGroup>,
+    sortOrder: FileSortOrder
+): List<FastScrollSection> {
+    if (groupedEntries.isEmpty()) return emptyList()
+    val dateFormat = if (sortOrder.field == FileSortField.DATE_MODIFIED) {
+        SimpleDateFormat("d MMM yyyy", Locale.getDefault())
+    } else {
+        null
     }
     val sections = ArrayList<FastScrollSection>()
-    var lastInitial: String? = null
-    flatEntries.forEachIndexed { idx, entry ->
-        val first = entry.name.trim().firstOrNull()
-        val label = if (first != null && first.isLetter()) first.uppercaseChar().toString() else "#"
-        if (label != lastInitial) {
-            sections += FastScrollSection(itemIndex = idx, label = label)
-            lastInitial = label
+    var itemIndex = 0
+    var lastLabel: String? = null
+    for (group in groupedEntries) {
+        if (group.title != null) {
+            itemIndex += 1
+        }
+        for (entry in group.entries) {
+            val label = when (sortOrder.field) {
+                FileSortField.DATE_MODIFIED -> {
+                    if (entry.lastModifiedMillis > 0L) {
+                        dateFormat!!.format(Date(entry.lastModifiedMillis))
+                    } else {
+                        ""
+                    }
+                }
+                FileSortField.SIZE -> if (entry.isDirectory) "Folders" else formatBytes(entry.sizeBytes)
+                FileSortField.TYPE -> if (entry.isDirectory) {
+                    "Folders"
+                } else {
+                    entry.extension.uppercase(Locale.ROOT).ifBlank { entry.category.label }
+                }
+                FileSortField.NAME -> fastScrollInitialLabel(entry.name)
+            }
+            if (label.isNotEmpty() && label != lastLabel) {
+                sections += FastScrollSection(itemIndex = itemIndex, label = label)
+                lastLabel = label
+            }
+            itemIndex += 1
         }
     }
     return sections

@@ -645,9 +645,8 @@ fun AppManagerScreen(
         val result = ArrayList<FastScrollSection>()
         var lastLetter: String? = null
         filtered.forEachIndexed { idx, app ->
-            val first = app.appName.trim().firstOrNull()
-            val label = if (first != null && first.isLetter()) first.uppercaseChar().toString() else "#"
-            if (label != lastLetter) {
+            val label = fastScrollInitialLabel(app.appName)
+            if (label.isNotEmpty() && label != lastLetter) {
                 result += FastScrollSection(itemIndex = idx, label = label)
                 lastLetter = label
             }

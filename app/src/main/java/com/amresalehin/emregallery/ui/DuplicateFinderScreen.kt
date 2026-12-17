@@ -1284,11 +1284,53 @@ fun DuplicateFinderScreen(
                                         }
                                     }
                                 }
+                                val resultPreviewSections = remember(displayedGroups, displayedFlat, config.mode, sortOption) {
+                                    val result = ArrayList<FastScrollSection>()
+                                    var lastLabel: String? = null
+                                    if (config.mode.isGrouped) {
+                                        displayedGroups.forEachIndexed { idx, group ->
+                                            val label = when (sortOption) {
+                                                DuplicateSortOption.RECLAIMABLE_DESC -> formatBytes(group.reclaimableBytes)
+                                                DuplicateSortOption.SIZE_DESC -> formatBytes(group.sizeBytes)
+                                                DuplicateSortOption.COUNT_DESC -> "${group.files.size} copies"
+                                                DuplicateSortOption.NAME_ASC -> fastScrollInitialLabel(
+                                                    group.files.minOfOrNull { it.name }.orEmpty()
+                                                )
+                                                DuplicateSortOption.NEWEST_DESC -> {
+                                                    val ts = group.files.maxOfOrNull { it.lastModifiedMillis } ?: 0L
+                                                    if (ts > 0L) dateFormatter.format(Date(ts)) else ""
+                                                }
+                                                DuplicateSortOption.OLDEST_ASC -> {
+                                                    val ts = group.files.minOfOrNull { it.lastModifiedMillis } ?: 0L
+                                                    if (ts > 0L) dateFormatter.format(Date(ts)) else ""
+                                                }
+                                            }
+                                            if (label.isNotEmpty() && label != lastLabel) {
+                                                result += FastScrollSection(itemIndex = idx, label = label)
+                                                lastLabel = label
+                                            }
+                                        }
+                                    } else {
+                                        displayedFlat.forEachIndexed { idx, item ->
+                                            val label = if (config.mode == KrokietScanMode.BIG_FILES) {
+                                                formatBytes(item.entry.sizeBytes)
+                                            } else {
+                                                fastScrollInitialLabel(item.entry.name)
+                                            }
+                                            if (label.isNotEmpty() && label != lastLabel) {
+                                                result += FastScrollSection(itemIndex = idx, label = label)
+                                                lastLabel = label
+                                            }
+                                        }
+                                    }
+                                    result
+                                }
                                 HomeFastScrollbar(
                                     listState = listState,
                                     topContentPadding = 4.dp,
                                     bottomContentPadding = 24.dp,
-                                    thumbColor = MaterialTheme.colorScheme.primary
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    previewSections = resultPreviewSections
                                 )
                             }
                         }

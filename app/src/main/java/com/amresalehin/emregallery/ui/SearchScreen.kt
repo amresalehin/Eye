@@ -663,7 +663,12 @@ fun SearchScreen(
                             }
                             // Found-by match category filter pills (categorizes results by how they were matched)
                             if (!isSearchRunning && matchCategoryCounts.isNotEmpty() && searchResultsData.items.isNotEmpty()) {
-                                LazyRow(
+                                AnimatedVisibility(
+                                    visible = showResultFilterRow,
+                                    enter = expandVertically(tween(180)) + fadeIn(tween(140)),
+                                    exit = shrinkVertically(tween(180)) + fadeOut(tween(120))
+                                ) {
+                                    LazyRow(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(bottom = 8.dp),
@@ -721,6 +726,7 @@ fun SearchScreen(
                                                 )
                                             }
                                         }
+                                    }
                                     }
                                 }
                             }

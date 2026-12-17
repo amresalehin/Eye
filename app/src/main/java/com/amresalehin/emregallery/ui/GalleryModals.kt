@@ -33,7 +33,6 @@ class GalleryModalState {
     var showAddToAlbumSheet by mutableStateOf(false)
     var mediaItemsForAddToAlbum by mutableStateOf<List<MediaItem>>(emptyList())
     var showAddPhotosPickerForAlbum by mutableStateOf<CustomAlbum?>(null)
-    var hiddenFolderScanNonce by mutableIntStateOf(0)
 
     fun openCreateAlbum(parentPreset: String = "", pendingMediaItems: List<MediaItem> = emptyList()) {
         createAlbumPresetParent = parentPreset
@@ -229,7 +228,7 @@ fun GalleryModalsHost(
         (destination != Destination.LOCKED_FOLDER || navState.isLockedFolderUnlocked)
     ) {
         val homeAndCollections by prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
-        val isDeviceFoldersCatalogue = destination == Destination.DEVICE_FOLDERS
+        val isDeviceFoldersCatalogue = destination == Destination.DEVICE_FOLDERS || destination == Destination.HIDDEN_FOLDERS
         val isAlbumCatalogue = destination == Destination.ALBUM_CATALOG
         val isTagTree = destination == Destination.TAG_TREE
         val isBinScreen = destination == Destination.BIN
@@ -289,9 +288,7 @@ fun GalleryModalsHost(
                 else -> "Sort Media"
             },
             hideFolderSortSection = isBinScreen || isFavouritesScreen || isLockedFolderScreen || isArchiveScreen,
-            resetGridColumns = if (isBinScreen || isFavouritesScreen || isLockedFolderScreen || isArchiveScreen) 2 else 3,
-            showListHiddenFoldersAction = isDeviceFoldersCatalogue,
-            onListHiddenFolders = { modalState.hiddenFolderScanNonce += 1 }
+            resetGridColumns = if (isBinScreen || isFavouritesScreen || isLockedFolderScreen || isArchiveScreen) 2 else 3
         )
     }
 }

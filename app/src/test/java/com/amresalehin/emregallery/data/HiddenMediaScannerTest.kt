@@ -82,6 +82,39 @@ class HiddenMediaScannerTest {
     }
 
     @Test
+    fun scanRootsLoadsAllMediaFromASelectedHiddenFolderWithoutLeakingVisibleSiblingFiles() = runBlocking {
+        val root = tempFolder.newFolder("selected_hidden_folder_root")
+
+        val hiddenFolder = File(root, "Pictures/.private").apply { mkdirs() }
+        File(hiddenFolder, "first.jpg").writeBytes(byteArrayOf(1, 2, 3))
+        File(hiddenFolder, "second.png").writeBytes(byteArrayOf(4, 5, 6))
+        File(hiddenFolder, "clip.mp4").writeBytes(byteArrayOf(7, 8, 9))
+
+        val ordinaryFolder = File(root, "Pictures/Camera").apply { mkdirs() }
+        File(ordinaryFolder, "visible.jpg").writeBytes(byteArrayOf(1, 2, 3))
+        File(ordinaryFolder, ".hidden.jpg").writeBytes(byteArrayOf(4, 5, 6))
+
+        val hiddenContents = HiddenMediaScanner.scanRoots(
+            roots = listOf(hiddenFolder),
+            existingMedia = emptyList(),
+            initialRelativePath = "Pictures/.private",
+            initialInsideHiddenTree = true
+        )
+        assertEquals(setOf("first.jpg", "second.png", "clip.mp4"), hiddenContents.map { it.name }.toSet())
+        assertTrue(hiddenContents.all { it.relativePath == "Pictures/.private" })
+
+        // A visible folder can appear in Hidden because it contains dot-prefixed files.
+        // Opening it must show only those hidden files, not every regular photo beside them.
+        val dotFilesOnly = HiddenMediaScanner.scanRoots(
+            roots = listOf(ordinaryFolder),
+            existingMedia = emptyList(),
+            initialRelativePath = "Pictures/Camera",
+            initialInsideHiddenTree = false
+        )
+        assertEquals(setOf(".hidden.jpg"), dotFilesOnly.map { it.name }.toSet())
+    }
+
+    @Test
     fun scanRootsForFolderCoversEmitsAtMostOneCoverPerHiddenFolder() = runBlocking {
         val root = tempFolder.newFolder("cover_scan_root")
         val hiddenAlbum = File(root, "Private/HiddenAlbum").apply { mkdirs() }

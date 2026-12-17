@@ -498,7 +498,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 val scanned = HiddenMediaScanner.scanHiddenMediaInFolder(
                     context = appContext,
                     folderRelativePath = folderPath,
-                    existingMedia = mediaState.value.media
+                    // Keep a folder-specific copy even when this folder is currently enabled in
+                    // Home; its Home visibility may be turned off again after this scan.
+                    existingMedia = emptyList()
                 )
                 val currentUris = mediaState.value.media.mapTo(HashSet()) { it.uri }
                 hiddenFolderMediaByPath.update { cached ->

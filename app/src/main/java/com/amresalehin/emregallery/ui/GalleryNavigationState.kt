@@ -214,6 +214,12 @@ class GalleryNavigationController {
                     viewerStoryTitle = null
                 )
             }
+            lockedClearedState.destination == Destination.HIDDEN_FOLDERS -> {
+                _state.value = lockedClearedState.copy(
+                    destination = Destination.DEVICE_FOLDERS,
+                    showHomeViewOptionsSheet = false
+                )
+            }
             lockedClearedState.destination in ALBUM_SUB_DESTINATIONS -> {
                 _state.value = lockedClearedState.copy(
                     destination = Destination.ALBUMS,
@@ -312,6 +318,7 @@ class GalleryNavigationController {
             when (filter) {
                 "Map" -> applyNavigation(s, Destination.MAP, rememberPrevious = true, newMapFocusItem = null)
                 "Folders" -> applyNavigation(s, Destination.DEVICE_FOLDERS)
+                "Hidden Folders" -> applyNavigation(s, Destination.HIDDEN_FOLDERS)
                 "Albums" -> applyNavigation(s, Destination.ALBUM_CATALOG)
                 "Tag Tree" -> applyNavigation(s, Destination.TAG_TREE)
                 "Constellation" -> applyNavigation(s, Destination.CONSTELLATION)
@@ -501,6 +508,7 @@ class GalleryNavigationController {
 
         val ALBUM_SUB_DESTINATIONS = setOf(
             Destination.DEVICE_FOLDERS,
+            Destination.HIDDEN_FOLDERS,
             Destination.ALBUM_CATALOG,
             Destination.TAG_TREE,
             Destination.FAVOURITES,

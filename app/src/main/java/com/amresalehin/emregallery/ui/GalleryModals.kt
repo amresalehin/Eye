@@ -13,7 +13,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -295,6 +294,7 @@ fun GalleryModalsHost(
 
 private val LIST_OPTION_DESTINATIONS = setOf(
     Destination.DEVICE_FOLDERS,
+    Destination.HIDDEN_FOLDERS,
     Destination.ALBUM_CATALOG,
     Destination.TAG_TREE,
     Destination.BIN,

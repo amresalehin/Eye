@@ -670,6 +670,7 @@ fun SearchScreen(
                                     exit = shrinkVertically(tween(180)) + fadeOut(tween(120))
                                 ) {
                                     LazyRow(
+                                    flingBehavior = rememberGalleryFlingBehavior(),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(bottom = 8.dp),
@@ -1008,6 +1009,7 @@ private fun DiscoveryContent(
                     }
 
                     LazyRow(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1163,6 +1165,7 @@ private fun DiscoveryContent(
                     color = textColor
                 )
                 LazyRow(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1215,6 +1218,7 @@ private fun DiscoveryContent(
                     )
 
                     LazyRow(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1308,6 +1312,7 @@ private fun DiscoveryContent(
                     )
 
                     LazyRow(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1384,6 +1389,7 @@ private fun DiscoveryContent(
                     )
 
                     LazyRow(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1460,6 +1466,7 @@ private fun DiscoveryContent(
                     )
 
                     LazyRow(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1537,6 +1544,7 @@ private fun DiscoveryContent(
                     )
 
                     LazyRow(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {

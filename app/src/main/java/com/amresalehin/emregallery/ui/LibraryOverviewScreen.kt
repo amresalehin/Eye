@@ -69,6 +69,7 @@ fun LibraryOverviewScreen(
             }
         ) {
             LazyColumn(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)

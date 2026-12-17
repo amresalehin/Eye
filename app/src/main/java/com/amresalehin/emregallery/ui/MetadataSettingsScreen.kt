@@ -216,6 +216,7 @@ fun MetadataSettingsScreen(
     ) {
         val hasFloatingSubTabs = activeTab == 0 || activeTab == 1
         LazyColumn(
+            flingBehavior = rememberGalleryFlingBehavior(),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,
@@ -1025,10 +1026,12 @@ private fun TargetMediaSelectionCard(
                     if (selectedItems.isNotEmpty()) {
                         selectedItems.take(4).forEach { item ->
                             AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(Uri.parse(item.uri))
-                                    .crossfade(false)
-                                    .build(),
+                                model = ThumbnailUtils.buildThumbnailRequest(
+                                    context = context,
+                                    uri = item.uri,
+                                    widthPx = 160,
+                                    heightPx = 160
+                                ),
                                 contentDescription = item.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier

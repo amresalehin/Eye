@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.work.WorkInfo
+import coil.size.Precision
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.amresalehin.emregallery.data.DownloadQueueManager
@@ -1065,7 +1066,11 @@ fun ImageStackCard(
                         AsyncImage(
                             model = ImageRequest.Builder(context)
                                 .data(coverImageModel)
-                                .crossfade(true)
+                                .size(420)
+                                .precision(Precision.INEXACT)
+                                .allowRgb565(true)
+                                .allowHardware(true)
+                                .crossfade(false)
                                 .build(),
                             contentDescription = stack.title,
                             contentScale = ContentScale.Crop,
@@ -1782,6 +1787,7 @@ fun MediaStackDetailTab(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 LazyRow(
+                                    flingBehavior = rememberGalleryFlingBehavior(),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.weight(1f)

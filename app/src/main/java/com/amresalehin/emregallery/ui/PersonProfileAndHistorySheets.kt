@@ -311,6 +311,7 @@ internal fun PersonCoverFacePickerSheet(
                 }
             } else {
                 LazyVerticalGrid(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     columns = GridCells.Fixed(4),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -399,6 +400,7 @@ internal fun CorrectionHistorySheet(
                 )
             } else {
                 LazyColumn(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 380.dp),

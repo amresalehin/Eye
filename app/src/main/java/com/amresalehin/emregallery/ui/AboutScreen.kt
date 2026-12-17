@@ -98,6 +98,7 @@ fun AboutScreen(onBack: () -> Unit) {
             .testTag("about_screen")
     ) {
         LazyColumn(
+            flingBehavior = rememberGalleryFlingBehavior(),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,

@@ -83,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import coil.size.Precision
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import androidx.compose.ui.window.DialogProperties
@@ -1970,6 +1971,11 @@ private fun ConverterFileThumbnail(
                 ImageRequest.Builder(context)
                     .data(File(path))
                     .size(decodeSizePx)
+                    .precision(Precision.INEXACT)
+                    .memoryCacheKey("conv_thumb:$path:$decodeSizePx")
+                    .diskCacheKey("conv_thumb:$path:$decodeSizePx")
+                    .allowRgb565(true)
+                    .allowHardware(true)
                     .crossfade(false)
                     .build()
             }
@@ -2030,6 +2036,11 @@ private fun ConverterFileThumbnail(
                                 )
                             )
                             .size(decodeSizePx)
+                            .precision(Precision.INEXACT)
+                            .memoryCacheKey("conv_preview:$path:$lastModifiedMillis:$sizeBytes:$decodeSizePx:$isDarkTheme")
+                            .diskCacheKey("conv_preview:$path:$lastModifiedMillis:$sizeBytes:$decodeSizePx:$isDarkTheme")
+                            .allowRgb565(!isApk)
+                            .allowHardware(true)
                             .crossfade(false)
                             .build()
                     }

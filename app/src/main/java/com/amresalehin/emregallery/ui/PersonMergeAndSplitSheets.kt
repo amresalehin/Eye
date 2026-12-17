@@ -90,7 +90,7 @@ internal fun MergeMultiplePeopleSheet(
             )
 
             if (selectedPeople.size >= 2) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = rememberGalleryFlingBehavior()) {
                     items(selectedPeople, key = { "primary_${it.id}" }) { person ->
                         PeopleMinimalPill(
                             label = if (person.isNamed) person.displayName else "Unnamed · ${person.faceCount}",
@@ -103,6 +103,7 @@ internal fun MergeMultiplePeopleSheet(
             }
 
             LazyColumn(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 300.dp),
@@ -235,6 +236,7 @@ internal fun SplitPersonGroupSheet(
 
             if (clusters.size > 1) {
                 LazyColumn(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 260.dp),

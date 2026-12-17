@@ -512,6 +512,7 @@ fun FilesTabSwitcherSheet(
             }
 
             LazyVerticalGrid(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 columns = GridCells.Fixed(2),
                 modifier = Modifier
                     .fillMaxWidth()

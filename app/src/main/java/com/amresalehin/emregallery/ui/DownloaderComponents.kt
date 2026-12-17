@@ -746,6 +746,7 @@ fun DownloaderSearchHistoryPage(
             }
         } else {
             LazyColumn(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
@@ -833,6 +834,7 @@ fun SavedPreviewSection(
             if (displayStacks.isNotEmpty()) {
                 // Horizontal list of stacked preview cards (bounded to max 5 items to avoid unlimited horizontal scrolling)
                 LazyRow(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1993,6 +1995,7 @@ fun DownloaderResultsContent(
         ) {
             // Category Pills (Images, Videos, Audio, Streams)
             LazyRow(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -2373,6 +2376,7 @@ fun DownloaderResultsContent(
         ) {
             if (filteredItems.isNotEmpty()) {
                 LazyVerticalGrid(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     columns = GridCells.Fixed(3),
                     modifier = Modifier
                         .fillMaxSize()
@@ -2634,7 +2638,7 @@ fun DownloaderSettingsBottomSheet(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = rememberGalleryFlingBehavior()) {
                     items(DownloaderVideoQuality.entries) { q ->
                         FilterChip(
                             selected = !audioOnly && videoQuality == q,
@@ -2757,7 +2761,7 @@ fun DownloaderSettingsBottomSheet(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = rememberGalleryFlingBehavior()) {
                     items(BrowserSearchEngine.entries) { engine ->
                         FilterChip(
                             selected = searchEngine == engine,

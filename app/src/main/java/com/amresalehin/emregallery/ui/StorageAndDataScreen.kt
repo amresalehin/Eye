@@ -248,6 +248,7 @@ fun StorageAndDataScreen(
             .background(pageBackground)
     ) {
         LazyColumn(
+            flingBehavior = rememberGalleryFlingBehavior(),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,

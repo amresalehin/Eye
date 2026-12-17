@@ -2032,6 +2032,7 @@ fun DirectBrowserView(
                     }
 
                     LazyVerticalGrid(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         columns = GridCells.Fixed(2),
                         modifier = Modifier
                             .fillMaxWidth()

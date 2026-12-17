@@ -108,6 +108,7 @@ internal fun PersonBulkFaceManagerView(
                     .fillMaxWidth()
             ) {
             LazyVerticalGrid(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 state = bulkGridState,
                 columns = GridCells.Fixed(3),
                 modifier = Modifier.fillMaxSize(),
@@ -310,7 +311,7 @@ internal fun AssignFacesSheet(
 
             if (suggestedIdentities.isNotEmpty() && query.isBlank()) {
                 val peopleLookup = remember(allPeople) { allPeople.associateBy { it.id } }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = rememberGalleryFlingBehavior()) {
                     items(suggestedIdentities, key = { "sug_${it.personId}" }) { suggestion ->
                         val person = peopleLookup[suggestion.personId]
                         if (person != null) {
@@ -366,6 +367,7 @@ internal fun AssignFacesSheet(
             }
 
             LazyColumn(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 320.dp),

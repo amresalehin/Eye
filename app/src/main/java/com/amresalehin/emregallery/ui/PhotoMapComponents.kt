@@ -620,6 +620,7 @@ fun PhotoMapDetailsCard(
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyVerticalGrid(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         state = mapGridState,
                         columns = GridCells.Adaptive(minSize = 104.dp),
                         modifier = Modifier.fillMaxSize(),
@@ -972,6 +973,7 @@ fun PhotoMapPlacesTabContent(
 
                 else -> {
                     LazyVerticalGrid(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         columns = GridCells.Fixed(2),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),

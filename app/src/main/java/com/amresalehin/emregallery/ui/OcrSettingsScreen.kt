@@ -172,6 +172,7 @@ fun OcrSettingsScreen(
         }
     ) { innerPadding ->
         LazyColumn(
+            flingBehavior = rememberGalleryFlingBehavior(),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),

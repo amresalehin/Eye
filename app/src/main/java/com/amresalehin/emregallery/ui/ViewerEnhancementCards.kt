@@ -420,6 +420,7 @@ fun ViewerSimilarImagesCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         LazyRow(
+                            flingBehavior = rememberGalleryFlingBehavior(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {

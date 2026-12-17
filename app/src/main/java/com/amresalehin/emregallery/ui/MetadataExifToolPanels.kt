@@ -757,10 +757,12 @@ private fun ExifToolCloneCard(
                     val src = sourceItem
                     if (src != null) {
                         AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(Uri.parse(src.uri))
-                                .crossfade(false)
-                                .build(),
+                            model = ThumbnailUtils.buildThumbnailRequest(
+                                context = LocalContext.current,
+                                uri = src.uri,
+                                widthPx = 160,
+                                heightPx = 160
+                            ),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -1506,6 +1508,7 @@ internal fun MetadataMediaPickerSheet(
             Spacer(Modifier.height(10.dp))
 
             LazyVerticalGrid(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 columns = GridCells.Fixed(4),
                 modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1530,10 +1533,10 @@ internal fun MetadataMediaPickerSheet(
                             }
                     ) {
                         AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(Uri.parse(item.uri))
-                                .crossfade(false)
-                                .build(),
+                            model = ThumbnailUtils.buildThumbnailRequest(
+                                context = context,
+                                uri = item.uri
+                            ),
                             contentDescription = item.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -1609,6 +1612,7 @@ internal fun RawTagEditDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                     LazyColumn(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 150.dp),

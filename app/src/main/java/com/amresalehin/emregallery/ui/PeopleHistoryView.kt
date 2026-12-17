@@ -182,6 +182,7 @@ internal fun PeopleHistoryView(
 
         if (showFilterRow) {
             LazyRow(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 6.dp),
@@ -499,6 +500,7 @@ private fun HistoryActionVisualStrip(
                 CorrectionActionType.UPDATE_PRIVACY -> {
                     HistoryPersonBadge(person = primaryPerson, fallbackLabel = null)
                     LazyRow(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically

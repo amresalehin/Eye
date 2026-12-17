@@ -153,6 +153,7 @@ fun PhotoStackSheet(
 
             // Filmstrip selector
             LazyRow(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -420,6 +421,7 @@ fun ViewerPhotoStackStrip(
             }
 
             LazyRow(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 state = listState,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()

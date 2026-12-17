@@ -1149,6 +1149,7 @@ private fun ZipBrowserContent(
                     emptyMessage = if (entries.isEmpty()) "Archive is empty." else "No entries match \"$filterQuery\"."
                 )
                 else -> LazyColumn(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 14.dp,
@@ -1482,6 +1483,7 @@ private fun HexViewerContent(
             else -> {
                 val hScroll = rememberScrollState()
                 LazyColumn(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     modifier = Modifier
                         .fillMaxSize()
                         .horizontalScroll(hScroll),
@@ -1849,6 +1851,7 @@ private fun TextEditorContent(
                     if (isCsv && showCsvTable && csvRows.isNotEmpty()) {
                         val hScroll = rememberScrollState()
                         LazyColumn(
+                            flingBehavior = rememberGalleryFlingBehavior(),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .horizontalScroll(hScroll),
@@ -1905,6 +1908,7 @@ private fun TextEditorContent(
                         ) {
                             SelectionContainer {
                                 LazyColumn(
+                                    flingBehavior = rememberGalleryFlingBehavior(),
                                     state = largeTextListState,
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),

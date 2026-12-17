@@ -236,6 +236,7 @@ fun AddToAlbumBottomSheet(
                 }
             } else {
                 LazyColumn(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false),
@@ -412,6 +413,7 @@ fun AddPhotosToAlbumDialog(
                             }
                         } else {
                             LazyVerticalGrid(
+                                flingBehavior = rememberGalleryFlingBehavior(),
                                 columns = GridCells.Fixed(3),
                                 modifier = Modifier.fillMaxSize(),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),

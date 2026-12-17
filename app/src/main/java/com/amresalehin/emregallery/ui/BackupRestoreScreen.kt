@@ -174,6 +174,7 @@ fun BackupRestoreScreen(
             .background(pageBackground)
     ) {
         LazyColumn(
+            flingBehavior = rememberGalleryFlingBehavior(),
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(

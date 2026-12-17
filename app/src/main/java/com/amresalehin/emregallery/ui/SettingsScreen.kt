@@ -129,6 +129,7 @@ fun SettingsScreen(
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
+            flingBehavior = rememberGalleryFlingBehavior(),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),

@@ -2184,6 +2184,7 @@ private fun EmbeddingMediaDrawerCard(
                         .fillMaxWidth()
                 ) {
                     LazyVerticalGrid(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         state = gridState,
                         columns = GridCells.Fixed(4),
                         contentPadding = PaddingValues(

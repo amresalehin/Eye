@@ -108,6 +108,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.size.Precision
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.amresalehin.emregallery.files.DuplicateCheckMethod
@@ -1782,6 +1783,11 @@ private fun DuplicateGroupCard(
                                 model = ImageRequest.Builder(context)
                                     .data(File(file.path))
                                     .size(96)
+                                    .precision(Precision.INEXACT)
+                                    .memoryCacheKey("dup_thumb:${file.path}:96")
+                                    .diskCacheKey("dup_thumb:${file.path}:96")
+                                    .allowRgb565(true)
+                                    .allowHardware(true)
                                     .crossfade(false)
                                     .build(),
                                 contentDescription = null,
@@ -1918,6 +1924,11 @@ private fun KrokietFlatItemRow(
                         model = ImageRequest.Builder(context)
                             .data(File(file.path))
                             .size(96)
+                            .precision(Precision.INEXACT)
+                            .memoryCacheKey("dup_thumb:${file.path}:96")
+                            .diskCacheKey("dup_thumb:${file.path}:96")
+                            .allowRgb565(true)
+                            .allowHardware(true)
                             .crossfade(false)
                             .build(),
                         contentDescription = null,
@@ -2041,6 +2052,11 @@ private fun SideBySideImageCompareDialog(
                                     model = ImageRequest.Builder(context)
                                         .data(File(entry.path))
                                         .size(360)
+                                        .precision(Precision.INEXACT)
+                                        .memoryCacheKey("dup_thumb:${entry.path}:360")
+                                        .diskCacheKey("dup_thumb:${entry.path}:360")
+                                        .allowRgb565(true)
+                                        .allowHardware(true)
                                         .crossfade(false)
                                         .build(),
                                     contentDescription = entry.name,

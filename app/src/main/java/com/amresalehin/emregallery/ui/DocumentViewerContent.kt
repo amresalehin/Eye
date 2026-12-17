@@ -471,6 +471,7 @@ internal fun DocumentViewerContent(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
             )
             LazyColumn(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 420.dp)

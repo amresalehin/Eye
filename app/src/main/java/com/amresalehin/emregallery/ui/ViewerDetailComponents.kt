@@ -793,6 +793,7 @@ fun OverviewTabContent(
     }
 
     LazyColumn(
+        flingBehavior = rememberGalleryFlingBehavior(),
         state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
@@ -1656,6 +1657,7 @@ fun ActionsTabContent(
     val isBusy = isProcessingActive || FaceProcessingCoordinator.isBusy(context)
 
     LazyColumn(
+        flingBehavior = rememberGalleryFlingBehavior(),
         state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),

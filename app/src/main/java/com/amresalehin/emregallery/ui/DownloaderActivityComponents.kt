@@ -415,6 +415,7 @@ fun DownloaderActivityPage(
         ) {
             // Filter Pills Row matching image_ae11436d.png
             LazyRow(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -467,6 +468,7 @@ fun DownloaderActivityPage(
             // Activities List matching image_ae11436d.png
             if (filteredList.isNotEmpty()) {
                 LazyColumn(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 16.dp),

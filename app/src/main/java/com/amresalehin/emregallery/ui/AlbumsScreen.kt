@@ -531,6 +531,7 @@ fun AlbumsScreen(
                     // Single horizontal row containing very large circular faces
                     if (detectedPeople.isEmpty()) {
                         LazyRow(
+                            flingBehavior = rememberGalleryFlingBehavior(),
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -728,6 +729,7 @@ fun AlbumsScreen(
                         AlbumsEmptyState(onCreateClick = { onCreateAlbumClick("") })
                     } else {
                         LazyRow(
+                            flingBehavior = rememberGalleryFlingBehavior(),
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -841,6 +843,7 @@ fun AlbumsScreen(
                         FoldersEmptyState()
                     } else {
                         LazyRow(
+                            flingBehavior = rememberGalleryFlingBehavior(),
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1421,6 +1424,7 @@ private fun AlbumsEmptyState(
     val textBarSecondary = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.20f else 0.12f)
 
     LazyRow(
+        flingBehavior = rememberGalleryFlingBehavior(),
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1505,6 +1509,7 @@ private fun FoldersEmptyState() {
     val textBarSecondary = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.20f else 0.12f)
 
     LazyRow(
+        flingBehavior = rememberGalleryFlingBehavior(),
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)

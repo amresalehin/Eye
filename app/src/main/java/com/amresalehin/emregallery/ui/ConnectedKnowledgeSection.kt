@@ -94,6 +94,7 @@ fun ConnectedKnowledgeSection(
         }
 
         LazyRow(
+            flingBehavior = rememberGalleryFlingBehavior(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {

@@ -283,6 +283,7 @@ internal fun PeopleSearchFilterRow(
     }
 
     LazyRow(
+        flingBehavior = rememberGalleryFlingBehavior(),
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -542,6 +543,7 @@ internal fun PeopleMultiSelectSheet(
 
             if (selectedSummaries.isNotEmpty()) {
                 LazyRow(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -557,6 +559,7 @@ internal fun PeopleMultiSelectSheet(
             }
 
             LazyColumn(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 340.dp),
@@ -765,6 +768,7 @@ internal fun PeopleLocationPickerSheet(
                 }
             } else {
                 LazyColumn(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 320.dp),

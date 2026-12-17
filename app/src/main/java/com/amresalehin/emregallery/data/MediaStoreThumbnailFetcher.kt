@@ -77,19 +77,15 @@ class MediaStoreThumbnailFetcher(
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             options.config == Bitmap.Config.HARDWARE
 
-        // hasPrepared + loadOrCreate-on-hit: only returns a bitmap when the WebP already exists.
-        if (!PreparedThumbnailCache.hasPrepared(context, uri.toString(), widthPx, heightPx)) {
-            return null
-        }
-        val prepared = PreparedThumbnailCache.loadOrCreate(
+        // Single-pass cache-hit-only decode: avoids opening the WebP twice and never
+        // triggers MediaStore/MediaMetadataRetriever work while visible cells are decoding.
+        val prepared = PreparedThumbnailCache.readPreparedOnly(
             context = context,
             uri = uri,
             widthPx = widthPx,
             heightPx = heightPx,
             allowHardware = allowHardware,
-            preferRgb565 = preferRgb565,
-            writeAsync = false,
-            retainBitmapForCaller = true
+            preferRgb565 = preferRgb565
         ) ?: return null
 
         return DrawableResult(

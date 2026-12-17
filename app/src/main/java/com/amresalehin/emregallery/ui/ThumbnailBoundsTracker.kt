@@ -106,27 +106,33 @@ private class TrackThumbnailBoundsNode(private var uri: String) :
     Modifier.Node(), LayoutAwareModifierNode {
     private val owner = Any()
     private var lastCoordinates: LayoutCoordinates? = null
+    private var registeredUri: String? = null
 
     fun updateUri(newUri: String) {
         if (uri == newUri) return
         ThumbnailBoundsTracker.unregisterCoordinates(uri, owner)
+        registeredUri = null
         uri = newUri
         val coords = lastCoordinates
         if (coords != null && coords.isAttached) {
             ThumbnailBoundsTracker.registerCoordinates(uri, owner, coords)
+            registeredUri = uri
         }
     }
 
     override fun onPlaced(coordinates: LayoutCoordinates) {
+        if (lastCoordinates === coordinates && registeredUri == uri) return
         lastCoordinates = coordinates
         if (coordinates.isAttached) {
             ThumbnailBoundsTracker.registerCoordinates(uri, owner, coordinates)
+            registeredUri = uri
         }
     }
 
     override fun onDetach() {
         ThumbnailBoundsTracker.unregisterCoordinates(uri, owner)
         lastCoordinates = null
+        registeredUri = null
     }
 }
 

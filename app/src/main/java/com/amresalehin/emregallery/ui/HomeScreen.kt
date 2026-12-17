@@ -958,12 +958,15 @@ fun HomeScreen(
                 }
                 if (pendingItems.isEmpty()) continue
 
-                // Never compete with visible tiles for Coil's fetcher pool during a fling.
-                if (ThumbnailPrewarmManager.hasActiveVisibleRequests()) {
-                    kotlinx.coroutines.delay(24L)
-                    continue
+                // MediaStoreThumbnailFetcher automatically uses a zero-contention cache-hit-only
+                // path for prefetch requests whenever visible cells are decoding, so we can safely
+                // warm prepared thumbnails into RAM ahead of the scroll without competing for IPC.
+                val hasVisible = ThumbnailPrewarmManager.hasActiveVisibleRequests()
+                val batchSize = when {
+                    isScrollingFlow.value && hasVisible -> 2
+                    isScrollingFlow.value -> FAST_FLING_MICRO_BATCH_SIZE
+                    else -> FAST_FLING_MICRO_BATCH_SIZE + 1
                 }
-                val batchSize = if (isScrollingFlow.value) 1 else FAST_FLING_MICRO_BATCH_SIZE
                 val microBatch = pendingItems.take(batchSize)
                 pendingItems = pendingItems.drop(microBatch.size)
                 val uncached = microBatch.filter { item ->
@@ -1032,12 +1035,16 @@ fun HomeScreen(
                             rows = rowsSnapshot,
                             visibleRowIndices = visibleRows,
                             direction = direction,
-                            ramAheadRows = if (isScrolling || fastScrollJump) 4 else rowsSnapshot.size,
+                            ramAheadRows = when {
+                                fastScrollJump -> 4
+                                isScrolling -> 6
+                                else -> rowsSnapshot.size
+                            },
                             ramBehindRows = 0,
-                            ramMaxItems = if (isScrolling || fastScrollJump) {
-                                FAST_FLING_RAM_PREFETCH_ITEMS
-                            } else {
-                                DEFAULT_RAM_PREFETCH_ITEMS
+                            ramMaxItems = when {
+                                fastScrollJump -> FAST_FLING_RAM_PREFETCH_ITEMS
+                                isScrolling -> FAST_FLING_RAM_PREFETCH_ITEMS * 2
+                                else -> DEFAULT_RAM_PREFETCH_ITEMS
                             },
                             microBatchSize = FAST_FLING_MICRO_BATCH_SIZE,
                             diskAheadRows = if (isScrolling || fastScrollJump) 0 else DEFAULT_DISK_LOOK_AHEAD_ROWS,
@@ -1083,6 +1090,31 @@ fun HomeScreen(
         }
     ) {
         val density = LocalDensity.current
+        val galleryFlingBehavior = rememberGalleryFlingBehavior()
+        val currentSelectedUris by rememberUpdatedState(selectedUris)
+        val currentSelectionMode by rememberUpdatedState(selectionMode)
+        val currentOnSelectionChange by rememberUpdatedState(onSelectionChange)
+        val currentOnOpen by rememberUpdatedState(onOpen)
+        val currentExpandedViewerMedia by rememberUpdatedState(expandedViewerMedia)
+        val stableRowOnLongPress = remember {
+            { item: MediaItem -> currentOnSelectionChange(currentSelectedUris + item.uri) }
+        }
+        val stableRowOnToggleSelection = remember {
+            { item: MediaItem ->
+                val current = currentSelectedUris
+                currentOnSelectionChange(if (item.uri in current) current - item.uri else current + item.uri)
+            }
+        }
+        val stableRowOnOpen = remember {
+            { item: MediaItem ->
+                if (currentSelectionMode) {
+                    val current = currentSelectedUris
+                    currentOnSelectionChange(if (item.uri in current) current - item.uri else current + item.uri)
+                } else {
+                    currentOnOpen(item, currentExpandedViewerMedia)
+                }
+            }
+        }
         val pinchEnabled by rememberUpdatedState(!(isCollectionMediaView && collectionListView))
         val initialScreenWidth = LocalConfiguration.current.screenWidthDp.dp
         var measuredWidthDp by remember(initialScreenWidth) { mutableStateOf(initialScreenWidth) }
@@ -1100,6 +1132,7 @@ fun HomeScreen(
         androidx.compose.runtime.CompositionLocalProvider(LocalPhotoStackCounts provides stackCountsByUri) {
         LazyColumn(
             state = listState,
+            flingBehavior = galleryFlingBehavior,
             modifier = Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { coordinates ->
@@ -1124,12 +1157,6 @@ fun HomeScreen(
                             if (listState.isScrollInProgress) {
                                 return@awaitEachGesture
                             }
-                            val startCoordinates = lazyListCoordinatesRef.get()
-                                ?: return@awaitEachGesture
-                            val startPositionInRoot = startCoordinates.localToRoot(down.position)
-                            val startItem = controller.itemAt(startPositionInRoot)
-                                ?: return@awaitEachGesture
-
                             val longPress = awaitLongPressOrCancellation(down.id)
                             if (longPress == null) {
                                 val upChange = currentEvent.changes.firstOrNull { it.id == down.id }
@@ -1148,11 +1175,20 @@ fun HomeScreen(
                                     val touchSlop = viewConfiguration.touchSlop
                                     val distanceSquared = delta.x * delta.x + delta.y * delta.y
                                     if (distanceSquared <= touchSlop * touchSlop) {
-                                        controller.tap(startItem)
+                                        val startCoordinates = lazyListCoordinatesRef.get()
+                                            ?: return@awaitEachGesture
+                                        val startPositionInRoot = startCoordinates.localToRoot(down.position)
+                                        controller.itemAt(startPositionInRoot)?.let(controller::tap)
                                     }
                                 }
                                 return@awaitEachGesture
                             }
+
+                            val startCoordinates = lazyListCoordinatesRef.get()
+                                ?: return@awaitEachGesture
+                            val startPositionInRoot = startCoordinates.localToRoot(down.position)
+                            val startItem = controller.itemAt(startPositionInRoot)
+                                ?: return@awaitEachGesture
 
                             controller.begin(startItem)
                             try {
@@ -1445,15 +1481,9 @@ fun HomeScreen(
                                     isLastRowInGroup = (rowIndex == rowChunks.lastIndex),
                                     selectedUris = selectedUris,
                                     dragSelectionController = slideSelectionController,
-                                    onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
-                                    onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
-                                    onOpen = { item ->
-                                        if (selectionMode) {
-                                            onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri)
-                                        } else {
-                                            onOpen(item, expandedViewerMedia)
-                                        }
-                                    }
+                                    onLongPress = stableRowOnLongPress,
+                                    onToggleSelection = stableRowOnToggleSelection,
+                                    onOpen = stableRowOnOpen
                                 )
                             } else {
                                 JustifiedMosaicRow(
@@ -1463,15 +1493,9 @@ fun HomeScreen(
                                     isSquare = (normalizedGridStyle == "square"),
                                     selectedUris = selectedUris,
                                     dragSelectionController = slideSelectionController,
-                                    onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
-                                    onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
-                                    onOpen = { item ->
-                                        if (selectionMode) {
-                                            onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri)
-                                        } else {
-                                            onOpen(item, expandedViewerMedia)
-                                        }
-                                    }
+                                    onLongPress = stableRowOnLongPress,
+                                    onToggleSelection = stableRowOnToggleSelection,
+                                    onOpen = stableRowOnOpen
                                 )
                             }
                         }

@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.ui
 
 import android.net.Uri
 import androidx.compose.animation.core.*
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -9,7 +10,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -47,6 +50,9 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.node.LayoutAwareModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -75,6 +81,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -83,6 +90,56 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 val LocalPhotoStackCounts = androidx.compose.runtime.compositionLocalOf<Map<String, Int>> { emptyMap() }
+
+internal const val GALLERY_FLING_BOOST_START_VELOCITY = 900f
+internal const val GALLERY_FLING_BOOST_FULL_VELOCITY = 2_800f
+internal const val GALLERY_FLING_MAX_MULTIPLIER = 1.45f
+internal const val GALLERY_FLING_MAX_ABS_VELOCITY = 22_000f
+
+/**
+ * Computes a responsive gallery fling velocity from the gesture's release velocity.
+ * Gentle nudges remain 1:1 for precise row positioning, while purposeful flicks smoothly
+ * scale up to 1.45x so scrolling through large photo timelines feels fast and effortless.
+ */
+internal fun computeGalleryFlingVelocity(initialVelocity: Float): Float {
+    if (!initialVelocity.isFinite()) return 0f
+    val absVelocity = abs(initialVelocity)
+    if (absVelocity <= GALLERY_FLING_BOOST_START_VELOCITY) return initialVelocity
+    val progress = (
+        (absVelocity - GALLERY_FLING_BOOST_START_VELOCITY) /
+            (GALLERY_FLING_BOOST_FULL_VELOCITY - GALLERY_FLING_BOOST_START_VELOCITY)
+        ).coerceIn(0f, 1f)
+    val multiplier = 1f + (GALLERY_FLING_MAX_MULTIPLIER - 1f) * progress
+    val boosted = (absVelocity * multiplier).coerceAtMost(GALLERY_FLING_MAX_ABS_VELOCITY)
+    return if (initialVelocity < 0f) -boosted else boosted
+}
+
+@Composable
+internal fun rememberGalleryFlingBehavior(): FlingBehavior {
+    val decaySpec = rememberSplineBasedDecay<Float>()
+    return remember(decaySpec) {
+        object : FlingBehavior {
+            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                val targetVelocity = computeGalleryFlingVelocity(initialVelocity)
+                if (abs(targetVelocity) <= 1f) return initialVelocity
+                var velocityLeft = targetVelocity
+                var lastValue = 0f
+                val animationState = AnimationState(
+                    initialValue = 0f,
+                    initialVelocity = targetVelocity
+                )
+                animationState.animateDecay(decaySpec) {
+                    val delta = value - lastValue
+                    val consumed = scrollBy(delta)
+                    lastValue = value
+                    velocityLeft = this.velocity
+                    if (abs(delta - consumed) > 0.5f) cancelAnimation()
+                }
+                return velocityLeft
+            }
+        }
+    }
+}
 
 /**
  * Fast scrollbar with an idle-hidden rail and a live section preview.
@@ -411,13 +468,14 @@ internal fun HomeFastScrollbar(
             .distinctUntilChanged()
             .collectLatest { scrolling ->
                 if (scrolling) {
-                    val startIndex = listState.firstVisibleItemIndex
-                    snapshotFlow { listState.firstVisibleItemIndex }
-                        .collect { currentIndex ->
-                            if (hasReachedNormalScrollDatePillThreshold(startIndex, currentIndex)) {
-                                normalScrollPillVisible = true
+                    if (!normalScrollPillVisible) {
+                        val startIndex = listState.firstVisibleItemIndex
+                        snapshotFlow { listState.firstVisibleItemIndex }
+                            .first { currentIndex ->
+                                hasReachedNormalScrollDatePillThreshold(startIndex, currentIndex)
                             }
-                        }
+                        normalScrollPillVisible = true
+                    }
                 } else {
                     delay(650)
                     if (!dragging && !listState.isScrollInProgress) {
@@ -502,6 +560,7 @@ internal fun HomeFastScrollbar(
             val dragTargetItemIndexState = remember(listState) {
                 mutableIntStateOf(-1)
             }
+            val currentDragging by rememberUpdatedState(dragging)
             LaunchedEffect(listState) {
                 // Geometry and scroll position share one frame-coalesced stream. Updating
                 // cached layout geometry no longer cancels/restarts the scroll collector,
@@ -513,7 +572,9 @@ internal fun HomeFastScrollbar(
                         listState.firstVisibleItemScrollOffset
                     )
                 }.conflate().collect { (geometry, index, offset) ->
+                    if (currentDragging) return@collect
                     withFrameNanos { }
+                    if (currentDragging) return@collect
                     val liveFirstItemSize = listState.layoutInfo.visibleItemsInfo
                         .firstOrNull()
                         ?.size
@@ -2211,6 +2272,7 @@ internal fun rememberSlideSelectionTargetModifier(
     }
 }
 
+@Stable
 class HomeSlideSelectionController {
     private data class PositionedMedia(
         val item: MediaItem,
@@ -2291,6 +2353,8 @@ class HomeSlideSelectionController {
     }
 
     fun registerCoordinates(item: MediaItem, coordinates: LayoutCoordinates) {
+        val existing = positionedMedia[item.uri]
+        if (existing != null && existing.coordinates === coordinates && existing.item.uri == item.uri) return
         positionedMedia[item.uri] = PositionedMedia(item = item, coordinates = coordinates)
     }
 
@@ -2518,6 +2582,68 @@ fun TrueMosaicRow(
 private val MosaicTileShape = RoundedCornerShape(10.dp)
 private val SkeletonInnerOutlineShape = RoundedCornerShape(6.dp)
 
+private fun Modifier.registerSlideSelectionCoordinates(
+    item: MediaItem,
+    controller: HomeSlideSelectionController
+): Modifier = this then SlideSelectionCoordinatesElement(item, controller)
+
+private data class SlideSelectionCoordinatesElement(
+    val item: MediaItem,
+    val controller: HomeSlideSelectionController
+) : ModifierNodeElement<SlideSelectionCoordinatesNode>() {
+    override fun create(): SlideSelectionCoordinatesNode = SlideSelectionCoordinatesNode(item, controller)
+    override fun update(node: SlideSelectionCoordinatesNode) {
+        node.update(item, controller)
+    }
+    override fun InspectorInfo.inspectableProperties() {
+        name = "registerSlideSelectionCoordinates"
+        properties["uri"] = item.uri
+    }
+}
+
+private class SlideSelectionCoordinatesNode(
+    private var item: MediaItem,
+    private var controller: HomeSlideSelectionController
+) : Modifier.Node(), LayoutAwareModifierNode {
+    private var lastCoordinates: LayoutCoordinates? = null
+    private var registeredUri: String? = null
+
+    fun update(newItem: MediaItem, newController: HomeSlideSelectionController) {
+        if (item.uri == newItem.uri && controller === newController) return
+        controller.unregister(item.uri)
+        registeredUri = null
+        item = newItem
+        controller = newController
+        val coords = lastCoordinates
+        if (coords != null && coords.isAttached) {
+            controller.registerCoordinates(item, coords)
+            registeredUri = item.uri
+        }
+    }
+
+    override fun onPlaced(coordinates: LayoutCoordinates) {
+        if (lastCoordinates === coordinates && registeredUri == item.uri) return
+        lastCoordinates = coordinates
+        if (coordinates.isAttached) {
+            controller.registerCoordinates(item, coordinates)
+            registeredUri = item.uri
+        }
+    }
+
+    override fun onDetach() {
+        controller.unregister(item.uri)
+        lastCoordinates = null
+        registeredUri = null
+    }
+}
+
+@Stable
+private class VideoRetryState {
+    var attempt by mutableIntStateOf(0)
+    var scheduled by mutableStateOf(false)
+    var unavailable by mutableStateOf(false)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MosaicMediaItem(
@@ -2531,28 +2657,31 @@ fun MosaicMediaItem(
     onOpen: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
-    var videoRetryAttempt by remember(item.uri) { mutableIntStateOf(0) }
-    var videoRetryScheduled by remember(item.uri) { mutableStateOf(false) }
-    var videoPreviewUnavailable by remember(item.uri) { mutableStateOf(false) }
+    val videoRetryState = if (item.isVideo) {
+        remember(item.uri) { VideoRetryState() }
+    } else {
+        null
+    }
 
-    if (item.isVideo) {
-        LaunchedEffect(item.uri, videoRetryScheduled, videoRetryAttempt) {
-            if (videoRetryScheduled) {
-                delay(500L * (videoRetryAttempt + 1))
-                videoRetryScheduled = false
-                videoRetryAttempt = (videoRetryAttempt + 1).coerceAtMost(2)
+    if (videoRetryState != null) {
+        LaunchedEffect(item.uri, videoRetryState.scheduled, videoRetryState.attempt) {
+            if (videoRetryState.scheduled) {
+                delay(500L * (videoRetryState.attempt + 1))
+                videoRetryState.scheduled = false
+                videoRetryState.attempt = (videoRetryState.attempt + 1).coerceAtMost(2)
             }
         }
     }
 
-    val imageRequest = remember(item.uri, context, thumbnailSizePx, videoRetryAttempt) {
+    val retryAttempt = videoRetryState?.attempt ?: 0
+    val imageRequest = remember(item.uri, context, thumbnailSizePx, retryAttempt) {
         val request = ThumbnailUtils.buildThumbnailRequest(
             context = context,
             uri = item.uri,
             widthPx = thumbnailSizePx,
             heightPx = thumbnailSizePx
         )
-        if (item.isVideo && videoRetryAttempt > 0) {
+        if (item.isVideo && retryAttempt > 0) {
             // A bounded retry must reach the fetcher again rather than reusing a failed
             // decoded result from Coil's caches. The prepared WebP cache remains independent.
             request.newBuilder()
@@ -2561,12 +2690,6 @@ fun MosaicMediaItem(
                 .build()
         } else {
             request
-        }
-    }
-
-    if (dragSelectionController != null) {
-        DisposableEffect(item.uri, dragSelectionController) {
-            onDispose { dragSelectionController.unregister(item.uri) }
         }
     }
 
@@ -2588,9 +2711,7 @@ fun MosaicMediaItem(
             )
             .then(
                 if (dragSelectionController != null) {
-                    Modifier.onPlaced { coordinates ->
-                        dragSelectionController.registerCoordinates(item, coordinates)
-                    }
+                    Modifier.registerSlideSelectionCoordinates(item, dragSelectionController)
                 } else {
                     Modifier
                 }
@@ -2622,20 +2743,26 @@ fun MosaicMediaItem(
                 }
             },
             contentScale = ContentScale.Crop,
-            onSuccess = {
-                if (videoPreviewUnavailable) videoPreviewUnavailable = false
+            onSuccess = if (videoRetryState != null) {
+                {
+                    if (videoRetryState.unavailable) videoRetryState.unavailable = false
+                }
+            } else {
+                null
             },
-            onError = {
-                if (item.isVideo) {
-                    if (videoRetryAttempt < 2 && !videoRetryScheduled) {
-                        videoRetryScheduled = true
-                    } else if (videoRetryAttempt >= 2) {
-                        videoPreviewUnavailable = true
+            onError = if (videoRetryState != null) {
+                {
+                    if (videoRetryState.attempt < 2 && !videoRetryState.scheduled) {
+                        videoRetryState.scheduled = true
+                    } else if (videoRetryState.attempt >= 2) {
+                        videoRetryState.unavailable = true
                     }
                 }
+            } else {
+                null
             }
         )
-        if (item.isVideo && videoPreviewUnavailable) {
+        if (videoRetryState != null && videoRetryState.unavailable) {
             // Do not leave an unexplained empty tile if every decoder rejects the file.
             Box(
                 modifier = Modifier

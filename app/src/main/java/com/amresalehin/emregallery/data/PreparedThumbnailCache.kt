@@ -28,6 +28,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Disk-backed thumbnail preparation for the gallery.
@@ -48,7 +49,10 @@ object PreparedThumbnailCache {
     // Keep the reusable on-disk cache bounded instead of retaining one thumbnail per library item.
     private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L
     private const val CACHE_TRIM_TARGET_BYTES = 224L * 1024L * 1024L
-    private const val CACHE_TRIM_WRITE_INTERVAL = 12
+    private const val CACHE_TRIM_WRITE_INTERVAL = 120
+    private const val MAX_PENDING_ASYNC_WRITES = 24
+    private const val ACCESS_TIME_TOUCH_INTERVAL_MS = 6L * 60L * 60L * 1000L
+    private const val STORAGE_HEADROOM_CACHE_MS = 30_000L
     // Reserve enough free space that the cache does not push the device into low-storage,
     // but keep the bar low enough that mid-range devices can still prewarm.
     private const val FREE_SPACE_RESERVE_BYTES = 256L * 1024L * 1024L
@@ -59,6 +63,8 @@ object PreparedThumbnailCache {
     private val sha256Local = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
     private val initialTrimScheduled = AtomicBoolean(false)
     private val writesSinceTrim = AtomicInteger(0)
+    private val lastHeadroomCheckMs = AtomicLong(0L)
+    private val lastHeadroomResult = AtomicBoolean(true)
     private val trimLock = Any()
 
     // Fixed stripes avoid retaining one Mutex and URI-sized key per photo for large libraries.
@@ -91,9 +97,42 @@ object PreparedThumbnailCache {
         return valid
     }
 
-    fun hasStorageHeadroom(context: Context): Boolean = runCatching {
-        StatFs(context.applicationContext.filesDir.absolutePath).availableBytes > FREE_SPACE_RESERVE_BYTES
-    }.getOrDefault(false)
+    fun hasStorageHeadroom(context: Context): Boolean {
+        val now = System.currentTimeMillis()
+        val lastCheck = lastHeadroomCheckMs.get()
+        if (lastCheck != 0L && now - lastCheck < STORAGE_HEADROOM_CACHE_MS) {
+            return lastHeadroomResult.get()
+        }
+        val available = runCatching {
+            StatFs(context.applicationContext.filesDir.absolutePath).availableBytes > FREE_SPACE_RESERVE_BYTES
+        }.getOrDefault(false)
+        lastHeadroomResult.set(available)
+        lastHeadroomCheckMs.set(now)
+        return available
+    }
+
+    /**
+     * Fast, zero-contention cache-hit-only read for scroll prefetching.
+     * Decodes directly from an already-prepared WebP in a single file open without
+     * running a preliminary bounds decode or falling back to MediaStore IPC.
+     */
+    fun readPreparedOnly(
+        context: Context,
+        uri: Uri,
+        widthPx: Int,
+        heightPx: Int,
+        allowHardware: Boolean = false,
+        preferRgb565: Boolean = false
+    ): ThumbnailResult? {
+        val appContext = context.applicationContext
+        val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
+        val isVideo = VideoThumbnailExtractor.isVideoUri(appContext, uri)
+        val cacheIdentity = if (isVideo) "$uri|video-embedded-first-frame-v1" else uri.toString()
+        val key = cacheKey(cacheIdentity, targetWidth, targetHeight)
+        val file = File(cacheDirectory(appContext), "$key.webp")
+        return readPrepared(file, allowHardware = allowHardware, preferRgb565 = preferRgb565)
+            ?.let(::ThumbnailResult)
+    }
 
     /**
      * Returns a prepared thumbnail when present. On a miss, videos use embedded artwork or
@@ -161,14 +200,19 @@ object PreparedThumbnailCache {
             }
 
             if (writeAsync) {
-                // Always give the disk writer a private bitmap. Coil / the UI may recycle the
-                // returned instance under onTrimMemory while compress is still running.
+                // During rapid flings over cold thumbnails, cap queued async WebP writes so
+                // bitmap snapshots and WebP compression never choke CPU or heap.
+                val canPersistAsync = !retainBitmapForCaller || inFlightWrites.size < MAX_PENDING_ASYNC_WRITES
                 val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     bitmap.config == Bitmap.Config.HARDWARE
 
                 val writeBitmap: Bitmap?
                 val recycleWriteBitmap: Boolean
                 when {
+                    !canPersistAsync -> {
+                        writeBitmap = null
+                        recycleWriteBitmap = false
+                    }
                     isHardware -> {
                         writeBitmap = runCatching {
                             val copyConfig =
@@ -196,6 +240,9 @@ object PreparedThumbnailCache {
                 if (writeBitmap != null) {
                     val writeJob = diskWriteScope.launch {
                         try {
+                            // Yield CPU-intensive WebP compression while the user is actively
+                            // scrolling/flinging so visible frames stay smooth.
+                            com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
                             writePreparedIfSafe(appContext, file, writeBitmap)
                         } finally {
                             if (recycleWriteBitmap && !writeBitmap.isRecycled) {
@@ -364,9 +411,11 @@ object PreparedThumbnailCache {
             runCatching { file.delete() }
         } else {
             val now = System.currentTimeMillis()
-            // Coarse access-time updates provide LRU eviction without writing metadata on
-            // every rapid thumbnail reuse.
-            if (now - file.lastModified() >= 60_000L) runCatching { file.setLastModified(now) }
+            // Coarse access-time updates (6h granularity) provide LRU eviction without
+            // issuing filesystem metadata writes on every scroll pass.
+            if (now - file.lastModified() >= ACCESS_TIME_TOUCH_INTERVAL_MS) {
+                runCatching { file.setLastModified(now) }
+            }
         }
         return bitmap
     }
@@ -443,6 +492,7 @@ object PreparedThumbnailCache {
         }
         val periodicCheck = afterWrite && writesSinceTrim.incrementAndGet() >= CACHE_TRIM_WRITE_INTERVAL
         if (!periodicCheck) return
+        if (com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.isUiBusy.value) return
         trimCacheLocked(context)
     }
 

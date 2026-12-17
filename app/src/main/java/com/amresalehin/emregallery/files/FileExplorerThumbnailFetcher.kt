@@ -22,7 +22,7 @@ import coil.fetch.Fetcher
 import coil.key.Keyer
 import coil.request.Options
 import coil.size.Dimension
-import com.amresalehin.emregallery.data.UiResponsivenessCoordinator
+import com.amresalehin.emregallery.ui.UiResponsivenessCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi

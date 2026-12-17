@@ -1528,7 +1528,7 @@ class FileExplorerDatabase(context: Context) :
                 val list = ArrayList<FileContentMatch>(cursor.count.coerceAtLeast(0))
                 while (cursor.moveToNext()) {
                     val entry = cursor.toFileEntry()
-                    val rawSnippet = cursor.getString(9).orEmpty().replace(Regex("\s+"), " ").trim()
+                    val rawSnippet = cursor.getString(9).orEmpty().replace(Regex("\\s+"), " ").trim()
                     list.add(FileContentMatch(entry = entry, score = 700, snippet = rawSnippet))
                 }
                 list

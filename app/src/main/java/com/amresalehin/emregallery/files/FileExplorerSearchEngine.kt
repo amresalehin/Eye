@@ -620,7 +620,7 @@ object FileExplorerSearchEngine {
                 if (words.isEmpty()) continue
                 if (token.negated) {
                     if (token.isQuoted && words.size > 1) {
-                        parts.add("NOT "${words.joinToString(" ")}"")
+                        parts.add("NOT \"${words.joinToString(" ")}\"")
                     } else {
                         for (w in words) {
                             parts.add("NOT $w*")
@@ -629,7 +629,7 @@ object FileExplorerSearchEngine {
                 } else {
                     hasPositive = true
                     if (token.isQuoted && words.size > 1) {
-                        parts.add(""${words.joinToString(" ")}"")
+                        parts.add("\"${words.joinToString(" ")}\"")
                     } else {
                         for (w in words) {
                             parts.add("$w*")

@@ -155,12 +155,12 @@ internal fun ObserveScrollBusy(
         snapshotFlow { isScrollInProgress() }
             .distinctUntilChanged()
             .collect { busy ->
-                com.amresalehin.emregallery.data.UiResponsivenessCoordinator.setUiBusy(tag, busy)
+                UiResponsivenessCoordinator.setUiBusy(tag, busy)
             }
     }
     DisposableEffect(tag) {
         onDispose {
-            com.amresalehin.emregallery.data.UiResponsivenessCoordinator.setUiBusy(tag, false)
+            UiResponsivenessCoordinator.setUiBusy(tag, false)
         }
     }
 }
@@ -200,10 +200,9 @@ internal fun PrefetchUpcomingMediaThumbnails(
                     item.uri !in prefetchedUris &&
                         com.amresalehin.emregallery.data.PreparedThumbnailCache.hasPreparedFileFast(
                             context = context,
-                            uriString = item.uri,
-                            bucketPx = tileWidthPx,
-                            dateModifiedSeconds = item.dateModifiedSeconds,
-                            fileSizeBytes = item.sizeBytes
+                            uri = item.uri,
+                            widthPx = tileWidthPx,
+                            heightPx = tileWidthPx
                         )
                 }
                 if (toWarm.isEmpty()) return@collectLatest
@@ -211,8 +210,10 @@ internal fun PrefetchUpcomingMediaThumbnails(
                     for (item in batch) {
                         val req = ThumbnailUtils.buildThumbnailRequest(
                             context = context,
-                            media = item,
-                            targetWidthPx = tileWidthPx
+                            uri = item.uri,
+                            widthPx = tileWidthPx,
+                            heightPx = tileWidthPx,
+                            isPrefetch = true
                         )
                         imageLoader.enqueue(req)
                         prefetchedUris.add(item.uri)

@@ -636,6 +636,7 @@ fun TagTreeScreen(
                 val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 Box(Modifier.fillMaxSize()) {
                     LazyColumn(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
@@ -1452,6 +1453,7 @@ private fun AddPhotosToTagDialog(
                             }
                         } else {
                             LazyVerticalGrid(
+                                flingBehavior = rememberGalleryFlingBehavior(),
                                 columns = GridCells.Fixed(3),
                                 modifier = Modifier.fillMaxSize(),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),

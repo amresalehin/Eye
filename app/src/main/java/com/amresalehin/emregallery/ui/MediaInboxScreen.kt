@@ -132,6 +132,7 @@ fun MediaInboxScreen(
     var showFilterSheet by remember { mutableStateOf(false) }
     var sortOrder by remember { mutableStateOf("Newest") }
     val savedGridState = rememberLazyGridState()
+    ObserveScrollBusy("media_inbox_scroll") { savedGridState.isScrollInProgress }
     val tabStateHolder = rememberSaveableStateHolder()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -498,6 +499,7 @@ fun MediaInboxScreen(
                         // SAVED LIBRARY VIEW
                         if (filteredStacks.isNotEmpty() || isDownloading) {
                             LazyVerticalGrid(
+                                flingBehavior = rememberGalleryFlingBehavior(),
                                 state = savedGridState,
                                 columns = GridCells.Fixed(2),
                                 modifier = Modifier

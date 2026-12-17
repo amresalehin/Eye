@@ -376,6 +376,7 @@ fun FileConverterScreen(
         }
     ) { innerPadding ->
         LazyColumn(
+            flingBehavior = rememberGalleryFlingBehavior(),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
@@ -1466,6 +1467,7 @@ private fun ConverterFilePickerDialog(
             if (effectiveViewMode == FileViewMode.LIST || effectiveViewMode == FileViewMode.COMPACT) {
                 val isCompact = effectiveViewMode == FileViewMode.COMPACT
                 LazyColumn(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(pad),
@@ -1528,6 +1530,7 @@ private fun ConverterFilePickerDialog(
                 val gridSpacing = if (effectiveGridColumns >= 4) 6.dp else 8.dp
                 val gridHorizontalPadding = if (effectiveGridColumns >= 5) 10.dp else 14.dp
                 LazyVerticalGrid(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     columns = GridCells.Fixed(effectiveGridColumns),
                     modifier = Modifier
                         .fillMaxSize()

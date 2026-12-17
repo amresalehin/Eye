@@ -413,6 +413,7 @@ fun FilesRecycleBinScreen(
                 }
                 else -> {
                     LazyColumn(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
@@ -549,6 +550,7 @@ fun StorageAccessScreen(
                 .padding(innerPadding)
         ) {
             LazyColumn(
+                flingBehavior = rememberGalleryFlingBehavior(),
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
@@ -749,6 +751,7 @@ fun AppManagerScreen(
             } else {
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     LazyColumn(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 24.dp),

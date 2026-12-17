@@ -329,6 +329,7 @@ fun AlbumsScreen(
         }
     ) {
         LazyColumn(
+            flingBehavior = rememberGalleryFlingBehavior(),
             state = listState,
             modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(20.dp),

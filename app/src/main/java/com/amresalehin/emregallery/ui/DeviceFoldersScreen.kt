@@ -603,6 +603,7 @@ fun DeviceFoldersScreen(
             val contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp)
             if (filteredFolders.isEmpty()) {
                 LazyColumn(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 24.dp,
@@ -646,6 +647,7 @@ fun DeviceFoldersScreen(
             } else {
                 Box(Modifier.fillMaxSize()) {
                     LazyColumn(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         state = catalogueListState,
                         modifier = Modifier
                             .fillMaxSize()

@@ -142,6 +142,95 @@ internal fun rememberGalleryFlingBehavior(): FlingBehavior {
 }
 
 /**
+ * Tracks a scrollable container's scroll state and reports busy/idle to
+ * [UiResponsivenessCoordinator] so background disk writes and indexers yield
+ * cleanly during active scrolling across every screen in the app.
+ */
+@Composable
+internal fun ObserveScrollBusy(
+    tag: String,
+    isScrollInProgress: () -> Boolean
+) {
+    LaunchedEffect(tag) {
+        snapshotFlow { isScrollInProgress() }
+            .distinctUntilChanged()
+            .collect { busy ->
+                com.amresalehin.emregallery.data.UiResponsivenessCoordinator.setUiBusy(tag, busy)
+            }
+    }
+    DisposableEffect(tag) {
+        onDispose {
+            com.amresalehin.emregallery.data.UiResponsivenessCoordinator.setUiBusy(tag, false)
+        }
+    }
+}
+
+/**
+ * Rolling RAM thumbnail prefetcher for any media screen, warming up to [prefetchCount]
+ * upcoming thumbnails ahead of the viewport in 4-item parallel batches while skipping
+ * cold uncached files so visible tiles never contend with speculative decoding.
+ */
+@Composable
+internal fun PrefetchUpcomingMediaThumbnails(
+    media: List<MediaItem>,
+    visibleLastIndexProvider: () -> Int,
+    prefetchCount: Int = 24,
+    tileWidthPx: Int = 360
+) {
+    val context = LocalContext.current
+    val currentMedia by rememberUpdatedState(media)
+    LaunchedEffect(context, tileWidthPx, prefetchCount) {
+        val imageLoader = coil.Coil.imageLoader(context)
+        val prefetchedUris = LinkedHashSet<String>(96)
+        snapshotFlow {
+            val lastIdx = visibleLastIndexProvider()
+            val list = currentMedia
+            if (list.isEmpty() || lastIdx < 0) {
+                emptyList()
+            } else {
+                val start = (lastIdx + 1).coerceAtMost(list.size)
+                val end = (start + prefetchCount).coerceAtMost(list.size)
+                if (start < end) list.subList(start, end).toList() else emptyList()
+            }
+        }
+            .distinctUntilChanged()
+            .collectLatest { upcoming ->
+                if (upcoming.isEmpty()) return@collectLatest
+                val toWarm = upcoming.filter { item ->
+                    item.uri !in prefetchedUris &&
+                        com.amresalehin.emregallery.data.PreparedThumbnailCache.hasPreparedFileFast(
+                            context = context,
+                            uriString = item.uri,
+                            bucketPx = tileWidthPx,
+                            dateModifiedSeconds = item.dateModifiedSeconds,
+                            fileSizeBytes = item.sizeBytes
+                        )
+                }
+                if (toWarm.isEmpty()) return@collectLatest
+                for (batch in toWarm.chunked(4)) {
+                    for (item in batch) {
+                        val req = ThumbnailUtils.buildThumbnailRequest(
+                            context = context,
+                            media = item,
+                            targetWidthPx = tileWidthPx
+                        )
+                        imageLoader.enqueue(req)
+                        prefetchedUris.add(item.uri)
+                        if (prefetchedUris.size > 320) {
+                            val iter = prefetchedUris.iterator()
+                            if (iter.hasNext()) {
+                                iter.next()
+                                iter.remove()
+                            }
+                        }
+                    }
+                    delay(16)
+                }
+            }
+    }
+}
+
+/**
  * Fast scrollbar with an idle-hidden rail and a live section preview.
  * The thumb tracks the finger continuously without section snapping.
  */

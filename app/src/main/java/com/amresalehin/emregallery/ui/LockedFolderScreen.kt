@@ -221,6 +221,9 @@ fun LockedFolderScreen(
     val allVisibleItemsSelected = visibleUris.isNotEmpty() && visibleUris.all { it in selectedUris }
     val gridState = rememberLazyGridState()
     val staggeredGridState = rememberLazyStaggeredGridState()
+    ObserveScrollBusy("locked_folder_scroll") {
+        gridState.isScrollInProgress || staggeredGridState.isScrollInProgress
+    }
     val slideSelectionController = remember { HomeSlideSelectionController() }
 
     SideEffect {
@@ -527,6 +530,7 @@ fun LockedFolderScreen(
                 Box(Modifier.fillMaxSize()) {
                     if (!listViewSelected && normalizeHomeGridStyle(gridStyle) == "mosaic") {
                         LazyVerticalStaggeredGrid(
+                            flingBehavior = rememberGalleryFlingBehavior(),
                             state = staggeredGridState,
                             columns = StaggeredGridCells.Fixed(gridColumns.coerceIn(1, 6)),
                             modifier = Modifier
@@ -586,6 +590,7 @@ fun LockedFolderScreen(
                         )
                     } else {
                     LazyVerticalGrid(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     state = gridState,
                     columns = GridCells.Fixed(if (listViewSelected) 1 else gridColumns.coerceIn(1, 6)),
                     modifier = Modifier
@@ -1356,6 +1361,7 @@ private fun AddPhotosToLockedSheet(
                 }
             } else {
                 LazyVerticalGrid(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     columns = GridCells.Fixed(3),
                     modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),

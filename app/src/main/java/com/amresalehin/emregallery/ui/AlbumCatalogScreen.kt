@@ -321,6 +321,7 @@ fun AlbumCatalogScreen(
             } else {
                 Box(Modifier.fillMaxSize()) {
                     LazyColumn(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     state = catalogueListState,
                     modifier = Modifier.fillMaxSize().testTag("album_catalogue_list"),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),

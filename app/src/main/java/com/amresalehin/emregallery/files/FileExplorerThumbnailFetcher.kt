@@ -22,12 +22,17 @@ import coil.fetch.Fetcher
 import coil.key.Keyer
 import coil.request.Options
 import coil.size.Dimension
+import com.amresalehin.emregallery.data.UiResponsivenessCoordinator
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -82,15 +87,15 @@ class FileExplorerThumbnailFetcher(
     private val options: Options
 ) : Fetcher {
 
-    override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
+    override suspend fun fetch(): FetchResult? {
         currentCoroutineContext().ensureActive()
 
         if (SafStorageBridge.isSafPath(request.path) || request.sizeBytes <= 0L) {
-            return@withContext null
+            return null
         }
 
         val ext = request.extension.lowercase()
-        if (ext !in SUPPORTED_EXTENSIONS) return@withContext null
+        if (ext !in SUPPORTED_EXTENSIONS) return null
 
         val targetPx = ((options.size.width as? Dimension.Pixels)?.px ?: 256).coerceIn(96, 512)
         val themeTag = if (ext in TEXT_PREVIEW_EXTENSIONS) {
@@ -101,13 +106,17 @@ class FileExplorerThumbnailFetcher(
         val cacheKey = "${request.path}|${request.lastModifiedMillis}|${request.sizeBytes}|$targetPx|$themeTag"
 
         // Instant miss for files already known to have no extractable preview
-        if (negativeCache.get(cacheKey) != null) return@withContext null
+        if (negativeCache.get(cacheKey) != null) return null
 
+        val keepAlpha = ext == "apk"
         val diskFile = diskCacheFile(context, cacheKey)
-        if (diskFile.exists() && diskFile.length() > 0L) {
-            val cached = BitmapFactory.decodeFile(diskFile.absolutePath)
+        if (diskFile.length() > 0L) {
+            val decodeOpts = BitmapFactory.Options().apply {
+                inPreferredConfig = if (keepAlpha) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+            }
+            val cached = BitmapFactory.decodeFile(diskFile.absolutePath, decodeOpts)
             if (cached != null) {
-                return@withContext DrawableResult(
+                return DrawableResult(
                     drawable = BitmapDrawable(context.resources, cached),
                     isSampled = true,
                     dataSource = DataSource.DISK
@@ -147,12 +156,13 @@ class FileExplorerThumbnailFetcher(
 
         if (bitmap == null) {
             negativeCache.put(cacheKey, Unit)
-            return@withContext null
+            return null
         }
 
-        persistToDisk(context, diskFile, bitmap, keepAlpha = ext == "apk")
+        // Persist WebP cache off the critical decode path so visible tiles render immediately.
+        scheduleAsyncDiskWrite(context.applicationContext, cacheKey, diskFile, bitmap, keepAlpha = keepAlpha)
 
-        DrawableResult(
+        return DrawableResult(
             drawable = BitmapDrawable(context.resources, bitmap),
             isSampled = true,
             dataSource = DataSource.DISK
@@ -200,11 +210,21 @@ class FileExplorerThumbnailFetcher(
 
         private val ZIP_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
 
+        private const val MAX_PENDING_DISK_WRITES = 48
+        private val HEX_CHARS = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
+
         // Bounded native decoder concurrency so rapid scrolling never stalls RenderThread or spikes RAM
-        private val pdfSemaphore = Semaphore(permits = 2)
-        private val ioSemaphore = Semaphore(permits = 3)
+        private val pdfSemaphore = Semaphore(permits = 3)
+        private val ioSemaphore = Semaphore(permits = 4)
         private val negativeCache = LruCache<String, Unit>(2000)
         private val writeCounter = AtomicInteger(0)
+
+        @Volatile
+        private var cachedCacheDir: File? = null
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private val diskWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
+        private val pendingDiskWrites = ConcurrentHashMap.newKeySet<String>()
 
         fun isSupportedExtension(extension: String): Boolean =
             extension.lowercase() in SUPPORTED_EXTENSIONS
@@ -451,12 +471,50 @@ class FileExplorerThumbnailFetcher(
             return inSampleSize
         }
 
+        private fun resolveCacheDir(context: Context): File {
+            cachedCacheDir?.let { return it }
+            return File(context.cacheDir, CACHE_DIR_NAME).also { dir ->
+                if (!dir.exists()) dir.mkdirs()
+                cachedCacheDir = dir
+            }
+        }
+
         private fun diskCacheFile(context: Context, key: String): File {
-            val dir = File(context.cacheDir, CACHE_DIR_NAME).apply { if (!exists()) mkdirs() }
-            val hash = MessageDigest.getInstance("SHA-1")
-                .digest(key.toByteArray())
-                .joinToString("") { "%02x".format(it) }
-            return File(dir, "$hash.webp")
+            val dir = resolveCacheDir(context)
+            val digest = MessageDigest.getInstance("SHA-1").digest(key.toByteArray())
+            val hex = CharArray(digest.size * 2)
+            for (i in digest.indices) {
+                val b = digest[i].toInt() and 0xFF
+                hex[i * 2] = HEX_CHARS[b ushr 4]
+                hex[i * 2 + 1] = HEX_CHARS[b and 0x0F]
+            }
+            return File(dir, "${String(hex)}.webp")
+        }
+
+        private fun scheduleAsyncDiskWrite(
+            appContext: Context,
+            cacheKey: String,
+            file: File,
+            bitmap: Bitmap,
+            keepAlpha: Boolean
+        ) {
+            if (pendingDiskWrites.size >= MAX_PENDING_DISK_WRITES) return
+            if (!pendingDiskWrites.add(cacheKey)) return
+            val targetConfig = if (keepAlpha) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+            val snapshot = runCatching { bitmap.copy(targetConfig, false) }.getOrNull()
+            if (snapshot == null) {
+                pendingDiskWrites.remove(cacheKey)
+                return
+            }
+            diskWriteScope.launch {
+                try {
+                    UiResponsivenessCoordinator.awaitUiIdle()
+                    persistToDisk(appContext, file, snapshot, keepAlpha)
+                } finally {
+                    snapshot.recycle()
+                    pendingDiskWrites.remove(cacheKey)
+                }
+            }
         }
 
         private fun persistToDisk(context: Context, file: File, bitmap: Bitmap, keepAlpha: Boolean) {
@@ -469,10 +527,10 @@ class FileExplorerThumbnailFetcher(
                     else -> @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
                 }
                 FileOutputStream(file).use { out ->
-                    bitmap.compress(format, 78, out)
+                    bitmap.compress(format, 75, out)
                 }
                 if (writeCounter.incrementAndGet() % PRUNE_EVERY_N_WRITES == 0) {
-                    pruneDiskCacheIfNeeded(File(context.cacheDir, CACHE_DIR_NAME))
+                    pruneDiskCacheIfNeeded(resolveCacheDir(context))
                 }
             }
         }

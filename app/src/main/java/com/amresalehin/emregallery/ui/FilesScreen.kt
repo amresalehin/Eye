@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.ui
 
 import android.app.Activity
+import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -51,13 +53,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.files.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -1094,6 +1100,72 @@ fun FilesScreen(
             val fileGridState = rememberLazyGridState()
             val nonLandingBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
+            ObserveScrollBusy("files_scroll") {
+                landingListState.isScrollInProgress ||
+                    fileListState.isScrollInProgress ||
+                    fileGridState.isScrollInProgress
+            }
+
+            val isDarkFilesTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+            val flatGroupedEntries = remember(groupedEntries) {
+                groupedEntries.flatMap { it.entries }
+            }
+            val currentFilesEntries by rememberUpdatedState(flatGroupedEntries)
+            LaunchedEffect(viewMode, gridColumns, isOnLanding, isDarkFilesTheme) {
+                if (isOnLanding) return@LaunchedEffect
+                val isListOrCompact = viewMode == FileViewMode.LIST || viewMode == FileViewMode.COMPACT
+                val effectiveCols = gridColumns.coerceIn(1, 6)
+                val decodePx = if (isListOrCompact) {
+                    if (viewMode == FileViewMode.COMPACT) 96 else 200
+                } else {
+                    when {
+                        effectiveCols <= 1 -> 900
+                        effectiveCols == 2 -> 512
+                        effectiveCols == 3 -> 360
+                        else -> 240
+                    }
+                }
+                val loader = Coil.imageLoader(context)
+                snapshotFlow {
+                    val lastIdx = if (isListOrCompact) {
+                        fileListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    } else {
+                        fileGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    }
+                    lastIdx / 4
+                }
+                    .distinctUntilChanged()
+                    .collectLatest { bucket ->
+                        delay(40L)
+                        val list = currentFilesEntries
+                        if (list.isEmpty()) return@collectLatest
+                        val start = ((bucket + 1) * 4).coerceAtLeast(0)
+                        val end = (start + 24).coerceAtMost(list.size)
+                        if (start >= end) return@collectLatest
+                        val candidates = list.subList(start, end).filter { entry ->
+                            !entry.isDirectory && (
+                                entry.isImage ||
+                                    entry.isVideo ||
+                                    FileExplorerThumbnailFetcher.isSupportedExtension(entry.extension)
+                                )
+                        }
+                        if (candidates.isEmpty()) return@collectLatest
+                        for (i in candidates.indices step 4) {
+                            val batchEnd = (i + 4).coerceAtMost(candidates.size)
+                            for (j in i until batchEnd) {
+                                val entry = candidates[j]
+                                val req = if (entry.isImage || entry.isVideo) {
+                                    buildFileMediaThumbRequest(context, entry, decodePx)
+                                } else {
+                                    buildFileRichPreviewRequest(context, entry, decodePx, isDarkFilesTheme)
+                                }
+                                loader.enqueue(req)
+                            }
+                            if (batchEnd < candidates.size) delay(24L)
+                        }
+                    }
+            }
+
             val fastScrollSections = remember(groupedEntries) {
                 buildFileExplorerGroupSections(groupedEntries)
             }
@@ -1197,6 +1269,7 @@ fun FilesScreen(
                     Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
                             state = landingListState,
+                            flingBehavior = rememberGalleryFlingBehavior(),
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
                                 start = 14.dp,
@@ -1244,6 +1317,7 @@ fun FilesScreen(
                     Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
                             state = fileListState,
+                            flingBehavior = rememberGalleryFlingBehavior(),
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
                                 start = 14.dp,
@@ -1314,6 +1388,7 @@ fun FilesScreen(
                         LazyVerticalGrid(
                             state = fileGridState,
                             columns = GridCells.Fixed(effectiveColumns),
+                            flingBehavior = rememberGalleryFlingBehavior(),
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
                                 start = gridHorizontalPadding,
@@ -2966,6 +3041,55 @@ private fun FileGridCard(
     }
 }
 
+private fun buildFileMediaThumbRequest(
+    context: Context,
+    entry: FileEntry,
+    decodeSizePx: Int
+): ImageRequest {
+    val key = "file_thumb:${entry.path}:${entry.lastModifiedMillis}:$decodeSizePx"
+    val mayHaveAlpha = entry.extension.equals("png", ignoreCase = true) ||
+        entry.extension.equals("webp", ignoreCase = true) ||
+        entry.extension.equals("gif", ignoreCase = true)
+    return ImageRequest.Builder(context)
+        .data(File(entry.path))
+        .size(decodeSizePx)
+        .precision(Precision.INEXACT)
+        .memoryCacheKey(key)
+        .diskCacheKey(key)
+        .bitmapConfig(if (mayHaveAlpha) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565)
+        .allowHardware(true)
+        .crossfade(false)
+        .build()
+}
+
+private fun buildFileRichPreviewRequest(
+    context: Context,
+    entry: FileEntry,
+    decodeSizePx: Int,
+    isDarkTheme: Boolean
+): ImageRequest {
+    val isApk = entry.extension.equals("apk", ignoreCase = true)
+    val key = "file_preview:${entry.path}:${entry.lastModifiedMillis}:${entry.sizeBytes}:$decodeSizePx:$isDarkTheme"
+    return ImageRequest.Builder(context)
+        .data(
+            FilePreviewRequest(
+                path = entry.path,
+                extension = entry.extension,
+                lastModifiedMillis = entry.lastModifiedMillis,
+                sizeBytes = entry.sizeBytes,
+                isDarkTheme = isDarkTheme
+            )
+        )
+        .size(decodeSizePx)
+        .precision(Precision.INEXACT)
+        .memoryCacheKey(key)
+        .diskCacheKey(key)
+        .bitmapConfig(if (isApk) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565)
+        .allowHardware(true)
+        .crossfade(false)
+        .build()
+}
+
 @Composable
 private fun FileGridThumbnail(
     entry: FileEntry,
@@ -2985,11 +3109,8 @@ private fun FileGridThumbnail(
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center
         ) {
-            val imageRequest = remember(context, entry.path, decodeSizePx) {
-                ImageRequest.Builder(context)
-                    .data(File(entry.path))
-                    .size(decodeSizePx)
-                    .build()
+            val imageRequest = remember(context, entry.path, entry.lastModifiedMillis, decodeSizePx) {
+                buildFileMediaThumbRequest(context, entry, decodeSizePx)
             }
             AsyncImage(
                 model = imageRequest,
@@ -3057,18 +3178,7 @@ private fun FileGridThumbnail(
                     decodeSizePx,
                     isDarkTheme
                 ) {
-                    ImageRequest.Builder(context)
-                        .data(
-                            FilePreviewRequest(
-                                path = entry.path,
-                                extension = entry.extension,
-                                lastModifiedMillis = entry.lastModifiedMillis,
-                                sizeBytes = entry.sizeBytes,
-                                isDarkTheme = isDarkTheme
-                            )
-                        )
-                        .size(decodeSizePx)
-                        .build()
+                    buildFileRichPreviewRequest(context, entry, decodeSizePx, isDarkTheme)
                 }
                 AsyncImage(
                     model = previewRequest,
@@ -3113,11 +3223,8 @@ private fun FileLeadingThumbnail(
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center
         ) {
-            val imageRequest = remember(context, entry.path, decodeSizePx) {
-                ImageRequest.Builder(context)
-                    .data(File(entry.path))
-                    .size(decodeSizePx)
-                    .build()
+            val imageRequest = remember(context, entry.path, entry.lastModifiedMillis, decodeSizePx) {
+                buildFileMediaThumbRequest(context, entry, decodeSizePx)
             }
             AsyncImage(
                 model = imageRequest,
@@ -3176,18 +3283,7 @@ private fun FileLeadingThumbnail(
                         decodeSizePx,
                         isDarkTheme
                     ) {
-                        ImageRequest.Builder(context)
-                            .data(
-                                FilePreviewRequest(
-                                    path = entry.path,
-                                    extension = entry.extension,
-                                    lastModifiedMillis = entry.lastModifiedMillis,
-                                    sizeBytes = entry.sizeBytes,
-                                    isDarkTheme = isDarkTheme
-                                )
-                            )
-                            .size(decodeSizePx)
-                            .build()
+                        buildFileRichPreviewRequest(context, entry, decodeSizePx, isDarkTheme)
                     }
                     AsyncImage(
                         model = previewRequest,

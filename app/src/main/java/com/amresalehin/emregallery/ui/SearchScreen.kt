@@ -191,6 +191,7 @@ fun SearchScreen(
     val isResultsScreen = stage == SearchStage.RESULTS ||
         (!filterState.isDefault && stage == SearchStage.DISCOVERY)
     val submittedResultsListState = rememberLazyListState()
+    ObserveScrollBusy("search_results_scroll") { submittedResultsListState.isScrollInProgress }
     val showResultFilterRow = rememberAutoHideFilterRow(
         listState = submittedResultsListState,
         enabled = isResultsScreen,
@@ -972,6 +973,7 @@ private fun DiscoveryContent(
     val context = LocalContext.current
 
     LazyColumn(
+        flingBehavior = rememberGalleryFlingBehavior(),
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(20.dp),
         contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)
@@ -1586,6 +1588,7 @@ private fun TypingLiveSuggestionsContent(
     val secondaryText = searchSecondaryTextColor(isDark)
 
     LazyColumn(
+        flingBehavior = rememberGalleryFlingBehavior(),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1852,6 +1855,7 @@ private fun SubmittedResultsContent(
     ) {
 
         LazyColumn(
+            flingBehavior = rememberGalleryFlingBehavior(),
             state = resultsListState,
             modifier = Modifier
                 .fillMaxSize()

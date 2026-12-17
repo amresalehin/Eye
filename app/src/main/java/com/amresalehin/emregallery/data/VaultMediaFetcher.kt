@@ -15,6 +15,11 @@ import coil.fetch.Fetcher
 import coil.fetch.SourceResult
 import coil.request.Options
 import coil.size.Dimension
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okio.Buffer
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -37,6 +42,9 @@ class VaultMediaFetcher(
         private const val TAG = "VaultMediaFetcher"
         private const val THUMB_MAX_BYTES = 2 * 1024 * 1024
         private const val THUMB_REQUEST_LIMIT_PX = 512
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
     }
 
     private fun decodeEncryptedThumb(thumbFile: File): SourceResult? {
@@ -83,12 +91,22 @@ class VaultMediaFetcher(
                     widthPx = widthPx,
                     heightPx = heightPx
                 ) ?: return null
-                // Lazily persist encrypted thumbnail so subsequent grid loads never decrypt the whole video again.
+                // Lazily persist encrypted thumbnail off the critical decode path.
                 val targetThumb = LockedVaultManager.thumbnailFileFor(file, isVideo = true)
-                runCatching {
-                    val baos = ByteArrayOutputStream()
-                    if (bitmap.compress(Bitmap.CompressFormat.JPEG, 82, baos)) {
-                        VaultCrypto.encryptToFile(ByteArrayInputStream(baos.toByteArray()), targetThumb)
+                val snapshot = runCatching { bitmap.copy(Bitmap.Config.RGB_565, false) }.getOrNull()
+                if (snapshot != null) {
+                    persistScope.launch {
+                        try {
+                            UiResponsivenessCoordinator.awaitUiIdle()
+                            runCatching {
+                                val baos = ByteArrayOutputStream()
+                                if (snapshot.compress(Bitmap.CompressFormat.JPEG, 80, baos)) {
+                                    VaultCrypto.encryptToFile(ByteArrayInputStream(baos.toByteArray()), targetThumb)
+                                }
+                            }
+                        } finally {
+                            snapshot.recycle()
+                        }
                     }
                 }
                 DrawableResult(

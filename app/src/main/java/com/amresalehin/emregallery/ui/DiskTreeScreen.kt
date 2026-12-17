@@ -776,6 +776,7 @@ private fun TreeHierarchyContent(
         }
 
         LazyColumn(
+            flingBehavior = rememberGalleryFlingBehavior(),
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
@@ -849,6 +850,7 @@ private fun TreeFilesViewContent(
     }
 
     LazyColumn(
+        flingBehavior = rememberGalleryFlingBehavior(),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(if (layoutMode == DiskTreeLayoutMode.COMPACT) 4.dp else 6.dp)
@@ -889,6 +891,7 @@ private fun TreeExtensionsViewContent(
     onSelectExtension: (String) -> Unit
 ) {
     LazyColumn(
+        flingBehavior = rememberGalleryFlingBehavior(),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)

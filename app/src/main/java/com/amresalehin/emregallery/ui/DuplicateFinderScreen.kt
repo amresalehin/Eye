@@ -712,6 +712,7 @@ fun DuplicateFinderScreen(
                 when {
                     !hasStartedScan && !scanning -> {
                         LazyColumn(
+                            flingBehavior = rememberGalleryFlingBehavior(),
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1186,6 +1187,7 @@ fun DuplicateFinderScreen(
 
                             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                 LazyColumn(
+                                    flingBehavior = rememberGalleryFlingBehavior(),
                                     state = listState,
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(
@@ -2464,7 +2466,7 @@ private fun FolderPickerDialog(
                             Text(".. (Up)", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
-                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth(), flingBehavior = rememberGalleryFlingBehavior()) {
                         items(subfolders, key = { it.absolutePath }) { dir ->
                             Row(
                                 modifier = Modifier

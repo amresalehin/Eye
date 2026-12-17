@@ -205,6 +205,17 @@ fun FavouritesScreen(
     val allVisibleItemsSelected = visibleUris.isNotEmpty() && visibleUris.all { it in selectedUris }
     val gridState = rememberLazyGridState()
     val staggeredGridState = rememberLazyStaggeredGridState()
+    ObserveScrollBusy("favourites_scroll") {
+        gridState.isScrollInProgress || staggeredGridState.isScrollInProgress
+    }
+    PrefetchUpcomingMediaThumbnails(
+        media = visibleItems,
+        visibleLastIndexProvider = {
+            val gridLast = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val staggeredLast = staggeredGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            maxOf(gridLast, staggeredLast)
+        }
+    )
     val slideSelectionController = remember { HomeSlideSelectionController() }
 
     SideEffect {
@@ -464,6 +475,7 @@ fun FavouritesScreen(
                     Box(Modifier.fillMaxSize()) {
                     if (!listViewSelected && normalizeHomeGridStyle(gridStyle) == "mosaic") {
                         LazyVerticalStaggeredGrid(
+                            flingBehavior = rememberGalleryFlingBehavior(),
                             state = staggeredGridState,
                             columns = StaggeredGridCells.Fixed(gridColumns.coerceIn(1, 6)),
                             modifier = Modifier
@@ -522,6 +534,7 @@ fun FavouritesScreen(
                         )
                     } else {
                         LazyVerticalGrid(
+                        flingBehavior = rememberGalleryFlingBehavior(),
                         state = gridState,
                         columns = GridCells.Fixed(if (listViewSelected) 1 else gridColumns.coerceIn(1, 6)),
                         modifier = Modifier

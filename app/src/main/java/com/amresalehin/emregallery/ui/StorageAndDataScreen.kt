@@ -300,8 +300,6 @@ fun StorageAndDataScreen(
                 val safeFiles = current?.totalSafeCacheAndJunkFiles ?: 0
                 val browserBytes = current?.browserAndSearchData?.bytes ?: 0L
                 val modelBytes = current?.downloadedModels?.bytes ?: 0L
-                val deviceAvail = current?.deviceAvailableBytes ?: 0L
-                val deviceTotal = current?.deviceTotalBytes ?: 0L
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -327,11 +325,6 @@ fun StorageAndDataScreen(
                             }
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(
-                                    "Reclaimable Cache & Junk",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                                 Text(
                                     text = if (isScanning && current == null) {
                                         "Calculating..."
@@ -380,15 +373,6 @@ fun StorageAndDataScreen(
                                     )
                                 }
                             }
-                        }
-
-                        if (deviceAvail > 0L && deviceTotal > 0L) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = "${Formatter.formatShortFileSize(context, deviceAvail)} free of ${Formatter.formatShortFileSize(context, deviceTotal)} on device",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
 
                         Spacer(Modifier.height(14.dp))

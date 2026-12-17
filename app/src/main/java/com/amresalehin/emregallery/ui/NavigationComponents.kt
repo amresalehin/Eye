@@ -151,8 +151,8 @@ fun FloatingNavigationBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val items = listOf(
-                Destination.HOME to ("Home" to Icons.Default.Home),
-                Destination.ALBUMS to ("Albums" to Icons.Default.PhotoLibrary),
+                Destination.HOME to ("Gallery" to Icons.Default.PhotoLibrary),
+                Destination.ALBUMS to ("Discover" to Icons.Default.Explore),
                 Destination.FILES to ("Files" to Icons.Default.Folder),
                 Destination.MEDIA_INBOX to ("Inbox" to Icons.Default.Inbox),
                 Destination.SETTINGS to ("Settings" to Icons.Default.Settings)
@@ -329,8 +329,8 @@ fun SideNavigationDrawer(
                     Spacer(Modifier.height(12.dp))
                     val drawerSections: List<List<Triple<Destination?, String, androidx.compose.ui.graphics.vector.ImageVector>>> = listOf(
                         listOf(
-                            Triple(Destination.HOME, "Home", Icons.Default.Home),
-                            Triple(Destination.ALBUMS, "Albums", Icons.Default.PhotoLibrary),
+                            Triple(Destination.HOME, "Gallery", Icons.Default.PhotoLibrary),
+                            Triple(Destination.ALBUMS, "Discover", Icons.Default.Explore),
                             Triple(Destination.FILES, "Files", Icons.Default.Folder),
                             Triple(Destination.FAVOURITES, "Favourites", Icons.Default.Favorite)
                         ),

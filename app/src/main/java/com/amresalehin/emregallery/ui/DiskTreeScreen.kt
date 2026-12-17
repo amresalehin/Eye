@@ -787,8 +787,7 @@ private fun TreeHierarchyContent(
                         nodes = currentNode.children,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(176.dp)
-                            .clip(RoundedCornerShape(16.dp)),
+                            .height(176.dp),
                         onTapNode = { tapped ->
                             if (tapped.isDirectory) onNavigateToDir(tapped.path) else onInspectNode(tapped)
                         },
@@ -1023,8 +1022,7 @@ private fun TreeFullMapContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(bottom = 16.dp)
-                .clip(RoundedCornerShape(18.dp)),
+                .padding(bottom = 16.dp),
             onTapNode = { tapped ->
                 if (tapped.isDirectory) onNavigateToDir(tapped.path) else onInspectNode(tapped)
             },
@@ -1168,7 +1166,7 @@ private fun SquarifiedTreemapCanvas(
     onLongPressNode: (DiskTreeNode) -> Unit
 ) {
     val borderColor = MaterialTheme.colorScheme.background
-    val textColor = Color.White
+    val textColor = Color(0xFF1F2328)
 
     BoxWithConstraints(
         modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest)
@@ -1209,9 +1207,9 @@ private fun SquarifiedTreemapCanvas(
         ) {
             for (rect in rects) {
                 val fill = if (rect.isGroupedOther) {
-                    Color(0xFF424242)
+                    Color(0xFFECEEF0)
                 } else {
-                    extensionBlockColor(rect.node.extension, rect.node.isDirectory)
+                    extensionBlockColor(rect.node.extension, rect.node.isDirectory, rect.node.name)
                 }
                 val topLeft = Offset(rect.left, rect.top)
                 val size = Size(rect.width, rect.height)
@@ -1246,7 +1244,7 @@ private fun SquarifiedTreemapCanvas(
                         if (hDp >= 44.dp) {
                             Text(
                                 text = formatBytes(rect.node.sizeBytes),
-                                color = textColor.copy(alpha = 0.85f),
+                                color = textColor.copy(alpha = 0.72f),
                                 fontSize = 9.sp,
                                 lineHeight = 11.sp,
                                 maxLines = 1,
@@ -1260,17 +1258,28 @@ private fun SquarifiedTreemapCanvas(
     }
 }
 
-private fun extensionBlockColor(extension: String, isDirectory: Boolean): Color {
-    if (isDirectory) return Color(0xFF2B2B2B)
+private val calmDirectoryTones = listOf(
+    Color(0xFFDFE8F0), // Soft mist blue
+    Color(0xFFE1ECE6), // Soft sage mist
+    Color(0xFFF0E8DE), // Soft warm sand
+    Color(0xFFEAE4F2), // Soft lavender mist
+    Color(0xFFEDEAE3)  // Soft stone
+)
+
+private fun extensionBlockColor(extension: String, isDirectory: Boolean, name: String = ""): Color {
+    if (isDirectory) {
+        val idx = (name.hashCode() and 0x7fffffff) % calmDirectoryTones.size
+        return calmDirectoryTones[idx]
+    }
     return when (extension.lowercase(Locale.ROOT)) {
-        "mp4", "mkv", "mov", "webm", "avi", "3gp" -> Color(0xFF3949AB)
-        "jpg", "jpeg", "png", "webp", "heic", "gif", "bmp", "dng" -> Color(0xFF00897B)
-        "mp3", "m4a", "flac", "wav", "ogg", "opus" -> Color(0xFF8E24AA)
-        "pdf", "docx", "doc", "txt", "md", "rtf", "epub" -> Color(0xFFD84315)
-        "zip", "tar", "gz", "tgz", "7z", "rar", "cbz" -> Color(0xFFF9A825)
-        "apk", "aab", "dex", "so" -> Color(0xFF546E7A)
-        "json", "csv", "tsv", "xml", "yaml", "yml", "xlsx", "db" -> Color(0xFF2E7D32)
-        else -> Color(0xFF455A64)
+        "mp4", "mkv", "mov", "webm", "avi", "3gp" -> Color(0xFFD6E2F5) // Soft periwinkle
+        "jpg", "jpeg", "png", "webp", "heic", "gif", "bmp", "dng" -> Color(0xFFD5EBE4) // Soft seafoam
+        "mp3", "m4a", "flac", "wav", "ogg", "opus" -> Color(0xFFE7DDF2) // Soft lilac
+        "pdf", "docx", "doc", "txt", "md", "rtf", "epub" -> Color(0xFFF5DFD6) // Soft blush peach
+        "zip", "tar", "gz", "tgz", "7z", "rar", "cbz" -> Color(0xFFF4EBD0) // Soft buttercream
+        "apk", "aab", "dex", "so" -> Color(0xFFDDE4E8) // Soft cool slate
+        "json", "csv", "tsv", "xml", "yaml", "yml", "xlsx", "db" -> Color(0xFFDCECD9) // Soft mint
+        else -> Color(0xFFE6E8EA) // Soft pebble
     }
 }
 

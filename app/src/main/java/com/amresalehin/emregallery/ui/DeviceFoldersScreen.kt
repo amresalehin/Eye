@@ -730,6 +730,7 @@ fun DeviceFoldersScreen(
                 }
             }
         }
+        }
         DeviceFoldersFloatingNavigationBar(
             hiddenSelected = showHiddenFoldersOnly,
             onSelect = onSelectFolderDestination,

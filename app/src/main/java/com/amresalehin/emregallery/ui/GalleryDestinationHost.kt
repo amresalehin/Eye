@@ -451,7 +451,7 @@ fun GalleryDestinationHost(
                 isRefreshing = mediaState.isRefreshing,
                 onRefresh = { viewModel.refreshMedia(userInitiated = true) },
                 onBack = onBack,
-                onOpenFolder = { folderPath -> viewModel.openDeviceFolder(folderPath, destination) },
+                onOpenFolder = { folderPath -> viewModel.openDeviceFolder(folderPath, navState.destination) },
                 folderSortOrder = foldersPresentation.sortOrder,
                 groupBy = foldersPresentation.groupBy,
                 gridColumns = foldersPresentation.gridColumns,
@@ -467,7 +467,7 @@ fun GalleryDestinationHost(
                 onHiddenFolderVisibilityChange = { path, visible ->
                     viewModel.setHiddenGalleryFolderVisible(path, visible)
                 },
-                showHiddenFoldersOnly = destination == Destination.HIDDEN_FOLDERS,
+                showHiddenFoldersOnly = navState.destination == Destination.HIDDEN_FOLDERS,
                 onSelectFolderDestination = { viewModel.navigation.navigateTo(it, rememberPrevious = false) }
             )
         }

@@ -468,7 +468,7 @@ fun GalleryDestinationHost(
                     viewModel.setHiddenGalleryFolderVisible(path, visible)
                 },
                 showHiddenFoldersOnly = destination == Destination.HIDDEN_FOLDERS,
-                onSelectFolderDestination = { viewModel.navigation.navigateTo(it) }
+                onSelectFolderDestination = { viewModel.navigation.navigateTo(it, rememberPrevious = false) }
             )
         }
 

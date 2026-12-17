@@ -55,7 +55,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.horizontalScroll
 import com.amresalehin.emregallery.files.BatchRenameCase
 import com.amresalehin.emregallery.files.BatchRenamePreviewItem
-import com.amresalehin.emregallery.files.DuplicateGroup
 import com.amresalehin.emregallery.files.FileEntry
 import com.amresalehin.emregallery.files.FileExplorerToolsEngine
 import com.amresalehin.emregallery.files.FilePropertiesInfo

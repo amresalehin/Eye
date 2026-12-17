@@ -327,32 +327,6 @@ class FileExplorerEngineTest {
     }
 
     @Test
-    fun duplicateFinderReusesInventoryUntilExplicitInvalidation() = runBlocking {
-        val root = tempFolder.newFolder("shared_storage_tools")
-        val duplicateBytes = ByteArray(2_048) { (it % 251).toByte() }
-        File(root, "one.bin").writeBytes(duplicateBytes)
-        File(root, "two.bin").writeBytes(duplicateBytes)
-
-        FileExplorerToolsEngine.invalidateToolScanCache(root.absolutePath)
-
-        val duplicates = FileExplorerToolsEngine.findDuplicates(root.absolutePath, showHidden = false)
-        assertEquals(1, duplicates.size)
-        assertEquals(duplicateBytes.size.toLong(), duplicates.single().sizeBytes)
-        assertEquals(2, duplicates.single().files.size)
-
-        // A new duplicate file does not cause a silent re-walk until cache invalidation.
-        File(root, "three.bin").writeBytes(duplicateBytes)
-        val cachedDuplicates = FileExplorerToolsEngine.findDuplicates(root.absolutePath, showHidden = false)
-        assertEquals(2, cachedDuplicates.single().files.size)
-
-        FileExplorerToolsEngine.invalidateToolScanCache(root.absolutePath)
-        val refreshedDuplicates = FileExplorerToolsEngine.findDuplicates(root.absolutePath, showHidden = false)
-        assertEquals(1, refreshedDuplicates.size)
-        assertEquals(3, refreshedDuplicates.single().files.size)
-    }
-
-
-    @Test
     fun groupEntriesByFolderGroupsByParentAndDisambiguatesDuplicateLeafNames() {
         val now = 1_765_756_800_000L
         val entries = listOf(

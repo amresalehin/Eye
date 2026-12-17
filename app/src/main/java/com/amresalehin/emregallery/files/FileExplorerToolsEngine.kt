@@ -4,9 +4,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.runtime.Immutable
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -34,7 +31,6 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
-import kotlin.coroutines.coroutineContext
 
 @Immutable
 data class ZipEntryInfo(
@@ -148,8 +144,7 @@ data class TrashedFileItem(
 
 /**
  * Advanced file-management tools engine: archive inspection/extraction (ZIP, TAR, GZIP),
- * duplicate finder, storage analyzer, batch rename, multi-hash checksums, APK inspection,
- * and a safe local Recycle Bin.
+ * batch rename, multi-hash checksums, APK inspection, and a safe local Recycle Bin.
  */
 object FileExplorerToolsEngine {
 
@@ -158,139 +153,10 @@ object FileExplorerToolsEngine {
     private const val TAR_BLOCK_SIZE = 512
     private val trashLock = Any()
 
-    private data class StorageToolSnapshot(
-        val filesBySize: Map<Long, List<File>>,
-        val duplicateGroupsByMinimumSize: MutableMap<Long, List<DuplicateGroup>> = HashMap()
-    )
-
-    // Keep duplicate-scan file-size snapshots for the process lifetime and invalidate after mutations or resume.
-    private val storageToolSnapshots = ConcurrentHashMap<String, StorageToolSnapshot>()
-    private val storageToolScanMutex = Mutex()
-    private val duplicateHashMutex = Mutex()
     private val installedAppsCache = ConcurrentHashMap<Boolean, List<InstalledAppItem>>()
 
-    fun invalidateToolScanCache(rootPath: String? = null) {
-        if (rootPath.isNullOrBlank()) {
-            storageToolSnapshots.clear()
-        } else {
-            val canonicalRoot = runCatching { File(rootPath).canonicalPath }
-                .getOrDefault(File(rootPath).absolutePath)
-            storageToolSnapshots.keys.removeAll { key ->
-                val cachedRoot = key.substringBefore('|')
-                cachedRoot == canonicalRoot || cachedRoot.startsWith(canonicalRoot + File.separator)
-            }
-        }
+    fun invalidateToolScanCache() {
         installedAppsCache.clear()
-    }
-
-    suspend fun prewarmStorageTools(rootPath: String, showHidden: Boolean = false) {
-        val snapshot = storageToolSnapshot(rootPath, showHidden)
-        duplicateGroupsFor(snapshot, minSizeBytes = 1024L)
-    }
-
-    private fun emptyStorageToolSnapshot(): StorageToolSnapshot = StorageToolSnapshot(
-        filesBySize = emptyMap()
-    )
-
-    private suspend fun storageToolSnapshot(
-        rootPath: String,
-        showHidden: Boolean
-    ): StorageToolSnapshot {
-        val root = File(rootPath)
-        if (!root.exists() || !root.isDirectory) return emptyStorageToolSnapshot()
-        val canonicalRoot = runCatching { root.canonicalPath }.getOrNull()
-            ?: return emptyStorageToolSnapshot()
-        val key = "$canonicalRoot|$showHidden"
-        storageToolSnapshots[key]?.let { return it }
-
-        return storageToolScanMutex.withLock {
-            storageToolSnapshots[key]?.let { return@withLock it }
-            val built = buildStorageToolSnapshot(root, showHidden)
-            storageToolSnapshots[key] = built
-            built
-        }
-    }
-
-    private suspend fun buildStorageToolSnapshot(
-        root: File,
-        showHidden: Boolean
-    ): StorageToolSnapshot {
-        val filesBySize = HashMap<Long, MutableList<File>>()
-        val visitedDirs = HashSet<String>()
-        val stack = ArrayDeque<File>()
-        if (FileExplorerHardening.isSafeToTraverse(root, visitedDirs)) {
-            stack.addLast(root)
-        }
-
-        while (stack.isNotEmpty()) {
-            coroutineContext.ensureActive()
-            val currentDir = stack.removeFirst()
-            val children = currentDir.listFiles() ?: continue
-
-            for (child in children) {
-                coroutineContext.ensureActive()
-                if (!showHidden && child.name.startsWith(".")) continue
-                if (child.isDirectory) {
-                    if (shouldSkipSystemDir(child)) continue
-                    if (FileExplorerHardening.isSafeToTraverse(child, visitedDirs)) {
-                        stack.addLast(child)
-                    }
-                    continue
-                }
-                if (!child.isFile) continue
-
-                val size = child.length().coerceAtLeast(0L)
-                filesBySize.getOrPut(size) { ArrayList() }.add(child)
-            }
-        }
-
-        return StorageToolSnapshot(
-            filesBySize = filesBySize.mapValues { (_, files) -> files.toList() }
-        )
-    }
-
-    private suspend fun duplicateGroupsFor(
-        snapshot: StorageToolSnapshot,
-        minSizeBytes: Long
-    ): List<DuplicateGroup> {
-        val threshold = minSizeBytes.coerceAtLeast(0L)
-        synchronized(snapshot.duplicateGroupsByMinimumSize) {
-            snapshot.duplicateGroupsByMinimumSize[threshold]?.let { return it }
-        }
-        return duplicateHashMutex.withLock {
-            synchronized(snapshot.duplicateGroupsByMinimumSize) {
-                snapshot.duplicateGroupsByMinimumSize[threshold]?.let { return@withLock it }
-            }
-            val duplicateGroups = ArrayList<DuplicateGroup>()
-            for ((size, candidates) in snapshot.filesBySize) {
-                if (size < threshold || candidates.size < 2) continue
-                val byHash = HashMap<String, MutableList<File>>()
-                for (file in candidates) {
-                    coroutineContext.ensureActive()
-                    val hash = FileExplorerEngine.computeSha256(file) ?: continue
-                    byHash.getOrPut(hash) { ArrayList() }.add(file)
-                }
-                for ((hash, groupFiles) in byHash) {
-                    if (groupFiles.size < 2) continue
-                    val entries = groupFiles.map {
-                        FileExplorerEngine.toFileEntry(it, computeChildCount = false)
-                    }.sortedBy { it.path.lowercase(Locale.ROOT) }
-                    duplicateGroups += DuplicateGroup(
-                        sha256 = hash,
-                        sizeBytes = size,
-                        files = entries
-                    )
-                }
-            }
-            val result = duplicateGroups.sortedWith(
-                compareByDescending<DuplicateGroup> { it.reclaimableBytes }
-                    .thenByDescending { it.sizeBytes }
-            )
-            synchronized(snapshot.duplicateGroupsByMinimumSize) {
-                snapshot.duplicateGroupsByMinimumSize[threshold] = result
-            }
-            result
-        }
     }
 
     // -------------------------------------------------------------------------
@@ -669,19 +535,6 @@ object FileExplorerToolsEngine {
             }
         }
         return null
-    }
-
-    // -------------------------------------------------------------------------
-    // Duplicate Finder (2-Phase: Size Grouping -> SHA-256 Collision Check)
-    // -------------------------------------------------------------------------
-
-    suspend fun findDuplicates(
-        rootPath: String,
-        showHidden: Boolean,
-        minSizeBytes: Long = 1024L
-    ): List<DuplicateGroup> {
-        val snapshot = storageToolSnapshot(rootPath, showHidden)
-        return duplicateGroupsFor(snapshot, minSizeBytes)
     }
 
     // -------------------------------------------------------------------------
@@ -1284,11 +1137,6 @@ object FileExplorerToolsEngine {
         } else {
             name to ""
         }
-    }
-
-    private fun shouldSkipSystemDir(dir: File): Boolean {
-        val abs = dir.absolutePath
-        return abs.endsWith("/Android/data") || abs.endsWith("/Android/obb")
     }
 
     private fun sanitizeName(raw: String): String =

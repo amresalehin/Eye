@@ -1,20 +1,14 @@
 package com.amresalehin.emregallery.ui
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +18,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,7 +25,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -65,7 +57,6 @@ import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -98,6 +89,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -109,6 +101,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -117,7 +110,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.amresalehin.emregallery.files.DuplicateCheckMethod
@@ -202,7 +194,6 @@ fun DuplicateFinderScreen(
 
     var showConfigSheet by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
-    var showModeSidebar by remember { mutableStateOf(false) }
     var showMoreActionsMenu by remember { mutableStateOf(false) }
     var showPathSelectDialog by remember { mutableStateOf(false) }
     var showMoveDialog by remember { mutableStateOf(false) }
@@ -346,11 +337,10 @@ fun DuplicateFinderScreen(
         listOf("Full Storage" to rootPath) + presets
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag(screenTestTag),
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag(screenTestTag),
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 FileToolFloatingTopBar(
@@ -370,21 +360,6 @@ fun DuplicateFinderScreen(
                     searchPlaceholder = "Filter results by name or path…",
                     searchEnabled = hasStartedScan && !scanning && hasResults,
                     actions = {
-                        if (canSwitchModes) {
-                            IconButton(
-                                onClick = { showModeSidebar = true },
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .testTag("duplicate_sidebar_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Menu,
-                                    contentDescription = "Scan modes",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
                         IconButton(
                             onClick = { showConfigSheet = true },
                             enabled = !scanning && !busyAction,
@@ -453,50 +428,22 @@ fun DuplicateFinderScreen(
                 )
             },
             bottomBar = {
-                if (!hasStartedScan && !scanning) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.background,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        Button(
-                            onClick = { startScan() },
-                            enabled = !busyAction,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("duplicate_start_scan_button")
-                        ) {
-                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Start Scan",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                } else if (hasStartedScan && !scanning && hasResults && selectedPaths.isNotEmpty()) {
+                if (hasStartedScan && !scanning && hasResults && selectedPaths.isNotEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
                         Surface(
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(28.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            tonalElevation = 4.dp,
-                            shadowElevation = 8.dp,
+                            tonalElevation = 6.dp,
+                            shadowElevation = 10.dp,
                             border = cardBorder,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(64.dp)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -707,6 +654,55 @@ fun DuplicateFinderScreen(
                             }
                         }
                     }
+                } else if (canSwitchModes || (!hasStartedScan && !scanning)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (!hasStartedScan && !scanning) {
+                            Button(
+                                onClick = { startScan() },
+                                enabled = !busyAction,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("duplicate_start_scan_button")
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Start Scan",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        if (canSwitchModes) {
+                            ScanModeBottomNavigationBar(
+                                modes = effectiveModes,
+                                activeMode = config.mode,
+                                enabled = !scanning && !busyAction,
+                                onSelectMode = { mode ->
+                                    if (!scanning && config.mode != mode) {
+                                        val next = config.copy(mode = mode)
+                                        config = next
+                                        selectedPaths = emptySet()
+                                        if (hasStartedScan) {
+                                            startScan(next)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
                 }
             }
         ) { innerPadding ->
@@ -722,58 +718,6 @@ fun DuplicateFinderScreen(
                             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // 1. Scan Mode Card
-                            if (canSwitchModes) item(key = "mode_card") {
-                                Surface(
-                                    onClick = { showModeSidebar = true },
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    border = cardBorder,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = modeIconFor(config.mode),
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSurface,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Mode",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                text = config.mode.label,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                        DuplicateActionPill(
-                                            label = "Switch",
-                                            icon = Icons.Default.Menu,
-                                            onClick = { showModeSidebar = true }
-                                        )
-                                    }
-                                }
-                            }
-
                             // 2. Folders & Scope Card
                             item(key = "folders_card") {
                                 Surface(
@@ -1353,25 +1297,7 @@ fun DuplicateFinderScreen(
             }
         }
 
-        if (canSwitchModes) DuplicateModeSidebar(
-            visible = showModeSidebar,
-            activeMode = config.mode,
-            allowedModes = effectiveModes,
-            enabled = !scanning,
-            onSelectMode = { mode ->
-                showModeSidebar = false
-                if (!scanning && config.mode != mode) {
-                    val next = config.copy(mode = mode)
-                    config = next
-                    selectedPaths = emptySet()
-                    if (hasStartedScan) {
-                        startScan(next)
-                    }
-                }
-            },
-            onClose = { showModeSidebar = false }
-        )
-    }
+
 
     pickerTarget?.let { target ->
         FolderPickerDialog(
@@ -2688,134 +2614,98 @@ private fun MoveDuplicatesDialog(defaultDest: String, count: Int, onConfirm: (St
     )
 }
 
+private fun shortLabelFor(mode: KrokietScanMode): String = when (mode) {
+    KrokietScanMode.DUPLICATES -> "Duplicates"
+    KrokietScanMode.SIMILAR_IMAGES -> "Images"
+    KrokietScanMode.SIMILAR_VIDEOS -> "Videos"
+    KrokietScanMode.SAME_MUSIC -> "Music"
+    KrokietScanMode.BIG_FILES -> "Big"
+    KrokietScanMode.EMPTY_FILES -> "Empty"
+    KrokietScanMode.TEMPORARY_FILES -> "Temp"
+    KrokietScanMode.BAD_EXTENSIONS -> "Bad Ext"
+    KrokietScanMode.BROKEN_FILES -> "Broken"
+}
+
 @Composable
-private fun DuplicateModeSidebar(
-    visible: Boolean,
+private fun ScanModeBottomNavigationBar(
+    modes: List<KrokietScanMode>,
     activeMode: KrokietScanMode,
-    allowedModes: List<KrokietScanMode>,
     enabled: Boolean,
     onSelectMode: (KrokietScanMode) -> Unit,
-    onClose: () -> Unit
+    modifier: Modifier = Modifier
 ) {
-    val allowedSet = remember(allowedModes) { allowedModes.toSet() }
-    val sections = remember(allowedSet) {
-        listOf(
-            listOf(
-                Triple(KrokietScanMode.DUPLICATES, "Duplicates", Icons.Default.Layers),
-                Triple(KrokietScanMode.SIMILAR_IMAGES, "Similar Images", Icons.Default.PhotoLibrary),
-                Triple(KrokietScanMode.SIMILAR_VIDEOS, "Similar Videos", Icons.Default.Videocam),
-                Triple(KrokietScanMode.SAME_MUSIC, "Same Music", Icons.Default.MusicNote)
-            ),
-            listOf(
-                Triple(KrokietScanMode.BIG_FILES, "Big Files", Icons.Default.Storage),
-                Triple(KrokietScanMode.EMPTY_FILES, "Empty Files", Icons.Default.InsertDriveFile),
-                Triple(KrokietScanMode.TEMPORARY_FILES, "Temp Files", Icons.Default.DeleteSweep)
-            ),
-            listOf(
-                Triple(KrokietScanMode.BAD_EXTENSIONS, "Bad Extensions", Icons.Default.Warning),
-                Triple(KrokietScanMode.BROKEN_FILES, "Broken Files", Icons.Default.ErrorOutline)
-            )
-        ).map { section -> section.filter { it.first in allowedSet } }
-            .filter { it.isNotEmpty() }
-    }
+    val activePillWidth = if (modes.size >= 5) 44.dp else 52.dp
+    val inactivePillWidth = if (modes.size >= 5) 32.dp else 36.dp
 
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(animationSpec = tween(200)),
-        exit = fadeOut(animationSpec = tween(180)),
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(200f)
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 6.dp,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .testTag("scan_mode_bottom_navigation_bar")
     ) {
-        BackHandler(enabled = visible) { onClose() }
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { onClose() }
-                .testTag("duplicate_sidebar_scrim")
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxHeight()
-                    .width(304.dp)
-                    .animateEnterExit(
-                        enter = slideInHorizontally(
-                            initialOffsetX = { -it },
-                            animationSpec = spring(
-                                dampingRatio = 0.88f,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        ),
-                        exit = slideOutHorizontally(
-                            targetOffsetX = { -it },
-                            animationSpec = tween(180, easing = FastOutSlowInEasing)
-                        )
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { /* Keep taps inside drawer from dismissing */ }
-                    .testTag("duplicate_sidebar"),
-                shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                tonalElevation = 8.dp,
-                shadowElevation = 16.dp
-            ) {
-                Column(
+            modes.forEach { mode ->
+                val selected = activeMode == mode
+                val label = shortLabelFor(mode)
+                val icon = modeIconFor(mode)
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val scale by animateFloatAsState(
+                    targetValue = if (isPressed) 0.94f else 1.0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessHigh
+                    ),
+                    label = "scan_mode_nav_item_press"
+                )
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 18.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Scan Modes",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
+                        .weight(1f)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(
+                            enabled = enabled,
+                            interactionSource = interactionSource,
+                            indication = ripple(bounded = true, radius = 32.dp),
+                            onClick = { onSelectMode(mode) }
                         )
-                        IconButton(onClick = onClose) {
-                            Icon(Icons.Default.Close, contentDescription = "Close sidebar")
-                        }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                    Spacer(Modifier.height(10.dp))
-
-                    sections.forEachIndexed { sectionIndex, group ->
-                        if (sectionIndex > 0) {
-                            Spacer(Modifier.height(6.dp))
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                            Spacer(Modifier.height(6.dp))
-                        }
-                        group.forEach { (mode, label, icon) ->
-                            val selected = activeMode == mode
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                                    .clickable(enabled = enabled) { onSelectMode(mode) }
-                                    .testTag("duplicate_sidebar_${mode.name.lowercase(Locale.ROOT)}")
-                                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
+                        .padding(vertical = 4.dp)
+                        .testTag("scan_mode_nav_${mode.name.lowercase(Locale.ROOT)}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                Color.Transparent
+                            },
+                            modifier = Modifier
+                                .height(30.dp)
+                                .width(if (selected) activePillWidth else inactivePillWidth)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = icon,
-                                    contentDescription = null,
+                                    contentDescription = mode.label,
                                     tint = if (selected) {
                                         MaterialTheme.colorScheme.onSecondaryContainer
                                     } else {
@@ -2823,18 +2713,22 @@ private fun DuplicateModeSidebar(
                                     },
                                     modifier = Modifier.size(22.dp)
                                 )
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
                             }
                         }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

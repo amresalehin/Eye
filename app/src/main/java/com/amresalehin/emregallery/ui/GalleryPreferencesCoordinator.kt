@@ -128,7 +128,7 @@ class GalleryPreferencesCoordinator(
     fun updateViewOptionsGroupBy(dest: Destination, value: String) {
         scope.launch {
             when (dest) {
-                Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueGroupBy(value)
+                Destination.DEVICE_FOLDERS, Destination.HIDDEN_FOLDERS -> prefs.setDeviceFoldersCatalogueGroupBy(value)
                 Destination.ALBUM_CATALOG -> prefs.setAlbumCatalogueGroupBy(value)
                 Destination.TAG_TREE -> prefs.setTagTreeGroupBy(value)
                 Destination.BIN -> prefs.setBinGroupBy(value)
@@ -143,7 +143,7 @@ class GalleryPreferencesCoordinator(
     fun updateViewOptionsFolderSortOrder(dest: Destination, value: String) {
         scope.launch {
             when (dest) {
-                Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueSortOrder(value)
+                Destination.DEVICE_FOLDERS, Destination.HIDDEN_FOLDERS -> prefs.setDeviceFoldersCatalogueSortOrder(value)
                 Destination.ALBUM_CATALOG -> prefs.setAlbumCatalogueSortOrder(value)
                 Destination.TAG_TREE -> prefs.setTagTreeSortOrder(value)
                 else -> prefs.setFolderSortOrder(value)
@@ -154,7 +154,7 @@ class GalleryPreferencesCoordinator(
     fun updateViewOptionsGridColumns(dest: Destination, value: Int) {
         scope.launch {
             when (dest) {
-                Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueGridColumns(value)
+                Destination.DEVICE_FOLDERS, Destination.HIDDEN_FOLDERS -> prefs.setDeviceFoldersCatalogueGridColumns(value)
                 Destination.ALBUM_CATALOG -> prefs.setAlbumCatalogueGridColumns(value)
                 Destination.TAG_TREE -> prefs.setTagTreeGridColumns(value)
                 Destination.BIN -> prefs.setBinGridColumns(value)
@@ -169,7 +169,7 @@ class GalleryPreferencesCoordinator(
     fun updateViewOptionsGridStyle(dest: Destination, value: String) {
         scope.launch {
             when (dest) {
-                Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueGridStyle(value)
+                Destination.DEVICE_FOLDERS, Destination.HIDDEN_FOLDERS -> prefs.setDeviceFoldersCatalogueGridStyle(value)
                 Destination.ALBUM_CATALOG -> prefs.setAlbumCatalogueGridStyle(value)
                 Destination.TAG_TREE -> prefs.setTagTreeGridStyle(value)
                 Destination.BIN -> prefs.setBinGridStyle(value)
@@ -183,7 +183,7 @@ class GalleryPreferencesCoordinator(
 
     fun updateViewOptionsListView(dest: Destination, value: Boolean) {
         when (dest) {
-            Destination.DEVICE_FOLDERS -> scope.launch { prefs.setDeviceFoldersCatalogueListView(value) }
+            Destination.DEVICE_FOLDERS, Destination.HIDDEN_FOLDERS -> scope.launch { prefs.setDeviceFoldersCatalogueListView(value) }
             Destination.ALBUM_CATALOG -> {
                 onSetAlbumCatalogListView(value)
                 scope.launch { prefs.setAlbumCatalogueListView(value) }

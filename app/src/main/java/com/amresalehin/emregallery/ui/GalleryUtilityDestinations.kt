@@ -1,7 +1,5 @@
 package com.amresalehin.emregallery.ui
 
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.Dp
@@ -40,6 +38,8 @@ fun GalleryUtilityDestinationHost(
                 onTheme = { viewModel.setTheme(it) },
                 onSettings = { label ->
                     when (label) {
+                        "Folders" -> viewModel.navigation.navigateTo(Destination.DEVICE_FOLDERS)
+                        "People" -> viewModel.navigation.navigateTo(Destination.PEOPLE)
                         "AI & API Key" -> viewModel.navigation.navigateTo(Destination.AI_SETTINGS)
                         "Indexing Status" -> viewModel.navigation.navigateTo(Destination.INDEXING_STATUS)
                         "Backup & Restore" -> viewModel.navigation.navigateTo(Destination.BACKUP_RESTORE)

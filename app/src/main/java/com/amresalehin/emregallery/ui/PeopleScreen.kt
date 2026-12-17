@@ -422,7 +422,7 @@ fun PeopleScreen(
         if (!isVisible) return@LaunchedEffect
         val currentVersion = FaceStoreEvents.currentVersion()
         val cached = store.getCachedPeopleScreenSnapshot(selectedEngineId)
-        if (cached != null && cached.mediaSignature == mediaSignature) {
+        if (cached != null && (cached.mediaSignature == mediaSignature || allPeople.isEmpty() || personMediaIndex.isEmpty())) {
             allPeople = cached.people
             hiddenPeople = cached.hiddenPeople
             pendingSuggestions = cached.suggestions

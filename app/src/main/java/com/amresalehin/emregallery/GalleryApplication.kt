@@ -126,15 +126,20 @@ class GalleryApplication : Application() {
         // responsive while allowing the first video to avoid native VLC module discovery.
         // Defer non-critical background warmups slightly so launch SQLite + thumbnail I/O
         // gets full disk and CPU priority for the first visible viewport.
+        // Warm People summaries and top face-crop thumbnails early on IO so the Discovery
+        // screen's People card paints avatars on frame 1 and opens immediately.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            kotlinx.coroutines.delay(100L)
+            com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)
+            com.amresalehin.emregallery.face.FaceClusterStore.getInstance(this@GalleryApplication)
+                .prewarmActivePeopleCache(this@GalleryApplication)
+        }
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             kotlinx.coroutines.delay(600L)
             launch { com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication) }
             launch { com.arjun.gander.GanderRuntime.warmUpWebView(this@GalleryApplication) }
             launch { com.amresalehin.emregallery.files.FileExplorerEngine.prewarmPersistentIndex(this@GalleryApplication) }
             launch {
-                com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)
-                com.amresalehin.emregallery.face.FaceClusterStore.getInstance(this@GalleryApplication)
-                    .prewarmActivePeopleCache(this@GalleryApplication)
                 com.amresalehin.emregallery.data.DownloadActivityManager.initialize(this@GalleryApplication)
                 com.amresalehin.emregallery.data.BrowserBlobCaptureStore.pruneUnusedCaptures(this@GalleryApplication)
                 com.amresalehin.emregallery.data.VaultCrypto.pruneTempFiles(this@GalleryApplication)

@@ -120,7 +120,7 @@ fun GalleryDestinationHost(
     }
 
     // Retain face-index and People UI state after the first visit.
-    if (navState.hasOpenedPeopleScreen) {
+    if (navState.hasOpenedPeopleScreen || baseDestination == Destination.PEOPLE) {
         PersistentPeopleHost(
             peopleVisible = baseDestination == Destination.PEOPLE,
             peopleMedia = visibleMediaState.peopleMedia.ifEmpty { visibleMediaState.homeVisibleMedia },

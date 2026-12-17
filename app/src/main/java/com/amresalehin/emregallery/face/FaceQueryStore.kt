@@ -2,6 +2,8 @@ package com.amresalehin.emregallery.face
 
 import android.content.Context
 import android.graphics.RectF
+import coil.Coil
+import com.amresalehin.emregallery.ui.ThumbnailUtils
 
 internal class FaceQueryStore(private val store: FaceClusterStore) {
 
@@ -60,8 +62,26 @@ internal class FaceQueryStore(private val store: FaceClusterStore) {
         runCatching {
             val activeEngine = FaceRecognitionSettings.getActiveEngine(context)
             if (activeEngine == FaceRecognitionSettings.ENGINE_DISABLED) return
-            if (!store.cache.isVisiblePeopleCacheFresh(activeEngine)) {
-                loadVisiblePeopleCached(activeEngine)
+            val people = loadVisiblePeopleCached(activeEngine)
+            // Pre-enqueue top visible people face crops into Coil so Discovery's People card
+            // hits memory cache on its very first frame, matching Album and Folder previews.
+            val appContext = context.applicationContext
+            val imageLoader = Coil.imageLoader(appContext)
+            people.take(10).forEach { person ->
+                val uri = (person.portraitUri ?: person.sampleUri)?.takeIf { it.isNotBlank() } ?: return@forEach
+                val faceIndex = person.portraitFaceIndex ?: return@forEach
+                val engine = person.engineId.ifBlank { activeEngine }
+                if (!ThumbnailUtils.isFaceThumbnailInMemoryCache(appContext, uri, faceIndex, engine)) {
+                    imageLoader.enqueue(
+                        ThumbnailUtils.buildFaceThumbnailRequest(
+                            context = appContext,
+                            mediaUri = uri,
+                            faceIndex = faceIndex,
+                            engineId = engine,
+                            bounds = person.portraitBounds
+                        )
+                    )
+                }
             }
         }
     }

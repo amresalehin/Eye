@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -137,20 +138,56 @@ fun AlbumsScreen(
     // Face database reads and update subscriptions are needed only while Albums is visible.
     LaunchedEffect(isVisible, selectedEngineId, restoreVersion, visibleMediaSignature) {
         if (!isVisible) return@LaunchedEffect
+        fun prewarmPeopleAvatars(people: List<PersonSummary>) {
+            val appCtx = context.applicationContext
+            val imageLoader = Coil.imageLoader(appCtx)
+            people.take(10).forEach { person ->
+                val uri = (person.portraitUri ?: person.sampleUri)?.takeIf { it.isNotBlank() } ?: return@forEach
+                val faceIndex = person.portraitFaceIndex ?: return@forEach
+                val engine = person.engineId.ifBlank { selectedEngineId }
+                if (!ThumbnailUtils.isFaceThumbnailInMemoryCache(appCtx, uri, faceIndex, engine)) {
+                    imageLoader.enqueue(
+                        ThumbnailUtils.buildFaceThumbnailRequest(
+                            context = appCtx,
+                            mediaUri = uri,
+                            faceIndex = faceIndex,
+                            engineId = engine,
+                            bounds = person.portraitBounds
+                        )
+                    )
+                }
+            }
+        }
         suspend fun refreshPeople() {
             val v = FaceStoreEvents.currentVersion()
             val sig = visibleMediaSignature
             val uris = standardVisibleUris
-            detectedPeople = withContext(Dispatchers.IO) {
-                val rawPeople = faceStore.loadVisiblePeopleCached(engineId = selectedEngineId)
+            // Stage 1: Publish lightweight person summaries immediately so avatars paint
+            // right away instead of waiting behind the full personMediaIndex SQLite scan.
+            if (detectedPeople.isEmpty()) {
+                val quickPeople = withContext(Dispatchers.IO) {
+                    faceStore.loadVisiblePeopleCached(engineId = selectedEngineId)
+                }
+                if (quickPeople.isNotEmpty()) {
+                    detectedPeople = quickPeople
+                    prewarmPeopleAvatars(quickPeople)
+                }
+            }
+            // Stage 2: Load & cache the full PeopleScreen snapshot so counts are accurate
+            // AND tapping People / any avatar opens PeopleScreen with an instant cache hit.
+            val resolved = withContext(Dispatchers.IO) {
                 if (uris.isEmpty()) {
-                    rawPeople
+                    faceStore.loadVisiblePeopleCached(engineId = selectedEngineId)
                 } else {
-                    val mediaIndex = faceStore.personMediaIndex(selectedEngineId, uris)
+                    val snapshot = faceStore.loadPeopleScreenSnapshotCached(
+                        engineId = selectedEngineId,
+                        availableUris = uris,
+                        mediaSignature = sig
+                    )
                     sortPeopleSummaries(
                         resolveVisiblePeopleSummaries(
-                            allPeople = rawPeople,
-                            personMediaIndex = mediaIndex,
+                            allPeople = snapshot.people,
+                            personMediaIndex = snapshot.mediaIndex,
                             availableUris = uris,
                             hasLoadedMediaIndex = true
                         ),
@@ -159,16 +196,15 @@ fun AlbumsScreen(
                     )
                 }
             }
+            detectedPeople = resolved
+            prewarmPeopleAvatars(resolved)
             lastAppliedFaceVersion = v
             lastAppliedMediaSignature = sig
         }
         val currentVersion = FaceStoreEvents.currentVersion()
         val cachedSnapshot = faceStore.getCachedPeopleScreenSnapshot(selectedEngineId)
-        if (cachedSnapshot != null &&
-            cachedSnapshot.mediaSignature == visibleMediaSignature &&
-            standardVisibleUris.isNotEmpty()
-        ) {
-            detectedPeople = sortPeopleSummaries(
+        if (cachedSnapshot != null && standardVisibleUris.isNotEmpty()) {
+            val resolvedCached = sortPeopleSummaries(
                 resolveVisiblePeopleSummaries(
                     allPeople = cachedSnapshot.people,
                     personMediaIndex = cachedSnapshot.mediaIndex,
@@ -178,11 +214,16 @@ fun AlbumsScreen(
                 sortBy = "count",
                 sortDirection = "desc"
             )
+            if (resolvedCached.isNotEmpty() || cachedSnapshot.mediaSignature == visibleMediaSignature) {
+                detectedPeople = resolvedCached
+                prewarmPeopleAvatars(resolvedCached)
+            }
             lastAppliedFaceVersion = cachedSnapshot.version
             lastAppliedMediaSignature = cachedSnapshot.mediaSignature
         } else if (detectedPeople.isEmpty()) {
             faceStore.getCachedVisiblePeople(selectedEngineId)?.let { cached ->
                 detectedPeople = cached
+                prewarmPeopleAvatars(cached)
             }
         }
         kotlinx.coroutines.coroutineScope {
@@ -197,7 +238,8 @@ fun AlbumsScreen(
             }
             if (lastAppliedFaceVersion != currentVersion ||
                 lastAppliedMediaSignature != visibleMediaSignature ||
-                !faceStore.isVisiblePeopleCacheFresh(selectedEngineId)
+                !faceStore.isVisiblePeopleCacheFresh(selectedEngineId) ||
+                cachedSnapshot == null
             ) {
                 refreshPeople()
             }

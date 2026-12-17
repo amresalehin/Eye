@@ -1,11 +1,9 @@
 package com.amresalehin.emregallery.ui
 
-import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.data.MediaItem
@@ -29,20 +27,17 @@ fun GalleryUtilityDestinationHost(
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
     onBack: () -> Unit
 ) {
-    val context = LocalContext.current
     val media = mediaState.media
 
     when (baseDestination) {
         Destination.SETTINGS -> {
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
             SettingsScreen(
-                total = media.size,
                 onMenuClick = { viewModel.navigation.setSidePanelVisible(true) },
                 theme = generalPrefs.theme,
                 topContentPadding = settingsTopPadding,
                 bottomContentPadding = bottomContentPadding,
                 onTheme = { viewModel.setTheme(it) },
-                onRefresh = { viewModel.refreshMedia() },
                 onSettings = { label ->
                     when (label) {
                         "AI & API Key" -> viewModel.navigation.navigateTo(Destination.AI_SETTINGS)
@@ -51,14 +46,8 @@ fun GalleryUtilityDestinationHost(
                         "Metadata & Sidecars" -> viewModel.navigation.navigateTo(Destination.METADATA_SETTINGS)
                         "Storage & Clear Data" -> viewModel.navigation.navigateTo(Destination.STORAGE_DATA)
                         "About" -> viewModel.navigation.navigateTo(Destination.ABOUT)
-                        "Inbox" -> viewModel.navigation.navigateTo(Destination.MEDIA_INBOX)
                     }
-                },
-                onPermissionSettings = {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                    )
-                },
+                }
             )
         }
 

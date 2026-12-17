@@ -38,14 +38,11 @@ private data class SettingsTileEntry(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    total: Int,
     theme: String,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     onTheme: (String) -> Unit,
-    onRefresh: () -> Unit,
     onSettings: (String) -> Unit,
-    onPermissionSettings: () -> Unit,
     onMenuClick: () -> Unit
 ) {
     val context = LocalContext.current

@@ -65,7 +65,7 @@ import java.util.Date
 import java.util.Locale
 
 private object DeviceHiddenFolderCache {
-    private const val PREFS_NAME = "view_options_hidden_folder_cache"
+    private const val PREFS_NAME = "device_folders_hidden_folder_cache"
     private const val KEY_FOLDERS_JSON = "discovered_folder_covers_v1"
 
     @Volatile

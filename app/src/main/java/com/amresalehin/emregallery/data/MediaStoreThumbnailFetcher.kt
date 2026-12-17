@@ -46,8 +46,12 @@ class MediaStoreThumbnailFetcher(
         return if (isPrefetch) {
             // Prefer not to compete with visible cells for decode / IPC bandwidth, but still
             // serve an already-prepared disk entry so startup/scroll prefetch is not a no-op.
+            // On a cold prefetch miss while visible cells are active, cancel instead of
+            // returning null—returning null lets Coil fall through to ContentUriFetcher and
+            // decode the full-resolution 12MP+ original photo!
             if (ThumbnailPrewarmManager.hasActiveVisibleRequests()) {
                 fetchPreparedOnly()
+                    ?: throw CancellationException("Prefetch yielded to active visible thumbnail decode")
             } else {
                 fetchThumbnail(writeAsync = true)
             }

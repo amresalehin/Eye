@@ -56,7 +56,7 @@ object PreparedThumbnailCache {
     // Reserve enough free space that the cache does not push the device into low-storage,
     // but keep the bar low enough that mid-range devices can still prewarm.
     private const val FREE_SPACE_RESERVE_BYTES = 256L * 1024L * 1024L
-    private const val WEBP_QUALITY = 80
+    private const val WEBP_QUALITY = 75
     private const val CACHED_THUMBNAIL_WIDTH = 420
     private const val CACHED_THUMBNAIL_HEIGHT = 420
     private val HEX_CHARS = "0123456789abcdef".toCharArray()
@@ -66,6 +66,8 @@ object PreparedThumbnailCache {
     private val lastHeadroomCheckMs = AtomicLong(0L)
     private val lastHeadroomResult = AtomicBoolean(true)
     private val trimLock = Any()
+    @Volatile
+    private var cachedPrimaryDir: File? = null
 
     // Fixed stripes avoid retaining one Mutex and URI-sized key per photo for large libraries.
     private val uriLocks = Array(256) { Mutex() }
@@ -116,6 +118,25 @@ object PreparedThumbnailCache {
      * Decodes directly from an already-prepared WebP in a single file open without
      * running a preliminary bounds decode or falling back to MediaStore IPC.
      */
+    /**
+     * Ultra-fast single-stat existence check for scroll RAM-prefetching.
+     * Avoids opening or decoding the file; used to skip cold items while visible cells decode.
+     */
+    fun hasPreparedFileFast(
+        context: Context,
+        uri: String,
+        widthPx: Int = CACHED_THUMBNAIL_WIDTH,
+        heightPx: Int = CACHED_THUMBNAIL_HEIGHT
+    ): Boolean {
+        val appContext = context.applicationContext
+        val parsed = Uri.parse(uri)
+        val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
+        val isVideo = VideoThumbnailExtractor.isVideoUri(appContext, parsed)
+        val cacheIdentity = if (isVideo) "$uri|video-embedded-first-frame-v1" else uri
+        val key = cacheKey(cacheIdentity, targetWidth, targetHeight)
+        return File(cacheDirectory(appContext), "$key.webp").length() > 0L
+    }
+
     fun readPreparedOnly(
         context: Context,
         uri: Uri,
@@ -169,14 +190,8 @@ object PreparedThumbnailCache {
             return ThumbnailResult(it)
         }
 
-        // If another coroutine is already publishing this key, wait for it and re-read
-        // instead of starting a second decode/write race.
-        inFlightWrites[key]?.let { existing ->
-            runCatching { existing.join() }
-            readPrepared(file, allowHardware = allowHardware, preferRgb565 = preferRgb565)?.let {
-                return ThumbnailResult(it)
-            }
-        }
+        // Never block visible/prefetch readers on a deferred background disk write;
+        // if the WebP isn't published yet, fall through to decode immediately.
 
         val stripeIndex = (key.hashCode() and Int.MAX_VALUE) % uriLocks.size
         val mutex = uriLocks[stripeIndex]
@@ -200,11 +215,17 @@ object PreparedThumbnailCache {
             }
 
             if (writeAsync) {
-                // During rapid flings over cold thumbnails, cap queued async WebP writes so
-                // bitmap snapshots and WebP compression never choke CPU or heap.
-                val canPersistAsync = !retainBitmapForCaller || inFlightWrites.size < MAX_PENDING_ASYNC_WRITES
+                // During rapid flings over cold thumbnails, cap queued async WebP writes and
+                // avoid duplicating an already-queued write for the same key.
+                val canPersistAsync = !inFlightWrites.containsKey(key) &&
+                    (!retainBitmapForCaller || inFlightWrites.size < MAX_PENDING_ASYNC_WRITES)
                 val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     bitmap.config == Bitmap.Config.HARDWARE
+                val copyConfig = if (preferRgb565 || !bitmap.hasAlpha()) {
+                    Bitmap.Config.RGB_565
+                } else {
+                    Bitmap.Config.ARGB_8888
+                }
 
                 val writeBitmap: Bitmap?
                 val recycleWriteBitmap: Boolean
@@ -214,20 +235,12 @@ object PreparedThumbnailCache {
                         recycleWriteBitmap = false
                     }
                     isHardware -> {
-                        writeBitmap = runCatching {
-                            val copyConfig =
-                                if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-                            bitmap.copy(copyConfig, false)
-                        }.getOrNull()
+                        writeBitmap = runCatching { bitmap.copy(copyConfig, false) }.getOrNull()
                         recycleWriteBitmap = true
                     }
                     retainBitmapForCaller -> {
                         // Caller (Coil) keeps [bitmap]; snapshot for the writer.
-                        writeBitmap = runCatching {
-                            val copyConfig =
-                                if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-                            bitmap.copy(copyConfig, false)
-                        }.getOrNull()
+                        writeBitmap = runCatching { bitmap.copy(copyConfig, false) }.getOrNull()
                         recycleWriteBitmap = true
                     }
                     else -> {
@@ -302,7 +315,9 @@ object PreparedThumbnailCache {
      * Older versions used cacheDir; promote those entries lazily without rebuilding them.
      */
     internal fun cacheDirectory(context: Context): File =
-        File(context.filesDir, DIRECTORY_NAME)
+        cachedPrimaryDir ?: File(context.applicationContext.filesDir, DIRECTORY_NAME).also {
+            cachedPrimaryDir = it
+        }
 
     internal fun legacyCacheDirectory(context: Context): File =
         File(context.cacheDir, DIRECTORY_NAME)
@@ -392,12 +407,15 @@ object PreparedThumbnailCache {
         allowHardware: Boolean = false,
         preferRgb565: Boolean = false
     ): Bitmap? {
-        if (!file.isFile || file.length() <= 0L) return null
+        if (file.length() <= 0L) return null
         val bitmap = runCatching {
-            if (allowHardware && !preferRgb565 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (allowHardware && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val source = ImageDecoder.createSource(file)
                 ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_HARDWARE
+                    // Decode opaque thumbnails into 2-byte RGB_565 hardware buffers:
+                    // ~2x faster decode and 2x more thumbnails fit in Coil's RAM cache.
+                    decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
                     decoder.isMutableRequired = false
                 }
             } else {
@@ -533,11 +551,11 @@ object PreparedThumbnailCache {
         uri: Uri,
         widthPx: Int,
         heightPx: Int
-    ): Bitmap? = withContext(Dispatchers.IO) {
+    ): Bitmap? {
         val targetWidth = widthPx.coerceIn(96, 512)
         val targetHeight = heightPx.coerceIn(96, 512)
 
-        try {
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val signal = CancellationSignal()
                 val job = currentCoroutineContext()[Job]

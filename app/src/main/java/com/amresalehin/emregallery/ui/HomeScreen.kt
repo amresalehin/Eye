@@ -958,19 +958,21 @@ fun HomeScreen(
                 }
                 if (pendingItems.isEmpty()) continue
 
-                // MediaStoreThumbnailFetcher automatically uses a zero-contention cache-hit-only
-                // path for prefetch requests whenever visible cells are decoding, so we can safely
-                // warm prepared thumbnails into RAM ahead of the scroll without competing for IPC.
+                // While visible tiles are actively decoding, only prefetch items that already
+                // have a prepared WebP on disk so cold items never compete for MediaStore IPC or
+                // occupy Coil fetcher slots. When idle, warm larger batches so the next screens
+                // are already decoded in RAM before the next flick.
                 val hasVisible = ThumbnailPrewarmManager.hasActiveVisibleRequests()
                 val batchSize = when {
-                    isScrollingFlow.value && hasVisible -> 2
-                    isScrollingFlow.value -> FAST_FLING_MICRO_BATCH_SIZE
-                    else -> FAST_FLING_MICRO_BATCH_SIZE + 1
+                    hasVisible -> 4
+                    isScrollingFlow.value -> 4
+                    else -> 6
                 }
                 val microBatch = pendingItems.take(batchSize)
                 pendingItems = pendingItems.drop(microBatch.size)
                 val uncached = microBatch.filter { item ->
-                    !ThumbnailUtils.isThumbnailInMemoryCache(appContext, item.uri)
+                    !ThumbnailUtils.isThumbnailInMemoryCache(appContext, item.uri) &&
+                        (!hasVisible || com.amresalehin.emregallery.data.PreparedThumbnailCache.hasPreparedFileFast(appContext, item.uri))
                 }
                 if (uncached.isNotEmpty()) {
                     coroutineScope {

@@ -513,6 +513,11 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     "Could not load hidden folder contents for $folderPath",
                     error
                 )
+                // Finish the loading state even when storage traversal fails; regular MediaStore
+                // entries in the selected folder can still be displayed.
+                hiddenFolderMediaByPath.update { cached ->
+                    if (cached.containsKey(key)) cached else cached + (key to emptyList())
+                }
             } finally {
                 hiddenFolderScanJobs.remove(key)
             }

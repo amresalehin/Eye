@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LightMode
@@ -70,7 +71,8 @@ internal fun DocumentViewerContent(
     onBack: () -> Unit,
     onShare: () -> Unit,
     onOpenExternal: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onOpenRawText: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -217,6 +219,18 @@ internal fun DocumentViewerContent(
         },
         backgroundColor = viewerBackdropColor,
         topActions = {
+            if (onOpenRawText != null) {
+                IconButton(
+                    onClick = onOpenRawText,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Edit,
+                        contentDescription = "View source / Edit",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
             if (supportsSearch && renderError == null) {
                 IconButton(
                     onClick = {
@@ -280,6 +294,16 @@ internal fun DocumentViewerContent(
                                 if (activity == null || !controller.print(activity)) {
                                     onShowMessage("Printing is unavailable for this document")
                                 }
+                            }
+                        )
+                    }
+                    if (onOpenRawText != null) {
+                        DropdownMenuItem(
+                            text = { Text("View raw / Edit") },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenRawText()
                             }
                         )
                     }

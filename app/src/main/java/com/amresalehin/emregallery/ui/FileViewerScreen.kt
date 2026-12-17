@@ -141,13 +141,25 @@ fun FileViewerScreen(
             onOpenExternal = openExternal
         )
 
-        FileViewerMode.DOCUMENT -> DocumentViewerContent(
-            entry = entry,
-            onBack = onBack,
-            onShare = shareFile,
-            onOpenExternal = openExternal,
-            onShowMessage = onShowMessage
-        )
+        FileViewerMode.DOCUMENT -> {
+            val extLower = entry.extension
+                .ifBlank { if (entry.name.contains('.')) entry.name.substringAfterLast('.') else "" }
+                .lowercase(Locale.ROOT)
+            val canOpenRawText = entry.isTextEditable ||
+                extLower in setOf(
+                    "md", "markdown", "html", "htm", "csv", "tsv", "json",
+                    "txt", "log", "xml", "yaml", "yml", "svg", "srt", "vtt", "tex"
+                ) ||
+                entry.mimeType.startsWith("text/", ignoreCase = true)
+            DocumentViewerContent(
+                entry = entry,
+                onBack = onBack,
+                onShare = shareFile,
+                onOpenExternal = openExternal,
+                onShowMessage = onShowMessage,
+                onOpenRawText = if (canOpenRawText) ({ activeMode = FileViewerMode.TEXT }) else null
+            )
+        }
 
         FileViewerMode.AUDIO -> AudioPlayerContent(
             entry = entry,

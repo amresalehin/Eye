@@ -30,6 +30,8 @@ object GanderBridge {
         "pptx", "ppsx", "pptm", "potx",
         // Books
         "epub",
+        // Rich web & markup documents
+        "md", "markdown", "html", "htm",
         // 3D models & CAD drawings
         "stl", "dxf"
     )
@@ -54,6 +56,10 @@ object GanderBridge {
         "application/vnd.openxmlformats-officedocument.presentationml.template",
         "application/vnd.ms-powerpoint.presentation.macroenabled.12",
         "application/epub+zip",
+        "text/markdown",
+        "text/x-markdown",
+        "text/html",
+        "application/xhtml+xml",
         "model/stl",
         "model/x.stl-binary",
         "model/x.stl-ascii",

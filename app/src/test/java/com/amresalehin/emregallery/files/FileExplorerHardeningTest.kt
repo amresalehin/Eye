@@ -203,6 +203,8 @@ class FileExplorerHardeningTest {
         assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("budget.ods")))
         assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("deck.pptx")))
         assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("book.epub")))
+        assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("README.md")))
+        assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("page.html")))
         assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("part.stl")))
         assertEquals(FileOpenStrategy.GANDER_VIEWER, FileExplorerHardening.resolveOpenStrategy(entry("plan.dxf")))
         assertEquals(FileOpenStrategy.HEX_OR_EXTERNAL, FileExplorerHardening.resolveOpenStrategy(entry("unknown.bin")))

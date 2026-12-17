@@ -27,6 +27,7 @@ class GanderBridgeTest {
             "sheet.xlsx", "old.xls", "binary.xlsb", "calc.ods",
             "deck.pptx", "show.ppsx",
             "novel.epub",
+            "README.md", "guide.markdown", "page.html", "index.htm",
             "bracket.stl", "floorplan.dxf"
         )
         for (fileName in supportedDocs) {

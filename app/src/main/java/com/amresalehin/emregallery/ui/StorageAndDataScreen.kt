@@ -56,8 +56,8 @@ fun StorageAndDataScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnMetadataCleared = rememberUpdatedState(onMetadataCachesCleared)
 
-    var breakdown by remember { mutableStateOf<AppStorageBreakdown?>(null) }
-    var isScanning by remember { mutableStateOf(true) }
+    var breakdown by remember { mutableStateOf(AppStorageCleanupManager.getCachedBreakdown()) }
+    var isScanning by remember { mutableStateOf(false) }
     var busyKey by remember { mutableStateOf<String?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isStatusWarning by remember { mutableStateOf(false) }
@@ -68,10 +68,12 @@ fun StorageAndDataScreen(
     var pendingCategoryConfirm by remember { mutableStateOf<StorageCleanupCategory?>(null) }
     var pendingModelGroupConfirm by remember { mutableStateOf<ModelStorageGroup?>(null) }
 
-    fun refreshBreakdown() {
+    fun refreshBreakdown(silent: Boolean = false) {
         scanJob?.cancel()
         scanJob = scope.launch {
-            isScanning = true
+            if (!silent) {
+                isScanning = true
+            }
             scanError = null
             try {
                 breakdown = AppStorageCleanupManager.inspectStorage(context)
@@ -81,13 +83,15 @@ fun StorageAndDataScreen(
                 scanError = t.localizedMessage?.takeIf { it.isNotBlank() }
                     ?: "Could not calculate storage usage."
             } finally {
-                isScanning = false
+                if (!silent) {
+                    isScanning = false
+                }
             }
         }
     }
 
     LaunchedEffect(Unit) {
-        refreshBreakdown()
+        refreshBreakdown(silent = true)
     }
 
     // Re-sync automatically when returning from Indexing Status, OCR Settings, Browser, or background.
@@ -96,7 +100,7 @@ fun StorageAndDataScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 if (seenResume && busyKey == null) {
-                    refreshBreakdown()
+                    refreshBreakdown(silent = true)
                 }
                 seenResume = true
             }
@@ -112,7 +116,7 @@ fun StorageAndDataScreen(
                 first = false
                 return@collect
             }
-            if (busyKey == null) refreshBreakdown()
+            if (busyKey == null) refreshBreakdown(silent = true)
         }
     }
 
@@ -123,7 +127,7 @@ fun StorageAndDataScreen(
                 first = false
                 return@collect
             }
-            if (busyKey == null) refreshBreakdown()
+            if (busyKey == null) refreshBreakdown(silent = true)
         }
     }
 
@@ -286,6 +290,9 @@ fun StorageAndDataScreen(
                 }
             }
 
+            // Render breakdown cards only once data is ready to avoid a collapsed placeholder flash on open.
+            val currentBreakdown = breakdown
+            if (currentBreakdown != null) {
             // Summary + Segmented Bar + One-tap Safe Cleanup Card
             item {
                 val current = breakdown
@@ -591,6 +598,7 @@ fun StorageAndDataScreen(
                         }
                     }
                 }
+            }
             }
 
         }

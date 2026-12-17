@@ -19,11 +19,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.amresalehin.emregallery.data.AppStorageCleanupManager
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
 
 private data class SettingsTileEntry(
@@ -46,6 +48,13 @@ fun SettingsScreen(
     onPermissionSettings: () -> Unit,
     onMenuClick: () -> Unit
 ) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        if (AppStorageCleanupManager.getCachedBreakdown() == null) {
+            runCatching { AppStorageCleanupManager.inspectStorage(context) }
+        }
+    }
+
     var query by remember { mutableStateOf("") }
 
     val themeMatches = query.isBlank() ||

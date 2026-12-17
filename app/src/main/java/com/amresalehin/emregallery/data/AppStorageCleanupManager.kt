@@ -186,6 +186,10 @@ object AppStorageCleanupManager {
     private const val COOKIE_CLEAR_TIMEOUT_MS = 3_000L
 
     private val cleanupMutex = Mutex()
+    @Volatile
+    private var cachedBreakdown: AppStorageBreakdown? = null
+
+    fun getCachedBreakdown(): AppStorageBreakdown? = cachedBreakdown
 
     /**
      * Sweeps temp files left in cacheDir/externalCacheDir by crashed or force-killed OCR/VLM,
@@ -305,7 +309,7 @@ object AppStorageCleanupManager {
                 modelGroups = modelGroups,
                 deviceAvailableBytes = deviceAvailableBytes,
                 deviceTotalBytes = deviceTotalBytes
-            )
+            ).also { cachedBreakdown = it }
         }
     }
 

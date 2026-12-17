@@ -623,8 +623,8 @@ fun DeviceFoldersScreen(
                         Spacer(Modifier.height(12.dp))
                         Text(
                             when {
-                                showHiddenFoldersOnly -> if (filteredFolders.isEmpty()) "No hidden folders found" else "No matching folders"
-                                folders.isEmpty() -> "No device folders found"
+                                showHiddenFoldersOnly && pageFolders.isEmpty() -> "No hidden folders found"
+                                pageFolders.isEmpty() -> "No device folders found"
                                 else -> "No matching folders"
                             },
                             style = MaterialTheme.typography.titleMedium,
@@ -633,8 +633,8 @@ fun DeviceFoldersScreen(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             when {
-                                showHiddenFoldersOnly -> "Hidden folders discovered on your device appear here."
-                                folders.isEmpty() -> "Folders appear here when accessible photos or videos are found on your device."
+                                showHiddenFoldersOnly && pageFolders.isEmpty() -> "Hidden folders discovered on your device appear here."
+                                pageFolders.isEmpty() -> "Folders appear here when accessible photos or videos are found on your device."
                                 else -> "Try another folder name or path."
                             },
                             textAlign = TextAlign.Center,

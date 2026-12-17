@@ -178,6 +178,7 @@ fun PeopleScreen(
     var namedPrototypes by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<NamedPersonPrototype>>(emptyList()) }
     var personFaces by remember(selectedPersonId, selectedEngineId, restoreVersion) { mutableStateOf<List<StoredFace>>(emptyList()) }
     var personClusters by remember(selectedPersonId, selectedEngineId, restoreVersion) { mutableStateOf<List<FaceClusterSummary>>(emptyList()) }
+    var hasLoadedPersonFaces by remember(selectedPersonId, selectedEngineId, restoreVersion) { mutableStateOf(false) }
     var hasLoadedSecondaryData by remember(selectedEngineId, restoreVersion) { mutableStateOf(false) }
     var isBulkManagingPersonFaces by remember(selectedPersonId) { mutableStateOf(false) }
     var facesToAssign by remember { mutableStateOf<List<FaceKey>?>(null) }
@@ -346,6 +347,7 @@ fun PeopleScreen(
         if (id == null) {
             personFaces = emptyList()
             personClusters = emptyList()
+            hasLoadedPersonFaces = false
             return@LaunchedEffect
         }
         val (faces, clusters) = withContext(Dispatchers.IO) {
@@ -356,6 +358,7 @@ fun PeopleScreen(
         }
         personFaces = faces
         personClusters = clusters
+        hasLoadedPersonFaces = true
     }
 
     LaunchedEffect(isVisible, photoByUri, personMediaIndex.size) {
@@ -1160,8 +1163,12 @@ fun PeopleScreen(
                 }
             }
 
+            val isInitialPeopleLoad = allPeople.isEmpty() &&
+                lastAppliedStoreVersion == -1L &&
+                lastAppliedMediaSignature == Int.MIN_VALUE
             PeopleMainBrowseContent(
                 isMainPhotoSearchActive = isMainPhotoSearchActive,
+                isInitialLoading = isInitialPeopleLoad,
                 gridColumns = gridColumns,
                 gridStyle = gridStyle,
                 mainSearchListState = mainSearchListState,
@@ -1715,7 +1722,7 @@ fun PeopleScreen(
                         }
                     }
 
-                    if (detailMedia.isEmpty()) {
+                    if (detailMedia.isEmpty() && (hasLoadedMediaIndex || hasLoadedPersonFaces)) {
                         item(key = "person_empty_state", contentType = "person_empty_state") {
                             Box(
                                 modifier = Modifier

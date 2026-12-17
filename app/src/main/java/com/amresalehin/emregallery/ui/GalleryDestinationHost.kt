@@ -123,7 +123,7 @@ fun GalleryDestinationHost(
     if (navState.hasOpenedPeopleScreen) {
         PersistentPeopleHost(
             peopleVisible = baseDestination == Destination.PEOPLE,
-            peopleMedia = visibleMediaState.peopleMedia,
+            peopleMedia = visibleMediaState.peopleMedia.ifEmpty { visibleMediaState.homeVisibleMedia },
             activePersonId = navState.activePersonId,
             viewModel = viewModel,
             onOpenInViewer = onOpenInViewer,

@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun PeopleMainBrowseContent(
     isMainPhotoSearchActive: Boolean,
+    isInitialLoading: Boolean = false,
     gridColumns: Int,
     gridStyle: String,
     mainSearchListState: LazyListState,
@@ -201,6 +202,8 @@ internal fun PeopleMainBrowseContent(
                 bottomPadding = bottomContentPadding
             )
         }
+    } else if (sortedMatchingPeople.isEmpty() && isInitialLoading) {
+        Box(modifier = Modifier.fillMaxSize())
     } else if (sortedMatchingPeople.isEmpty()) {
         Box(
             modifier = Modifier

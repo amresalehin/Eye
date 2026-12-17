@@ -1423,70 +1423,47 @@ fun PeopleScreen(
                 exit = shrinkVertically(tween(180)) + fadeOut(tween(120))
             ) {
                 PeopleSearchFilterRow(
-                selectedPeople = activeDetailCoPeopleSummaries,
-                selectedLocation = activeDetailLocation,
-                selectedDateRangeLabel = activeDetailDateRangeLabel,
-                isPersonDetailMode = true,
-                onOpenPeoplePicker = { showPeoplePickerSheet = true },
-                onOpenLocationPicker = { showLocationPickerSheet = true },
-                onOpenDateRangePicker = { showDateRangePickerSheet = true },
-                onClearPeople = {
-                    if (detailCoPersonIds.isNotEmpty()) detailCoPersonIds = emptyList()
-                    else detailSearchQuery = ""
-                },
-                onClearLocation = {
-                    if (!detailLocationFilter.isNullOrBlank()) detailLocationFilter = null
-                    else detailSearchQuery = ""
-                },
-                onClearDateRange = {
-                    if (detailDateRangeFilter != null) detailDateRangeFilter = null
-                    else detailSearchQuery = ""
-                },
-                onClearAll = {
-                    detailSearchQuery = ""
-                    detailCoPersonIds = emptyList()
-                    detailLocationFilter = null
-                    detailDateRangeFilter = null
-                    personDetailTab = PersonDetailTab.ALL
-                    selectedDetailYear = null
-                },
-                hasExtraActiveFilter = personDetailTab != PersonDetailTab.ALL,
-                extraPills = if (detailBaseMedia.size > 3) {
-                    {
-                        item(key = "tab_highlights") {
-                            val isHighlights = personDetailTab == PersonDetailTab.HIGHLIGHTS
-                            PeopleMinimalPill(
-                                label = "Highlights",
-                                selected = isHighlights,
-                                leadingIcon = Icons.Default.AutoAwesome,
-                                onClick = {
-                                    personDetailTab = if (isHighlights) PersonDetailTab.ALL else PersonDetailTab.HIGHLIGHTS
-                                    selectedDetailYear = null
-                                },
-                                onClear = if (isHighlights) {
-                                    {
-                                        personDetailTab = PersonDetailTab.ALL
-                                        selectedDetailYear = null
-                                    }
-                                } else null
-                            )
-                        }
-                        if (detailYearGroups.size > 1) {
-                            rowItems(detailYearGroups, key = { "yr_${it.year}" }) { group ->
-                                val isYearSelected = personDetailTab == PersonDetailTab.YEARS && selectedDetailYear == group.year
+                    selectedPeople = activeDetailCoPeopleSummaries,
+                    selectedLocation = activeDetailLocation,
+                    selectedDateRangeLabel = activeDetailDateRangeLabel,
+                    isPersonDetailMode = true,
+                    onOpenPeoplePicker = { showPeoplePickerSheet = true },
+                    onOpenLocationPicker = { showLocationPickerSheet = true },
+                    onOpenDateRangePicker = { showDateRangePickerSheet = true },
+                    onClearPeople = {
+                        if (detailCoPersonIds.isNotEmpty()) detailCoPersonIds = emptyList()
+                        else detailSearchQuery = ""
+                    },
+                    onClearLocation = {
+                        if (!detailLocationFilter.isNullOrBlank()) detailLocationFilter = null
+                        else detailSearchQuery = ""
+                    },
+                    onClearDateRange = {
+                        if (detailDateRangeFilter != null) detailDateRangeFilter = null
+                        else detailSearchQuery = ""
+                    },
+                    onClearAll = {
+                        detailSearchQuery = ""
+                        detailCoPersonIds = emptyList()
+                        detailLocationFilter = null
+                        detailDateRangeFilter = null
+                        personDetailTab = PersonDetailTab.ALL
+                        selectedDetailYear = null
+                    },
+                    hasExtraActiveFilter = personDetailTab != PersonDetailTab.ALL,
+                    extraPills = if (detailBaseMedia.size > 3) {
+                        {
+                            item(key = "tab_highlights") {
+                                val isHighlights = personDetailTab == PersonDetailTab.HIGHLIGHTS
                                 PeopleMinimalPill(
-                                    label = group.label,
-                                    selected = isYearSelected,
+                                    label = "Highlights",
+                                    selected = isHighlights,
+                                    leadingIcon = Icons.Default.AutoAwesome,
                                     onClick = {
-                                        if (isYearSelected) {
-                                            personDetailTab = PersonDetailTab.ALL
-                                            selectedDetailYear = null
-                                        } else {
-                                            personDetailTab = PersonDetailTab.YEARS
-                                            selectedDetailYear = group.year
-                                        }
+                                        personDetailTab = if (isHighlights) PersonDetailTab.ALL else PersonDetailTab.HIGHLIGHTS
+                                        selectedDetailYear = null
                                     },
-                                    onClear = if (isYearSelected) {
+                                    onClear = if (isHighlights) {
                                         {
                                             personDetailTab = PersonDetailTab.ALL
                                             selectedDetailYear = null
@@ -1494,12 +1471,35 @@ fun PeopleScreen(
                                     } else null
                                 )
                             }
+                            if (detailYearGroups.size > 1) {
+                                rowItems(detailYearGroups, key = { "yr_${it.year}" }) { group ->
+                                    val isYearSelected = personDetailTab == PersonDetailTab.YEARS && selectedDetailYear == group.year
+                                    PeopleMinimalPill(
+                                        label = group.label,
+                                        selected = isYearSelected,
+                                        onClick = {
+                                            if (isYearSelected) {
+                                                personDetailTab = PersonDetailTab.ALL
+                                                selectedDetailYear = null
+                                            } else {
+                                                personDetailTab = PersonDetailTab.YEARS
+                                                selectedDetailYear = group.year
+                                            }
+                                        },
+                                        onClear = if (isYearSelected) {
+                                            {
+                                                personDetailTab = PersonDetailTab.ALL
+                                                selectedDetailYear = null
+                                            }
+                                        } else null
+                                    )
+                                }
+                            }
                         }
-                    }
-                } else null,
-                modifier = Modifier.padding(bottom = 4.dp)
-                )
-            }
+                    } else null,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                }
 
             val detailDensity = LocalDensity.current
             val initialDetailWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(120.dp)

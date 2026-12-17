@@ -116,6 +116,7 @@ internal fun HiddenPeopleManagementView(
             ) {
                 LazyColumn(
                     state = listState,
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 16.dp,

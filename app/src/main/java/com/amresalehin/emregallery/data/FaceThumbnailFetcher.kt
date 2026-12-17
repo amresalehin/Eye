@@ -28,10 +28,13 @@ import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceImageDecoder
 import com.amresalehin.emregallery.face.VideoFrameSamplingPolicy
 import com.amresalehin.emregallery.ui.ThumbnailUtils
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Collections
@@ -229,11 +232,11 @@ class FaceThumbnailFetcher(
 ) : Fetcher {
 
     @OptIn(ExperimentalCoilApi::class)
-    override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
+    override suspend fun fetch(): FetchResult? {
         currentCoroutineContext().ensureActive()
-        if (request.mediaUri.isBlank()) return@withContext null
+        if (request.mediaUri.isBlank()) return null
 
-        val uri = runCatching { Uri.parse(request.mediaUri) }.getOrNull() ?: return@withContext null
+        val uri = runCatching { Uri.parse(request.mediaUri) }.getOrNull() ?: return null
         val normalizedExpansion = request.cropExpansion.coerceIn(0f, 2f)
         val cacheKey = options.diskCacheKey ?: buildCacheKey(
             uriString = request.mediaUri,
@@ -249,7 +252,7 @@ class FaceThumbnailFetcher(
         if (options.diskCachePolicy.readEnabled && diskCache != null) {
             val snapshot = runCatching { diskCache.openSnapshot(cacheKey) }.getOrNull()
             if (snapshot != null) {
-                return@withContext SourceResult(
+                return SourceResult(
                     source = ImageSource(
                         file = snapshot.data,
                         diskCacheKey = cacheKey,
@@ -268,7 +271,7 @@ class FaceThumbnailFetcher(
             ?: FaceClusterStore.getInstance(context)
                 .getFaceBounds(request.mediaUri, request.faceIndex, request.engineId)
         if (bounds == null || bounds.width() < 4f || bounds.height() < 4f) {
-            return@withContext null
+            return null
         }
 
         currentCoroutineContext().ensureActive()
@@ -302,14 +305,15 @@ class FaceThumbnailFetcher(
                 expansion = normalizedExpansion,
                 square = request.squareCrop
             )
-        } ?: return@withContext null
+        } ?: return null
 
-        // 4. Persist the compact 128x128 WebP crop into Coil's unified DiskCache.
+        // 4. Persist the compact 128x128 WebP crop asynchronously so the UI paints immediately
+        // without blocking on WebP encoding or disk I/O during scrolling.
         if (options.diskCachePolicy.writeEnabled && diskCache != null) {
-            writeCropToDiskCache(diskCache, cacheKey, cropped)
+            scheduleAsyncDiskWrite(diskCache, cacheKey, cropped)
         }
 
-        DrawableResult(
+        return DrawableResult(
             drawable = BitmapDrawable(context.resources, cropped),
             isSampled = true,
             dataSource = DataSource.DISK
@@ -337,7 +341,7 @@ class FaceThumbnailFetcher(
                 widthPx = ThumbnailUtils.THUMBNAIL_DIMENSION,
                 heightPx = ThumbnailUtils.THUMBNAIL_DIMENSION,
                 allowHardware = false,
-                preferRgb565 = false,
+                preferRgb565 = true,
                 writeAsync = true,
                 retainBitmapForCaller = true
             ) ?: return null
@@ -502,6 +506,30 @@ class FaceThumbnailFetcher(
     }
 
     @OptIn(ExperimentalCoilApi::class)
+    private fun scheduleAsyncDiskWrite(diskCache: DiskCache, cacheKey: String, bitmap: Bitmap) {
+        if (!pendingDiskWrites.add(cacheKey)) return
+        if (pendingDiskWrites.size > MAX_PENDING_DISK_WRITES) {
+            pendingDiskWrites.remove(cacheKey)
+            return
+        }
+        val copyConfig = if (!bitmap.hasAlpha()) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+        val snapshot = runCatching { bitmap.copy(copyConfig, false) }.getOrNull()
+        if (snapshot == null) {
+            pendingDiskWrites.remove(cacheKey)
+            return
+        }
+        diskWriteScope.launch {
+            try {
+                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                writeCropToDiskCache(diskCache, cacheKey, snapshot)
+            } finally {
+                if (!snapshot.isRecycled) snapshot.recycle()
+                pendingDiskWrites.remove(cacheKey)
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoilApi::class)
     private fun writeCropToDiskCache(diskCache: DiskCache, cacheKey: String, bitmap: Bitmap) {
         val editor = runCatching { diskCache.openEditor(cacheKey) }.getOrNull() ?: return
         try {
@@ -543,9 +571,16 @@ class FaceThumbnailFetcher(
         const val CROP_SIZE = 128
 
         private const val CACHE_VERSION = 5
-        private const val WEBP_QUALITY = 88
+        private const val WEBP_QUALITY = 80
         private const val MIN_THUMBNAIL_CROP_PX = 64
-        private const val FALLBACK_DECODE_MAX_DIMENSION = 1024
+        private const val FALLBACK_DECODE_MAX_DIMENSION = 768
+        private const val MAX_PENDING_DISK_WRITES = 32
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private val diskWriteScope = CoroutineScope(
+            SupervisorJob() + Dispatchers.IO.limitedParallelism(2)
+        )
+        private val pendingDiskWrites = ConcurrentHashMap.newKeySet<String>()
 
         private val globalGeneration = AtomicInteger(0)
         private val uriGeneration = ConcurrentHashMap<String, AtomicInteger>()

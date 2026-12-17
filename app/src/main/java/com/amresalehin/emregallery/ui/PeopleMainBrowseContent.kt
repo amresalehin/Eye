@@ -25,11 +25,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalContext
+import coil.Coil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
@@ -73,12 +84,26 @@ internal fun PeopleMainBrowseContent(
     onSelectPerson: (String) -> Unit,
     bottomContentPadding: Dp = PEOPLE_FLOATING_BAR_CLEARANCE
 ) {
+    val galleryFlingBehavior = rememberGalleryFlingBehavior()
     if (isMainPhotoSearchActive) {
         val mainDensity = LocalDensity.current
         val initialMainWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(120.dp)
         var mainContainerWidth by remember(initialMainWidth) { mutableStateOf(initialMainWidth) }
         val mainNormStyle = normalizeHomeGridStyle(gridStyle)
         val isMainTrueMosaic = mainNormStyle == "mosaic"
+        val currentOnOpenPersonMedia by rememberUpdatedState(onOpenPersonMedia)
+        val currentOnOpenMedia by rememberUpdatedState(onOpenMedia)
+        val currentMainViewerOrderedMedia by rememberUpdatedState(mainSearchViewerOrderedMedia)
+        val stableMainOpenHandler = remember {
+            { clicked: MediaItem ->
+                val openWithList = currentOnOpenPersonMedia
+                if (openWithList != null) {
+                    openWithList(clicked, currentMainViewerOrderedMedia)
+                } else {
+                    currentOnOpenMedia(clicked)
+                }
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -92,6 +117,7 @@ internal fun PeopleMainBrowseContent(
         ) {
             LazyColumn(
                 state = mainSearchListState,
+                flingBehavior = galleryFlingBehavior,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
@@ -155,13 +181,6 @@ internal fun PeopleMainBrowseContent(
                                 if (isMainTrueMosaic) "mosaic_quilt_${rowChunks[rIdx].size}" else "photo_row"
                             }
                         ) { rowIndex ->
-                            val openHandler: (MediaItem) -> Unit = { clicked ->
-                                if (onOpenPersonMedia != null) {
-                                    onOpenPersonMedia(clicked, mainSearchViewerOrderedMedia)
-                                } else {
-                                    onOpenMedia(clicked)
-                                }
-                            }
                             if (isMainTrueMosaic) {
                                 TrueMosaicRow(
                                     items = rowChunks[rowIndex],
@@ -169,7 +188,7 @@ internal fun PeopleMainBrowseContent(
                                     columns = gridColumns.coerceIn(1, 6),
                                     blockIndex = rowIndex,
                                     isLastRowInGroup = (rowIndex == rowChunks.lastIndex),
-                                    onOpen = openHandler
+                                    onOpen = stableMainOpenHandler
                                 )
                             } else {
                                 JustifiedMosaicRow(
@@ -177,7 +196,7 @@ internal fun PeopleMainBrowseContent(
                                     containerWidth = mainContainerWidth,
                                     rowIndex = rowIndex,
                                     isSquare = (mainNormStyle == "square"),
-                                    onOpen = openHandler
+                                    onOpen = stableMainOpenHandler
                                 )
                             }
                         }
@@ -243,9 +262,72 @@ internal fun PeopleMainBrowseContent(
             }
         }
     } else {
+        val context = LocalContext.current
+        val orderedPeopleForPrefetch = remember(
+            peopleGroupByInitials,
+            peopleInitialGroups,
+            sortedMatchingPeople
+        ) {
+            if (peopleGroupByInitials) {
+                peopleInitialGroups.flatMap { it.second }
+            } else {
+                sortedMatchingPeople
+            }
+        }
+        // Rolling avatar RAM-prefetch ahead of the People grid viewport so circular face
+        // avatars paint immediately on scroll instead of decoding only after entering view.
+        LaunchedEffect(peopleGridState, orderedPeopleForPrefetch, context) {
+            if (orderedPeopleForPrefetch.isEmpty()) return@LaunchedEffect
+            val appContext = context.applicationContext
+            val imageLoader = Coil.imageLoader(appContext)
+            var lastPrefetchedRange = IntRange.EMPTY
+            snapshotFlow {
+                val visible = peopleGridState.layoutInfo.visibleItemsInfo
+                if (visible.isEmpty()) -1 to -1
+                else visible.first().index to visible.last().index
+            }.distinctUntilChanged().conflate().collect { (firstVis, lastVis) ->
+                if (firstVis < 0 || lastVis < 0) return@collect
+                val startIdx = (lastVis + 1).coerceIn(0, orderedPeopleForPrefetch.size)
+                val endIdx = (lastVis + 24).coerceIn(0, orderedPeopleForPrefetch.size)
+                val targetRange = startIdx until endIdx
+                if (targetRange.isEmpty() || targetRange == lastPrefetchedRange) return@collect
+                lastPrefetchedRange = targetRange
+                val candidates = orderedPeopleForPrefetch.subList(startIdx, endIdx).filter { person ->
+                    val uri = (person.portraitUri ?: person.sampleUri)?.takeIf { it.isNotBlank() }
+                        ?: return@filter false
+                    !ThumbnailUtils.isFaceThumbnailInMemoryCache(
+                        context = appContext,
+                        mediaUri = uri,
+                        faceIndex = person.portraitFaceIndex ?: 0,
+                        engineId = person.engineId
+                    )
+                }
+                if (candidates.isNotEmpty()) {
+                    candidates.chunked(4).forEach { batch ->
+                        coroutineScope {
+                            batch.map { person ->
+                                val uri = (person.portraitUri ?: person.sampleUri)!!
+                                async(Dispatchers.IO) {
+                                    imageLoader.execute(
+                                        ThumbnailUtils.buildFaceThumbnailRequest(
+                                            context = appContext,
+                                            mediaUri = uri,
+                                            faceIndex = person.portraitFaceIndex ?: 0,
+                                            engineId = person.engineId,
+                                            bounds = person.portraitBounds
+                                        )
+                                    )
+                                }
+                            }.awaitAll()
+                        }
+                    }
+                }
+            }
+        }
         Box(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 state = peopleGridState,
+                flingBehavior = galleryFlingBehavior,
                 columns = GridCells.Fixed(3),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(

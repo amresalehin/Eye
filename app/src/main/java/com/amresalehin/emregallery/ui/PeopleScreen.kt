@@ -50,12 +50,18 @@ import com.amresalehin.emregallery.face.EnteFaceConstants
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.face.FaceStoreEvents
+import coil.Coil
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -205,6 +211,7 @@ fun PeopleScreen(
             return@LaunchedEffect
         }
         snapshotFlow { peopleGridState.isScrollInProgress }
+            .distinctUntilChanged()
             .collect { UiResponsivenessCoordinator.setUiBusy("people_scroll", it) }
     }
     DisposableEffect(Unit) {
@@ -1507,8 +1514,91 @@ fun PeopleScreen(
                 }
 
             val detailDensity = LocalDensity.current
+            val detailFlingBehavior = rememberGalleryFlingBehavior()
             val initialDetailWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(120.dp)
             var detailContainerWidth by remember(initialDetailWidth) { mutableStateOf(initialDetailWidth) }
+            val currentDetailOnOpenPersonMedia by rememberUpdatedState(onOpenPersonMedia)
+            val currentDetailOnOpenMedia by rememberUpdatedState(onOpenMedia)
+            val currentDetailViewerOrderedMedia by rememberUpdatedState(detailViewerOrderedMedia)
+            val stableDetailOpenHandler = remember {
+                { clicked: MediaItem ->
+                    val openWithList = currentDetailOnOpenPersonMedia
+                    if (openWithList != null) {
+                        openWithList(clicked, currentDetailViewerOrderedMedia)
+                    } else {
+                        currentDetailOnOpenMedia(clicked)
+                    }
+                }
+            }
+
+            LaunchedEffect(isVisible, detailListState) {
+                if (!isVisible) {
+                    UiResponsivenessCoordinator.setUiBusy("people_detail_scroll", false)
+                    return@LaunchedEffect
+                }
+                snapshotFlow { detailListState.isScrollInProgress }
+                    .distinctUntilChanged()
+                    .collect { UiResponsivenessCoordinator.setUiBusy("people_detail_scroll", it) }
+            }
+            DisposableEffect(Unit) {
+                onDispose { UiResponsivenessCoordinator.setUiBusy("people_detail_scroll", false) }
+            }
+
+            // Rolling RAM thumbnail prefetch for Person Detail photo grid (mirrors HomeScreen).
+            val detailPrefetchRows = remember(detailGroupedRows) {
+                detailGroupedRows.flatMap { (group, chunks) ->
+                    chunks.map { row -> "person_day_${group.dayKey}_row_${row.first().uri}" to row }
+                }
+            }
+            val detailPrefetchIndex = remember(detailPrefetchRows) {
+                HashMap<String, Int>(detailPrefetchRows.size).apply {
+                    detailPrefetchRows.forEachIndexed { idx, pair -> put(pair.first, idx) }
+                }
+            }
+            LaunchedEffect(isVisible, detailListState, detailPrefetchRows, detailPrefetchIndex, context) {
+                if (!isVisible || detailPrefetchRows.isEmpty()) return@LaunchedEffect
+                val appContext = context.applicationContext
+                val imageLoader = Coil.imageLoader(appContext)
+                snapshotFlow {
+                    val info = detailListState.layoutInfo.visibleItemsInfo
+                    val lastKey = info.lastOrNull()?.key?.toString()
+                    lastKey to detailListState.isScrollInProgress
+                }.distinctUntilChanged().conflate().collect { (lastKey, _) ->
+                    val anchorRow = lastKey?.let(detailPrefetchIndex::get)
+                        ?: detailListState.layoutInfo.visibleItemsInfo
+                            .mapNotNull { detailPrefetchIndex[it.key.toString()] }
+                            .maxOrNull()
+                        ?: return@collect
+                    val startRow = (anchorRow + 1).coerceIn(0, detailPrefetchRows.size)
+                    val endRow = (anchorRow + 7).coerceIn(0, detailPrefetchRows.size)
+                    if (startRow >= endRow) return@collect
+                    val hasVisible = com.amresalehin.emregallery.data.ThumbnailPrewarmManager.hasActiveVisibleRequests()
+                    val candidates = detailPrefetchRows.subList(startRow, endRow)
+                        .flatMap { it.second }
+                        .filter { item ->
+                            !ThumbnailUtils.isThumbnailInMemoryCache(appContext, item.uri) &&
+                                (!hasVisible || com.amresalehin.emregallery.data.PreparedThumbnailCache.hasPreparedFileFast(appContext, item.uri))
+                        }
+                        .take(24)
+                    if (candidates.isNotEmpty()) {
+                        candidates.chunked(4).forEach { batch ->
+                            coroutineScope {
+                                batch.map { item ->
+                                    async(Dispatchers.IO) {
+                                        imageLoader.execute(
+                                            ThumbnailUtils.buildThumbnailRequest(
+                                                appContext,
+                                                item.uri,
+                                                isPrefetch = true
+                                            )
+                                        )
+                                    }
+                                }.awaitAll()
+                            }
+                        }
+                    }
+                }
+            }
 
             Box(
                 modifier = Modifier
@@ -1522,6 +1612,7 @@ fun PeopleScreen(
             ) {
                 LazyColumn(
                     state = detailListState,
+                    flingBehavior = detailFlingBehavior,
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(Unit) {
@@ -1809,13 +1900,6 @@ fun PeopleScreen(
                                         if (isDetailTrueMosaic) "mosaic_quilt_${rowChunks[rIdx].size}" else "photo_row"
                                     }
                                 ) { rowIndex ->
-                                    val openHandler: (MediaItem) -> Unit = { clicked ->
-                                        if (onOpenPersonMedia != null) {
-                                            onOpenPersonMedia(clicked, detailViewerOrderedMedia)
-                                        } else {
-                                            onOpenMedia(clicked)
-                                        }
-                                    }
                                     if (isDetailTrueMosaic) {
                                         TrueMosaicRow(
                                             items = rowChunks[rowIndex],
@@ -1823,7 +1907,7 @@ fun PeopleScreen(
                                             columns = detailPinchGridColumns,
                                             blockIndex = rowIndex,
                                             isLastRowInGroup = (rowIndex == rowChunks.lastIndex),
-                                            onOpen = openHandler
+                                            onOpen = stableDetailOpenHandler
                                         )
                                     } else {
                                         JustifiedMosaicRow(
@@ -1831,7 +1915,7 @@ fun PeopleScreen(
                                             containerWidth = detailContainerWidth,
                                             rowIndex = rowIndex,
                                             isSquare = (normalizedDetailGridStyle == "square"),
-                                            onOpen = openHandler
+                                            onOpen = stableDetailOpenHandler
                                         )
                                     }
                                 }

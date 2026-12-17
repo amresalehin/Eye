@@ -942,6 +942,7 @@ internal fun HomeFastGridScrollbar(
         mutableStateOf(FastScrollbarMetrics())
     }
     val dragThumbTopState = remember(gridState) { mutableFloatStateOf(Float.NaN) }
+    val currentGridDragging by rememberUpdatedState(dragging)
     LaunchedEffect(gridState) {
         snapshotFlow {
             Triple(
@@ -950,7 +951,9 @@ internal fun HomeFastGridScrollbar(
                 gridState.firstVisibleItemScrollOffset
             )
         }.conflate().collect { (geometry, index, offset) ->
+            if (currentGridDragging) return@collect
             withFrameNanos { }
+            if (currentGridDragging) return@collect
             scrollbarMetricsState.value = fastScrollbarMetrics(geometry, index, offset)
         }
     }

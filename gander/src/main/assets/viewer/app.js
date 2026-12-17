@@ -554,15 +554,9 @@ function vwDocUrl() {
  */
 var VW_BUSY_BYTES = 1024 * 1024;
 
-/* [doc], once the card is on screen if [size] says reading it will take a while. */
+/* Return [doc] immediately without pausing for a loading card frame on large files. */
 function vwShowBusy(doc, size) {
-  var el = document.getElementById("vw-status");
-  if (size < VW_BUSY_BYTES || !el || el.style.display === "none") return doc;
-  el.classList.remove("vw-wait");
-  return new Promise(function (resolve) {
-    // The frame the card is drawn in comes after this callback, and the timeout after it
-    requestAnimationFrame(function () { setTimeout(function () { resolve(doc); }, 0); });
-  });
+  return doc;
 }
 
 /* Fetch the document being viewed. kind: "buffer" | "text" */

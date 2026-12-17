@@ -642,11 +642,11 @@ var vwPoll = setInterval(function () {
     vwStatusDone();
     clearInterval(vwPoll);
     vwSpot.keepParts(function () { return document.querySelectorAll("#result .slide"); });
-  } else if (vwChecks > 40) {
+  } else if (vwChecks > 400) {
     clearInterval(vwPoll);
     vwError(
       "Could not render this presentation",
       "This .pptx may use features the built-in renderer does not understand yet."
     );
   }
-}, 500);
+}, 50);

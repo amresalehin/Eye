@@ -169,12 +169,10 @@ body {
  * document…" once the password is entered. All three should arrive at once, the first
  * because it is not progress and the other two because they answer a tap.
  */
+/* Suppress non-error, non-prompt loading cards so large documents open without a blocking spinner/card. */
+.vw-status:not(.vw-error):not(.vw-ask):not(.card),
 .vw-wait {
-  animation: vw-wait 700ms;
-}
-
-@keyframes vw-wait {
-  from, to { visibility: hidden; }
+  display: none !important;
 }
 
 /*

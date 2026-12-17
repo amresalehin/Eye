@@ -24,7 +24,7 @@ import java.io.InputStream
  * the number is chosen instead for what it avoids holding in memory. 16 MB is
  * comfortable to buffer on a low-end device; a 50 MB scan is not.
  */
-internal const val RANGE_THRESHOLD_BYTES = 16L * 1024 * 1024
+internal const val RANGE_THRESHOLD_BYTES = 2L * 1024 * 1024
 
 /**
  * Whether to serve this document in ranges. Decided in one place because both

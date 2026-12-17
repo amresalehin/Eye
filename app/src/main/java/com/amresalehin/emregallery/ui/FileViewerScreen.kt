@@ -540,17 +540,32 @@ private fun PdfViewerContent(
         }
     }
 
+    var renderedPageKey by remember(entry.path) { mutableStateOf<Pair<Int, Int>?>(null) }
+
     LaunchedEffect(entry.path) {
         loadingDoc = true
         errorMessage = null
-        withContext(Dispatchers.IO) { PdfDocumentSession.open(entry.path) }
-            .onSuccess { session ->
+        val initialResult = withContext(Dispatchers.IO) {
+            PdfDocumentSession.open(entry.path).map { session ->
+                val firstBmp = if (session.pageCount > 0) {
+                    runCatching { session.renderPage(0, targetWidthPx = 1280) }.getOrNull()
+                } else {
+                    null
+                }
+                session to firstBmp
+            }
+        }
+        initialResult
+            .onSuccess { (session, firstBmp) ->
                 runCatching { pdfSession?.close() }
                 pdfSession = session
                 pageCount = session.pageCount
                 currentPage = 0
                 if (session.pageCount <= 0) {
                     errorMessage = "This PDF has no renderable pages or could not be opened."
+                } else if (firstBmp != null) {
+                    pageBitmap = firstBmp
+                    renderedPageKey = 0 to 1280
                 }
             }
             .onFailure { err -> errorMessage = err.message ?: "Unable to open PDF document." }
@@ -561,11 +576,14 @@ private fun PdfViewerContent(
     LaunchedEffect(pdfSession, currentPage, pageCount, renderBucketWidth) {
         val session = pdfSession ?: return@LaunchedEffect
         if (pageCount <= 0 || currentPage !in 0 until pageCount) return@LaunchedEffect
+        val targetKey = currentPage to renderBucketWidth
+        if (renderedPageKey == targetKey && pageBitmap != null) return@LaunchedEffect
         loadingPage = true
         withContext(Dispatchers.IO) { runCatching { session.renderPage(currentPage, targetWidthPx = renderBucketWidth) } }
             .onSuccess { bmp ->
                 if (bmp != null) {
                     pageBitmap = bmp
+                    renderedPageKey = targetKey
                     errorMessage = null
                 } else {
                     errorMessage = "Failed to render page ${currentPage + 1}."
@@ -578,7 +596,6 @@ private fun PdfViewerContent(
     FileViewerFloatingScaffold(
         title = entry.name,
         subtitle = when {
-            loadingDoc -> "Opening PDF…"
             pageCount > 0 -> "${currentPage + 1} / $pageCount · ${(zoom * 100).toInt()}%"
             else -> formatBytes(entry.sizeBytes)
         },
@@ -670,7 +687,6 @@ private fun PdfViewerContent(
             contentAlignment = Alignment.Center
         ) {
             when {
-                loadingDoc -> FileViewerStatePlaceholder(loading = true, loadingLabel = "Loading PDF…")
                 errorMessage != null && pageBitmap == null -> FileViewerStatePlaceholder(
                     errorMessage = errorMessage,
                     onOpenExternal = onOpenExternal
@@ -719,9 +735,7 @@ private fun PdfViewerContent(
                             }
                         }
                     }
-                    if (loadingPage) {
-                        CircularProgressIndicator(modifier = Modifier.size(36.dp))
-                    }
+
                 }
             }
         }
@@ -1045,7 +1059,7 @@ private fun ZipBrowserContent(
 
     FileViewerFloatingScaffold(
         title = entry.name,
-        subtitle = if (loading) "Reading archive…" else "${entries.size} entries · ${formatBytes(entry.sizeBytes)}",
+        subtitle = if (loading && entries.isEmpty()) formatBytes(entry.sizeBytes) else "${entries.size} entries · ${formatBytes(entry.sizeBytes)}",
         onBack = onBack,
         topActions = {
             FloatingPillActionButton(
@@ -1118,9 +1132,8 @@ private fun ZipBrowserContent(
             }
 
             when {
-                loading -> FileViewerStatePlaceholder(loading = true)
                 errorMessage != null -> FileViewerStatePlaceholder(errorMessage = errorMessage)
-                filteredEntries.isEmpty() -> FileViewerStatePlaceholder(
+                !loading && filteredEntries.isEmpty() -> FileViewerStatePlaceholder(
                     emptyMessage = if (entries.isEmpty()) "Archive is empty." else "No entries match \"$filterQuery\"."
                 )
                 else -> LazyColumn(
@@ -1190,6 +1203,7 @@ private fun ZipBrowserContent(
                             }
                         }
                     }
+                    }
                 }
             }
         }
@@ -1239,13 +1253,12 @@ private fun ApkInspectorContent(
         }
     ) { contentPadding ->
         when {
-            loading -> FileViewerStatePlaceholder(loading = true, loadingLabel = "Inspecting APK…")
-            apkInfo == null -> FileViewerStatePlaceholder(
+            !loading && apkInfo == null -> FileViewerStatePlaceholder(
                 errorMessage = errorMessage ?: "Unable to inspect this APK.",
                 onOpenExternal = onInstallOrOpen
             )
             else -> {
-                val info = apkInfo!!
+                val info = apkInfo
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1283,7 +1296,7 @@ private fun ApkInspectorContent(
                                 }
                                 Column {
                                     Text(
-                                        text = info.appName.ifBlank { entry.name },
+                                        text = info?.appName?.ifBlank { entry.name } ?: entry.name,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -1299,22 +1312,23 @@ private fun ApkInspectorContent(
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                            ViewerInfoRow("Package", info.packageName.ifBlank { "Unknown" }, monospace = true)
+                            ViewerInfoRow("Package", info?.packageName?.ifBlank { "Unknown" } ?: "—", monospace = true)
                             ViewerInfoRow(
                                 label = "Version",
-                                value = "${info.versionName.ifBlank { "—" }} (code ${info.versionCode})"
+                                value = if (info != null) "${info.versionName.ifBlank { "—" }} (code ${info.versionCode})" else "—"
                             )
                             ViewerInfoRow(
                                 label = "SDK levels",
-                                value = "Min API ${info.minSdk} · Target API ${info.targetSdk}"
+                                value = if (info != null) "Min API ${info.minSdk} · Target API ${info.targetSdk}" else "—"
                             )
                             ViewerInfoRow(
                                 label = "APK size",
-                                value = formatBytes(info.fileSizeBytes.takeIf { it > 0L } ?: entry.sizeBytes)
+                                value = formatBytes(info?.fileSizeBytes?.takeIf { it > 0L } ?: entry.sizeBytes)
                             )
                         }
                     }
 
+                    if (info != null) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1450,9 +1464,9 @@ private fun HexViewerContent(
         }
     ) { contentPadding ->
         when {
-            loading -> FileViewerStatePlaceholder(loading = true)
             errorMessage != null -> FileViewerStatePlaceholder(errorMessage = errorMessage, onOpenExternal = onOpenExternal)
-            chunk == null || chunk!!.lines.isEmpty() -> FileViewerStatePlaceholder(emptyMessage = "File is empty.")
+            !loading && (chunk == null || chunk!!.lines.isEmpty()) -> FileViewerStatePlaceholder(emptyMessage = "File is empty.")
+            chunk == null -> Unit
             else -> {
                 val hScroll = rememberScrollState()
                 LazyColumn(
@@ -1603,11 +1617,11 @@ private fun TextEditorContent(
     FileViewerFloatingScaffold(
         title = entry.name,
         subtitle = when {
-            loading -> "Loading…"
             loadError != null -> formatBytes(entry.sizeBytes)
             isLargePagedMode && activeChunk != null -> {
                 "Page ${pageIndex + 1} · ${formatBytes(activeChunk.startOffset)}–${formatBytes(activeChunk.endOffset)} / ${formatBytes(activeChunk.totalBytes)}"
             }
+            loading && activeChunk == null -> formatBytes(entry.sizeBytes)
             else -> buildString {
                 append("$lineCount lines · ${content.length} chars")
                 if (hasChanges) append(" · Unsaved")
@@ -1687,7 +1701,7 @@ private fun TextEditorContent(
                 )
             }
         },
-        bottomBar = if (!loading && loadError == null && isLargePagedMode && activeChunk != null) {
+        bottomBar = if (loadError == null && isLargePagedMode && activeChunk != null) {
             {
                 val progressPercent = if (activeChunk.totalBytes <= 0L) {
                     100
@@ -1731,7 +1745,6 @@ private fun TextEditorContent(
                 .padding(top = contentPadding.calculateTopPadding())
         ) {
             when {
-                loading -> FileViewerStatePlaceholder(loading = true, loadingLabel = "Opening file…")
                 loadError != null -> FileViewerStatePlaceholder(
                     errorMessage = loadError,
                     onOpenExternal = onOpenExternal,

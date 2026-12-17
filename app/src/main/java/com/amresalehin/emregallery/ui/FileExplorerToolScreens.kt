@@ -1,8 +1,14 @@
 package com.amresalehin.emregallery.ui
 
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.lazy.LazyColumn
@@ -706,20 +712,11 @@ fun AppManagerScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        modifier = Modifier.size(38.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Default.Apps,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
+                                    InstalledAppIcon(
+                                        packageName = app.packageName,
+                                        appName = app.appName,
+                                        modifier = Modifier.size(40.dp)
+                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = app.appName,
@@ -776,3 +773,61 @@ fun AppManagerScreen(
     }
 }
 
+private object InstalledAppIconCache {
+    private val cache = LruCache<String, ImageBitmap>(180)
+    fun get(packageName: String): ImageBitmap? = cache.get(packageName)
+    fun put(packageName: String, bitmap: ImageBitmap) {
+        cache.put(packageName, bitmap)
+    }
+}
+
+@Composable
+private fun InstalledAppIcon(
+    packageName: String,
+    appName: String,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val initialBitmap = remember(packageName) { InstalledAppIconCache.get(packageName) }
+    val loadedBitmap by produceState<ImageBitmap?>(initialValue = initialBitmap, key1 = packageName) {
+        if (value != null) return@produceState
+        val decoded = withContext(Dispatchers.IO) {
+            runCatching {
+                val drawable = context.packageManager.getApplicationIcon(packageName)
+                val sizePx = (96).coerceAtLeast(1)
+                drawable.toBitmap(width = sizePx, height = sizePx).asImageBitmap()
+            }.getOrNull()
+        }
+        if (decoded != null) {
+            InstalledAppIconCache.put(packageName, decoded)
+            value = decoded
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier
+    ) {
+        if (loadedBitmap != null) {
+            Image(
+                bitmap = loadedBitmap!!,
+                contentDescription = appName,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(3.dp)
+                    .clip(RoundedCornerShape(8.dp))
+            )
+        } else {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.Apps,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}

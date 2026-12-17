@@ -86,13 +86,10 @@ fun MetadataSettingsScreen(
 
     var recentBatches by remember { mutableStateOf<List<MetadataUndoBatchSummary>>(emptyList()) }
 
-    // Default to latest media item if none selected yet and media is available
+    // Keep any already-selected items in sync when the media list refreshes
     LaunchedEffect(media) {
-        if (selectedItems.isEmpty() && media.isNotEmpty()) {
-            selectedItems = listOf(media.first())
-        } else if (selectedItems.isNotEmpty()) {
-            val refreshed = selectedItems.mapNotNull { mediaByUri[it.uri] }
-            if (refreshed.isNotEmpty()) selectedItems = refreshed
+        if (selectedItems.isNotEmpty()) {
+            selectedItems = selectedItems.mapNotNull { mediaByUri[it.uri] }
         }
     }
 
@@ -224,19 +221,15 @@ fun MetadataSettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Target Selection Bar (visible on Editor & ExifTool tabs)
-            if (activeTab == 0 || activeTab == 1) {
+            // Target Selection Bar (only shown when items are selected on Editor tab, or on ExifTool tab)
+            if ((activeTab == 0 && selectedItems.isNotEmpty()) || activeTab == 1) {
                 item(key = "target_selector") {
                     TargetMediaSelectionCard(
                         selectedItems = selectedItems,
                         totalLibraryCount = media.size,
                         cardBorder = cardBorder,
                         onPickClick = { showMediaPicker = true },
-                        onClearClick = { selectedItems = emptyList() },
-                        onQuickSelectLatest = {
-                            if (media.isNotEmpty()) selectedItems = listOf(media.first())
-                        },
-                        onQuickSelectBucket = { selectBucket(it) }
+                        onClearClick = { selectedItems = emptyList() }
                     )
                 }
             }
@@ -247,19 +240,46 @@ fun MetadataSettingsScreen(
                 // ──────────────────────────────────────────────────────────────
                 0 -> {
                     item(key = "editor_subtabs") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            MetadataChoicePill("Details & GPS", editorSubTab == 0, { editorSubTab = 0 })
-                            MetadataChoicePill("Camera & Exposure", editorSubTab == 1, { editorSubTab = 1 })
-                            MetadataChoicePill(
-                                label = activeSingleMetadata?.let { "Raw Tags (${it.allTags.size})" } ?: "Raw Tags",
-                                selected = editorSubTab == 2,
-                                onClick = { editorSubTab = 2 }
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val subTabs = listOf(
+                                        0 to "Details & GPS",
+                                        1 to "Camera & Exposure",
+                                        2 to (activeSingleMetadata?.let { "Raw Tags (${it.allTags.size})" } ?: "Raw Tags")
+                                    )
+                                    subTabs.forEach { (idx, label) ->
+                                        val selected = editorSubTab == idx
+                                        Surface(
+                                            onClick = { editorSubTab = idx },
+                                            shape = CircleShape,
+                                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -839,9 +859,7 @@ private fun TargetMediaSelectionCard(
     totalLibraryCount: Int,
     cardBorder: BorderStroke,
     onPickClick: () -> Unit,
-    onClearClick: () -> Unit,
-    onQuickSelectLatest: () -> Unit,
-    onQuickSelectBucket: (UnifiedMetadataStore.AuditFilterBucket) -> Unit
+    onClearClick: () -> Unit
 ) {
     val context = LocalContext.current
     Surface(
@@ -923,19 +941,6 @@ private fun TargetMediaSelectionCard(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                MetadataChoicePill("Latest", false, onQuickSelectLatest)
-                MetadataChoicePill("No Date", false, { onQuickSelectBucket(UnifiedMetadataStore.AuditFilterBucket.MISSING_DATE) })
-                MetadataChoicePill("Has GPS", false, { onQuickSelectBucket(UnifiedMetadataStore.AuditFilterBucket.WITH_GPS) })
-                MetadataChoicePill(".xmp", false, { onQuickSelectBucket(UnifiedMetadataStore.AuditFilterBucket.WITH_SIDECAR) })
-                MetadataChoicePill("Takeout", false, { onQuickSelectBucket(UnifiedMetadataStore.AuditFilterBucket.WITH_TAKEOUT) })
-                MetadataChoicePill("Conflicts", false, { onQuickSelectBucket(UnifiedMetadataStore.AuditFilterBucket.CONFLICTS) })
-            }
         }
     }
 }

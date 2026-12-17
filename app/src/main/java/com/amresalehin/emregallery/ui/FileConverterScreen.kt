@@ -235,7 +235,7 @@ fun FileConverterScreen(
             FileToolFloatingTopBar(
                 title = "Convert",
                 subtitle = if (queuedPaths.isEmpty()) {
-                    "Fast offline format converter"
+                    ""
                 } else {
                     "${queuedPaths.size} ${if (queuedPaths.size == 1) "file" else "files"} · ${formatBytes(totalQueuedBytes)}"
                 },
@@ -346,95 +346,160 @@ fun FileConverterScreen(
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Input Queue or Empty Picker
-            item(key = "input_section") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+            // 1. Input Queue or Empty Dropzone
+            if (queuedPaths.isEmpty()) {
+                item(key = "empty_dropzone") {
+                    Surface(
+                        onClick = { showFilePicker = true },
+                        enabled = !isConverting,
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                text = if (queuedPaths.isEmpty()) "Select files to convert" else "Queue (${queuedPaths.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            TextButton(
-                                onClick = { showFilePicker = true },
-                                enabled = !isConverting
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Browse")
-                            }
-                        }
-
-                        if (queuedPaths.isEmpty()) {
-                            Text(
-                                text = "Images, PDFs, audio, video, documents, subtitles, CSV/JSON/XLSX, and archives — converted offline in parallel.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (recentSuggestions.isNotEmpty()) {
-                                Text(
-                                    text = "Recent files",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(top = 4.dp)
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(24.dp)
                                 )
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    recentSuggestions.take(6).forEach { entry ->
-                                        Row(
+                            }
+                            Text(
+                                text = "Select Files",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                if (recentSuggestions.isNotEmpty()) {
+                    item(key = "recent_suggestions") {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Recent",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                                recentSuggestions.take(6).forEachIndexed { idx, entry ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { queuedPaths = (queuedPaths + entry.path).distinct() }
+                                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
                                             modifier = Modifier
-                                                .fillMaxWidth()
+                                                .size(34.dp)
                                                 .clip(RoundedCornerShape(10.dp))
-                                                .clickable { queuedPaths = (queuedPaths + entry.path).distinct() }
-                                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = iconForExtension(entry.extension),
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = entry.name,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    fontWeight = FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = "${entry.extension.uppercase(Locale.ROOT)} · ${formatBytes(entry.sizeBytes)}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            Icon(
-                                                imageVector = Icons.Default.Add,
-                                                contentDescription = "Add",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = entry.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${entry.extension.uppercase(Locale.ROOT)} · ${formatBytes(entry.sizeBytes)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = "Add",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    if (idx < minOf(recentSuggestions.size, 6) - 1) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                                            modifier = Modifier.padding(start = 50.dp)
+                                        )
                                     }
                                 }
                             }
-                        } else {
+                        }
+                    }
+                }
+            } else {
+                item(key = "input_section") {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Files (${queuedPaths.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(start = 2.dp)
+                                )
+                                TextButton(
+                                    onClick = { showFilePicker = true },
+                                    enabled = !isConverting,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Add")
+                                }
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 queuedPaths.take(8).forEach { path ->
                                     val file = File(path)
@@ -447,16 +512,24 @@ fun FileConverterScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = iconForExtension(ext),
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = iconForExtension(ext),
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = file.name,
-                                                style = MaterialTheme.typography.bodySmall,
+                                                style = MaterialTheme.typography.bodyMedium,
                                                 fontWeight = FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -482,7 +555,7 @@ fun FileConverterScreen(
                                 }
                                 if (queuedPaths.size > 8) {
                                     Text(
-                                        text = "+${queuedPaths.size - 8} more files in batch",
+                                        text = "+${queuedPaths.size - 8} more",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(start = 6.dp)
@@ -505,7 +578,7 @@ fun FileConverterScreen(
                         ) {
                             Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Text(
-                                text = "Quick Presets",
+                                text = "Presets",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -563,9 +636,9 @@ fun FileConverterScreen(
             if (queuedPaths.isNotEmpty() && compatibleTargets.isNotEmpty()) {
                 item(key = "targets_section") {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -575,7 +648,7 @@ fun FileConverterScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "Convert to",
+                                text = "Format",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -608,9 +681,9 @@ fun FileConverterScreen(
                 // 4. Contextual Format & Output Settings
                 item(key = "options_section") {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -632,15 +705,16 @@ fun FileConverterScreen(
                                 ) {
                                     Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Text(
-                                        text = "Options & Output",
+                                        text = "Settings",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                                Text(
-                                    text = if (showAdvancedOptions) "Hide" else "Customize",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                Icon(
+                                    imageVector = if (showAdvancedOptions) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    contentDescription = if (showAdvancedOptions) "Collapse" else "Expand",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
 
@@ -733,7 +807,7 @@ fun FileConverterScreen(
                                 if (selectedFormat.category == ConvertCategory.PDF ||
                                     queuedPaths.any { FileConverterEngine.extensionOf(it) == "pdf" }
                                 ) {
-                                    Text("PDF Render DPI", style = MaterialTheme.typography.labelMedium)
+                                    Text("DPI", style = MaterialTheme.typography.labelMedium)
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         listOf(72, 110, 150, 200, 300).forEach { dpi ->
                                             FilterChip(
@@ -748,7 +822,8 @@ fun FileConverterScreen(
                                     OutlinedTextField(
                                         value = pdfPageRange,
                                         onValueChange = { pdfPageRange = it },
-                                        label = { Text("Page range (optional, e.g. 1-3, 5)") },
+                                        label = { Text("Pages") },
+                                        placeholder = { Text("1-3, 5") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -756,7 +831,7 @@ fun FileConverterScreen(
 
                                 // Audio bitrate
                                 if (selectedFormat == ConvertFormat.M4A) {
-                                    Text("AAC Bitrate", style = MaterialTheme.typography.labelMedium)
+                                    Text("Bitrate", style = MaterialTheme.typography.labelMedium)
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         listOf(96, 128, 192, 256, 320).forEach { kbps ->
                                             FilterChip(
@@ -778,7 +853,7 @@ fun FileConverterScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = "Combine batch into 1 file",
+                                            text = "Merge into single file",
                                             style = MaterialTheme.typography.bodySmall
                                         )
                                         Switch(
@@ -789,7 +864,7 @@ fun FileConverterScreen(
                                 }
 
                                 // Output destination
-                                Text("Save to", style = MaterialTheme.typography.labelMedium)
+                                Text("Output", style = MaterialTheme.typography.labelMedium)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf(
                                         ConvertOutputMode.BESIDE_ORIGINAL,
@@ -808,7 +883,7 @@ fun FileConverterScreen(
                                 OutlinedTextField(
                                     value = filenameSuffix,
                                     onValueChange = { filenameSuffix = it },
-                                    label = { Text("Filename suffix (optional)") },
+                                    label = { Text("Suffix") },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -819,7 +894,7 @@ fun FileConverterScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "Move originals to Recycle Bin",
+                                        text = "Trash originals",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                     Switch(
@@ -886,9 +961,9 @@ private fun ConversionResultsCard(
     } else 0
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(

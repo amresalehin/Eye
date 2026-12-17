@@ -1367,7 +1367,24 @@ internal fun MetadataMediaPickerSheet(
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
+    var selectedMetaFilter by remember { mutableStateOf<String?>(null) }
+    var metaFilteredUris by remember { mutableStateOf<Set<String>?>(null) }
     var selectedUris by remember { mutableStateOf(initialSelectedUris) }
+
+    LaunchedEffect(selectedMetaFilter, allMedia) {
+        metaFilteredUris = when (selectedMetaFilter) {
+            null -> null
+            "LATEST" -> allMedia.take(24).map { it.uri }.toSet()
+            else -> {
+                val bucket = runCatching {
+                    UnifiedMetadataStore.AuditFilterBucket.valueOf(selectedMetaFilter!!)
+                }.getOrNull()
+                if (bucket == null) null else withContext(Dispatchers.IO) {
+                    UnifiedMetadataStore.getInstance(context).queryUrisForAuditBucket(bucket).toSet()
+                }
+            }
+        }
+    }
 
     val folders = remember(allMedia) {
         allMedia.map { it.relativePath.trim('/').ifBlank { "Root" } }
@@ -1375,13 +1392,15 @@ internal fun MetadataMediaPickerSheet(
             .sortedBy { it.lowercase(Locale.ROOT) }
     }
 
-    val filtered = remember(allMedia, search, selectedFolder) {
+    val filtered = remember(allMedia, search, selectedFolder, metaFilteredUris) {
         val q = search.trim().lowercase(Locale.ROOT)
+        val allowedUris = metaFilteredUris
         allMedia.filter { item ->
+            val metaMatch = allowedUris == null || item.uri in allowedUris
             val folder = item.relativePath.trim('/').ifBlank { "Root" }
             val folderMatch = selectedFolder == null || folder == selectedFolder
             val qMatch = q.isEmpty() || item.name.lowercase(Locale.ROOT).contains(q) || folder.lowercase(Locale.ROOT).contains(q)
-            folderMatch && qMatch
+            metaMatch && folderMatch && qMatch
         }
     }
 
@@ -1447,6 +1466,31 @@ internal fun MetadataMediaPickerSheet(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val metaFilters = listOf(
+                    null to "All",
+                    "LATEST" to "Latest",
+                    UnifiedMetadataStore.AuditFilterBucket.MISSING_DATE.name to "No Date",
+                    UnifiedMetadataStore.AuditFilterBucket.WITH_GPS.name to "Has GPS",
+                    UnifiedMetadataStore.AuditFilterBucket.WITH_SIDECAR.name to ".xmp",
+                    UnifiedMetadataStore.AuditFilterBucket.WITH_TAKEOUT.name to "Takeout",
+                    UnifiedMetadataStore.AuditFilterBucket.CONFLICTS.name to "Conflicts"
+                )
+                metaFilters.forEach { (key, label) ->
+                    MetadataChoicePill(
+                        label = label,
+                        selected = selectedMetaFilter == key,
+                        onClick = { selectedMetaFilter = if (selectedMetaFilter == key) null else key }
+                    )
+                }
+            }
 
             if (folders.size > 1) {
                 Spacer(Modifier.height(8.dp))

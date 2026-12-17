@@ -524,47 +524,6 @@ fun PhotoMapDetailsCard(
                     )
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        when {
-                            loading && locatedTotal == 0 -> "Scanning media for locations…"
-                            !loading && locatedTotal == 0 -> "No geotagged media"
-                            else -> "%,d items in this area".format(Locale.getDefault(), viewportCount)
-                        },
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (locatedTotal > 0 && viewportCount != locatedTotal) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "of $locatedTotal located",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    IconButton(
-                        onClick = onToggleExpand,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .testTag("photo_map_drawer_expand_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isExpanded) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            contentDescription = if (isExpanded) "Exit full screen" else "Expand to full screen",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
             }
 
             androidx.compose.animation.AnimatedVisibility(visible = isExpanded && totalLocatedBeforeFilter > 0) {
@@ -602,8 +561,6 @@ fun PhotoMapDetailsCard(
                     }
                 }
             }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
             if (loading && totalLocatedBeforeFilter == 0) {
                 Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -1022,47 +979,6 @@ fun PhotoMapPlacesTabContent(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (filteredCustom.isNotEmpty()) {
-                            item(key = "custom_places_header", span = { GridItemSpan(2) }) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 4.dp, bottom = 2.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Custom Places (${filteredCustom.size})",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Surface(
-                                        onClick = onAddPlace,
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.inverseSurface
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.AddLocationAlt,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.inverseOnSurface,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = "Add Place",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.inverseOnSurface
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
                             items(filteredCustom, key = { it.id }) { place ->
                                 MapPlaceCoverCard(
                                     place = place,
@@ -1076,59 +992,25 @@ fun PhotoMapPlacesTabContent(
                         }
 
                         if (filteredGeocoded.isNotEmpty() || isResolvingPlaces) {
-                            item(key = "geocoded_places_header", span = { GridItemSpan(2) }) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(
-                                            top = if (filteredCustom.isNotEmpty()) 8.dp else 4.dp,
-                                            bottom = 2.dp
-                                        ),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                            if (isResolvingPlaces) {
+                                item(key = "geocoded_places_resolving", span = { GridItemSpan(2) }) {
                                     Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.Center
                                     ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(Modifier.width(8.dp))
                                         Text(
-                                            text = if (filteredGeocoded.isEmpty()) "Places" else "Places (${filteredGeocoded.size})",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
+                                            text = "Resolving places…",
+                                            style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        if (isResolvingPlaces) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(14.dp),
-                                                strokeWidth = 2.dp
-                                            )
-                                        }
-                                    }
-                                    if (filteredCustom.isEmpty() && trimmedQuery.isEmpty()) {
-                                        Surface(
-                                            onClick = onAddPlace,
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.inverseSurface
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.AddLocationAlt,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.inverseOnSurface,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Text(
-                                                    text = "Add Place",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.inverseOnSurface
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }

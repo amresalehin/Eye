@@ -78,6 +78,7 @@ import com.amresalehin.emregallery.data.preferences.DownloaderVideoQuality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.net.URL
 import java.util.Locale
 
@@ -257,6 +258,8 @@ fun DownloaderSearchMainPage(
         }
     }
 
+    var showCleanConfirmDialog by remember { mutableStateOf(false) }
+    var isCleaningInbox by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -421,133 +424,101 @@ fun DownloaderSearchMainPage(
             }
         }
 
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("downloader_home_quick_actions"),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
-                onClick = onOpenActivity,
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(68.dp)
-                    .testTag("downloader_home_activity_btn")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Download,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Activity",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (activities.size == 1) "1 download" else "${activities.size} downloads",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                CollectionTile(
+                    title = "Activity",
+                    count = if (activities.size == 1) "1 download" else "${activities.size} downloads",
+                    icon = Icons.Default.Download,
+                    onClick = onOpenActivity,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("downloader_home_activity_btn")
+                )
+                CollectionTile(
+                    title = "History",
+                    count = if (recentInboxSearches.size == 1) "1 search" else "${recentInboxSearches.size} searches",
+                    icon = Icons.Default.History,
+                    onClick = onOpenSearchHistory,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("downloader_history_button")
+                )
             }
-
-            Surface(
-                onClick = onOpenSearchHistory,
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(68.dp)
-                    .testTag("downloader_history_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.History,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                CollectionTile(
+                    title = "Saved",
+                    count = "$savedStacksCount saved",
+                    icon = Icons.Default.Folder,
+                    onClick = onViewSavedLibrary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("downloader_home_saved_btn")
+                )
+                CollectionTile(
+                    title = "Clean",
+                    count = if (isCleaningInbox) "Cleaning…" else "Cache & history",
+                    icon = Icons.Default.DeleteSweep,
+                    onClick = { if (!isCleaningInbox) showCleanConfirmDialog = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("downloader_home_clean_btn")
+                )
+            }
+        }
+
+        if (showCleanConfirmDialog) {
+            AlertDialog(
+                onDismissRequest = { if (!isCleaningInbox) showCleanConfirmDialog = false },
+                title = { Text("Clean Inbox") },
+                text = {
+                    Text("Clear Inbox search history, finished download activity, and in-app browser cache? Your saved media files will not be deleted.")
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !isCleaningInbox,
+                        onClick = {
+                            isCleaningInbox = true
+                            scope.launch {
+                                runCatching { inboxSearchHistory.clear() }
+                                runCatching { DownloadActivityManager.clearFinished() }
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        AppStorageCleanupManager.clearCategory(
+                                            context,
+                                            StorageCleanupCategory.BROWSER_AND_SEARCH_HISTORY
+                                        )
+                                    }
+                                }
+                                isCleaningInbox = false
+                                showCleanConfirmDialog = false
+                                Toast.makeText(context, "Inbox cache and history cleared", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     ) {
-                        Text(
-                            text = "History",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (recentInboxSearches.size == 1) "1 search" else "${recentInboxSearches.size} searches",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Text("Clean")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isCleaningInbox,
+                        onClick = { showCleanConfirmDialog = false }
+                    ) {
+                        Text("Cancel")
                     }
                 }
-            }
-
-            Surface(
-                onClick = onViewSavedLibrary,
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(68.dp)
-                    .testTag("downloader_home_saved_btn")
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Folder,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Saved",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "${savedStacksCount} saved",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
+            )
         }
 
         // Keep the homepage compact; the full search history remains available on demand.

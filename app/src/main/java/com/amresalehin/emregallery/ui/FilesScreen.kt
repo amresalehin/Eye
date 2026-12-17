@@ -99,7 +99,12 @@ fun FilesScreen(
 
     val initialRoot = remember { FileExplorerEngine.primaryStorageRootPath() }
     val restoredTabs = remember { FilesPreferencesStore.loadSavedTabs(context, initialRoot) }
-    var storageVolumes by remember { mutableStateOf<List<StorageVolumeInfo>>(emptyList()) }
+    var storageVolumes by remember {
+        mutableStateOf(
+            FileExplorerEngine.peekCachedStorageVolumes()
+                ?: FileExplorerEngine.buildInitialPrimaryVolume()
+        )
+    }
     var tabs by remember { mutableStateOf(restoredTabs.first) }
     var activeTabId by remember { mutableStateOf(restoredTabs.second) }
     val activeTab = remember(tabs, activeTabId) {

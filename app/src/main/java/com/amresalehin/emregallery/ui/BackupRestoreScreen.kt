@@ -11,12 +11,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -54,7 +54,7 @@ fun BackupRestoreScreen(
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val scrollState = rememberScrollState()
+    val listState = rememberLazyListState()
 
     val uiState by BackupRestoreUiController.uiState.collectAsState()
     val currentMedia by rememberUpdatedState(media)
@@ -84,7 +84,7 @@ fun BackupRestoreScreen(
     // Scroll feedback banner into view when a new status or error message appears.
     LaunchedEffect(uiState.statusMessage, uiState.errorMessage) {
         if (uiState.statusMessage != null || uiState.errorMessage != null) {
-            scrollState.animateScrollTo(0)
+            listState.animateScrollToItem(0)
         }
     }
 
@@ -163,254 +163,190 @@ fun BackupRestoreScreen(
         }
     }
 
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(pageBackground)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = statusBarTop + 68.dp,
+                bottom = 32.dp + navBottomPadding
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Spacer(Modifier.statusBarsPadding())
-            Spacer(Modifier.height(56.dp))
-
             // Dismissible completion or error feedback card
-            AnimatedVisibility(visible = uiState.statusMessage != null || uiState.errorMessage != null) {
-                val isError = uiState.errorMessage != null
-                val message = uiState.errorMessage ?: uiState.statusMessage.orEmpty()
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isError) {
+            if (uiState.statusMessage != null || uiState.errorMessage != null) {
+                item(key = "feedback_banner") {
+                    val isError = uiState.errorMessage != null
+                    val message = uiState.errorMessage ?: uiState.statusMessage.orEmpty()
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (isError) {
                             MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
                         } else {
                             cardBackground
-                        }
-                    ),
-                    border = if (isError) {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
-                    } else {
-                        cardBorder
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        },
+                        border = if (isError) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+                        } else {
+                            cardBorder
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = if (isError) Icons.Default.ErrorOutline else Icons.Default.Check,
-                            contentDescription = null,
-                            tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isError) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = { BackupRestoreUiController.dismissFeedback() },
-                            modifier = Modifier.size(32.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Dismiss",
-                                tint = if (isError) {
+                                imageVector = if (isError) Icons.Default.ErrorOutline else Icons.Default.Check,
+                                contentDescription = null,
+                                tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isError) {
                                     MaterialTheme.colorScheme.onErrorContainer
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                    MaterialTheme.colorScheme.onSurface
                                 },
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.weight(1f)
                             )
+                            IconButton(
+                                onClick = { BackupRestoreUiController.dismissFeedback() },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = if (isError) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // 1. Backup Card (matching OcrIndexingCard / SemanticIndexingCard 26dp structure)
-            Card(
-                shape = RoundedCornerShape(26.dp),
-                colors = CardDefaults.cardColors(containerColor = cardBackground),
-                border = cardBorder,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("backup_card")
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    // Header Row: Circle Icon, Title + Size Subtitle, Dynamic Corner Box Pill
-                    Row(
+            // 1. Backup Card
+            item(key = "backup_card") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = cardBackground,
+                    border = cardBorder,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("backup_card")
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(46.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.CloudDownload,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                        }
 
-                        Spacer(Modifier.width(16.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Backup",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val headerSub = if (isExporting) progress?.stage.orEmpty() else backupHeaderSubtitle
-                            if (headerSub.isNotEmpty()) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = headerSub,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isExporting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = "Backup",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val headerSub = if (isExporting) progress?.stage.orEmpty() else backupHeaderSubtitle
+                                if (headerSub.isNotEmpty()) {
+                                    Text(
+                                        text = headerSub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = {
+                                    if (controlsEnabled) {
+                                        BackupRestoreUiController.toggleSelectAllExportCategories()
+                                    }
+                                },
+                                enabled = controlsEnabled,
+                                shape = CircleShape,
+                                color = if (allCategoriesSelected) {
+                                    MaterialTheme.colorScheme.inverseSurface
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = if (allCategoriesSelected) {
+                                    null
+                                } else {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                },
+                                modifier = Modifier.testTag("backup_select_all_pill")
+                            ) {
+                                Text(
+                                    text = "All",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (allCategoriesSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (allCategoriesSelected) {
+                                        MaterialTheme.colorScheme.inverseOnSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
                             }
                         }
 
-                        Spacer(Modifier.width(12.dp))
-
-                        BackupActionCornerPill(
-                            label = if (isExporting) "${(exportProgress * 100f).roundToInt()}%" else "Export",
-                            icon = Icons.Default.CloudDownload,
-                            isActive = isExporting,
-                            enabled = canExport,
-                            onClick = {
-                                keyboardController?.hide()
-                                if (!BackupRestoreUiController.prepareExportPicker(exportPassphrase, exportPassphraseConfirm)) {
-                                    return@BackupActionCornerPill
-                                }
-                                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                                try {
-                                    createBackupLauncher.launch("emre-gallery-backup-$stamp.emrebak")
-                                } catch (_: ActivityNotFoundException) {
-                                    BackupRestoreUiController.onPickerLaunchFailed(
-                                        "No file manager is available to save backup files."
-                                    )
-                                } catch (_: SecurityException) {
-                                    BackupRestoreUiController.onPickerLaunchFailed(
-                                        "Storage access was denied by the system file picker."
-                                    )
-                                }
-                            },
-                            testTag = "backup_export_pill"
-                        )
-                    }
-
-                    // Minimalist Divider with integrated 2dp Progress Indicator
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp)
-                    ) {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                            thickness = 1.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        )
                         if (isExporting) {
                             LinearProgressIndicator(
                                 progress = { animatedExportProgress },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(2.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = Color.Transparent
+                                    .height(4.dp)
+                                    .clip(CircleShape),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                             )
-                        }
-                    }
-
-                    // Body: Categories + Optional Passphrase Encryption
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Include",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            )
-
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (allCategoriesSelected) {
-                                    MaterialTheme.colorScheme.inverseSurface
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (allCategoriesSelected) {
-                                        MaterialTheme.colorScheme.inverseSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable(enabled = controlsEnabled) {
-                                        BackupRestoreUiController.toggleSelectAllExportCategories()
-                                    }
-                                    .testTag("backup_select_all_pill")
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 14.dp)
-                                ) {
-                                    Text(
-                                        text = "All",
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontSize = 13.sp,
-                                            fontWeight = if (allCategoriesSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (allCategoriesSelected) {
-                                                MaterialTheme.colorScheme.inverseOnSurface
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            }
-                                        )
-                                    )
-                                }
-                            }
+                        } else {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         }
 
                         Column {
@@ -423,7 +359,7 @@ fun BackupRestoreScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable(enabled = controlsEnabled) {
                                             BackupRestoreUiController.toggleExportCategory(category)
                                         }
@@ -433,7 +369,7 @@ fun BackupRestoreScreen(
                                     Icon(
                                         imageVector = if (checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
                                         contentDescription = null,
-                                        tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (checked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(Modifier.width(12.dp))
@@ -467,24 +403,20 @@ fun BackupRestoreScreen(
                                 }
                                 if (index < BackupCategory.entries.lastIndex) {
                                     HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f),
-                                        thickness = 1.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
                                         modifier = Modifier.padding(start = 36.dp)
                                     )
                                 }
                             }
                         }
 
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                            thickness = 1.dp
-                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
                         // Optional passphrase encryption toggle
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable(enabled = controlsEnabled) {
                                     val next = !encryptBackup
                                     BackupRestoreUiController.setEncryptBackup(next)
@@ -494,7 +426,7 @@ fun BackupRestoreScreen(
                                         showExportPassphrase = false
                                     }
                                 }
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -506,7 +438,7 @@ fun BackupRestoreScreen(
                                 Icon(
                                     imageVector = if (encryptBackup) Icons.Default.Shield else Icons.Default.LockOpen,
                                     contentDescription = null,
-                                    tint = if (encryptBackup) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (encryptBackup) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
@@ -586,76 +518,129 @@ fun BackupRestoreScreen(
                                 )
                             }
                         }
+
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                if (!BackupRestoreUiController.prepareExportPicker(exportPassphrase, exportPassphraseConfirm)) {
+                                    return@Button
+                                }
+                                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                                try {
+                                    createBackupLauncher.launch("emre-gallery-backup-$stamp.emrebak")
+                                } catch (_: ActivityNotFoundException) {
+                                    BackupRestoreUiController.onPickerLaunchFailed(
+                                        "No file manager is available to save backup files."
+                                    )
+                                } catch (_: SecurityException) {
+                                    BackupRestoreUiController.onPickerLaunchFailed(
+                                        "Storage access was denied by the system file picker."
+                                    )
+                                }
+                            },
+                            enabled = canExport && !isExporting,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("backup_export_pill")
+                        ) {
+                            if (isExporting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.inverseOnSurface
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Exporting ${(exportProgress * 100f).roundToInt()}%")
+                            } else {
+                                Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Export Backup", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             }
 
-            // 2. Restore Card (matching 26dp minimalist card structure)
-            Card(
-                shape = RoundedCornerShape(26.dp),
-                colors = CardDefaults.cardColors(containerColor = cardBackground),
-                border = cardBorder,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("restore_card")
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
+            // 2. Restore Card
+            item(key = "restore_card") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = cardBackground,
+                    border = cardBorder,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("restore_card")
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(46.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Restore,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                        }
 
-                        Spacer(Modifier.width(16.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Restore",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (isRestoring) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = progress?.stage.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    text = "Restore",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (isRestoring) {
+                                    Text(
+                                        text = progress?.stage.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
 
-                        Spacer(Modifier.width(12.dp))
+                        if (isRestoring) {
+                            LinearProgressIndicator(
+                                progress = { animatedRestoreProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(CircleShape),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            )
+                        }
 
-                        BackupActionCornerPill(
-                            label = if (isRestoring) "${(restoreProgress * 100f).roundToInt()}%" else "Import",
-                            icon = Icons.Default.FolderOpen,
-                            isActive = isRestoring,
-                            enabled = controlsEnabled,
+                        Button(
                             onClick = {
                                 keyboardController?.hide()
                                 if (!BackupRestoreUiController.prepareImportPicker()) {
-                                    return@BackupActionCornerPill
+                                    return@Button
                                 }
                                 try {
                                     openBackupLauncher.launch(arrayOf("*/*"))
@@ -669,34 +654,37 @@ fun BackupRestoreScreen(
                                     )
                                 }
                             },
-                            testTag = "restore_choose_file_pill"
-                        )
-                    }
-
-                    if (isRestoring) {
-                        Box(
+                            enabled = controlsEnabled && !isRestoring,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 18.dp, end = 18.dp, bottom = 14.dp)
+                                .height(46.dp)
+                                .testTag("restore_choose_file_pill")
                         ) {
-                            LinearProgressIndicator(
-                                progress = { animatedRestoreProgress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(2.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-                            )
+                            if (isRestoring) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.inverseOnSurface
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Restoring ${(restoreProgress * 100f).roundToInt()}%")
+                            } else {
+                                Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Import Backup", fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
             }
-
-            Spacer(Modifier.navigationBarsPadding())
-            Spacer(Modifier.height(16.dp))
         }
 
-        // Floating Top Bar: Back & Refresh Buttons (matching IndexingStatusScreen & AiSettingsScreen)
+        // Floating Top Bar (matching StorageAndDataScreen & MetadataSettingsScreen)
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -729,6 +717,22 @@ fun BackupRestoreScreen(
             }
 
             Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            ) {
+                Text(
+                    text = "Backup & Restore",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+
+            Surface(
                 onClick = { BackupRestoreUiController.refreshSummary(context) },
                 enabled = !isBusy && !uiState.isRefreshingSummary,
                 shape = CircleShape,
@@ -745,7 +749,7 @@ fun BackupRestoreScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     } else {
                         Icon(
@@ -998,76 +1002,6 @@ fun BackupRestoreScreen(
                 }
             }
         )
-    }
-}
-
-@Composable
-private fun BackupActionCornerPill(
-    label: String,
-    icon: ImageVector,
-    isActive: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    val contentColor = when {
-        isActive -> MaterialTheme.colorScheme.primary
-        enabled -> MaterialTheme.colorScheme.onSurface
-        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-    }
-    Surface(
-        onClick = onClick,
-        enabled = enabled && !isActive,
-        shape = RoundedCornerShape(14.dp),
-        color = when {
-            isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-            enabled -> MaterialTheme.colorScheme.surfaceContainerHigh
-            else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
-        },
-        border = BorderStroke(
-            1.dp,
-            when {
-                isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                enabled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-            }
-        ),
-        modifier = Modifier
-            .height(40.dp)
-            .defaultMinSize(minWidth = 92.dp)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            if (isActive) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(13.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.width(6.dp))
-            } else {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(Modifier.width(5.dp))
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    color = contentColor
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
     }
 }
 

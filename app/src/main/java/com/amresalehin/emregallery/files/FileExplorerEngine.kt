@@ -126,6 +126,33 @@ object FileExplorerEngine {
         }
     }
 
+    @Volatile
+    private var cachedStorageVolumes: List<StorageVolumeInfo>? = null
+
+    fun peekCachedStorageVolumes(): List<StorageVolumeInfo>? = cachedStorageVolumes
+
+    fun buildInitialPrimaryVolume(): List<StorageVolumeInfo> {
+        cachedStorageVolumes?.let { if (it.isNotEmpty()) return it }
+        return runCatching {
+            val primaryRoot = Environment.getExternalStorageDirectory()
+            if (primaryRoot != null && primaryRoot.exists()) {
+                val path = primaryRoot.absolutePath
+                val (total, free) = readStorageStats(path)
+                listOf(
+                    StorageVolumeInfo(
+                        name = "Internal Storage",
+                        rootPath = path,
+                        totalBytes = total,
+                        freeBytes = free,
+                        isRemovable = false
+                    )
+                )
+            } else {
+                emptyList()
+            }
+        }.getOrDefault(emptyList())
+    }
+
     fun primaryStorageRootPath(): String =
         Environment.getExternalStorageDirectory().absolutePath
 
@@ -208,6 +235,9 @@ object FileExplorerEngine {
             }
         }
 
+        if (volumes.isNotEmpty()) {
+            cachedStorageVolumes = volumes
+        }
         return volumes
     }
 
@@ -787,6 +817,7 @@ object FileExplorerEngine {
      * top Quick Tile snapshots are already warm before the user even opens the Files tab.
      */
     suspend fun prewarmPersistentIndex(context: Context) {
+        runCatching { discoverStorageVolumes(context) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) return
         val rootPath = primaryStorageRootPath()
         runCatching {

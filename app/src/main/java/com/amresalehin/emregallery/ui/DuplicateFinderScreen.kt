@@ -12,8 +12,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -140,7 +138,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DuplicateFinderScreen(
     rootPath: String,
@@ -752,22 +750,16 @@ fun DuplicateFinderScreen(
                                             )
                                         }
 
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            quickFolders.forEach { (label, folderPath) ->
-                                                DuplicateChoicePill(
-                                                    label = label,
-                                                    selected = config.includedDirectories == listOf(folderPath),
-                                                    onClick = {
-                                                        config = config.copy(includedDirectories = listOf(folderPath))
-                                                    }
-                                                )
+                                        FileToolScrollableChoicePillRow(
+                                            options = quickFolders,
+                                            selectedOption = quickFolders.firstOrNull { (_, folderPath) ->
+                                                config.includedDirectories == listOf(folderPath)
+                                            },
+                                            labelFor = { it.first },
+                                            onSelect = { (_, folderPath) ->
+                                                config = config.copy(includedDirectories = listOf(folderPath))
                                             }
-                                        }
+                                        )
 
                                         FolderScopeList(
                                             title = "Included",
@@ -871,18 +863,12 @@ fun DuplicateFinderScreen(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.padding(start = 2.dp)
                                                 )
-                                                FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    DuplicateCheckMethod.entries.forEach { method ->
-                                                        DuplicateChoicePill(
-                                                            label = method.label,
-                                                            selected = config.checkMethod == method,
-                                                            onClick = { config = config.copy(checkMethod = method) }
-                                                        )
-                                                    }
-                                                }
+                                                FileToolScrollableChoicePillRow(
+                                                    options = DuplicateCheckMethod.entries,
+                                                    selectedOption = config.checkMethod,
+                                                    labelFor = { it.label },
+                                                    onSelect = { config = config.copy(checkMethod = it) }
+                                                )
                                                 if (config.checkMethod == DuplicateCheckMethod.HASH) {
                                                     Text(
                                                         text = "Hash",
@@ -890,18 +876,12 @@ fun DuplicateFinderScreen(
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         modifier = Modifier.padding(start = 2.dp, top = 2.dp)
                                                     )
-                                                    FlowRow(
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
-                                                        DuplicateHashAlgorithm.entries.forEach { algo ->
-                                                            DuplicateChoicePill(
-                                                                label = algo.label,
-                                                                selected = config.hashAlgorithm == algo,
-                                                                onClick = { config = config.copy(hashAlgorithm = algo) }
-                                                            )
-                                                        }
-                                                    }
+                                                    FileToolScrollableChoicePillRow(
+                                                        options = DuplicateHashAlgorithm.entries,
+                                                        selectedOption = config.hashAlgorithm,
+                                                        labelFor = { it.label },
+                                                        onSelect = { config = config.copy(hashAlgorithm = it) }
+                                                    )
                                                 }
                                             }
                                             KrokietScanMode.SIMILAR_IMAGES -> {
@@ -911,36 +891,24 @@ fun DuplicateFinderScreen(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.padding(start = 2.dp)
                                                 )
-                                                FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    ImageHashAlgorithm.entries.forEach { algo ->
-                                                        DuplicateChoicePill(
-                                                            label = algo.label,
-                                                            selected = config.imageHashAlgorithm == algo,
-                                                            onClick = { config = config.copy(imageHashAlgorithm = algo) }
-                                                        )
-                                                    }
-                                                }
+                                                FileToolScrollableChoicePillRow(
+                                                    options = ImageHashAlgorithm.entries,
+                                                    selectedOption = config.imageHashAlgorithm,
+                                                    labelFor = { it.label },
+                                                    onSelect = { config = config.copy(imageHashAlgorithm = it) }
+                                                )
                                                 Text(
                                                     text = "Threshold",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.padding(start = 2.dp, top = 2.dp)
                                                 )
-                                                FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    ImageSimilarityPreset.entries.forEach { preset ->
-                                                        DuplicateChoicePill(
-                                                            label = preset.label,
-                                                            selected = config.imageSimilarityPreset == preset,
-                                                            onClick = { config = config.copy(imageSimilarityPreset = preset) }
-                                                        )
-                                                    }
-                                                }
+                                                FileToolScrollableChoicePillRow(
+                                                    options = ImageSimilarityPreset.entries,
+                                                    selectedOption = config.imageSimilarityPreset,
+                                                    labelFor = { it.label },
+                                                    onSelect = { config = config.copy(imageSimilarityPreset = it) }
+                                                )
                                             }
                                             KrokietScanMode.SIMILAR_VIDEOS -> {
                                                 Text(
@@ -949,32 +917,20 @@ fun DuplicateFinderScreen(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.padding(start = 2.dp)
                                                 )
-                                                FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    ImageSimilarityPreset.entries.forEach { preset ->
-                                                        DuplicateChoicePill(
-                                                            label = preset.label,
-                                                            selected = config.imageSimilarityPreset == preset,
-                                                            onClick = { config = config.copy(imageSimilarityPreset = preset) }
-                                                        )
-                                                    }
-                                                }
+                                                FileToolScrollableChoicePillRow(
+                                                    options = ImageSimilarityPreset.entries,
+                                                    selectedOption = config.imageSimilarityPreset,
+                                                    labelFor = { it.label },
+                                                    onSelect = { config = config.copy(imageSimilarityPreset = it) }
+                                                )
                                             }
                                             KrokietScanMode.BIG_FILES -> {
-                                                FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    listOf(50, 100, 250, 500).forEach { limit ->
-                                                        DuplicateChoicePill(
-                                                            label = "Top $limit",
-                                                            selected = config.bigFilesLimit == limit,
-                                                            onClick = { config = config.copy(bigFilesLimit = limit) }
-                                                        )
-                                                    }
-                                                }
+                                                FileToolScrollableChoicePillRow(
+                                                    options = listOf(50, 100, 250, 500),
+                                                    selectedOption = config.bigFilesLimit,
+                                                    labelFor = { "Top $it" },
+                                                    onSelect = { config = config.copy(bigFilesLimit = it) }
+                                                )
                                             }
                                             else -> {
                                                 if (config.mode != KrokietScanMode.EMPTY_FILES) {
@@ -991,18 +947,12 @@ fun DuplicateFinderScreen(
                                                         1024L * 1024L to "1 MB",
                                                         10L * 1024L * 1024L to "10 MB"
                                                     )
-                                                    FlowRow(
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
-                                                        sizePresets.forEach { (bytes, label) ->
-                                                            DuplicateChoicePill(
-                                                                label = label,
-                                                                selected = config.minSizeBytes == bytes,
-                                                                onClick = { config = config.copy(minSizeBytes = bytes) }
-                                                            )
-                                                        }
-                                                    }
+                                                    FileToolScrollableChoicePillRow(
+                                                        options = sizePresets,
+                                                        selectedOption = sizePresets.firstOrNull { it.first == config.minSizeBytes },
+                                                        labelFor = { it.second },
+                                                        onSelect = { (bytes, _) -> config = config.copy(minSizeBytes = bytes) }
+                                                    )
                                                 }
                                             }
                                         }
@@ -1284,7 +1234,7 @@ fun DuplicateFinderScreen(
                                         }
                                     }
                                 }
-                                val resultPreviewSections = remember(displayedGroups, displayedFlat, config.mode, sortOption) {
+                                val resultPreviewSections = remember(displayedGroups, displayedFlatItems, config.mode, sortOption) {
                                     val result = ArrayList<FastScrollSection>()
                                     var lastLabel: String? = null
                                     if (config.mode.isGrouped) {
@@ -1311,7 +1261,7 @@ fun DuplicateFinderScreen(
                                             }
                                         }
                                     } else {
-                                        displayedFlat.forEachIndexed { idx, item ->
+                                        displayedFlatItems.forEachIndexed { idx, item ->
                                             val label = if (config.mode == KrokietScanMode.BIG_FILES) {
                                                 formatBytes(item.entry.sizeBytes)
                                             } else {
@@ -2174,7 +2124,7 @@ private fun SideBySideImageCompareDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DuplicateConfigBottomSheet(
     config: DuplicateScanConfig,
@@ -2256,18 +2206,12 @@ private fun DuplicateConfigBottomSheet(
                         1024L * 1024L to "1 MB",
                         10L * 1024L * 1024L to "10 MB"
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        sizePresets.forEach { (bytes, label) ->
-                            DuplicateChoicePill(
-                                label = label,
-                                selected = draftConfig.minSizeBytes == bytes,
-                                onClick = { syncDraft(draftConfig.copy(minSizeBytes = bytes)) }
-                            )
-                        }
-                    }
+                    FileToolScrollableChoicePillRow(
+                        options = sizePresets,
+                        selectedOption = sizePresets.firstOrNull { it.first == draftConfig.minSizeBytes },
+                        labelFor = { it.second },
+                        onSelect = { (bytes, _) -> syncDraft(draftConfig.copy(minSizeBytes = bytes)) }
+                    )
                     OutlinedTextField(
                         value = maxSizeMbText,
                         onValueChange = {
@@ -2301,18 +2245,12 @@ private fun DuplicateConfigBottomSheet(
                         FileCategory.ARCHIVES,
                         FileCategory.APKS
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        catOptions.forEach { cat ->
-                            DuplicateChoicePill(
-                                label = cat?.label ?: "All",
-                                selected = draftConfig.categoryFilter == cat,
-                                onClick = { syncDraft(draftConfig.copy(categoryFilter = cat)) }
-                            )
-                        }
-                    }
+                    FileToolScrollableChoicePillRow(
+                        options = catOptions,
+                        selectedOption = draftConfig.categoryFilter,
+                        labelFor = { it?.label ?: "All" },
+                        onSelect = { cat -> syncDraft(draftConfig.copy(categoryFilter = cat)) }
+                    )
                 }
             }
 

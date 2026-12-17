@@ -7,8 +7,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -120,7 +118,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.zip.Deflater
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FileConverterScreen(
     rootPath: String,
@@ -743,18 +740,12 @@ fun FileConverterScreen(
                                     }
                                 }
                             }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                compatibleTargets.forEach { fmt ->
-                                    ConverterChoicePill(
-                                        label = fmt.label,
-                                        selected = selectedFormat == fmt,
-                                        onClick = { selectedFormat = fmt }
-                                    )
-                                }
-                            }
+                            FileToolScrollableChoicePillRow(
+                                options = compatibleTargets,
+                                selectedOption = selectedFormat,
+                                labelFor = { it.label },
+                                onSelect = { selectedFormat = it }
+                            )
                         }
                     }
                 }
@@ -850,32 +841,6 @@ fun FileConverterScreen(
                 showFilePicker = false
             },
             onDismiss = { showFilePicker = false }
-        )
-    }
-}
-
-@Composable
-private fun ConverterChoicePill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = CircleShape,
-        color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
         )
     }
 }

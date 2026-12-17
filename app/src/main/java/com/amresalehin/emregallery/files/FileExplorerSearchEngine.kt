@@ -49,7 +49,7 @@ object FileExplorerSearchEngine {
     private const val LARGE_FILE_THRESHOLD_BYTES = 50L * 1024L * 1024L
     private const val RECENT_WINDOW_MILLIS = 7L * 24L * 60L * 60L * 1000L
 
-    private data class CompiledToken(
+    data class CompiledToken(
         val raw: String,
         val normalized: String,
         val negated: Boolean,
@@ -57,7 +57,7 @@ object FileExplorerSearchEngine {
         val globRegex: Regex?
     )
 
-    private data class CompiledBranch(
+    data class CompiledBranch(
         val tokens: List<CompiledToken>
     )
 

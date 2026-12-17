@@ -161,13 +161,13 @@ class FileContentSearchEngineTest {
         val simple = FileExplorerSearchEngine.compile("invoice 2026", FileSearchFilter())
         assertEquals("invoice* 2026*", FileExplorerSearchEngine.buildContentFtsExpression(simple))
 
-        val phrase = FileExplorerSearchEngine.compile(""tax return" -draft", FileSearchFilter())
-        assertEquals(""tax return" NOT draft*", FileExplorerSearchEngine.buildContentFtsExpression(phrase))
+        val phrase = FileExplorerSearchEngine.compile("\\"tax return\\" -draft", FileSearchFilter())
+        assertEquals("\\"tax return\\" NOT draft*", FileExplorerSearchEngine.buildContentFtsExpression(phrase))
 
         val orQuery = FileExplorerSearchEngine.compile("apollo | gemini", FileSearchFilter())
         assertEquals("apollo* OR gemini*", FileExplorerSearchEngine.buildContentFtsExpression(orQuery))
 
-        val regexQuery = FileExplorerSearchEngine.compile("inv\d+", FileSearchFilter(useRegex = true))
+        val regexQuery = FileExplorerSearchEngine.compile("inv\\d+", FileSearchFilter(useRegex = true))
         assertEquals(null, FileExplorerSearchEngine.buildContentFtsExpression(regexQuery))
     }
 }

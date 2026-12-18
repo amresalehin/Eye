@@ -423,12 +423,14 @@ class GanderDocumentController(
                     currentPage = message.n
                     totalPages = message.of
                     callbacks.onPageChanged(message.n, message.of)
+                    dispatchScrollMetrics(web)
                 }
                 is PortMessage.SearchCount -> {
                     callbacks.onSearchCount(message.at, message.total, message.done)
                 }
                 is PortMessage.Place -> {
                     currentPlace = Positions.Place(message.chapter, message.past)
+                    dispatchScrollMetrics(web)
                 }
                 is PortMessage.Contents -> {
                     val items = message.entries.mapIndexed { idx, entry ->

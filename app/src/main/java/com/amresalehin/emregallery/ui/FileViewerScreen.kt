@@ -1232,7 +1232,7 @@ private fun ZipBrowserContent(
     val archiveListState = rememberLazyListState()
     val archiveScope = rememberCoroutineScope()
     val showArchiveFastScroll = filteredEntries.size > 24
-    LaunchedEffect(filterQuery, filteredEntries.size) {
+    LaunchedEffect(entry.path, filterQuery, filteredEntries.size) {
         if (filteredEntries.isNotEmpty()) archiveListState.scrollToItem(0)
     }
     val totalCompressed = remember(entries) { entries.sumOf { it.compressedSize.coerceAtLeast(0L) } }
@@ -1409,7 +1409,10 @@ private fun ZipBrowserContent(
                         },
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .padding(vertical = 16.dp)
+                            .padding(
+                                top = 16.dp,
+                                bottom = contentPadding.calculateBottomPadding()
+                            )
                     )
                 }
                 }

@@ -353,7 +353,7 @@ internal fun DocumentViewerContent(
                 }
             }
         }
-    ) { _ ->
+    ) { contentPadding ->
         Box(modifier = Modifier.fillMaxSize()) {
             when {
                 resolvedUri == null -> {
@@ -426,7 +426,10 @@ internal fun DocumentViewerContent(
                     onSeek = controller::scrollToProgress,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(vertical = 16.dp)
+                        .padding(
+                            top = contentPadding.calculateTopPadding(),
+                            bottom = contentPadding.calculateBottomPadding()
+                        )
                 )
             }
 

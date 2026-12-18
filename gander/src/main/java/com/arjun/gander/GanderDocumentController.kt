@@ -42,6 +42,7 @@ interface GanderDocumentCallbacks {
     ) = Unit
 
     fun onPageChanged(currentPage: Int, totalPages: Int) = Unit
+    fun onScrollProgressChanged(progress: Float, fastScrollVisible: Boolean) = Unit
     fun onSearchCount(currentMatch: Int, totalMatches: Int, done: Boolean) = Unit
     fun onContentsReady(items: List<GanderOutlineItem>) = Unit
     fun onNightModeChanged(enabled: Boolean) = Unit
@@ -88,6 +89,10 @@ class GanderDocumentController(
     private var currentPage = 0
     private var totalPages = 0
     private var currentPlace: Positions.Place? = null
+    private var scrollMetricsEnabled = false
+    private var scrollThumbShown = false
+    private var lastReportedScrollProgress = -1f
+    private var lastReportedScrollVisibility = false
 
     /**
      * Creates a configured [WebView] suitable for hosting inside Compose `AndroidView`.
@@ -102,6 +107,10 @@ class GanderDocumentController(
             }
         }
         webView = web
+        web.setOnScrollChangeListener { _, _, _, _, _ -> dispatchScrollMetrics(web) }
+        web.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            dispatchScrollMetrics(web)
+        }
         return web
     }
 
@@ -132,6 +141,11 @@ class GanderDocumentController(
         totalPages = 0
         currentPlace = null
         positionKey = null
+        scrollMetricsEnabled = false
+        scrollThumbShown = false
+        lastReportedScrollProgress = -1f
+        lastReportedScrollVisibility = false
+        callbacks.onScrollProgressChanged(0f, false)
 
         val userAgent = web.settings.userAgentString
         val detectedInitial = FileKind.detect(ext.lowercase(), mime)
@@ -244,6 +258,10 @@ class GanderDocumentController(
     ) {
         currentKind = kind
         positionKey = key
+        scrollMetricsEnabled = kind != FileKind.IMAGE_WEB
+        scrollThumbShown = false
+        lastReportedScrollProgress = -1f
+        lastReportedScrollVisibility = false
         pageSearches = PageChannel.supported() && searchesInPage(kind, chromiumMajor)
 
         val night = if (kind.turnsOver) {
@@ -321,6 +339,7 @@ class GanderDocumentController(
                 if (PageChannel.handedTo(kind, pageSearches)) {
                     openChannel(view, topBarHeightDp, footRoomDp)
                 }
+                view.post { dispatchScrollMetrics(web) }
             }
 
             override fun onRenderProcessGone(
@@ -539,6 +558,49 @@ class GanderDocumentController(
         }
     }
 
+    /**
+     * Seeks the embedded document to a proportional vertical position while preserving its
+     * horizontal offset. This works for reflowed text, Office sheets/slides, and other long
+     * Gander pages whose natural navigation unit is a continuous scroll rather than a page.
+     */
+    fun scrollToProgress(progress: Float) {
+        if (destroyed || !scrollMetricsEnabled) return
+        val web = webView ?: return
+        val scrollable = (web.verticalRange() - web.verticalExtent()).coerceAtLeast(0)
+        if (scrollable <= 0) return
+        web.flingScroll(0, 0)
+        web.scrollTo(
+            web.scrollX,
+            (scrollable * progress.coerceIn(0f, 1f)).toInt().coerceIn(0, scrollable)
+        )
+        dispatchScrollMetrics(web)
+    }
+
+    private fun dispatchScrollMetrics(web: ScrollProbeWebView) {
+        if (destroyed || webView !== web || !scrollMetricsEnabled) return
+        val extent = web.verticalExtent()
+        if (extent <= 0) return
+
+        val range = web.verticalRange()
+        scrollThumbShown = thumbShown(range, extent, scrollThumbShown)
+        val scrollable = (range - extent).coerceAtLeast(0)
+        val progress = if (scrollable > 0) {
+            (web.verticalOffset().toFloat() / scrollable).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        // Quantizing to a tenth of a percent avoids a Compose state update for every pixel
+        // while retaining a stable, responsive readout on long Office documents.
+        val reportedProgress = (progress * 1000f).toInt() / 1000f
+        val changed = scrollThumbShown != lastReportedScrollVisibility ||
+            (scrollThumbShown && reportedProgress != lastReportedScrollProgress)
+        if (changed) {
+            lastReportedScrollVisibility = scrollThumbShown
+            lastReportedScrollProgress = reportedProgress
+            callbacks.onScrollProgressChanged(reportedProgress, scrollThumbShown)
+        }
+    }
+
     fun goToContentsEntry(index: Int) {
         if (destroyed || index < 0) return
         if (channel.isOpen) {
@@ -588,6 +650,7 @@ class GanderDocumentController(
         if (destroyed) return
         destroyed = true
 
+        scrollMetricsEnabled = false
         val key = positionKey
         val page = currentPage
         val total = totalPages

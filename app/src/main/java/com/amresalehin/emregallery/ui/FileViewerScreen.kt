@@ -448,7 +448,7 @@ private fun FloatingPillActionButton(
 }
 
 @Composable
-private fun FileViewerFastScrollRail(
+internal fun FileViewerFastScrollRail(
     progress: Float,
     indicatorLabel: (Float) -> String,
     onSeek: (Float) -> Unit,
@@ -1229,6 +1229,12 @@ private fun ZipBrowserContent(
         if (filterQuery.isBlank()) entries
         else entries.filter { it.name.contains(filterQuery.trim(), ignoreCase = true) }
     }
+    val archiveListState = rememberLazyListState()
+    val archiveScope = rememberCoroutineScope()
+    val showArchiveFastScroll = filteredEntries.size > 24
+    LaunchedEffect(filterQuery, filteredEntries.size) {
+        if (filteredEntries.isNotEmpty()) archiveListState.scrollToItem(0)
+    }
     val totalCompressed = remember(entries) { entries.sumOf { it.compressedSize.coerceAtLeast(0L) } }
     val totalUncompressed = remember(entries) { entries.sumOf { it.uncompressedSize.coerceAtLeast(0L) } }
 
@@ -1311,9 +1317,13 @@ private fun ZipBrowserContent(
                 !loading && filteredEntries.isEmpty() -> FileViewerStatePlaceholder(
                     emptyMessage = if (entries.isEmpty()) "Archive is empty." else "No entries match \"$filterQuery\"."
                 )
-                else -> LazyColumn(
-                    flingBehavior = rememberGalleryFlingBehavior(),
-                    modifier = Modifier.fillMaxSize(),
+                else -> Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = archiveListState,
+                        flingBehavior = rememberGalleryFlingBehavior(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(end = if (showArchiveFastScroll) 30.dp else 0.dp),
                     contentPadding = PaddingValues(
                         start = 14.dp,
                         end = 14.dp,
@@ -1379,6 +1389,29 @@ private fun ZipBrowserContent(
                             }
                         }
                     }
+                }
+                if (showArchiveFastScroll) {
+                    val progress = if (filteredEntries.size > 1) {
+                        archiveListState.firstVisibleItemIndex.toFloat() /
+                            (filteredEntries.size - 1).toFloat()
+                    } else 0f
+                    FileViewerFastScrollRail(
+                        progress = progress,
+                        indicatorLabel = { selected ->
+                            val index = ((selected * (filteredEntries.size - 1)).toInt() + 1)
+                                .coerceIn(1, filteredEntries.size)
+                            "Entry $index / ${filteredEntries.size}"
+                        },
+                        onSeek = { selected ->
+                            val target = (selected * (filteredEntries.size - 1)).toInt()
+                                .coerceIn(0, filteredEntries.lastIndex)
+                            archiveScope.launch { archiveListState.scrollToItem(target) }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(vertical = 16.dp)
+                    )
+                }
                 }
             }
         }

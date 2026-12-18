@@ -93,6 +93,8 @@ internal fun DocumentViewerContent(
 
     var currentPage by remember(entry.path) { mutableIntStateOf(0) }
     var totalPages by remember(entry.path) { mutableIntStateOf(0) }
+    var verticalScrollProgress by remember(entry.path) { mutableFloatStateOf(0f) }
+    var verticalFastScrollVisible by remember(entry.path) { mutableStateOf(false) }
     var nightMode by remember(entry.path) { mutableStateOf(false) }
     var outlineItems by remember(entry.path) { mutableStateOf<List<GanderOutlineItem>>(emptyList()) }
     var pageCovered by remember(entry.path) { mutableStateOf(false) }
@@ -135,6 +137,11 @@ internal fun DocumentViewerContent(
                 override fun onPageChanged(page: Int, total: Int) {
                     currentPage = page
                     totalPages = total
+                }
+
+                override fun onScrollProgressChanged(progress: Float, fastScrollVisible: Boolean) {
+                    verticalScrollProgress = progress
+                    verticalFastScrollVisible = fastScrollVisible
                 }
 
                 override fun onSearchCount(currentMatch: Int, totalMatches: Int, done: Boolean) {
@@ -370,7 +377,9 @@ internal fun DocumentViewerContent(
                 else -> {
                     key(entry.path, reloadNonce) {
                         AndroidView(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(end = if (verticalFastScrollVisible) 30.dp else 0.dp),
                             factory = { viewCtx ->
                                 controller.createWebView(viewCtx).apply {
                                     layoutParams = ViewGroup.LayoutParams(
@@ -397,6 +406,28 @@ internal fun DocumentViewerContent(
                         )
                     }
                 }
+            }
+
+            if (verticalFastScrollVisible && renderError == null && !pageCovered) {
+                FileViewerFastScrollRail(
+                    progress = verticalScrollProgress,
+                    indicatorLabel = { selected ->
+                        val percent = (selected * 100f).toInt().coerceIn(0, 100)
+                        when {
+                            isBook -> "$percent% · ${ext.uppercase(Locale.ROOT)}"
+                            totalPages > 1 -> {
+                                val page = ((selected * (totalPages - 1)).toInt() + 1)
+                                    .coerceIn(1, totalPages)
+                                "Page $page / $totalPages"
+                            }
+                            else -> "$percent%"
+                        }
+                    },
+                    onSeek = controller::scrollToProgress,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(vertical = 16.dp)
+                )
             }
 
             // Floating search pill directly beneath Emre Gallery's floating top bar

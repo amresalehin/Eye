@@ -25,6 +25,10 @@ fn store_engine(engine: Engine) {
     }
 }
 
+fn empty_jstring<'local>(env: &JNIEnv<'local>) -> JString<'local> {
+    env.new_string("").unwrap_or_else(|_| JString::default())
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_nativeInitFromFilterLists<
     'local,
@@ -50,7 +54,7 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
         .count();
 
     let mut filter_set = FilterSet::new(false);
-    filter_set.add_filter_list(&text, ParseOptions::default());
+    filter_set.add_filter_list(text, ParseOptions::default());
     let engine = Engine::new_with_filter_set(filter_set);
     store_engine(engine);
 
@@ -123,13 +127,16 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
         Err(_) => "other".to_string(),
     };
 
-    let req = match Request::new(&url_str, &source_str, &type_str) {
+    let req = match Request::new(&url_str, &source_str, &type_str, "GET") {
         Ok(r) => r,
         Err(_) => return JNI_FALSE,
     };
 
     let matched = match engine_arc.lock() {
-        Ok(engine) => engine.check_network_request(&req).matched,
+        Ok(engine) => {
+            let res = engine.check_network_request(&req);
+            res.filter.is_some() && (res.important || res.exception.is_none())
+        }
         Err(_) => false,
     };
 
@@ -144,16 +151,15 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
     _class: JClass<'local>,
     url: JString<'local>,
 ) -> JString<'local> {
-    let empty = || env.new_string("").unwrap_or_else(|_| JString::default());
     let Some(engine_arc) = current_engine() else {
-        return empty();
+        return empty_jstring(&env);
     };
     let url_str: String = match env.get_string(&url) {
         Ok(s) => s.into(),
-        Err(_) => return empty(),
+        Err(_) => return empty_jstring(&env),
     };
     if url_str.is_empty() {
-        return empty();
+        return empty_jstring(&env);
     }
 
     let selectors: Vec<String> = match engine_arc.lock() {
@@ -166,11 +172,11 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
                 .take(MAX_COSMETIC_SELECTORS)
                 .collect()
         }
-        Err(_) => return empty(),
+        Err(_) => return empty_jstring(&env),
     };
 
     if selectors.is_empty() {
-        return empty();
+        return empty_jstring(&env);
     }
 
     // Chunk selectors into safe CSS rule blocks (200 selectors per rule) so browsers

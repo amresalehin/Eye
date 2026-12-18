@@ -214,6 +214,9 @@ fun ViewerScreen(
     // Switching videos retains user's paused or playing intent.
     var sessionPlayIntent by remember { mutableStateOf(true) }
 
+    val isRemoteStream = remember(item.uri) {
+        com.amresalehin.emregallery.rclone.RcloneServeManager.isLocalStreamUri(item.uri)
+    }
     val isAudioItem = remember(item.uri, item.name, item.mimeType) {
         com.amresalehin.emregallery.data.MediaClassifier.isAudioMimeOrUri(item.mimeType, item.name.ifBlank { item.uri })
     }
@@ -733,7 +736,13 @@ fun ViewerScreen(
     }
 
     val shareMedia: () -> Unit = {
-        shareMediaItem(context, item)
+        if (isRemoteStream) {
+            coroutineScope.launch {
+                shareRemoteStreamMediaItem(context, item)
+            }
+        } else {
+            shareMediaItem(context, item)
+        }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -1089,6 +1098,8 @@ fun ViewerScreen(
                         onShare = shareMedia,
                         onToggleFavourite = onFavourite,
                         onMore = { showMore = true },
+                        showFavourite = !isRemoteStream,
+                        showMore = !isRemoteStream,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .graphicsLayer {
@@ -1173,7 +1184,7 @@ fun ViewerScreen(
                         )
                     }
 
-                    if (!isPlayableMedia && !videoState.isFullscreen && !isStoryMode) {
+                    if (!isPlayableMedia && !isRemoteStream && !videoState.isFullscreen && !isStoryMode) {
                         Row(
                             modifier = Modifier.padding(bottom = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1256,7 +1267,7 @@ fun ViewerScreen(
                         )
                     }
 
-                    if (!videoState.isFullscreen && !isStoryMode) {
+                    if (!isRemoteStream && !videoState.isFullscreen && !isStoryMode) {
                         ViewerBottomActionBar(
                             isBin = isBin,
                             isHidden = isHidden,
@@ -2312,6 +2323,52 @@ private fun shareMediaItem(context: Context, item: MediaItem) {
                 Intent(Intent.ACTION_SEND).apply {
                     type = item.mimeType ?: com.amresalehin.emregallery.data.MediaClassifier.resolveLocalMediaMimeType(item.name.ifBlank { item.uri }).mimeType
                     putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uri))
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                },
+                "Share media"
+            )
+        )
+    }
+}
+
+private suspend fun shareRemoteStreamMediaItem(context: Context, item: MediaItem) {
+    val cachedFile = withContext(Dispatchers.IO) {
+        runCatching {
+            val appContext = context.applicationContext ?: context
+            val shareDir = java.io.File(appContext.cacheDir, "rclone/open_cache/share").apply { mkdirs() }
+            val safeName = item.name.replace(Regex("""[/\\:*?"<>|]"""), "_").ifBlank { "shared_media" }
+            val outFile = java.io.File(shareDir, safeName)
+            val tmpFile = java.io.File(shareDir, "$safeName.part")
+            if (tmpFile.exists()) tmpFile.delete()
+            val conn = (java.net.URL(item.uri).openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 120_000
+                requestMethod = "GET"
+            }
+            try {
+                if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
+                conn.inputStream.use { input ->
+                    tmpFile.outputStream().use { output -> input.copyTo(output, 32 * 1024) }
+                }
+            } finally {
+                conn.disconnect()
+            }
+            if (!tmpFile.renameTo(outFile)) {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
+            }
+            outFile
+        }.getOrNull()
+    } ?: return
+
+    val shareUri = com.amresalehin.emregallery.files.FileExplorerHardening.safeGetShareableUri(context, cachedFile)
+        ?: return
+    runCatching {
+        context.startActivity(
+            Intent.createChooser(
+                Intent(Intent.ACTION_SEND).apply {
+                    type = item.mimeType ?: com.amresalehin.emregallery.data.MediaClassifier.resolveLocalMediaMimeType(item.name.ifBlank { cachedFile.name }).mimeType
+                    putExtra(Intent.EXTRA_STREAM, shareUri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 },
                 "Share media"

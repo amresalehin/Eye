@@ -49,15 +49,26 @@ data class RcloneEntry(
             return ext in IMAGE_EXTENSIONS
         }
 
+    val isAudio: Boolean
+        get() {
+            if (isDir) return false
+            if (mimeType.startsWith("audio/", ignoreCase = true)) return true
+            val ext = name.substringAfterLast('.', "").lowercase()
+            return ext in AUDIO_EXTENSIONS
+        }
+
     val isStreamableMedia: Boolean
-        get() = isVideo || isImage
+        get() = isVideo || isImage || isAudio
 
     companion object {
         private val VIDEO_EXTENSIONS = setOf(
-            "mp4", "mkv", "webm", "mov", "avi", "m4v", "3gp", "ts", "m2ts", "flv", "wmv"
+            "mp4", "mkv", "webm", "mov", "avi", "m4v", "3gp", "3g2", "ts", "m2ts", "flv", "wmv", "ogv", "mpeg", "mpg"
         )
         private val IMAGE_EXTENSIONS = setOf(
-            "jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "avif", "bmp", "dng", "tiff", "tif"
+            "jpg", "jpeg", "jfif", "png", "webp", "gif", "heic", "heif", "avif", "bmp", "dng", "tiff", "tif", "svg", "ico", "cr2", "nef", "arw"
+        )
+        private val AUDIO_EXTENSIONS = setOf(
+            "mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma", "amr", "mid", "midi"
         )
     }
 }

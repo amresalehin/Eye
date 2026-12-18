@@ -846,4 +846,57 @@ class RcloneEngineTest {
         assertFalse(lastOpt.getBoolean("noModTime"))
         assertTrue(lastOpt.getBoolean("noMimeType"))
     }
+
+    @Test
+    fun jsonNullFields_doNotBecomeLiteralNullStrings() {
+        val step = RcloneEngine.parseConfigStep(
+            """{"State":null,"Error":null,"Option":{"Name":"opt1","Help":null,"Type":null,"DefaultStr":null,"Default":null}}"""
+        )
+        assertTrue(step.isComplete)
+        assertEquals("", step.error)
+        assertEquals("", step.defaultValue)
+        assertEquals("string", step.optionType)
+
+        val job = RcloneEngine.parseJobStatus(
+            55L,
+            """{"id":55,"finished":true,"success":true,"error":null}"""
+        )
+        assertNull(job.error)
+
+        val oauth = RcloneEngine.parseOAuthStatus("""{"status":"stopped","authUrl":null}""")
+        assertNotNull(oauth)
+        assertFalse(oauth!!.running)
+        assertNull(oauth.authUrl)
+    }
+
+    @Test
+    fun extractOAuthCallbackError_detectsDeniedCallbackOnly() {
+        val authUrl = "http://127.0.0.1:53682/auth?state=abc123"
+        assertNull(RcloneEngine.extractOAuthCallbackError("http://127.0.0.1:53682/?code=xyz&state=abc123", authUrl))
+        assertEquals(
+            "access_denied",
+            RcloneEngine.extractOAuthCallbackError("http://127.0.0.1:53682/?error=access_denied&state=abc123", authUrl)
+        )
+        assertEquals(
+            "access_denied: User declined",
+            RcloneEngine.extractOAuthCallbackError(
+                "http://127.0.0.1:53682/?error=access_denied&error_description=User%20declined",
+                authUrl
+            )
+        )
+    }
+
+    @Test
+    fun deleteRemote_clearsFsCacheAfterDelete() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        val methods = mutableListOf<String>()
+        RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, _ ->
+            methods.add(method)
+            RcloneRpcResult(200, "{}")
+        }
+
+        assertTrue(RcloneEngine.deleteRemote(ctx, "old_remote").isSuccess)
+        assertTrue("config/delete" in methods)
+        assertTrue("fscache/clear" in methods)
+    }
 }

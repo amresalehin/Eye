@@ -14,8 +14,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -103,6 +107,11 @@ object RcloneEngine {
         val path: String
     )
 
+    private data class ListingRequestKey(
+        val cacheKey: DirCacheKey,
+        val includeModTime: Boolean
+    )
+
     private data class CachedDirEntries(
         val entries: List<RcloneEntry>,
         val fetchedAtMs: Long
@@ -114,7 +123,10 @@ object RcloneEngine {
     )
 
     private val directoryCache = ConcurrentHashMap<DirCacheKey, CachedDirEntries>()
-    private val inFlightListings = ConcurrentHashMap<DirCacheKey, CompletableDeferred<Result<List<RcloneEntry>>>>()
+    private val inFlightListings = ConcurrentHashMap<ListingRequestKey, CompletableDeferred<Result<List<RcloneEntry>>>>()
+
+    private fun JSONObject.optCleanString(key: String): String =
+        if (isNull(key)) "" else optString(key, "")
 
     @JvmOverloads
     fun isAvailable(context: Context? = null): Boolean = RcloneNativeBridge.isAvailable(context)
@@ -337,12 +349,23 @@ object RcloneEngine {
      * so non-media files (PDF, Office, audio, text, ZIP, APK, etc.) can be opened directly
      * without manually downloading them into user storage. Re-opening the same version is instant.
      */
+    fun isPreviewCachePath(context: Context, path: String): Boolean {
+        if (path.isBlank()) return false
+        return runCatching {
+            val appContext = context.applicationContext ?: context
+            val cacheRoot = File(appContext.cacheDir, "rclone/open_cache").canonicalPath
+            val target = File(path).canonicalPath
+            target == cacheRoot || target.startsWith("$cacheRoot${File.separator}")
+        }.getOrDefault(false)
+    }
+
     suspend fun openRemoteFileToPreviewCache(
         context: Context,
         remoteName: String,
-        entry: RcloneEntry
+        entry: RcloneEntry,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val appContext = context.applicationContext ?: context
             val cleanRemote = remoteName.trim().removeSuffix(":")
             val cleanPath = normalizeSubPath(entry.path)
@@ -352,11 +375,22 @@ object RcloneEngine {
             val entryDir = File(cacheRoot, keyHash).apply { mkdirs() }
             val targetFile = File(entryDir, safeName)
 
-            if (targetFile.isFile && targetFile.length() > 0L && (entry.size <= 0L || targetFile.length() == entry.size)) {
-                targetFile.setLastModified(System.currentTimeMillis())
-                return@runCatching targetFile
+            val now = System.currentTimeMillis()
+            val cacheAgeMs = (now - targetFile.lastModified()).coerceAtLeast(0L)
+            val hasTrustedVersion = entry.modTime.isNotBlank() && entry.size >= 0L
+            val isFreshCacheHit = targetFile.isFile && when {
+                hasTrustedVersion -> targetFile.length() == entry.size
+                entry.size > 0L -> targetFile.length() == entry.size && cacheAgeMs < 5L * 60_000L
+                else -> targetFile.length() > 0L && cacheAgeMs < 60_000L
+            }
+            if (isFreshCacheHit) {
+                targetFile.setLastModified(now)
+                val finalSize = targetFile.length()
+                onProgress?.invoke(finalSize, finalSize)
+                return@withContext Result.success(targetFile)
             }
 
+            currentCoroutineContext().ensureActive()
             val tmpFile = File(entryDir, "$safeName.part")
             if (tmpFile.exists()) tmpFile.delete()
 
@@ -364,32 +398,53 @@ object RcloneEngine {
             val server = RcloneServeManager.ensureHttpServer(appContext, cleanRemote).getOrNull()
             if (server != null) {
                 val streamUrl = RcloneServeManager.buildStreamUrl(server, cleanPath)
-                fetched = runCatching {
+                fetched = try {
                     val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 15_000
-                        readTimeout = 60_000
+                        readTimeout = 120_000
                         requestMethod = "GET"
                     }
                     try {
                         val code = conn.responseCode
                         if (code !in 200..299) error("HTTP $code")
+                        val contentLen = conn.contentLengthLong.takeIf { it > 0L } ?: entry.size.coerceAtLeast(0L)
+                        var downloaded = 0L
+                        var lastReportedBytes = 0L
+                        var lastReportedAt = 0L
+                        onProgress?.invoke(0L, contentLen)
                         BufferedInputStream(conn.inputStream, 32 * 1024).use { input ->
                             BufferedOutputStream(FileOutputStream(tmpFile), 32 * 1024).use { output ->
                                 val buf = ByteArray(32 * 1024)
                                 while (true) {
+                                    currentCoroutineContext().ensureActive()
                                     val n = input.read(buf)
                                     if (n < 0) break
                                     output.write(buf, 0, n)
+                                    downloaded += n
+                                    val tick = System.currentTimeMillis()
+                                    if (downloaded - lastReportedBytes >= 64 * 1024 || tick - lastReportedAt >= 100L) {
+                                        lastReportedBytes = downloaded
+                                        lastReportedAt = tick
+                                        onProgress?.invoke(downloaded, contentLen)
+                                    }
                                 }
                             }
                         }
+                        onProgress?.invoke(downloaded, contentLen.coerceAtLeast(downloaded))
                         true
                     } finally {
                         conn.disconnect()
                     }
-                }.getOrDefault(false)
+                } catch (ce: CancellationException) {
+                    tmpFile.delete()
+                    throw ce
+                } catch (_: Throwable) {
+                    tmpFile.delete()
+                    false
+                }
             }
 
+            currentCoroutineContext().ensureActive()
             if (!fetched) {
                 val copyRes = copyFile(
                     context = appContext,
@@ -401,12 +456,15 @@ object RcloneEngine {
                 )
                 if (copyRes.isFailure) {
                     tmpFile.delete()
-                    throw copyRes.exceptionOrNull() ?: IllegalStateException("Failed to open ${entry.name}")
+                    return@withContext Result.failure(
+                        copyRes.exceptionOrNull() ?: IllegalStateException("Failed to open ${entry.name}")
+                    )
                 }
             }
 
+            currentCoroutineContext().ensureActive()
             if (!tmpFile.isFile) {
-                error("Could not retrieve ${entry.name}")
+                return@withContext Result.failure(IllegalStateException("Could not retrieve ${entry.name}"))
             }
             if (!tmpFile.renameTo(targetFile)) {
                 tmpFile.copyTo(targetFile, overwrite = true)
@@ -414,12 +472,20 @@ object RcloneEngine {
             }
             targetFile.setLastModified(System.currentTimeMillis())
             pruneOpenPreviewCache(cacheRoot, keepFile = targetFile)
-            targetFile
+            Result.success(targetFile)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 
     private fun pruneOpenPreviewCache(cacheRoot: File, keepFile: File) {
         runCatching {
+            val stalePartCutoff = System.currentTimeMillis() - 10L * 60_000L
+            cacheRoot.walkTopDown()
+                .filter { it.isFile && it.name.endsWith(".part") && it.lastModified() < stalePartCutoff }
+                .forEach { it.delete() }
             val allFiles = cacheRoot.walkTopDown()
                 .filter { it.isFile && !it.name.endsWith(".part") }
                 .toList()
@@ -527,7 +593,7 @@ object RcloneEngine {
 
     fun extractErrorMessage(result: RcloneRpcResult): String {
         val parsed = runCatching { JSONObject(result.output) }.getOrNull()
-        val err = parsed?.optString("error")?.takeIf { it.isNotBlank() }
+        val err = parsed?.optCleanString("error")?.takeIf { it.isNotBlank() }
         return err ?: "Rclone RPC failed (HTTP ${result.status})"
     }
 
@@ -635,9 +701,9 @@ object RcloneEngine {
 
     internal fun parseOAuthStatus(json: String): RcloneOAuthStatus? = runCatching {
         val obj = JSONObject(json)
-        val status = obj.optString("status").trim()
+        val status = obj.optCleanString("status").trim()
         val running = status.equals("running", ignoreCase = true)
-        val authUrl = obj.optString("authUrl").trim().takeIf { it.isNotBlank() }
+        val authUrl = obj.optCleanString("authUrl").trim().takeIf { it.isNotBlank() }
         RcloneOAuthStatus(running = running, authUrl = authUrl)
     }.getOrNull()
 
@@ -745,22 +811,35 @@ object RcloneEngine {
     }
 
     /**
-     * Checks whether Rclone has already persisted a non-empty OAuth `token` for [name]
-     * via `config/get` (falling back to scanning `rclone.conf` on disk).
+     * Returns the OAuth error description/code when [url] is a loopback OAuth callback carrying
+     * an `error` query parameter (such as `access_denied`), or `null` otherwise.
      */
-    suspend fun hasRemoteToken(context: Context, name: String): Boolean {
+    fun extractOAuthCallbackError(url: String, expectedAuthUrl: String? = null): String? {
+        if (!isOAuthLoopbackCallbackUrl(url, expectedAuthUrl)) return null
+        val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return null
+        val err = parsed.getQueryParameter("error")?.trim().orEmpty()
+        if (err.isEmpty()) return null
+        val desc = parsed.getQueryParameter("error_description")?.trim().orEmpty()
+        return if (desc.isNotEmpty()) "$err: $desc" else err
+    }
+
+    /**
+     * Reads the current non-empty OAuth `token` value for [name] via `config/get`
+     * (falling back to scanning `rclone.conf` on disk), or `null` if none is stored.
+     */
+    suspend fun getRemoteToken(context: Context, name: String): String? {
         val cleanName = name.trim()
-        if (cleanName.isEmpty()) return false
+        if (cleanName.isEmpty()) return null
         val payload = JSONObject().put("name", cleanName)
         val res = runCatching { RcloneNativeBridge.rpc(context, "config/get", payload.toString()) }.getOrNull()
         if (res != null && res.isSuccess) {
-            val token = runCatching { JSONObject(res.output).optString("token") }.getOrNull()?.trim().orEmpty()
+            val token = runCatching { JSONObject(res.output).optCleanString("token") }.getOrNull()?.trim().orEmpty()
             if (token.isNotEmpty() && token != "{}" && token != "null") {
-                return true
+                return token
             }
         }
         val configText = readConfigText(context)
-        if (configText.isBlank()) return false
+        if (configText.isBlank()) return null
         var inTargetSection = false
         for (rawLine in configText.lineSequence()) {
             val line = rawLine.trim()
@@ -776,13 +855,20 @@ object RcloneEngine {
                         value != "{}" &&
                         value != "null"
                     ) {
-                        return true
+                        return value
                     }
                 }
             }
         }
-        return false
+        return null
     }
+
+    /**
+     * Checks whether Rclone has already persisted a non-empty OAuth `token` for [name]
+     * via `config/get` (falling back to scanning `rclone.conf` on disk).
+     */
+    suspend fun hasRemoteToken(context: Context, name: String): Boolean =
+        getRemoteToken(context, name) != null
 
     /**
      * Executes Rclone's local loopback OAuth flow (`config_is_local = true`) asynchronously,
@@ -799,10 +885,15 @@ object RcloneEngine {
         state: String,
         onOpenAuthUrl: (String) -> Unit,
         hasCallbackCompleted: () -> Boolean = { false },
+        previousToken: String? = null,
         pollIntervalMs: Long = 150L,
         timeoutMs: Long = 180_000L,
         postCallbackGraceMs: Long = 1_500L
     ): Result<RcloneConfigStep> {
+        suspend fun hasFreshToken(): Boolean {
+            val current = getRemoteToken(context, name.trim()) ?: return false
+            return previousToken == null || current != previousToken
+        }
         // Ensure any previous cancelled OAuth listener on 127.0.0.1:53682 is stopped first
         runCatching { stopOAuthServer(context) }
         RcloneNativeBridge.consumeCapturedAuthUrl()
@@ -869,8 +960,8 @@ object RcloneEngine {
                     }
                     if (statusRes.isFailure) {
                         // Async RC jobs can expire after job_expire_duration (60s) while the user
-                        // completes sign-in; recover cleanly if Rclone already persisted the token.
-                        if (hasRemoteToken(context, cleanName)) {
+                        // completes sign-in; recover cleanly if Rclone already persisted a fresh token.
+                        if (hasFreshToken()) {
                             reloadConfig(context)
                             return Result.success(RcloneConfigStep(state = ""))
                         }
@@ -890,7 +981,7 @@ object RcloneEngine {
                             (now - oauthServerStoppedAtMs) >= postCallbackGraceMs
                         val callbackReady = callbackSeenAtMs > 0L &&
                             (now - callbackSeenAtMs) >= (postCallbackGraceMs + 1_000L)
-                        if ((oauthStopReady || callbackReady) && hasRemoteToken(context, cleanName)) {
+                        if ((oauthStopReady || callbackReady) && hasFreshToken()) {
                             val finalCheck = getJobStatus(context, jobId).getOrNull()
                             if (finalCheck != null && finalCheck.finished) {
                                 return if (finalCheck.success) {
@@ -921,8 +1012,8 @@ object RcloneEngine {
 
     internal fun parseConfigStep(json: String): RcloneConfigStep {
         val obj = runCatching { JSONObject(json) }.getOrNull() ?: return RcloneConfigStep(state = "")
-        val state = obj.optString("State").trim()
-        val error = obj.optString("Error").trim()
+        val state = obj.optCleanString("State").trim()
+        val error = obj.optCleanString("Error").trim()
         val opt = obj.optJSONObject("Option")
         val examples = mutableListOf<RcloneConfigExample>()
         val exArr = opt?.optJSONArray("Examples")
@@ -931,19 +1022,22 @@ object RcloneEngine {
                 val ex = exArr.optJSONObject(i) ?: continue
                 examples.add(
                     RcloneConfigExample(
-                        value = ex.optString("Value"),
-                        help = ex.optString("Help")
+                        value = ex.optCleanString("Value"),
+                        help = ex.optCleanString("Help")
                     )
                 )
             }
         }
+        val rawDefault = opt?.let {
+            if (it.isNull("Default")) "" else it.opt("Default")?.toString().orEmpty()
+        }.orEmpty()
         return RcloneConfigStep(
             state = state,
-            optionName = opt?.optString("Name").orEmpty(),
-            optionHelp = opt?.optString("Help").orEmpty(),
-            optionType = opt?.optString("Type").orEmpty().ifBlank { "string" },
-            defaultValue = opt?.optString("DefaultStr").orEmpty()
-                .ifBlank { opt?.opt("Default")?.toString().orEmpty() },
+            optionName = opt?.optCleanString("Name").orEmpty(),
+            optionHelp = opt?.optCleanString("Help").orEmpty(),
+            optionType = opt?.optCleanString("Type").orEmpty().ifBlank { "string" },
+            defaultValue = opt?.optCleanString("DefaultStr").orEmpty()
+                .ifBlank { rawDefault },
             examples = examples,
             error = error,
             exclusive = opt?.optBoolean("Exclusive", false) ?: false,
@@ -964,7 +1058,7 @@ object RcloneEngine {
         val keys = obj.keys()
         while (keys.hasNext()) {
             val k = keys.next()
-            val v = obj.optString(k)
+            val v = obj.optCleanString(k)
             if (k != "type" && k != "token") {
                 map[k] = v
             }
@@ -1055,8 +1149,10 @@ object RcloneEngine {
         }
         val res = RcloneNativeBridge.rpc(context, "operations/movefile", payload.toString())
         return if (res.isSuccess) {
-            invalidateDirectoryCache(srcFs, normalizeSubPath(srcRemote).substringBeforeLast('/', ""), context)
-            invalidateDirectoryCache(dstFs, normalizeSubPath(dstRemote).substringBeforeLast('/', ""), context)
+            val srcRemoteName = srcFs.substringBefore(':')
+            val dstRemoteName = dstFs.substringBefore(':')
+            invalidateDirectoryCache(srcRemoteName, normalizeSubPath(srcRemote).substringBeforeLast('/', ""), context)
+            invalidateDirectoryCache(dstRemoteName, normalizeSubPath(dstRemote).substringBeforeLast('/', ""), context)
             Result.success(Unit)
         } else {
             Result.failure(IllegalStateException(extractErrorMessage(res)))
@@ -1076,7 +1172,7 @@ object RcloneEngine {
         if (!res.isSuccess) {
             return Result.failure(IllegalStateException(extractErrorMessage(res)))
         }
-        val url = runCatching { JSONObject(res.output).optString("url") }.getOrDefault("").trim()
+        val url = runCatching { JSONObject(res.output).optCleanString("url") }.getOrDefault("").trim()
         return if (url.isNotBlank()) Result.success(url)
         else Result.failure(IllegalStateException("Remote did not return a public link"))
     }
@@ -1143,6 +1239,7 @@ object RcloneEngine {
         val res = RcloneNativeBridge.rpc(context, "config/delete", payload.toString())
         return if (res.isSuccess) {
             invalidateDirectoryCache(name, context = context)
+            runCatching { RcloneNativeBridge.rpc(context, "fscache/clear", "{}") }
             Result.success(Unit)
         } else {
             Result.failure(IllegalStateException(extractErrorMessage(res)))
@@ -1157,21 +1254,32 @@ object RcloneEngine {
         includeModTime: Boolean = false
     ): Result<List<RcloneEntry>> {
         val key = cacheKey(remoteName, remotePath)
+        val reqKey = ListingRequestKey(key, includeModTime)
         if (!forceRefresh) {
             val cached = getCachedEntries(key.remoteName, key.path)
             if (cached != null && cached.isFresh && (!includeModTime || cached.entries.none { !it.isDir && it.modTime.isBlank() })) {
                 return Result.success(cached.entries)
             }
-            inFlightListings[key]?.let { existing ->
-                return existing.await()
+            inFlightListings[reqKey]?.let { existing ->
+                try {
+                    return existing.await()
+                } catch (ce: CancellationException) {
+                    if (!coroutineContext.isActive) throw ce
+                    // Leader coroutine (e.g. background prefetch) was cancelled; fall through to fetch directly.
+                }
             }
         }
 
         val deferred = CompletableDeferred<Result<List<RcloneEntry>>>()
         if (!forceRefresh) {
-            val raced = inFlightListings.putIfAbsent(key, deferred)
+            val raced = inFlightListings.putIfAbsent(reqKey, deferred)
             if (raced != null) {
-                return raced.await()
+                try {
+                    return raced.await()
+                } catch (ce: CancellationException) {
+                    if (!coroutineContext.isActive) throw ce
+                    // Leader cancelled while racing; continue with our own request below.
+                }
             }
         }
 
@@ -1200,7 +1308,7 @@ object RcloneEngine {
             }
         } catch (ce: CancellationException) {
             if (!forceRefresh) {
-                inFlightListings.remove(key, deferred)
+                inFlightListings.remove(reqKey, deferred)
             }
             deferred.cancel(ce)
             throw ce
@@ -1208,7 +1316,7 @@ object RcloneEngine {
             Result.failure(t)
         } finally {
             if (!forceRefresh) {
-                inFlightListings.remove(key, deferred)
+                inFlightListings.remove(reqKey, deferred)
             }
         }
         deferred.complete(result)
@@ -1504,8 +1612,8 @@ object RcloneEngine {
             return Result.failure(IllegalStateException(extractErrorMessage(res)))
         }
         val obj = runCatching { JSONObject(res.output) }.getOrNull()
-        val id = obj?.optString("id").orEmpty()
-        val boundAddr = obj?.optString("addr").orEmpty()
+        val id = obj?.optCleanString("id").orEmpty()
+        val boundAddr = obj?.optCleanString("addr").orEmpty()
         if (id.isBlank() || boundAddr.isBlank()) {
             return Result.failure(IllegalStateException("serve/start returned incomplete server info"))
         }
@@ -1536,11 +1644,11 @@ object RcloneEngine {
         val out = ArrayList<RcloneServeInstance>(arr.length())
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
-            val id = item.optString("id")
-            val addr = item.optString("addr")
+            val id = item.optCleanString("id")
+            val addr = item.optCleanString("addr")
             val params = item.optJSONObject("params")
-            val fs = params?.optString("fs").orEmpty().removeSuffix(":")
-            val type = params?.optString("type").orEmpty().ifBlank { "http" }
+            val fs = params?.optCleanString("fs").orEmpty().removeSuffix(":")
+            val type = params?.optCleanString("type").orEmpty().ifBlank { "http" }
             if (id.isNotBlank() && addr.isNotBlank()) {
                 out.add(RcloneServeInstance(id = id, remoteName = fs, addr = addr, type = type))
             }
@@ -1569,7 +1677,7 @@ object RcloneEngine {
             jobId = obj.optLong("id", jobId),
             finished = obj.optBoolean("finished", false),
             success = obj.optBoolean("success", false),
-            error = obj.optString("error").takeIf { it.isNotBlank() },
+            error = obj.optCleanString("error").takeIf { it.isNotBlank() },
             durationSec = obj.optDouble("duration", 0.0),
             outputJson = outputObj?.toString()
         )
@@ -1796,12 +1904,14 @@ object RcloneEngine {
                 val mergedTasks = if (merge) {
                     val existing = loadSavedTasks(context)
                     val existingIds = existing.map { it.id }.toSet()
-                    existing + incomingTasks.filterNot { it.id in existingIds }
+                    val added = incomingTasks.filterNot { it.id in existingIds }
+                    importedTasks = added.size
+                    existing + added
                 } else {
+                    importedTasks = incomingTasks.size
                     incomingTasks
                 }
                 saveTasks(context, mergedTasks)
-                importedTasks = incomingTasks.size
             }
 
             RcloneImportSummary(
@@ -1813,10 +1923,15 @@ object RcloneEngine {
         }
     }
 
+    private fun openWritableStream(context: Context, uri: Uri) =
+        runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+            ?: context.contentResolver.openOutputStream(uri, "w")
+            ?: context.contentResolver.openOutputStream(uri)
+
     suspend fun exportConfigToUri(context: Context, uri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val conf = readConfigText(context)
-            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+            openWritableStream(context, uri)?.use { out ->
                 out.write(conf.toByteArray(Charsets.UTF_8))
             } ?: error("Could not open destination file")
         }
@@ -1827,7 +1942,7 @@ object RcloneEngine {
             val conf = readConfigText(context)
             val tasks = loadSavedTasks(context)
             val zipBytes = buildBackupZipBytes(conf, tasks)
-            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+            openWritableStream(context, uri)?.use { out ->
                 out.write(zipBytes)
             } ?: error("Could not open destination file")
         }

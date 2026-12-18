@@ -96,6 +96,8 @@ fun ViewerTopAppBar(
     onShare: () -> Unit,
     onToggleFavourite: () -> Unit,
     onMore: () -> Unit,
+    showFavourite: Boolean = true,
+    showMore: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -108,12 +110,16 @@ fun ViewerTopAppBar(
         ViewerButton(Icons.Default.ArrowBack, "Back", onBack)
         Spacer(Modifier.weight(1f))
         ViewerButton(Icons.Default.Share, "Share", onShare)
-        ViewerButton(
-            icon = if (isFavourite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-            label = "Favourite",
-            onClick = onToggleFavourite
-        )
-        ViewerButton(Icons.Default.MoreVert, "More", onMore)
+        if (showFavourite) {
+            ViewerButton(
+                icon = if (isFavourite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                label = "Favourite",
+                onClick = onToggleFavourite
+            )
+        }
+        if (showMore) {
+            ViewerButton(Icons.Default.MoreVert, "More", onMore)
+        }
     }
 }
 

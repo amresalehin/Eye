@@ -56,14 +56,31 @@ object RcloneServeManager {
         _servers.value = emptyMap()
     }
 
+    fun isLocalStreamUri(uri: String): Boolean {
+        val lower = uri.trim().lowercase()
+        return lower.startsWith("http://127.0.0.1:") || lower.startsWith("http://localhost:")
+    }
+
     fun buildStreamUrl(instance: RcloneServeInstance, entryPath: String): String {
         val cleanPath = RcloneEngine.normalizeSubPath(entryPath)
         val encodedPath = cleanPath
             .split('/')
             .filter { it.isNotEmpty() }
             .joinToString("/") { segment -> Uri.encode(segment) }
-        val hostPort = instance.addr.removePrefix("http://").removeSuffix("/")
+        val hostPort = instance.addr
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .removeSuffix("/")
         return "http://$hostPort/$encodedPath"
+    }
+
+    private fun stableId64(key: String): Long {
+        var h = -3750763034362895579L // FNV-1a 64-bit offset basis
+        for (ch in key) {
+            h = h xor ch.code.toLong()
+            h *= 1099511628211L
+        }
+        return h
     }
 
     fun toStreamMediaItem(instance: RcloneServeInstance, entry: RcloneEntry): MediaItem {
@@ -71,10 +88,14 @@ object RcloneServeManager {
         val modMillis = parseModTimeMillis(entry.modTime)
         val modSec = (modMillis / 1000L).coerceAtLeast(0L)
         val resolvedMime = entry.mimeType.ifBlank {
-            if (entry.isVideo) "video/*" else "image/*"
+            when {
+                entry.isVideo -> "video/*"
+                entry.isAudio -> "audio/*"
+                else -> "image/*"
+            }
         }
         return MediaItem(
-            id = "rclone:${instance.remoteName}:${entry.path}".hashCode().toLong(),
+            id = stableId64("rclone:${instance.remoteName}:${entry.path}"),
             uri = streamUrl,
             name = entry.name,
             mimeType = resolvedMime,

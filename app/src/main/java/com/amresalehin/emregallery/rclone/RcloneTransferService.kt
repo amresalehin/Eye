@@ -30,14 +30,21 @@ class RcloneTransferService : Service() {
         super.onCreate()
         AppNotifications.ensureChannels(this)
         val initial = buildNotification(RcloneTransferManager.state.value)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                initial,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, initial)
+        val started = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    initial,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, initial)
+            }
+            true
+        }.getOrDefault(false)
+        if (!started) {
+            stopSelf()
+            return
         }
 
         serviceScope.launch {
@@ -56,6 +63,9 @@ class RcloneTransferService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL_RCLONE_TRANSFER) {
             RcloneTransferManager.cancelActiveJob(this)
+        }
+        if (RcloneTransferManager.state.value.activeTransfer == null) {
+            stopSelf()
         }
         return START_NOT_STICKY
     }

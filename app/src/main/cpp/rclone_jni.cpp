@@ -62,6 +62,7 @@ void startStdioCaptureOnce() {
     }
     int pipeFds[2];
     if (pipe(pipeFds) != 0) {
+        g_log_pipe_started.store(false, std::memory_order_release);
         LOGE("Failed to create stdio pipe for rclone OAuth URL capture");
         return;
     }
@@ -206,18 +207,19 @@ Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeConsumeAuthUrl(
 }
 
 /**
- * Binary-safe RPC transport returning `[4-byte big-endian HTTP status][raw UTF-8 JSON bytes]`.
- * Avoids ART's `NewStringUTF` Modified-UTF-8 crash on 4-byte UTF-8 characters (emojis, rare CJK)
- * and eliminates intermediate C++ std::string copies on large folder listings.
+ * Binary-safe RPC transport accepting raw UTF-8 JSON input bytes and returning
+ * `[4-byte big-endian HTTP status][raw UTF-8 JSON bytes]`.
+ * Avoids ART's Modified-UTF-8 corruption/abort in both directions on 4-byte UTF-8 characters
+ * (emojis, supplementary CJK) and eliminates intermediate std::string copies on large listings.
  */
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeRpcBytes(
     JNIEnv* env,
     jclass /* clazz */,
     jstring jMethod,
-    jstring jInput
+    jbyteArray jInputBytes
 ) {
-    if (!jMethod || !jInput) {
+    if (!jMethod || !jInputBytes) {
         const char* err = "{\"error\":\"null rpc arguments\"}";
         return packRpcBytes(env, 400, err, std::strlen(err));
     }
@@ -225,11 +227,27 @@ Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeRpcBytes(
     ensureRcloneInitialized();
 
     const char* cMethod = env->GetStringUTFChars(jMethod, nullptr);
-    const char* cInput = env->GetStringUTFChars(jInput, nullptr);
     std::string methodStr(cMethod ? cMethod : "");
-    std::string inputStr(cInput ? cInput : "{}");
     if (cMethod) env->ReleaseStringUTFChars(jMethod, cMethod);
-    if (cInput) env->ReleaseStringUTFChars(jInput, cInput);
+
+    const jsize inputLen = env->GetArrayLength(jInputBytes);
+    std::string inputStr;
+    if (inputLen > 0) {
+        inputStr.resize(static_cast<size_t>(inputLen));
+        env->GetByteArrayRegion(
+            jInputBytes,
+            0,
+            inputLen,
+            reinterpret_cast<jbyte*>(&inputStr[0])
+        );
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            const char* err = "{\"error\":\"failed to read rpc input bytes\"}";
+            return packRpcBytes(env, 400, err, std::strlen(err));
+        }
+    } else {
+        inputStr = "{}";
+    }
 
     struct RcloneRPCResult rpcRes = RcloneRPC(
         const_cast<char*>(methodStr.c_str()),
@@ -287,19 +305,29 @@ Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeRpc(
     env->SetObjectArrayElement(resultArray, 0, env->NewStringUTF(statusStr.c_str()));
 
     if (rpcRes.Output) {
+        constexpr size_t kMaxPayloadBytes = 256u * 1024u * 1024u;
         const size_t len = std::strlen(rpcRes.Output);
-        jbyteArray bytes = env->NewByteArray(static_cast<jsize>(len));
-        jclass strCls = env->FindClass("java/lang/String");
-        jmethodID strCtor = strCls ? env->GetMethodID(strCls, "<init>", "([BLjava/lang/String;)V") : nullptr;
+        jbyteArray bytes = (len <= kMaxPayloadBytes) ? env->NewByteArray(static_cast<jsize>(len)) : nullptr;
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            bytes = nullptr;
+        }
+        jmethodID strCtor = env->GetMethodID(stringClass, "<init>", "([BLjava/lang/String;)V");
         if (bytes && strCtor) {
             env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(len), reinterpret_cast<const jbyte*>(rpcRes.Output));
             jstring utf8 = env->NewStringUTF("UTF-8");
-            jstring jOut = static_cast<jstring>(env->NewObject(strCls, strCtor, bytes, utf8));
-            env->SetObjectArrayElement(resultArray, 1, jOut);
-            env->DeleteLocalRef(utf8);
-            env->DeleteLocalRef(jOut);
+            jstring jOut = static_cast<jstring>(env->NewObject(stringClass, strCtor, bytes, utf8));
+            if (jOut && !env->ExceptionCheck()) {
+                env->SetObjectArrayElement(resultArray, 1, jOut);
+            } else {
+                env->ExceptionClear();
+                env->SetObjectArrayElement(resultArray, 1, env->NewStringUTF("{}"));
+            }
+            if (utf8) env->DeleteLocalRef(utf8);
+            if (jOut) env->DeleteLocalRef(jOut);
             env->DeleteLocalRef(bytes);
         } else {
+            if (bytes) env->DeleteLocalRef(bytes);
             env->SetObjectArrayElement(resultArray, 1, env->NewStringUTF("{}"));
         }
         RcloneFreeString(rpcRes.Output);

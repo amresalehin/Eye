@@ -70,7 +70,7 @@ object RcloneNativeBridge {
     private external fun nativeConsumeAuthUrl(): String?
 
     @JvmStatic
-    private external fun nativeRpcBytes(method: String, inputJson: String): ByteArray?
+    private external fun nativeRpcBytes(method: String, inputBytes: ByteArray): ByteArray?
 
     @JvmStatic
     private external fun nativeRpc(method: String, inputJson: String): Array<String>?
@@ -170,7 +170,7 @@ object RcloneNativeBridge {
             // Explicitly bind our persistent rclone.conf path immediately after init so
             // saved remotes are loaded on every fresh launch before the first RPC runs.
             val setPathPayload = JSONObject().put("path", dirs.confFile.absolutePath).toString()
-            runCatching { nativeRpcBytes("config/setpath", setPathPayload) }
+            runCatching { nativeRpcBytes("config/setpath", setPathPayload.toByteArray(Charsets.UTF_8)) }
 
             // Tune global rclone options for fast GUI-style cloud browsing:
             // - UseServerModTime avoids per-object HEAD requests on S3/B2/HTTP/Swift listings
@@ -190,7 +190,7 @@ object RcloneNativeBridge {
                 perfOptions.forEach { (k, v) -> put(k, v) }
             }
             val batchedRes = runCatching {
-                nativeRpcBytes("options/set", JSONObject().put("main", batchedMain).toString())
+                nativeRpcBytes("options/set", JSONObject().put("main", batchedMain).toString().toByteArray(Charsets.UTF_8))
             }.getOrNull()
             val batchedOk = batchedRes != null && batchedRes.size >= 4 && (
                 (((batchedRes[0].toInt() and 0xFF) shl 24) or
@@ -202,7 +202,7 @@ object RcloneNativeBridge {
                 perfOptions.forEach { (k, v) ->
                     runCatching {
                         val single = JSONObject().put("main", JSONObject().put(k, v)).toString()
-                        nativeRpcBytes("options/set", single)
+                        nativeRpcBytes("options/set", single.toByteArray(Charsets.UTF_8))
                     }
                 }
             }
@@ -214,7 +214,7 @@ object RcloneNativeBridge {
 
     fun consumeCapturedAuthUrl(): String? {
         testAuthUrlProvider?.let { return it.invoke() }
-        if (!isNativeLibraryLoaded()) return null
+        if (!nativeLoaded) return null
         return runCatching { nativeConsumeAuthUrl() }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
@@ -237,7 +237,7 @@ object RcloneNativeBridge {
                 outputBytes = """{"error":"libemre_rclone.so is not loaded in this build"}""".toByteArray(Charsets.UTF_8)
             )
         }
-        val packed = runCatching { nativeRpcBytes(method, inputJson) }.getOrNull()
+        val packed = runCatching { nativeRpcBytes(method, inputJson.toByteArray(Charsets.UTF_8)) }.getOrNull()
         if (packed == null || packed.size < 4) {
             return@withContext RcloneRpcBytesResult(
                 status = 500,

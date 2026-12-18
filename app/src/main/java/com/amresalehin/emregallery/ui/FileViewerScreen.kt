@@ -78,6 +78,7 @@ import com.amresalehin.emregallery.files.HexChunk
 import com.amresalehin.emregallery.files.PdfDocumentSession
 import com.amresalehin.emregallery.files.TextFileChunk
 import com.amresalehin.emregallery.files.UniversalFilePreviewEngine
+import com.amresalehin.emregallery.rclone.RcloneEngine
 import com.amresalehin.emregallery.files.ZipEntryInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -120,6 +121,7 @@ fun FileViewerScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val entry = request.entry
+    val isRclonePreviewCache = remember(entry.path) { RcloneEngine.isPreviewCachePath(context, entry.path) }
     var activeMode by remember(request) { mutableStateOf(request.mode) }
 
     val openExternal: () -> Unit = {
@@ -172,7 +174,11 @@ fun FileViewerScreen(
             entry = entry,
             onBack = onBack,
             onExtractAll = { onDone ->
-                val destDir = File(entry.path).parent ?: FileExplorerEngine.primaryStorageRootPath()
+                val destDir = if (isRclonePreviewCache) {
+                    File(FileExplorerEngine.primaryStorageRootPath(), "Download/Rclone/Extracted").apply { mkdirs() }.absolutePath
+                } else {
+                    File(entry.path).parent ?: FileExplorerEngine.primaryStorageRootPath()
+                }
                 scope.launch {
                     val res = withContext(Dispatchers.IO) { FileExplorerEngine.extractZip(entry.path, destDir) }
                     onDone()
@@ -181,7 +187,11 @@ fun FileViewerScreen(
                 }
             },
             onExtractEntry = { entryName, onDone ->
-                val destDir = File(entry.path).parent ?: FileExplorerEngine.primaryStorageRootPath()
+                val destDir = if (isRclonePreviewCache) {
+                    File(FileExplorerEngine.primaryStorageRootPath(), "Download/Rclone/Extracted").apply { mkdirs() }.absolutePath
+                } else {
+                    File(entry.path).parent ?: FileExplorerEngine.primaryStorageRootPath()
+                }
                 scope.launch {
                     val res = withContext(Dispatchers.IO) {
                         FileExplorerToolsEngine.extractSingleZipEntry(entry.path, entryName, destDir)
@@ -218,6 +228,8 @@ fun FileViewerScreen(
             onOpenInGander = openInDocumentView,
             onOpenExternal = openExternal,
             onSwitchToHex = { activeMode = FileViewerMode.HEX },
+            forceReadOnly = isRclonePreviewCache,
+            readOnlyBadgeLabel = if (isRclonePreviewCache) "Cloud preview · Read-only" else null,
             onSave = { updated, onSaved ->
                 scope.launch {
                     val result = withContext(Dispatchers.IO) {
@@ -1553,7 +1565,9 @@ private fun TextEditorContent(
     onOpenInGander: () -> Unit,
     onOpenExternal: () -> Unit,
     onSwitchToHex: () -> Unit,
-    onSave: (String, onSaved: () -> Unit) -> Unit
+    onSave: (String, onSaved: () -> Unit) -> Unit,
+    forceReadOnly: Boolean = false,
+    readOnlyBadgeLabel: String? = null
 ) {
     var loading by remember(entry.path) { mutableStateOf(true) }
     var loadError by remember(entry.path) { mutableStateOf<String?>(null) }
@@ -1592,7 +1606,7 @@ private fun TextEditorContent(
 
     val isLargePagedMode = currentChunk?.let { !it.isFullFile }
         ?: (entry.sizeBytes > FileExplorerEngine.MAX_TEXT_EDITOR_BYTES)
-    val canEditInline = entry.canWrite && !isLargePagedMode
+    val canEditInline = entry.canWrite && !isLargePagedMode && !forceReadOnly
     val hasChanges = !loading && loadError == null && canEditInline && content != savedText
     val isJson = entry.extension.equals("json", ignoreCase = true) || entry.name.endsWith(".json", ignoreCase = true)
     val isCsv = entry.extension.equals("csv", ignoreCase = true) || entry.extension.equals("tsv", ignoreCase = true)
@@ -1661,7 +1675,7 @@ private fun TextEditorContent(
                             tint = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         Text(
-                            text = if (isLargePagedMode) "Large file · Read-only" else "Read-only",
+                            text = readOnlyBadgeLabel ?: if (isLargePagedMode) "Large file · Read-only" else "Read-only",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )

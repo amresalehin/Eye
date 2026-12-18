@@ -45,8 +45,52 @@ enum class DownloaderSubfolderMode(val id: String, val label: String, val descri
  * Synchronizes values to both Jetpack DataStore (for reactive Compose UI Flows)
  * and SharedPreferences (for non-blocking reads in WorkManager and downloader engines).
  */
+enum class BraveShieldsBlockingMode(val id: String, val label: String, val description: String) {
+    AGGRESSIVE("aggressive", "Aggressive", "Block first-party & third-party trackers, ads, and strict cosmetic elements"),
+    STANDARD("standard", "Standard", "Block third-party trackers and ads while preserving site compatibility"),
+    DISABLED("disabled", "Disabled", "Allow trackers and ads on all sites");
+
+    companion object {
+        fun fromId(id: String?): BraveShieldsBlockingMode =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: STANDARD
+    }
+}
+
+enum class BraveHttpsUpgradeMode(val id: String, val label: String, val description: String) {
+    STRICT("strict", "Strict", "Always upgrade HTTP connections and block insecure fallback"),
+    STANDARD("standard", "Standard", "Upgrade HTTP connections to HTTPS whenever possible"),
+    DISABLED("disabled", "Disabled", "Do not automatically upgrade HTTP connections");
+
+    companion object {
+        fun fromId(id: String?): BraveHttpsUpgradeMode =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: STANDARD
+    }
+}
+
+enum class BraveCookieBlockingMode(val id: String, val label: String, val description: String) {
+    CROSS_SITE("cross_site", "Block cross-site cookies", "Prevent third-party sites from setting tracking cookies"),
+    ALL("all", "Block all cookies", "Block all cookies (may break logins on some sites)"),
+    DISABLED("disabled", "Allow all cookies", "Allow first-party and third-party cookies");
+
+    companion object {
+        fun fromId(id: String?): BraveCookieBlockingMode =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: CROSS_SITE
+    }
+}
+
+enum class BraveFingerprintingMode(val id: String, val label: String, val description: String) {
+    STRICT("strict", "Strict", "Maximum canvas, WebGL, audio, and hardware fingerprinting protection"),
+    STANDARD("standard", "Standard", "Randomize fingerprinting signals while keeping sites functional"),
+    DISABLED("disabled", "Disabled", "Do not alter browser fingerprinting APIs");
+
+    companion object {
+        fun fromId(id: String?): BraveFingerprintingMode =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: STANDARD
+    }
+}
+
 data class BrowserSettingsSnapshot(
-    val searchEngine: BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO,
+    val searchEngine: BrowserSearchEngine = BrowserSearchEngine.BRAVE,
     val javaScriptEnabled: Boolean = true,
     val adBlockingEnabled: Boolean = true,
     val loadImages: Boolean = true,
@@ -62,7 +106,37 @@ data class BrowserSettingsSnapshot(
     val homepageUrl: String = "",
     val showShortcuts: Boolean = true,
     val showRecentlyVisited: Boolean = true,
-    val darkenWebsites: Boolean = false
+    val darkenWebsites: Boolean = false,
+    // Brave Shields & Privacy
+    val shieldsBlockingMode: BraveShieldsBlockingMode = BraveShieldsBlockingMode.STANDARD,
+    val httpsUpgradeMode: BraveHttpsUpgradeMode = BraveHttpsUpgradeMode.STANDARD,
+    val cookieBlockingMode: BraveCookieBlockingMode = BraveCookieBlockingMode.CROSS_SITE,
+    val fingerprintingMode: BraveFingerprintingMode = BraveFingerprintingMode.STANDARD,
+    val cosmeticFilteringEnabled: Boolean = true,
+    val blockCookieConsentNotices: Boolean = true,
+    val blockSocialTrackers: Boolean = true,
+    val blockTrackingParams: Boolean = true,
+    val deAmpEnabled: Boolean = true,
+    val sendDoNotTrack: Boolean = true,
+    val forgetSiteDataOnClose: Boolean = false,
+    val disabledShieldsHosts: Set<String> = emptySet(),
+    val enabledFilterLists: Set<String> = DownloaderPreferencesManager.DEFAULT_BRAVE_FILTER_LISTS,
+    val customFilterRules: String = "",
+    // Brave General, Tabs, Media, Appearance, Accessibility & Site Settings
+    val searchSuggestionsEnabled: Boolean = true,
+    val closeTabsOnExit: Boolean = false,
+    val enableTabGroups: Boolean = true,
+    val backgroundPlayEnabled: Boolean = false,
+    val blockYouTubeDistractions: Boolean = false,
+    val bottomToolbarEnabled: Boolean = false,
+    val showShieldsIconInToolbar: Boolean = true,
+    val swipeToRefreshEnabled: Boolean = true,
+    val forceEnableZoom: Boolean = false,
+    val readerModeAvailable: Boolean = true,
+    val blockExternalApps: Boolean = false,
+    val geolocationEnabled: Boolean = false,
+    val cameraMicEnabled: Boolean = false,
+    val domStorageEnabled: Boolean = true
 )
 
 data class DownloaderResultsSettingsSnapshot(
@@ -198,17 +272,30 @@ class DownloaderPreferencesManager(private val context: Context) {
         prefs[KEY_BROWSER_DARKEN_WEBSITES] ?: syncPrefs.getBoolean(PREF_BROWSER_DARKEN_WEBSITES, false)
     }.distinctUntilChanged()
 
-    /** Single-collector combined snapshot replacing 17 independent DataStore flows in DirectBrowserView. */
+    /** Single-collector combined snapshot for all Brave browser & Shields settings. */
     val browserSettings: Flow<BrowserSettingsSnapshot> = appContext.galleryDataStore.data.map { prefs ->
-        val rawEngine = prefs[KEY_SEARCH_ENGINE] ?: syncPrefs.getString(PREF_SEARCH_ENGINE, BrowserSearchEngine.DUCKDUCKGO.name)
+        val rawEngine = prefs[KEY_SEARCH_ENGINE] ?: syncPrefs.getString(PREF_SEARCH_ENGINE, BrowserSearchEngine.BRAVE.name)
         val engine = BrowserSearchEngine.entries.firstOrNull { it.name.equals(rawEngine, ignoreCase = true) }
-            ?: BrowserSearchEngine.DUCKDUCKGO
+            ?: BrowserSearchEngine.BRAVE
+        val adBlocking = prefs[KEY_BROWSER_AD_BLOCKING] ?: syncPrefs.getBoolean(PREF_BROWSER_AD_BLOCKING, true)
+        val rawShieldsMode = prefs[KEY_BRAVE_SHIELDS_MODE] ?: syncPrefs.getString(
+            PREF_BRAVE_SHIELDS_MODE,
+            if (adBlocking) BraveShieldsBlockingMode.STANDARD.id else BraveShieldsBlockingMode.DISABLED.id
+        )
+        val shieldsMode = BraveShieldsBlockingMode.fromId(rawShieldsMode)
+        val thirdParty = prefs[KEY_BROWSER_THIRD_PARTY_COOKIES] ?: syncPrefs.getBoolean(PREF_BROWSER_THIRD_PARTY_COOKIES, false)
+        val rawCookieMode = prefs[KEY_BRAVE_COOKIE_MODE] ?: syncPrefs.getString(
+            PREF_BRAVE_COOKIE_MODE,
+            if (thirdParty) BraveCookieBlockingMode.DISABLED.id else BraveCookieBlockingMode.CROSS_SITE.id
+        )
+        val cookieMode = BraveCookieBlockingMode.fromId(rawCookieMode)
+
         BrowserSettingsSnapshot(
             searchEngine = engine,
             javaScriptEnabled = prefs[KEY_BROWSER_JAVASCRIPT] ?: syncPrefs.getBoolean(PREF_BROWSER_JAVASCRIPT, true),
-            adBlockingEnabled = prefs[KEY_BROWSER_AD_BLOCKING] ?: syncPrefs.getBoolean(PREF_BROWSER_AD_BLOCKING, true),
+            adBlockingEnabled = shieldsMode != BraveShieldsBlockingMode.DISABLED,
             loadImages = prefs[KEY_BROWSER_LOAD_IMAGES] ?: syncPrefs.getBoolean(PREF_BROWSER_LOAD_IMAGES, true),
-            thirdPartyCookies = prefs[KEY_BROWSER_THIRD_PARTY_COOKIES] ?: syncPrefs.getBoolean(PREF_BROWSER_THIRD_PARTY_COOKIES, false),
+            thirdPartyCookies = cookieMode == BraveCookieBlockingMode.DISABLED,
             saveHistory = prefs[KEY_BROWSER_SAVE_HISTORY] ?: syncPrefs.getBoolean(PREF_BROWSER_SAVE_HISTORY, true),
             desktopSiteByDefault = prefs[KEY_BROWSER_DESKTOP_BY_DEFAULT] ?: syncPrefs.getBoolean(PREF_BROWSER_DESKTOP_BY_DEFAULT, false),
             textZoom = (prefs[KEY_BROWSER_TEXT_ZOOM] ?: syncPrefs.getInt(PREF_BROWSER_TEXT_ZOOM, 100)).coerceIn(50, 200),
@@ -220,7 +307,39 @@ class DownloaderPreferencesManager(private val context: Context) {
             homepageUrl = prefs[KEY_BROWSER_HOMEPAGE_URL] ?: syncPrefs.getString(PREF_BROWSER_HOMEPAGE_URL, "").orEmpty(),
             showShortcuts = prefs[KEY_BROWSER_SHOW_SHORTCUTS] ?: syncPrefs.getBoolean(PREF_BROWSER_SHOW_SHORTCUTS, true),
             showRecentlyVisited = prefs[KEY_BROWSER_SHOW_RECENTLY_VISITED] ?: syncPrefs.getBoolean(PREF_BROWSER_SHOW_RECENTLY_VISITED, true),
-            darkenWebsites = prefs[KEY_BROWSER_DARKEN_WEBSITES] ?: syncPrefs.getBoolean(PREF_BROWSER_DARKEN_WEBSITES, false)
+            darkenWebsites = prefs[KEY_BROWSER_DARKEN_WEBSITES] ?: syncPrefs.getBoolean(PREF_BROWSER_DARKEN_WEBSITES, false),
+            shieldsBlockingMode = shieldsMode,
+            httpsUpgradeMode = BraveHttpsUpgradeMode.fromId(
+                prefs[KEY_BRAVE_HTTPS_UPGRADE] ?: syncPrefs.getString(PREF_BRAVE_HTTPS_UPGRADE, BraveHttpsUpgradeMode.STANDARD.id)
+            ),
+            cookieBlockingMode = cookieMode,
+            fingerprintingMode = BraveFingerprintingMode.fromId(
+                prefs[KEY_BRAVE_FINGERPRINTING] ?: syncPrefs.getString(PREF_BRAVE_FINGERPRINTING, BraveFingerprintingMode.STANDARD.id)
+            ),
+            cosmeticFilteringEnabled = prefs[KEY_BRAVE_COSMETIC_FILTERING] ?: syncPrefs.getBoolean(PREF_BRAVE_COSMETIC_FILTERING, true),
+            blockCookieConsentNotices = prefs[KEY_BRAVE_BLOCK_COOKIE_NOTICES] ?: syncPrefs.getBoolean(PREF_BRAVE_BLOCK_COOKIE_NOTICES, true),
+            blockSocialTrackers = prefs[KEY_BRAVE_BLOCK_SOCIAL_TRACKERS] ?: syncPrefs.getBoolean(PREF_BRAVE_BLOCK_SOCIAL_TRACKERS, true),
+            blockTrackingParams = prefs[KEY_BRAVE_BLOCK_TRACKING_PARAMS] ?: syncPrefs.getBoolean(PREF_BRAVE_BLOCK_TRACKING_PARAMS, true),
+            deAmpEnabled = prefs[KEY_BRAVE_DE_AMP] ?: syncPrefs.getBoolean(PREF_BRAVE_DE_AMP, true),
+            sendDoNotTrack = prefs[KEY_BRAVE_DO_NOT_TRACK] ?: syncPrefs.getBoolean(PREF_BRAVE_DO_NOT_TRACK, true),
+            forgetSiteDataOnClose = prefs[KEY_BRAVE_FORGET_ON_CLOSE] ?: syncPrefs.getBoolean(PREF_BRAVE_FORGET_ON_CLOSE, false),
+            disabledShieldsHosts = prefs[KEY_BRAVE_DISABLED_HOSTS] ?: (syncPrefs.getStringSet(PREF_BRAVE_DISABLED_HOSTS, emptySet()) ?: emptySet()),
+            enabledFilterLists = prefs[KEY_BRAVE_FILTER_LISTS] ?: (syncPrefs.getStringSet(PREF_BRAVE_FILTER_LISTS, DEFAULT_BRAVE_FILTER_LISTS) ?: DEFAULT_BRAVE_FILTER_LISTS),
+            customFilterRules = prefs[KEY_BRAVE_CUSTOM_FILTERS] ?: syncPrefs.getString(PREF_BRAVE_CUSTOM_FILTERS, "").orEmpty(),
+            searchSuggestionsEnabled = prefs[KEY_BRAVE_SEARCH_SUGGESTIONS] ?: syncPrefs.getBoolean(PREF_BRAVE_SEARCH_SUGGESTIONS, true),
+            closeTabsOnExit = prefs[KEY_BRAVE_CLOSE_TABS_ON_EXIT] ?: syncPrefs.getBoolean(PREF_BRAVE_CLOSE_TABS_ON_EXIT, false),
+            enableTabGroups = prefs[KEY_BRAVE_ENABLE_TAB_GROUPS] ?: syncPrefs.getBoolean(PREF_BRAVE_ENABLE_TAB_GROUPS, true),
+            backgroundPlayEnabled = prefs[KEY_BRAVE_BACKGROUND_PLAY] ?: syncPrefs.getBoolean(PREF_BRAVE_BACKGROUND_PLAY, false),
+            blockYouTubeDistractions = prefs[KEY_BRAVE_BLOCK_YT_DISTRACTIONS] ?: syncPrefs.getBoolean(PREF_BRAVE_BLOCK_YT_DISTRACTIONS, false),
+            bottomToolbarEnabled = prefs[KEY_BRAVE_BOTTOM_TOOLBAR] ?: syncPrefs.getBoolean(PREF_BRAVE_BOTTOM_TOOLBAR, false),
+            showShieldsIconInToolbar = prefs[KEY_BRAVE_SHOW_SHIELDS_ICON] ?: syncPrefs.getBoolean(PREF_BRAVE_SHOW_SHIELDS_ICON, true),
+            swipeToRefreshEnabled = prefs[KEY_BRAVE_SWIPE_TO_REFRESH] ?: syncPrefs.getBoolean(PREF_BRAVE_SWIPE_TO_REFRESH, true),
+            forceEnableZoom = prefs[KEY_BRAVE_FORCE_ZOOM] ?: syncPrefs.getBoolean(PREF_BRAVE_FORCE_ZOOM, false),
+            readerModeAvailable = prefs[KEY_BRAVE_READER_MODE] ?: syncPrefs.getBoolean(PREF_BRAVE_READER_MODE, true),
+            blockExternalApps = prefs[KEY_BRAVE_BLOCK_EXTERNAL_APPS] ?: syncPrefs.getBoolean(PREF_BRAVE_BLOCK_EXTERNAL_APPS, false),
+            geolocationEnabled = prefs[KEY_BRAVE_GEOLOCATION] ?: syncPrefs.getBoolean(PREF_BRAVE_GEOLOCATION, false),
+            cameraMicEnabled = prefs[KEY_BRAVE_CAMERA_MIC] ?: syncPrefs.getBoolean(PREF_BRAVE_CAMERA_MIC, false),
+            domStorageEnabled = prefs[KEY_BRAVE_DOM_STORAGE] ?: syncPrefs.getBoolean(PREF_BRAVE_DOM_STORAGE, true)
         )
     }.distinctUntilChanged()
 
@@ -317,8 +436,15 @@ class DownloaderPreferencesManager(private val context: Context) {
     }
 
     suspend fun setBrowserAdBlockingEnabled(enabled: Boolean) {
-        syncPrefs.edit().putBoolean(PREF_BROWSER_AD_BLOCKING, enabled).apply()
-        appContext.galleryDataStore.edit { it[KEY_BROWSER_AD_BLOCKING] = enabled }
+        val mode = if (enabled) BraveShieldsBlockingMode.STANDARD else BraveShieldsBlockingMode.DISABLED
+        syncPrefs.edit()
+            .putBoolean(PREF_BROWSER_AD_BLOCKING, enabled)
+            .putString(PREF_BRAVE_SHIELDS_MODE, mode.id)
+            .apply()
+        appContext.galleryDataStore.edit {
+            it[KEY_BROWSER_AD_BLOCKING] = enabled
+            it[KEY_BRAVE_SHIELDS_MODE] = mode.id
+        }
     }
 
     suspend fun setBrowserLoadImages(enabled: Boolean) {
@@ -327,8 +453,15 @@ class DownloaderPreferencesManager(private val context: Context) {
     }
 
     suspend fun setBrowserThirdPartyCookies(enabled: Boolean) {
-        syncPrefs.edit().putBoolean(PREF_BROWSER_THIRD_PARTY_COOKIES, enabled).apply()
-        appContext.galleryDataStore.edit { it[KEY_BROWSER_THIRD_PARTY_COOKIES] = enabled }
+        val mode = if (enabled) BraveCookieBlockingMode.DISABLED else BraveCookieBlockingMode.CROSS_SITE
+        syncPrefs.edit()
+            .putBoolean(PREF_BROWSER_THIRD_PARTY_COOKIES, enabled)
+            .putString(PREF_BRAVE_COOKIE_MODE, mode.id)
+            .apply()
+        appContext.galleryDataStore.edit {
+            it[KEY_BROWSER_THIRD_PARTY_COOKIES] = enabled
+            it[KEY_BRAVE_COOKIE_MODE] = mode.id
+        }
     }
 
     suspend fun setBrowserSaveHistory(enabled: Boolean) {
@@ -393,10 +526,282 @@ class DownloaderPreferencesManager(private val context: Context) {
         appContext.galleryDataStore.edit { it[KEY_BROWSER_DARKEN_WEBSITES] = enabled }
     }
 
+    suspend fun setBraveShieldsBlockingMode(mode: BraveShieldsBlockingMode) {
+        val enabled = mode != BraveShieldsBlockingMode.DISABLED
+        syncPrefs.edit()
+            .putString(PREF_BRAVE_SHIELDS_MODE, mode.id)
+            .putBoolean(PREF_BROWSER_AD_BLOCKING, enabled)
+            .apply()
+        appContext.galleryDataStore.edit {
+            it[KEY_BRAVE_SHIELDS_MODE] = mode.id
+            it[KEY_BROWSER_AD_BLOCKING] = enabled
+        }
+    }
+
+    suspend fun setBraveHttpsUpgradeMode(mode: BraveHttpsUpgradeMode) {
+        syncPrefs.edit().putString(PREF_BRAVE_HTTPS_UPGRADE, mode.id).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_HTTPS_UPGRADE] = mode.id }
+    }
+
+    suspend fun setBraveCookieBlockingMode(mode: BraveCookieBlockingMode) {
+        val allowThirdParty = mode == BraveCookieBlockingMode.DISABLED
+        syncPrefs.edit()
+            .putString(PREF_BRAVE_COOKIE_MODE, mode.id)
+            .putBoolean(PREF_BROWSER_THIRD_PARTY_COOKIES, allowThirdParty)
+            .apply()
+        appContext.galleryDataStore.edit {
+            it[KEY_BRAVE_COOKIE_MODE] = mode.id
+            it[KEY_BROWSER_THIRD_PARTY_COOKIES] = allowThirdParty
+        }
+    }
+
+    suspend fun setBraveFingerprintingMode(mode: BraveFingerprintingMode) {
+        syncPrefs.edit().putString(PREF_BRAVE_FINGERPRINTING, mode.id).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_FINGERPRINTING] = mode.id }
+    }
+
+    suspend fun setBraveCosmeticFilteringEnabled(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_COSMETIC_FILTERING, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_COSMETIC_FILTERING] = enabled }
+    }
+
+    suspend fun setBraveBlockCookieConsentNotices(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_BLOCK_COOKIE_NOTICES, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_BLOCK_COOKIE_NOTICES] = enabled }
+    }
+
+    suspend fun setBraveBlockSocialTrackers(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_BLOCK_SOCIAL_TRACKERS, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_BLOCK_SOCIAL_TRACKERS] = enabled }
+    }
+
+    suspend fun setBraveBlockTrackingParams(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_BLOCK_TRACKING_PARAMS, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_BLOCK_TRACKING_PARAMS] = enabled }
+    }
+
+    suspend fun setBraveDeAmpEnabled(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_DE_AMP, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_DE_AMP] = enabled }
+    }
+
+    suspend fun setBraveSendDoNotTrack(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_DO_NOT_TRACK, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_DO_NOT_TRACK] = enabled }
+    }
+
+    suspend fun setBraveForgetSiteDataOnClose(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_FORGET_ON_CLOSE, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_FORGET_ON_CLOSE] = enabled }
+    }
+
+    suspend fun setBraveShieldsEnabledForHost(host: String, shieldsUp: Boolean) {
+        val clean = host.trim().lowercase(Locale.ROOT).removePrefix("www.")
+        if (clean.isBlank()) return
+        appContext.galleryDataStore.edit { prefs ->
+            val current = (prefs[KEY_BRAVE_DISABLED_HOSTS] ?: emptySet()).toMutableSet()
+            if (shieldsUp) current.remove(clean) else current.add(clean)
+            prefs[KEY_BRAVE_DISABLED_HOSTS] = current
+            syncPrefs.edit().putStringSet(PREF_BRAVE_DISABLED_HOSTS, current.toSet()).apply()
+        }
+    }
+
+    suspend fun clearBraveDisabledShieldsHosts() {
+        syncPrefs.edit().putStringSet(PREF_BRAVE_DISABLED_HOSTS, emptySet()).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_DISABLED_HOSTS] = emptySet() }
+    }
+
+    suspend fun setBraveEnabledFilterLists(lists: Set<String>) {
+        syncPrefs.edit().putStringSet(PREF_BRAVE_FILTER_LISTS, lists).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_FILTER_LISTS] = lists }
+    }
+
+    suspend fun setBraveCustomFilterRules(rules: String) {
+        val clean = rules.take(65_536)
+        syncPrefs.edit().putString(PREF_BRAVE_CUSTOM_FILTERS, clean).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_CUSTOM_FILTERS] = clean }
+    }
+
+    suspend fun setBraveSearchSuggestionsEnabled(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_SEARCH_SUGGESTIONS, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_SEARCH_SUGGESTIONS] = enabled }
+    }
+
+    suspend fun setBraveCloseTabsOnExit(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_CLOSE_TABS_ON_EXIT, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_CLOSE_TABS_ON_EXIT] = enabled }
+    }
+
+    suspend fun setBraveEnableTabGroups(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_ENABLE_TAB_GROUPS, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_ENABLE_TAB_GROUPS] = enabled }
+    }
+
+    suspend fun setBraveBackgroundPlayEnabled(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_BACKGROUND_PLAY, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_BACKGROUND_PLAY] = enabled }
+    }
+
+    suspend fun setBraveBlockYouTubeDistractions(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_BLOCK_YT_DISTRACTIONS, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_BLOCK_YT_DISTRACTIONS] = enabled }
+    }
+
+    suspend fun setBraveBottomToolbarEnabled(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_BOTTOM_TOOLBAR, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_BOTTOM_TOOLBAR] = enabled }
+    }
+
+    suspend fun setBraveShowShieldsIconInToolbar(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_SHOW_SHIELDS_ICON, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_SHOW_SHIELDS_ICON] = enabled }
+    }
+
+    suspend fun setBraveSwipeToRefreshEnabled(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_SWIPE_TO_REFRESH, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_SWIPE_TO_REFRESH] = enabled }
+    }
+
+    suspend fun setBraveForceEnableZoom(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_FORCE_ZOOM, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_FORCE_ZOOM] = enabled }
+    }
+
+    suspend fun setBraveReaderModeAvailable(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_READER_MODE, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_READER_MODE] = enabled }
+    }
+
+    suspend fun setBraveBlockExternalApps(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_BLOCK_EXTERNAL_APPS, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_BLOCK_EXTERNAL_APPS] = enabled }
+    }
+
+    suspend fun setBraveGeolocationEnabled(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_GEOLOCATION, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_GEOLOCATION] = enabled }
+    }
+
+    suspend fun setBraveCameraMicEnabled(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_CAMERA_MIC, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_CAMERA_MIC] = enabled }
+    }
+
+    suspend fun setBraveDomStorageEnabled(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_DOM_STORAGE, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_DOM_STORAGE] = enabled }
+    }
+
+    suspend fun resetBrowserSettingsToDefaults() {
+        syncPrefs.edit()
+            .putString(PREF_SEARCH_ENGINE, BrowserSearchEngine.BRAVE.name)
+            .putBoolean(PREF_BROWSER_JAVASCRIPT, true)
+            .putBoolean(PREF_BROWSER_AD_BLOCKING, true)
+            .putBoolean(PREF_BROWSER_LOAD_IMAGES, true)
+            .putBoolean(PREF_BROWSER_THIRD_PARTY_COOKIES, false)
+            .putBoolean(PREF_BROWSER_SAVE_HISTORY, true)
+            .putBoolean(PREF_BROWSER_DESKTOP_BY_DEFAULT, false)
+            .putInt(PREF_BROWSER_TEXT_ZOOM, 100)
+            .putBoolean(PREF_BROWSER_SAFE_BROWSING, true)
+            .putBoolean(PREF_BROWSER_BLOCK_POPUPS, true)
+            .putBoolean(PREF_BROWSER_BLOCK_MIXED_CONTENT, true)
+            .putBoolean(PREF_BROWSER_ALLOW_AUTOPLAY, true)
+            .putBoolean(PREF_BROWSER_PINCH_ZOOM, true)
+            .putString(PREF_BROWSER_HOMEPAGE_URL, "")
+            .putBoolean(PREF_BROWSER_SHOW_SHORTCUTS, true)
+            .putBoolean(PREF_BROWSER_SHOW_RECENTLY_VISITED, true)
+            .putBoolean(PREF_BROWSER_DARKEN_WEBSITES, false)
+            .putString(PREF_BRAVE_SHIELDS_MODE, BraveShieldsBlockingMode.STANDARD.id)
+            .putString(PREF_BRAVE_HTTPS_UPGRADE, BraveHttpsUpgradeMode.STANDARD.id)
+            .putString(PREF_BRAVE_COOKIE_MODE, BraveCookieBlockingMode.CROSS_SITE.id)
+            .putString(PREF_BRAVE_FINGERPRINTING, BraveFingerprintingMode.STANDARD.id)
+            .putBoolean(PREF_BRAVE_COSMETIC_FILTERING, true)
+            .putBoolean(PREF_BRAVE_BLOCK_COOKIE_NOTICES, true)
+            .putBoolean(PREF_BRAVE_BLOCK_SOCIAL_TRACKERS, true)
+            .putBoolean(PREF_BRAVE_BLOCK_TRACKING_PARAMS, true)
+            .putBoolean(PREF_BRAVE_DE_AMP, true)
+            .putBoolean(PREF_BRAVE_DO_NOT_TRACK, true)
+            .putBoolean(PREF_BRAVE_FORGET_ON_CLOSE, false)
+            .putStringSet(PREF_BRAVE_DISABLED_HOSTS, emptySet())
+            .putStringSet(PREF_BRAVE_FILTER_LISTS, DEFAULT_BRAVE_FILTER_LISTS)
+            .putString(PREF_BRAVE_CUSTOM_FILTERS, "")
+            .putBoolean(PREF_BRAVE_SEARCH_SUGGESTIONS, true)
+            .putBoolean(PREF_BRAVE_CLOSE_TABS_ON_EXIT, false)
+            .putBoolean(PREF_BRAVE_ENABLE_TAB_GROUPS, true)
+            .putBoolean(PREF_BRAVE_BACKGROUND_PLAY, false)
+            .putBoolean(PREF_BRAVE_BLOCK_YT_DISTRACTIONS, false)
+            .putBoolean(PREF_BRAVE_BOTTOM_TOOLBAR, false)
+            .putBoolean(PREF_BRAVE_SHOW_SHIELDS_ICON, true)
+            .putBoolean(PREF_BRAVE_SWIPE_TO_REFRESH, true)
+            .putBoolean(PREF_BRAVE_FORCE_ZOOM, false)
+            .putBoolean(PREF_BRAVE_READER_MODE, true)
+            .putBoolean(PREF_BRAVE_BLOCK_EXTERNAL_APPS, false)
+            .putBoolean(PREF_BRAVE_GEOLOCATION, false)
+            .putBoolean(PREF_BRAVE_CAMERA_MIC, false)
+            .putBoolean(PREF_BRAVE_DOM_STORAGE, true)
+            .apply()
+        appContext.galleryDataStore.edit {
+            it[KEY_SEARCH_ENGINE] = BrowserSearchEngine.BRAVE.name
+            it[KEY_BROWSER_JAVASCRIPT] = true
+            it[KEY_BROWSER_AD_BLOCKING] = true
+            it[KEY_BROWSER_LOAD_IMAGES] = true
+            it[KEY_BROWSER_THIRD_PARTY_COOKIES] = false
+            it[KEY_BROWSER_SAVE_HISTORY] = true
+            it[KEY_BROWSER_DESKTOP_BY_DEFAULT] = false
+            it[KEY_BROWSER_TEXT_ZOOM] = 100
+            it[KEY_BROWSER_SAFE_BROWSING] = true
+            it[KEY_BROWSER_BLOCK_POPUPS] = true
+            it[KEY_BROWSER_BLOCK_MIXED_CONTENT] = true
+            it[KEY_BROWSER_ALLOW_AUTOPLAY] = true
+            it[KEY_BROWSER_PINCH_ZOOM] = true
+            it[KEY_BROWSER_HOMEPAGE_URL] = ""
+            it[KEY_BROWSER_SHOW_SHORTCUTS] = true
+            it[KEY_BROWSER_SHOW_RECENTLY_VISITED] = true
+            it[KEY_BROWSER_DARKEN_WEBSITES] = false
+            it[KEY_BRAVE_SHIELDS_MODE] = BraveShieldsBlockingMode.STANDARD.id
+            it[KEY_BRAVE_HTTPS_UPGRADE] = BraveHttpsUpgradeMode.STANDARD.id
+            it[KEY_BRAVE_COOKIE_MODE] = BraveCookieBlockingMode.CROSS_SITE.id
+            it[KEY_BRAVE_FINGERPRINTING] = BraveFingerprintingMode.STANDARD.id
+            it[KEY_BRAVE_COSMETIC_FILTERING] = true
+            it[KEY_BRAVE_BLOCK_COOKIE_NOTICES] = true
+            it[KEY_BRAVE_BLOCK_SOCIAL_TRACKERS] = true
+            it[KEY_BRAVE_BLOCK_TRACKING_PARAMS] = true
+            it[KEY_BRAVE_DE_AMP] = true
+            it[KEY_BRAVE_DO_NOT_TRACK] = true
+            it[KEY_BRAVE_FORGET_ON_CLOSE] = false
+            it[KEY_BRAVE_DISABLED_HOSTS] = emptySet()
+            it[KEY_BRAVE_FILTER_LISTS] = DEFAULT_BRAVE_FILTER_LISTS
+            it[KEY_BRAVE_CUSTOM_FILTERS] = ""
+            it[KEY_BRAVE_SEARCH_SUGGESTIONS] = true
+            it[KEY_BRAVE_CLOSE_TABS_ON_EXIT] = false
+            it[KEY_BRAVE_ENABLE_TAB_GROUPS] = true
+            it[KEY_BRAVE_BACKGROUND_PLAY] = false
+            it[KEY_BRAVE_BLOCK_YT_DISTRACTIONS] = false
+            it[KEY_BRAVE_BOTTOM_TOOLBAR] = false
+            it[KEY_BRAVE_SHOW_SHIELDS_ICON] = true
+            it[KEY_BRAVE_SWIPE_TO_REFRESH] = true
+            it[KEY_BRAVE_FORCE_ZOOM] = false
+            it[KEY_BRAVE_READER_MODE] = true
+            it[KEY_BRAVE_BLOCK_EXTERNAL_APPS] = false
+            it[KEY_BRAVE_GEOLOCATION] = false
+            it[KEY_BRAVE_CAMERA_MIC] = false
+            it[KEY_BRAVE_DOM_STORAGE] = true
+        }
+    }
+
     companion object {
         const val SYNC_PREFS_NAME = "emre_downloader_prefs"
         const val DEFAULT_FILENAME_TEMPLATE = "{title}_{hash}"
         val DEFAULT_PROVIDERS = setOf("gallery-dl", "yt-dlp", "static", "browser")
+        val DEFAULT_BRAVE_FILTER_LISTS = setOf(
+            "easylist",
+            "easyprivacy",
+            "brave_specific",
+            "ublock_filters",
+            "cookie_notices",
+            "social_trackers",
+            "annoyances"
+        )
 
         private const val PREF_VIDEO_QUALITY = "video_quality_cap"
         private const val PREF_AUDIO_ONLY = "audio_only_mode"
@@ -426,6 +831,34 @@ class DownloaderPreferencesManager(private val context: Context) {
         private const val PREF_BROWSER_SHOW_SHORTCUTS = "browser_show_shortcuts"
         private const val PREF_BROWSER_SHOW_RECENTLY_VISITED = "browser_show_recently_visited"
         private const val PREF_BROWSER_DARKEN_WEBSITES = "browser_darken_websites"
+        private const val PREF_BRAVE_SHIELDS_MODE = "brave_shields_mode"
+        private const val PREF_BRAVE_HTTPS_UPGRADE = "brave_https_upgrade"
+        private const val PREF_BRAVE_COOKIE_MODE = "brave_cookie_mode"
+        private const val PREF_BRAVE_FINGERPRINTING = "brave_fingerprinting"
+        private const val PREF_BRAVE_COSMETIC_FILTERING = "brave_cosmetic_filtering"
+        private const val PREF_BRAVE_BLOCK_COOKIE_NOTICES = "brave_block_cookie_notices"
+        private const val PREF_BRAVE_BLOCK_SOCIAL_TRACKERS = "brave_block_social_trackers"
+        private const val PREF_BRAVE_BLOCK_TRACKING_PARAMS = "brave_block_tracking_params"
+        private const val PREF_BRAVE_DE_AMP = "brave_de_amp"
+        private const val PREF_BRAVE_DO_NOT_TRACK = "brave_do_not_track"
+        private const val PREF_BRAVE_FORGET_ON_CLOSE = "brave_forget_on_close"
+        private const val PREF_BRAVE_DISABLED_HOSTS = "brave_disabled_hosts"
+        private const val PREF_BRAVE_FILTER_LISTS = "brave_filter_lists"
+        private const val PREF_BRAVE_CUSTOM_FILTERS = "brave_custom_filters"
+        private const val PREF_BRAVE_SEARCH_SUGGESTIONS = "brave_search_suggestions"
+        private const val PREF_BRAVE_CLOSE_TABS_ON_EXIT = "brave_close_tabs_on_exit"
+        private const val PREF_BRAVE_ENABLE_TAB_GROUPS = "brave_enable_tab_groups"
+        private const val PREF_BRAVE_BACKGROUND_PLAY = "brave_background_play"
+        private const val PREF_BRAVE_BLOCK_YT_DISTRACTIONS = "brave_block_yt_distractions"
+        private const val PREF_BRAVE_BOTTOM_TOOLBAR = "brave_bottom_toolbar"
+        private const val PREF_BRAVE_SHOW_SHIELDS_ICON = "brave_show_shields_icon"
+        private const val PREF_BRAVE_SWIPE_TO_REFRESH = "brave_swipe_to_refresh"
+        private const val PREF_BRAVE_FORCE_ZOOM = "brave_force_zoom"
+        private const val PREF_BRAVE_READER_MODE = "brave_reader_mode"
+        private const val PREF_BRAVE_BLOCK_EXTERNAL_APPS = "brave_block_external_apps"
+        private const val PREF_BRAVE_GEOLOCATION = "brave_geolocation"
+        private const val PREF_BRAVE_CAMERA_MIC = "brave_camera_mic"
+        private const val PREF_BRAVE_DOM_STORAGE = "brave_dom_storage"
 
         private val KEY_VIDEO_QUALITY = stringPreferencesKey(PREF_VIDEO_QUALITY)
         private val KEY_AUDIO_ONLY = booleanPreferencesKey(PREF_AUDIO_ONLY)
@@ -456,6 +889,34 @@ class DownloaderPreferencesManager(private val context: Context) {
         private val KEY_BROWSER_SHOW_SHORTCUTS = booleanPreferencesKey(PREF_BROWSER_SHOW_SHORTCUTS)
         private val KEY_BROWSER_SHOW_RECENTLY_VISITED = booleanPreferencesKey(PREF_BROWSER_SHOW_RECENTLY_VISITED)
         private val KEY_BROWSER_DARKEN_WEBSITES = booleanPreferencesKey(PREF_BROWSER_DARKEN_WEBSITES)
+        private val KEY_BRAVE_SHIELDS_MODE = stringPreferencesKey(PREF_BRAVE_SHIELDS_MODE)
+        private val KEY_BRAVE_HTTPS_UPGRADE = stringPreferencesKey(PREF_BRAVE_HTTPS_UPGRADE)
+        private val KEY_BRAVE_COOKIE_MODE = stringPreferencesKey(PREF_BRAVE_COOKIE_MODE)
+        private val KEY_BRAVE_FINGERPRINTING = stringPreferencesKey(PREF_BRAVE_FINGERPRINTING)
+        private val KEY_BRAVE_COSMETIC_FILTERING = booleanPreferencesKey(PREF_BRAVE_COSMETIC_FILTERING)
+        private val KEY_BRAVE_BLOCK_COOKIE_NOTICES = booleanPreferencesKey(PREF_BRAVE_BLOCK_COOKIE_NOTICES)
+        private val KEY_BRAVE_BLOCK_SOCIAL_TRACKERS = booleanPreferencesKey(PREF_BRAVE_BLOCK_SOCIAL_TRACKERS)
+        private val KEY_BRAVE_BLOCK_TRACKING_PARAMS = booleanPreferencesKey(PREF_BRAVE_BLOCK_TRACKING_PARAMS)
+        private val KEY_BRAVE_DE_AMP = booleanPreferencesKey(PREF_BRAVE_DE_AMP)
+        private val KEY_BRAVE_DO_NOT_TRACK = booleanPreferencesKey(PREF_BRAVE_DO_NOT_TRACK)
+        private val KEY_BRAVE_FORGET_ON_CLOSE = booleanPreferencesKey(PREF_BRAVE_FORGET_ON_CLOSE)
+        private val KEY_BRAVE_DISABLED_HOSTS = stringSetPreferencesKey(PREF_BRAVE_DISABLED_HOSTS)
+        private val KEY_BRAVE_FILTER_LISTS = stringSetPreferencesKey(PREF_BRAVE_FILTER_LISTS)
+        private val KEY_BRAVE_CUSTOM_FILTERS = stringPreferencesKey(PREF_BRAVE_CUSTOM_FILTERS)
+        private val KEY_BRAVE_SEARCH_SUGGESTIONS = booleanPreferencesKey(PREF_BRAVE_SEARCH_SUGGESTIONS)
+        private val KEY_BRAVE_CLOSE_TABS_ON_EXIT = booleanPreferencesKey(PREF_BRAVE_CLOSE_TABS_ON_EXIT)
+        private val KEY_BRAVE_ENABLE_TAB_GROUPS = booleanPreferencesKey(PREF_BRAVE_ENABLE_TAB_GROUPS)
+        private val KEY_BRAVE_BACKGROUND_PLAY = booleanPreferencesKey(PREF_BRAVE_BACKGROUND_PLAY)
+        private val KEY_BRAVE_BLOCK_YT_DISTRACTIONS = booleanPreferencesKey(PREF_BRAVE_BLOCK_YT_DISTRACTIONS)
+        private val KEY_BRAVE_BOTTOM_TOOLBAR = booleanPreferencesKey(PREF_BRAVE_BOTTOM_TOOLBAR)
+        private val KEY_BRAVE_SHOW_SHIELDS_ICON = booleanPreferencesKey(PREF_BRAVE_SHOW_SHIELDS_ICON)
+        private val KEY_BRAVE_SWIPE_TO_REFRESH = booleanPreferencesKey(PREF_BRAVE_SWIPE_TO_REFRESH)
+        private val KEY_BRAVE_FORCE_ZOOM = booleanPreferencesKey(PREF_BRAVE_FORCE_ZOOM)
+        private val KEY_BRAVE_READER_MODE = booleanPreferencesKey(PREF_BRAVE_READER_MODE)
+        private val KEY_BRAVE_BLOCK_EXTERNAL_APPS = booleanPreferencesKey(PREF_BRAVE_BLOCK_EXTERNAL_APPS)
+        private val KEY_BRAVE_GEOLOCATION = booleanPreferencesKey(PREF_BRAVE_GEOLOCATION)
+        private val KEY_BRAVE_CAMERA_MIC = booleanPreferencesKey(PREF_BRAVE_CAMERA_MIC)
+        private val KEY_BRAVE_DOM_STORAGE = booleanPreferencesKey(PREF_BRAVE_DOM_STORAGE)
 
         fun isWifiOnlySync(context: Context): Boolean {
             return context.applicationContext

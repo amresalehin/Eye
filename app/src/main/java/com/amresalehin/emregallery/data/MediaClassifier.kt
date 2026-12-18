@@ -1741,9 +1741,13 @@ object MediaClassifier {
 }
 
 enum class BrowserSearchEngine(val label: String, val shortLabel: String, val searchUrl: String) {
+    BRAVE("Brave Search", "Brave", "https://search.brave.com/search?q="),
     DUCKDUCKGO("DuckDuckGo", "DDG", "https://duckduckgo.com/?q="),
     GOOGLE("Google", "Google", "https://www.google.com/search?q="),
     BING("Bing", "Bing", "https://www.bing.com/search?q="),
+    STARTPAGE("Startpage", "SP", "https://www.startpage.com/do/search?q="),
+    QWANT("Qwant", "Qwant", "https://www.qwant.com/?q="),
+    ECOSIA("Ecosia", "Ecosia", "https://www.ecosia.org/search?q="),
     WIKIPEDIA("Wikipedia", "Wiki", "https://en.wikipedia.org/wiki/Special:Search?search=")
 }
 

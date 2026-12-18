@@ -75,6 +75,8 @@ import com.amresalehin.emregallery.data.BrowserBlobCaptureStore
 import com.amresalehin.emregallery.data.BrowserHistoryManager
 import com.amresalehin.emregallery.data.LiveBrowserWebViewRegistry
 import com.amresalehin.emregallery.data.BrowserSearchEngine
+import com.amresalehin.emregallery.data.preferences.BraveCookieBlockingMode
+import com.amresalehin.emregallery.data.preferences.BraveShieldsBlockingMode
 import com.amresalehin.emregallery.data.preferences.BrowserSettingsSnapshot
 import com.amresalehin.emregallery.data.preferences.DownloaderPreferencesManager
 import com.amresalehin.emregallery.data.BrowserMediaExtractor
@@ -283,10 +285,15 @@ fun DirectBrowserView(
     val browserShowShortcuts = browserSettings.showShortcuts
     val browserShowRecentlyVisited = browserSettings.showRecentlyVisited
     val browserDarkenWebsites = browserSettings.darkenWebsites
+    val latestBrowserSettings by rememberUpdatedState(browserSettings)
     val latestAdBlockingEnabled by rememberUpdatedState(browserAdBlockingEnabled)
     val latestSaveHistoryEnabled by rememberUpdatedState(browserSaveHistory)
     val latestJavaScriptEnabled by rememberUpdatedState(browserJavaScriptEnabled)
     val latestDefaultSearchEngine by rememberUpdatedState(defaultSearchEngine)
+    val shieldsStats by AdBlockEngine.stats.collectAsState()
+    LaunchedEffect(browserSettings) {
+        AdBlockEngine.updateConfig(browserSettings)
+    }
     val coroutineScope = rememberCoroutineScope()
 
     val startUrl = remember(initialUrl, defaultSearchEngine, browserHomepageUrl) {
@@ -318,6 +325,8 @@ fun DirectBrowserView(
     val loadingProgressState = remember { mutableFloatStateOf(0f) }
     var browserMenuExpanded by remember { mutableStateOf(false) }
     var showBrowserSettings by remember { mutableStateOf(false) }
+    var browserSettingsInitialRoute by remember { mutableStateOf(BraveSettingsRoute.MAIN) }
+    var showBraveShieldsPanel by remember { mutableStateOf(false) }
     var pageZoomPercent by remember { mutableIntStateOf(100) }
     var isDesktopMode by remember(browserDesktopSiteByDefault) {
         mutableStateOf(browserDesktopSiteByDefault)
@@ -372,24 +381,25 @@ fun DirectBrowserView(
     // Keep the retained browser's page state, but pause its own processing while hidden or backgrounded.
     // Do not use pauseTimers(): that API affects every WebView in the process, including extractors.
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, webViewInstance, isActive) {
+    DisposableEffect(lifecycleOwner, webViewInstance, isActive, browserSettings.backgroundPlayEnabled) {
         val activeView = webViewInstance
         if (activeView == null) {
             onDispose { }
         } else {
             val lifecycle = lifecycleOwner.lifecycle
+            val keepPlayingInBackground = browserSettings.backgroundPlayEnabled
             if (isActive && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 activeView.onResume()
-            } else {
+            } else if (!keepPlayingInBackground) {
                 activeView.onPause()
             }
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_RESUME -> {
-                        if (isActive) activeView.onResume() else activeView.onPause()
+                        if (isActive || keepPlayingInBackground) activeView.onResume() else activeView.onPause()
                     }
                     Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                        activeView.onPause()
+                        if (!keepPlayingInBackground) activeView.onPause()
                     }
                     else -> Unit
                 }
@@ -620,6 +630,10 @@ fun DirectBrowserView(
     fun closeBrowserTab(tabId: Int) {
         val closingIndex = browserTabs.indexOfFirst { it.id == tabId }
         if (closingIndex < 0) return
+        if (latestBrowserSettings.forgetSiteDataOnClose) {
+            CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
+            WebStorage.getInstance().deleteAllData()
+        }
 
         if (browserTabs.size == 1) {
             val homeUrl = browserHomepageUrl.trim().takeIf { it.isNotBlank() }?.let {
@@ -687,7 +701,8 @@ fun DirectBrowserView(
     fun navigateToUrl(target: String) {
         val trimmed = target.trim()
         if (trimmed.isBlank()) return
-        val formatted = rewriteUrlForDesktopMode(MediaClassifier.formatQueryOrUrl(trimmed, defaultSearchEngine), isDesktopMode)
+        val rawFormatted = rewriteUrlForDesktopMode(MediaClassifier.formatQueryOrUrl(trimmed, defaultSearchEngine), isDesktopMode)
+        val formatted = AdBlockEngine.cleanNavigationUrl(rawFormatted, latestBrowserSettings)
         if (formatted != currentUrl) {
             seenRawUrls.clear()
             lastScannedDomUrl = ""
@@ -703,7 +718,11 @@ fun DirectBrowserView(
         }
         val activeWebView = webViewInstance
         if (activeWebView != null) {
-            activeWebView.loadUrl(formatted)
+            if (latestBrowserSettings.sendDoNotTrack) {
+                activeWebView.loadUrl(formatted, mapOf("DNT" to "1", "Sec-GPC" to "1"))
+            } else {
+                activeWebView.loadUrl(formatted)
+            }
         } else {
             // A renderer can die while the browser surface is still open. Recreate
             // the WebView when the user navigates instead of leaving the address bar inert.
@@ -772,7 +791,18 @@ fun DirectBrowserView(
         browserAllowAutoplay,
         browserPinchZoomEnabled,
         browserDarkenWebsites,
-        isDesktopMode
+        isDesktopMode,
+        browserSettings.shieldsBlockingMode.id,
+        browserSettings.httpsUpgradeMode.id,
+        browserSettings.cookieBlockingMode.id,
+        browserSettings.fingerprintingMode.id,
+        browserSettings.cosmeticFilteringEnabled,
+        browserSettings.blockCookieConsentNotices,
+        browserSettings.blockSocialTrackers,
+        browserSettings.blockYouTubeDistractions,
+        browserSettings.forceEnableZoom,
+        browserSettings.domStorageEnabled,
+        browserSettings.disabledShieldsHosts.sorted().joinToString(",")
     ).joinToString("|")
 
     fun applyBrowserPageZoom(view: WebView?, targetPercent: Int) {
@@ -885,13 +915,15 @@ fun DirectBrowserView(
             .background(MaterialTheme.colorScheme.surface)
             .testTag("direct_browser_view")
     ) {
-            // Full-width browser search pill, matching the app's standard top-bar treatment.
+            // Full-width browser search pill (supports Brave top or bottom toolbar placement).
+            val isBottomToolbar = browserSettings.bottomToolbarEnabled
             Row(
                 modifier = Modifier
+                    .align(if (isBottomToolbar) Alignment.BottomCenter else Alignment.TopCenter)
                     .fillMaxWidth()
-                    .statusBarsPadding()
+                    .then(if (isBottomToolbar) Modifier.navigationBarsPadding() else Modifier.statusBarsPadding())
                     .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .zIndex(1f)
+                    .zIndex(2f)
             ) {
                 Surface(
                     shape = CircleShape,
@@ -961,6 +993,53 @@ fun DirectBrowserView(
                             onNavigate = { target -> navigateToUrl(target) },
                             modifier = Modifier.weight(1f)
                         )
+
+                    // Brave Shields button with live blocked tracker/ad counter badge.
+                    if (browserSettings.showShieldsIconInToolbar) {
+                        val activeHost = remember(currentUrl) { AdBlockEngine.normalizeHost(currentUrl) }
+                        val shieldsUpForSite = AdBlockEngine.isShieldsEnabledForUrl(currentUrl)
+                        val hostBlockedCount = if (activeHost.isNotBlank()) {
+                            shieldsStats.blockedByHost[activeHost] ?: 0
+                        } else {
+                            shieldsStats.totalBlocked
+                        }
+                        IconButton(
+                            onClick = { showBraveShieldsPanel = true },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("browser_shields_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Shield,
+                                    contentDescription = "Brave Shields",
+                                    tint = if (shieldsUpForSite) MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                if (hostBlockedCount > 0 && shieldsUpForSite) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 5.dp, y = (-4).dp)
+                                    ) {
+                                        Text(
+                                            text = if (hostBlockedCount > 99) "99+" else hostBlockedCount.toString(),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     // Chrome-style tab switcher: a rounded outlined tile with the tab count inside.
                     IconButton(
@@ -1310,6 +1389,40 @@ fun DirectBrowserView(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (browserSettings.readerModeAvailable && currentUrl.isNotBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text("Simplified view") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.MenuBook,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        browserMenuExpanded = false
+                                        webViewInstance?.evaluateJavascript(AdBlockEngine.getReaderModeScript(), null)
+                                    },
+                                    modifier = Modifier.testTag("browser_menu_reader_mode")
+                                )
+                            }
+
+                            DropdownMenuItem(
+                                text = { Text("Brave Shields") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Shield,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    browserMenuExpanded = false
+                                    showBraveShieldsPanel = true
+                                },
+                                modifier = Modifier.testTag("browser_menu_brave_shields")
+                            )
+
                             if (onClose != null) {
                                 DropdownMenuItem(
                                     text = { Text("Close browser") },
@@ -1322,6 +1435,17 @@ fun DirectBrowserView(
                                     },
                                     onClick = {
                                         browserMenuExpanded = false
+                                        if (latestBrowserSettings.forgetSiteDataOnClose) {
+                                            CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
+                                            WebStorage.getInstance().deleteAllData()
+                                        }
+                                        if (latestBrowserSettings.closeTabsOnExit) {
+                                            browserTabs = listOf(BrowserTabSession(id = 1, url = "", title = ""))
+                                            activeBrowserTabId = 1
+                                            currentUrl = ""
+                                            addressInputState.value = ""
+                                            webViewInstance?.loadUrl("about:blank")
+                                        }
                                         onClose.invoke()
                                     },
                                     modifier = Modifier.testTag("browser_menu_close_browser")
@@ -1339,6 +1463,7 @@ fun DirectBrowserView(
                                 },
                                 onClick = {
                                     browserMenuExpanded = false
+                                    browserSettingsInitialRoute = BraveSettingsRoute.MAIN
                                     showBrowserSettings = true
                                 },
                                 modifier = Modifier.testTag("browser_menu_settings")
@@ -1353,7 +1478,16 @@ fun DirectBrowserView(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 68.dp
+                    top = if (browserSettings.bottomToolbarEnabled) {
+                        WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                    } else {
+                        WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 68.dp
+                    },
+                    bottom = if (browserSettings.bottomToolbarEnabled) {
+                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 68.dp
+                    } else {
+                        0.dp
+                    }
                 )
         ) {
             if (browserToolbarFirstFrameReady) {
@@ -1397,8 +1531,8 @@ fun DirectBrowserView(
                                 javaScriptEnabled = browserJavaScriptEnabled
                                 blockNetworkImage = !browserLoadImages
                                 textZoom = browserTextZoom.coerceIn(50, 200)
-                                domStorageEnabled = true
-                                databaseEnabled = true
+                                domStorageEnabled = browserSettings.domStorageEnabled
+                                databaseEnabled = browserSettings.domStorageEnabled
                                 cacheMode = WebSettings.LOAD_DEFAULT
                                 builtInZoomControls = browserPinchZoomEnabled
                                 displayZoomControls = false
@@ -1441,7 +1575,7 @@ fun DirectBrowserView(
                                 }
                                 when (event.actionMasked) {
                                     MotionEvent.ACTION_DOWN -> {
-                                        if (view.scrollY == 0 && latestCurrentUrl.isNotBlank() && !latestIsPullRefreshing) {
+                                        if (latestBrowserSettings.swipeToRefreshEnabled && view.scrollY == 0 && latestCurrentUrl.isNotBlank() && !latestIsPullRefreshing) {
                                             pullStartX = event.rawX
                                             pullStartY = event.rawY
                                             isTrackingPull = true
@@ -1518,7 +1652,8 @@ fun DirectBrowserView(
                                     )
                                 }
                             }
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, browserThirdPartyCookies)
+                            CookieManager.getInstance().setAcceptCookie(browserSettings.cookieBlockingMode != BraveCookieBlockingMode.ALL)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, browserSettings.cookieBlockingMode == BraveCookieBlockingMode.DISABLED)
 
                             val blobCaptureToken = java.util.UUID.randomUUID().toString()
                             addJavascriptInterface(
@@ -1577,6 +1712,22 @@ fun DirectBrowserView(
                                         onPageTitleChanged?.invoke(resolvedTitle)
                                     }
                                 }
+
+                                override fun onGeolocationPermissionsShowPrompt(
+                                    origin: String?,
+                                    callback: GeolocationPermissions.Callback?
+                                ) {
+                                    callback?.invoke(origin, latestBrowserSettings.geolocationEnabled, false)
+                                }
+
+                                override fun onPermissionRequest(request: PermissionRequest?) {
+                                    if (request == null) return
+                                    if (latestBrowserSettings.cameraMicEnabled) {
+                                        request.grant(request.resources)
+                                    } else {
+                                        request.deny()
+                                    }
+                                }
                             }
 
                             webViewClient = object : WebViewClient() {
@@ -1593,13 +1744,39 @@ fun DirectBrowserView(
                                     if (urlString.isBlank()) return false
                                     val lower = urlString.trim().lowercase()
 
-                                    // Internal browser schemes should load within Chromium WebView
-                                    if (lower.startsWith("http://") || lower.startsWith("https://") ||
-                                        lower.startsWith("about:") || lower.startsWith("data:") ||
+                                    // Internal browser schemes: apply Brave De-AMP, Query Filter & HTTPS Upgrade
+                                    if (lower.startsWith("http://") || lower.startsWith("https://")) {
+                                        val cleaned = AdBlockEngine.cleanNavigationUrl(urlString, latestBrowserSettings)
+                                        if (cleaned != urlString) {
+                                            if (latestBrowserSettings.sendDoNotTrack) {
+                                                view?.loadUrl(cleaned, mapOf("DNT" to "1", "Sec-GPC" to "1"))
+                                            } else {
+                                                view?.loadUrl(cleaned)
+                                            }
+                                            return true
+                                        }
+                                        return false
+                                    }
+                                    if (lower.startsWith("about:") || lower.startsWith("data:") ||
                                         lower.startsWith("javascript:") || lower.startsWith("blob:") ||
                                         lower.startsWith("file:///android_asset/")
                                     ) {
                                         return false
+                                    }
+
+                                    // Respect Brave "Block opening links in external apps" setting
+                                    if (latestBrowserSettings.blockExternalApps) {
+                                        if (lower.startsWith("intent://") || lower.startsWith("intent:")) {
+                                            val fallback = runCatching {
+                                                Intent.parseUri(urlString, Intent.URI_INTENT_SCHEME)?.getStringExtra("browser_fallback_url")
+                                            }.getOrNull()
+                                            if (!fallback.isNullOrBlank() &&
+                                                (fallback.startsWith("http://", ignoreCase = true) || fallback.startsWith("https://", ignoreCase = true))
+                                            ) {
+                                                view?.loadUrl(AdBlockEngine.cleanNavigationUrl(fallback, latestBrowserSettings))
+                                            }
+                                        }
+                                        return true
                                     }
 
                                     val context = view?.context ?: return false
@@ -1705,6 +1882,12 @@ fun DirectBrowserView(
                                 }
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(blobCaptureToken), null)
+                                    if (latestJavaScriptEnabled) {
+                                        AdBlockEngine.getFingerprintingProtectionScript(
+                                            latestBrowserSettings.fingerprintingMode,
+                                            latestBrowserSettings.sendDoNotTrack
+                                        )?.let { fpJs -> view?.evaluateJavascript(fpJs, null) }
+                                    }
                                     if (latestDesktopMode && latestJavaScriptEnabled) {
                                         view?.evaluateJavascript(buildDesktopViewportScript(true), null)
                                     }
@@ -1803,9 +1986,25 @@ fun DirectBrowserView(
                                             if (pageZoomPercent != 100 && latestJavaScriptEnabled) {
                                                 view?.evaluateJavascript(buildPageZoomScript(pageZoomPercent), null)
                                             }
-                                            if (latestAdBlockingEnabled && latestJavaScriptEnabled) {
-                                                AdBlockEngine.getCosmeticHideScript(it)?.let { cosmeticJs ->
-                                                    view?.evaluateJavascript(cosmeticJs, null)
+                                            if (latestJavaScriptEnabled) {
+                                                AdBlockEngine.getFingerprintingProtectionScript(
+                                                    latestBrowserSettings.fingerprintingMode,
+                                                    latestBrowserSettings.sendDoNotTrack
+                                                )?.let { fpJs ->
+                                                    view?.evaluateJavascript(fpJs, null)
+                                                }
+                                                if (latestAdBlockingEnabled) {
+                                                    AdBlockEngine.getCosmeticHideScript(it)?.let { cosmeticJs ->
+                                                        view?.evaluateJavascript(cosmeticJs, null)
+                                                    }
+                                                }
+                                                if (latestBrowserSettings.blockYouTubeDistractions) {
+                                                    AdBlockEngine.getYouTubeDistractionsScript(it)?.let { ytJs ->
+                                                        view?.evaluateJavascript(ytJs, null)
+                                                    }
+                                                }
+                                                if (latestBrowserSettings.forceEnableZoom) {
+                                                    view?.evaluateJavascript(AdBlockEngine.getForceZoomScript(), null)
                                                 }
                                             }
                                             if (it != lastScannedDomUrl) {
@@ -1991,7 +2190,10 @@ fun DirectBrowserView(
                             } else {
                                 OkHttpDownloader.DEFAULT_USER_AGENT
                             }
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(wv, browserThirdPartyCookies)
+                            wv.settings.domStorageEnabled = browserSettings.domStorageEnabled
+                            wv.settings.databaseEnabled = browserSettings.domStorageEnabled
+                            CookieManager.getInstance().setAcceptCookie(browserSettings.cookieBlockingMode != BraveCookieBlockingMode.ALL)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(wv, browserSettings.cookieBlockingMode == BraveCookieBlockingMode.DISABLED)
                         }
                     },
                     onRelease = { wv ->
@@ -2276,25 +2478,114 @@ fun DirectBrowserView(
             }
         }
 
+        if (showBraveShieldsPanel) {
+            BraveShieldsPanelDialog(
+                currentUrl = currentUrl,
+                settings = browserSettings,
+                stats = shieldsStats,
+                onToggleSiteShields = { host, shieldsUp ->
+                    coroutineScope.launch {
+                        downloaderPreferences.setBraveShieldsEnabledForHost(host, shieldsUp)
+                    }
+                },
+                onBlockingModeChange = { mode ->
+                    coroutineScope.launch { downloaderPreferences.setBraveShieldsBlockingMode(mode) }
+                },
+                onJavaScriptChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBrowserJavaScriptEnabled(enabled) }
+                },
+                onFingerprintingModeChange = { mode ->
+                    coroutineScope.launch { downloaderPreferences.setBraveFingerprintingMode(mode) }
+                },
+                onCookieModeChange = { mode ->
+                    coroutineScope.launch { downloaderPreferences.setBraveCookieBlockingMode(mode) }
+                },
+                onOpenGlobalShieldsSettings = {
+                    browserSettingsInitialRoute = BraveSettingsRoute.SHIELDS_AND_PRIVACY
+                    showBrowserSettings = true
+                },
+                onDismiss = { showBraveShieldsPanel = false }
+            )
+        }
+
         if (showBrowserSettings) {
-            BrowserSettingsScreen(
-                searchEngine = defaultSearchEngine,
-                javaScriptEnabled = browserJavaScriptEnabled,
-                adBlockingEnabled = browserAdBlockingEnabled,
-                loadImages = browserLoadImages,
-                thirdPartyCookies = browserThirdPartyCookies,
-                saveHistory = browserSaveHistory,
-                desktopSiteByDefault = browserDesktopSiteByDefault,
-                textZoom = browserTextZoom,
-                safeBrowsingEnabled = browserSafeBrowsingEnabled,
-                blockPopups = browserBlockPopups,
-                blockMixedContent = browserBlockMixedContent,
-                allowAutoplay = browserAllowAutoplay,
-                pinchZoomEnabled = browserPinchZoomEnabled,
-                homepageUrl = browserHomepageUrl,
-                showShortcuts = browserShowShortcuts,
-                showRecentlyVisited = browserShowRecentlyVisited,
-                darkenWebsites = browserDarkenWebsites,
+            BraveBrowserSettingsScreen(
+                settings = browserSettings,
+                stats = shieldsStats,
+                initialRoute = browserSettingsInitialRoute,
+                onSearchEngineChange = { engine ->
+                    coroutineScope.launch { downloaderPreferences.setSearchEngine(engine) }
+                },
+                onSearchSuggestionsChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveSearchSuggestionsEnabled(enabled) }
+                },
+                onShieldsBlockingModeChange = { mode ->
+                    coroutineScope.launch { downloaderPreferences.setBraveShieldsBlockingMode(mode) }
+                },
+                onHttpsUpgradeModeChange = { mode ->
+                    coroutineScope.launch { downloaderPreferences.setBraveHttpsUpgradeMode(mode) }
+                },
+                onCookieBlockingModeChange = { mode ->
+                    coroutineScope.launch { downloaderPreferences.setBraveCookieBlockingMode(mode) }
+                },
+                onFingerprintingModeChange = { mode ->
+                    coroutineScope.launch { downloaderPreferences.setBraveFingerprintingMode(mode) }
+                },
+                onCosmeticFilteringChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveCosmeticFilteringEnabled(enabled) }
+                },
+                onBlockCookieConsentNoticesChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveBlockCookieConsentNotices(enabled) }
+                },
+                onBlockSocialTrackersChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveBlockSocialTrackers(enabled) }
+                },
+                onBlockTrackingParamsChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveBlockTrackingParams(enabled) }
+                },
+                onDeAmpChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveDeAmpEnabled(enabled) }
+                },
+                onSendDoNotTrackChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveSendDoNotTrack(enabled) }
+                },
+                onForgetSiteDataOnCloseChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveForgetSiteDataOnClose(enabled) }
+                },
+                onSaveHistoryChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBrowserSaveHistory(enabled) }
+                },
+                onSafeBrowsingChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBrowserSafeBrowsingEnabled(enabled) }
+                },
+                onRemoveDisabledHost = { host ->
+                    coroutineScope.launch { downloaderPreferences.setBraveShieldsEnabledForHost(host, true) }
+                },
+                onClearDisabledHosts = {
+                    coroutineScope.launch { downloaderPreferences.clearBraveDisabledShieldsHosts() }
+                },
+                onEnabledFilterListsChange = { lists ->
+                    coroutineScope.launch {
+                        downloaderPreferences.setBraveEnabledFilterLists(lists)
+                        withContext(Dispatchers.IO) {
+                            AdBlockEngine.rebuildEngine(context, lists, latestBrowserSettings.customFilterRules)
+                        }
+                    }
+                },
+                onSaveAndRebuildCustomFilters = { lists, customRules ->
+                    coroutineScope.launch {
+                        downloaderPreferences.setBraveEnabledFilterLists(lists)
+                        downloaderPreferences.setBraveCustomFilterRules(customRules)
+                        val count = withContext(Dispatchers.IO) {
+                            AdBlockEngine.rebuildEngine(context, lists, customRules)
+                        }
+                        Toast.makeText(
+                            context,
+                            if (count > 0) "Compiled $count Brave filter rules" else "Filter settings saved",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
                 onHomepageSave = { url ->
                     coroutineScope.launch { downloaderPreferences.setBrowserHomepageUrl(url) }
                 },
@@ -2304,36 +2595,54 @@ fun DirectBrowserView(
                 onShowRecentlyVisitedChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBrowserShowRecentlyVisited(enabled) }
                 },
-                onDarkenWebsitesChange = { enabled ->
-                    coroutineScope.launch { downloaderPreferences.setBrowserDarkenWebsites(enabled) }
+                onCloseTabsOnExitChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveCloseTabsOnExit(enabled) }
                 },
-                onSearchEngineChange = { engine ->
-                    coroutineScope.launch { downloaderPreferences.setSearchEngine(engine) }
+                onEnableTabGroupsChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveEnableTabGroups(enabled) }
                 },
-                onJavaScriptChange = { enabled ->
-                    coroutineScope.launch { downloaderPreferences.setBrowserJavaScriptEnabled(enabled) }
+                onAllowAutoplayChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBrowserAllowAutoplay(enabled) }
                 },
-                onAdBlockingChange = { enabled ->
-                    coroutineScope.launch { downloaderPreferences.setBrowserAdBlockingEnabled(enabled) }
+                onBackgroundPlayChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveBackgroundPlayEnabled(enabled) }
                 },
-                onLoadImagesChange = { enabled ->
-                    coroutineScope.launch { downloaderPreferences.setBrowserLoadImages(enabled) }
+                onBlockYouTubeDistractionsChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveBlockYouTubeDistractions(enabled) }
                 },
-                onThirdPartyCookiesChange = { enabled ->
-                    coroutineScope.launch { downloaderPreferences.setBrowserThirdPartyCookies(enabled) }
-                },
-                onSaveHistoryChange = { enabled ->
-                    coroutineScope.launch { downloaderPreferences.setBrowserSaveHistory(enabled) }
+                onBottomToolbarChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveBottomToolbarEnabled(enabled) }
                 },
                 onDesktopSiteByDefaultChange = { enabled ->
                     isDesktopMode = enabled
                     coroutineScope.launch { downloaderPreferences.setBrowserDesktopSiteByDefault(enabled) }
                 },
+                onShowShieldsIconChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveShowShieldsIconInToolbar(enabled) }
+                },
+                onSwipeToRefreshChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveSwipeToRefreshEnabled(enabled) }
+                },
+                onDarkenWebsitesChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBrowserDarkenWebsites(enabled) }
+                },
                 onTextZoomChange = { zoom ->
                     coroutineScope.launch { downloaderPreferences.setBrowserTextZoom(zoom) }
                 },
-                onSafeBrowsingChange = { enabled ->
-                    coroutineScope.launch { downloaderPreferences.setBrowserSafeBrowsingEnabled(enabled) }
+                onPinchZoomChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBrowserPinchZoomEnabled(enabled) }
+                },
+                onForceEnableZoomChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveForceEnableZoom(enabled) }
+                },
+                onReaderModeAvailableChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveReaderModeAvailable(enabled) }
+                },
+                onJavaScriptChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBrowserJavaScriptEnabled(enabled) }
+                },
+                onLoadImagesChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBrowserLoadImages(enabled) }
                 },
                 onBlockPopupsChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBrowserBlockPopups(enabled) }
@@ -2341,435 +2650,82 @@ fun DirectBrowserView(
                 onBlockMixedContentChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBrowserBlockMixedContent(enabled) }
                 },
-                onAllowAutoplayChange = { enabled ->
-                    coroutineScope.launch { downloaderPreferences.setBrowserAllowAutoplay(enabled) }
+                onBlockExternalAppsChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveBlockExternalApps(enabled) }
                 },
-                onPinchZoomChange = { enabled ->
-                    coroutineScope.launch { downloaderPreferences.setBrowserPinchZoomEnabled(enabled) }
+                onGeolocationChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveGeolocationEnabled(enabled) }
                 },
-                onClearBrowsingData = {
+                onCameraMicChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveCameraMicEnabled(enabled) }
+                },
+                onDomStorageChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveDomStorageEnabled(enabled) }
+                },
+                onClearBrowsingData = { selection ->
+                    if (selection.clearHistory) {
+                        coroutineScope.launch {
+                            historyManager.clearHistory()
+                            com.amresalehin.emregallery.data.StorageSyncEvents.notifyStorageChanged()
+                        }
+                        webViewInstance?.clearHistory()
+                        lastRecordedHistoryUrl = ""
+                    }
+                    if (selection.clearCache) {
+                        webViewInstance?.clearCache(true)
+                    }
+                    if (selection.clearFormData) {
+                        webViewInstance?.clearFormData()
+                    }
+                    if (selection.clearCookiesAndSiteData) {
+                        com.amresalehin.emregallery.data.OkHttpDownloader.sharedCookieJar.clearSession()
+                        CookieManager.getInstance().removeAllCookies {
+                            CookieManager.getInstance().flush()
+                        }
+                        WebStorage.getInstance().deleteAllData()
+                    }
+                    if (selection.clearShieldsExceptions) {
+                        coroutineScope.launch {
+                            downloaderPreferences.clearBraveDisabledShieldsHosts()
+                        }
+                    }
+                    AdBlockEngine.clearAllSessionStats()
+                    Toast.makeText(context, "Selected browsing data cleared", Toast.LENGTH_SHORT).show()
+                },
+                onRebuildFilterEngine = {
                     coroutineScope.launch {
-                        historyManager.clearHistory()
-                        com.amresalehin.emregallery.data.StorageSyncEvents.notifyStorageChanged()
+                        val count = withContext(Dispatchers.IO) {
+                            AdBlockEngine.rebuildEngine(
+                                context,
+                                latestBrowserSettings.enabledFilterLists,
+                                latestBrowserSettings.customFilterRules
+                            )
+                        }
+                        Toast.makeText(
+                            context,
+                            if (count > 0) "Rebuilt Brave engine ($count rules)" else "Filter engine refreshed",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
-                    webViewInstance?.apply {
-                        clearHistory()
-                        clearCache(true)
-                        clearFormData()
+                },
+                onResetAllSettings = {
+                    coroutineScope.launch {
+                        downloaderPreferences.resetBrowserSettingsToDefaults()
+                        isDesktopMode = false
+                        withContext(Dispatchers.IO) {
+                            AdBlockEngine.rebuildEngine(
+                                context,
+                                DownloaderPreferencesManager.DEFAULT_BRAVE_FILTER_LISTS,
+                                ""
+                            )
+                        }
+                        Toast.makeText(context, "Browser settings reset to defaults", Toast.LENGTH_SHORT).show()
                     }
-                    com.amresalehin.emregallery.data.OkHttpDownloader.sharedCookieJar.clearSession()
-                    CookieManager.getInstance().removeAllCookies {
-                        CookieManager.getInstance().flush()
-                    }
-                    WebStorage.getInstance().deleteAllData()
-                    lastRecordedHistoryUrl = ""
-                    Toast.makeText(context, "Browsing data cleared", Toast.LENGTH_SHORT).show()
                 },
                 onBack = { showBrowserSettings = false },
                 modifier = Modifier.fillMaxSize()
             )
         }
-    }
-}
-
-/**
- * Browser-level preferences opened from the browser overflow menu.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun BrowserSettingsScreen(
-    searchEngine: BrowserSearchEngine,
-    javaScriptEnabled: Boolean,
-    adBlockingEnabled: Boolean,
-    loadImages: Boolean,
-    thirdPartyCookies: Boolean,
-    saveHistory: Boolean,
-    desktopSiteByDefault: Boolean,
-    textZoom: Int,
-    safeBrowsingEnabled: Boolean,
-    blockPopups: Boolean,
-    blockMixedContent: Boolean,
-    allowAutoplay: Boolean,
-    pinchZoomEnabled: Boolean,
-    homepageUrl: String,
-    showShortcuts: Boolean,
-    showRecentlyVisited: Boolean,
-    darkenWebsites: Boolean,
-    onHomepageSave: (String) -> Unit,
-    onShowShortcutsChange: (Boolean) -> Unit,
-    onShowRecentlyVisitedChange: (Boolean) -> Unit,
-    onDarkenWebsitesChange: (Boolean) -> Unit,
-    onSearchEngineChange: (BrowserSearchEngine) -> Unit,
-    onJavaScriptChange: (Boolean) -> Unit,
-    onAdBlockingChange: (Boolean) -> Unit,
-    onLoadImagesChange: (Boolean) -> Unit,
-    onThirdPartyCookiesChange: (Boolean) -> Unit,
-    onSaveHistoryChange: (Boolean) -> Unit,
-    onDesktopSiteByDefaultChange: (Boolean) -> Unit,
-    onTextZoomChange: (Int) -> Unit,
-    onSafeBrowsingChange: (Boolean) -> Unit,
-    onBlockPopupsChange: (Boolean) -> Unit,
-    onBlockMixedContentChange: (Boolean) -> Unit,
-    onAllowAutoplayChange: (Boolean) -> Unit,
-    onPinchZoomChange: (Boolean) -> Unit,
-    onClearBrowsingData: () -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var showClearDataConfirmation by remember { mutableStateOf(false) }
-    var homepageDraft by remember(homepageUrl) { mutableStateOf(homepageUrl) }
-    var homepageError by remember { mutableStateOf<String?>(null) }
-
-    Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("browser_settings_screen"),
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        "Browser settings",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            BrowserSettingsSectionTitle("General")
-            Text(
-                text = "Default search engine",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            BrowserSearchEngine.entries.forEach { engine ->
-                Surface(
-                    onClick = { onSearchEngineChange(engine) },
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (searchEngine == engine) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = searchEngine == engine,
-                            onClick = { onSearchEngineChange(engine) }
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = engine.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (searchEngine == engine) FontWeight.SemiBold else FontWeight.Normal
-                        )
-                    }
-                }
-            }
-
-            Text(
-                "Homepage",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                "Used when the browser starts without an incoming link and when you choose Home.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            OutlinedTextField(
-                value = homepageDraft,
-                onValueChange = {
-                    homepageDraft = it
-                    homepageError = null
-                },
-                modifier = Modifier.fillMaxWidth().testTag("browser_homepage_field"),
-                singleLine = true,
-                label = { Text("Website address") },
-                placeholder = { Text("Leave empty for the browser home page") },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Done
-                ),
-                isError = homepageError != null,
-                supportingText = { homepageError?.let { Text(it) } }
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = {
-                        val entered = homepageDraft.trim()
-                        val candidate = when {
-                            entered.isBlank() -> ""
-                            entered.startsWith("https://", ignoreCase = true) ||
-                                entered.startsWith("http://", ignoreCase = true) -> entered
-                            else -> "https://$entered"
-                        }
-                        val parsed = Uri.parse(candidate)
-                        if (candidate.isNotBlank() &&
-                            (parsed.scheme !in listOf("http", "https") || parsed.host.isNullOrBlank())
-                        ) {
-                            homepageError = "Enter a valid website address."
-                        } else {
-                            homepageError = null
-                            homepageDraft = candidate
-                            onHomepageSave(candidate)
-                        }
-                    },
-                    modifier = Modifier.testTag("browser_save_homepage")
-                ) {
-                    Text("Save homepage")
-                }
-                TextButton(
-                    onClick = {
-                        homepageDraft = ""
-                        homepageError = null
-                        onHomepageSave("")
-                    },
-                    modifier = Modifier.testTag("browser_reset_homepage")
-                ) {
-                    Text("Reset")
-                }
-            }
-
-            BrowserSettingsSwitchRow(
-                title = "Show shortcuts",
-                description = "Show frequently visited sites on the browser home page",
-                checked = showShortcuts,
-                onCheckedChange = onShowShortcutsChange
-            )
-            BrowserSettingsSwitchRow(
-                title = "Show recently visited",
-                description = "Show recent browsing entries on the browser home page",
-                checked = showRecentlyVisited,
-                onCheckedChange = onShowRecentlyVisitedChange
-            )
-
-            HorizontalDivider()
-            BrowserSettingsSectionTitle("Privacy")
-            BrowserSettingsSwitchRow(
-                title = "Block ads and trackers",
-                description = "Block known advertising and tracking requests",
-                checked = adBlockingEnabled,
-                onCheckedChange = onAdBlockingChange
-            )
-            BrowserSettingsSwitchRow(
-                title = "Save browsing history",
-                description = "Show recently visited sites on the browser home page",
-                checked = saveHistory,
-                onCheckedChange = onSaveHistoryChange
-            )
-            BrowserSettingsSwitchRow(
-                title = "Third-party cookies",
-                description = "Allow cookies from sites other than the one you visit",
-                checked = thirdPartyCookies,
-                onCheckedChange = onThirdPartyCookiesChange
-            )
-            BrowserSettingsSwitchRow(
-                title = "Safe Browsing",
-                description = "Warn before loading websites flagged for malware or phishing",
-                checked = safeBrowsingEnabled,
-                onCheckedChange = onSafeBrowsingChange
-            )
-            BrowserSettingsSwitchRow(
-                title = "Block pop-ups",
-                description = "Prevent websites from opening unsolicited windows",
-                checked = blockPopups,
-                onCheckedChange = onBlockPopupsChange
-            )
-            OutlinedButton(
-                onClick = { showClearDataConfirmation = true },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Default.DeleteSweep, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Clear browsing data")
-            }
-
-            HorizontalDivider()
-            BrowserSettingsSectionTitle("Site settings")
-            BrowserSettingsSwitchRow(
-                title = "JavaScript",
-                description = "Allow websites to run JavaScript",
-                checked = javaScriptEnabled,
-                onCheckedChange = onJavaScriptChange
-            )
-            BrowserSettingsSwitchRow(
-                title = "Load images",
-                description = "Show images embedded in web pages",
-                checked = loadImages,
-                onCheckedChange = onLoadImagesChange
-            )
-            BrowserSettingsSwitchRow(
-                title = "Block insecure content",
-                description = "Prevent HTTP resources from loading inside HTTPS pages",
-                checked = blockMixedContent,
-                onCheckedChange = onBlockMixedContentChange
-            )
-            BrowserSettingsSwitchRow(
-                title = "Allow media autoplay",
-                description = "Let websites play audio and video without a tap",
-                checked = allowAutoplay,
-                onCheckedChange = onAllowAutoplayChange
-            )
-
-            HorizontalDivider()
-            BrowserSettingsSectionTitle("Appearance")
-            BrowserSettingsSwitchRow(
-                title = "Desktop site by default",
-                description = "Request desktop versions of websites when possible",
-                checked = desktopSiteByDefault,
-                onCheckedChange = onDesktopSiteByDefaultChange
-            )
-            BrowserSettingsSwitchRow(
-                title = "Pinch to zoom",
-                description = "Allow two-finger zoom gestures and browser zoom controls",
-                checked = pinchZoomEnabled,
-                onCheckedChange = onPinchZoomChange
-            )
-            BrowserSettingsSwitchRow(
-                title = "Allow website darkening",
-                description = "Let WebView darken pages without a dark theme when the app is in dark mode (Android 13+)",
-                checked = darkenWebsites,
-                onCheckedChange = onDarkenWebsitesChange,
-                enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        "Page text size",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "$textZoom%",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Slider(
-                    value = textZoom.toFloat().coerceIn(50f, 200f),
-                    onValueChange = { onTextZoomChange(it.toInt().coerceIn(50, 200)) },
-                    valueRange = 50f..200f,
-                    steps = 29,
-                    modifier = Modifier.testTag("browser_text_zoom_slider")
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("50%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("200%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-    }
-
-    if (showClearDataConfirmation) {
-        AlertDialog(
-            onDismissRequest = { showClearDataConfirmation = false },
-            title = { Text("Clear browsing data?") },
-            text = {
-                Text("This clears browsing history, cached pages, cookies and website storage. Saved shortcuts and downloaded media will remain.")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showClearDataConfirmation = false
-                        onClearBrowsingData()
-                    },
-                    modifier = Modifier.testTag("browser_confirm_clear_data")
-                ) {
-                    Text("Clear data", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDataConfirmation = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun BrowserSettingsSectionTitle(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 4.dp)
-    )
-}
-
-@Composable
-private fun BrowserSettingsSwitchRow(
-    title: String,
-    description: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium
-            )
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled
-        )
     }
 }
 

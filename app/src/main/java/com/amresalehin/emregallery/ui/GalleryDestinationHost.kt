@@ -108,8 +108,12 @@ fun GalleryDestinationHost(
 
     // Retain FilesScreen off-screen once visited to preserve directory path, clipboard, and scroll state.
     if (navState.hasOpenedFilesScreen || baseDestination == Destination.FILES) {
+        val filesBackEnabled = navState.destination == Destination.FILES &&
+            !navState.showSidePanel &&
+            !navState.isAlbumBrowserVisible
         PersistentFilesHost(
             filesVisible = baseDestination == Destination.FILES,
+            filesBackEnabled = filesBackEnabled,
             externalRefreshNonce = navState.filesRefreshNonce,
             bottomContentPadding = bottomContentPadding,
             viewModel = viewModel,
@@ -610,6 +614,7 @@ private fun PersistentAlbumsHost(
 @Composable
 private fun PersistentFilesHost(
     filesVisible: Boolean,
+    filesBackEnabled: Boolean,
     externalRefreshNonce: Int,
     bottomContentPadding: Dp,
     viewModel: GalleryViewModel,
@@ -628,6 +633,7 @@ private fun PersistentFilesHost(
     ) {
         FilesScreen(
             isVisible = filesVisible,
+            isBackActive = filesBackEnabled,
             externalRefreshNonce = externalRefreshNonce,
             bottomContentPadding = bottomContentPadding,
             onOpenMenu = { viewModel.navigation.setSidePanelVisible(true) },

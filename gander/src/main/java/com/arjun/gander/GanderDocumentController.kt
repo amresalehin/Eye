@@ -48,6 +48,7 @@ interface GanderDocumentCallbacks {
     fun onCoveredChanged(covered: Boolean) = Unit
     fun onLinkOffer(address: String) = Unit
     fun onRenderFailed(message: String) = Unit
+    fun onRenderReclaimed(message: String) = onRenderFailed(message)
     fun onOpenElsewhere() = Unit
 }
 
@@ -93,6 +94,13 @@ class GanderDocumentController(
      */
     fun createWebView(viewContext: Context): WebView {
         val web = ScrollProbeWebView(viewContext)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Keep the active document WebView renderer at IMPORTANT priority so Android's
+            // LMKD does not casually reclaim it while the user is reading.
+            runCatching {
+                web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            }
+        }
         webView = web
         return web
     }
@@ -283,10 +291,11 @@ class GanderDocumentController(
                 gone = { crashed ->
                     mainHandler.post {
                         if (!destroyed) {
-                            callbacks.onRenderFailed(
-                                if (crashed) "PDF renderer stopped unexpectedly."
-                                else "PDF renderer was reclaimed by the system."
-                            )
+                            if (crashed) {
+                                callbacks.onRenderFailed("PDF renderer stopped unexpectedly.")
+                            } else {
+                                callbacks.onRenderReclaimed("PDF renderer was reclaimed by the system.")
+                            }
                         }
                     }
                 }
@@ -319,10 +328,11 @@ class GanderDocumentController(
                 detail: android.webkit.RenderProcessGoneDetail
             ): Boolean {
                 if (!destroyed && webView === view) {
-                    callbacks.onRenderFailed(
-                        if (detail.didCrash()) "Document renderer stopped unexpectedly."
-                        else "Document renderer was reclaimed by the system."
-                    )
+                    if (detail.didCrash()) {
+                        callbacks.onRenderFailed("Document renderer stopped unexpectedly.")
+                    } else {
+                        callbacks.onRenderReclaimed("Document renderer was reclaimed by the system.")
+                    }
                 }
                 return true
             }

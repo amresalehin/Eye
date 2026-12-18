@@ -76,6 +76,7 @@ import java.util.UUID
 @Composable
 fun FilesScreen(
     isVisible: Boolean,
+    isBackActive: Boolean = isVisible,
     externalRefreshNonce: Int = 0,
     bottomContentPadding: Dp,
     onOpenMenu: () -> Unit,
@@ -838,7 +839,8 @@ fun FilesScreen(
     }
 
     // Gate BackHandler so Android 14–15 predictive back works natively when on landing page
-    val shouldInterceptBack = isVisible && (
+    // and never intercepts back presses while ViewerScreen or FileViewerScreen is on top.
+    val shouldInterceptBack = isBackActive && (
         activeToolScreen != null ||
             showTabSwitcher ||
             isSelectionMode ||
@@ -1759,7 +1761,7 @@ fun FilesScreen(
             FileExplorerToolScreen.RCLONE -> {
                 RcloneScreen(
                     localStorageRoot = toolScanRoot,
-                    isVisible = isVisible,
+                    isVisible = isBackActive,
                     onOpenMediaInViewer = onOpenMediaInViewer,
                     onOpenFileInViewer = onOpenFileInViewer,
                     onMessage = onShowMessage,

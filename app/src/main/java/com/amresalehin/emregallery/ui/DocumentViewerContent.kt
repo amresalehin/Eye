@@ -84,6 +84,7 @@ internal fun DocumentViewerContent(
     val footClearanceDp = navBarBottomDp + 16
 
     var reloadNonce by remember(entry.path) { mutableIntStateOf(0) }
+    var autoRecoveryAttempts by remember(entry.path) { mutableIntStateOf(0) }
     var docKind by remember(entry.path) { mutableStateOf(FileKind.UNSUPPORTED) }
     var supportsSearch by remember(entry.path) { mutableStateOf(false) }
     var supportsNightMode by remember(entry.path) { mutableStateOf(false) }
@@ -159,6 +160,16 @@ internal fun DocumentViewerContent(
 
                 override fun onRenderFailed(message: String) {
                     renderError = message
+                }
+
+                override fun onRenderReclaimed(message: String) {
+                    if (autoRecoveryAttempts < 2) {
+                        autoRecoveryAttempts += 1
+                        renderError = null
+                        reloadNonce += 1
+                    } else {
+                        renderError = message
+                    }
                 }
 
                 override fun onOpenElsewhere() {
@@ -350,6 +361,7 @@ internal fun DocumentViewerContent(
                         onOpenExternal = onOpenExternal,
                         secondaryActionLabel = "Reload",
                         onSecondaryAction = {
+                            autoRecoveryAttempts = 0
                             renderError = null
                             reloadNonce++
                         }

@@ -675,6 +675,7 @@ internal fun RcloneScreen(
     when (val currentRoute = route) {
         is RcloneRoute.AddProviderPicker -> {
             RcloneAddProviderScreen(
+                isVisible = isVisible,
                 onSelectProvider = { preset ->
                     route = RcloneRoute.ConfigureProvider(preset)
                 },
@@ -689,6 +690,7 @@ internal fun RcloneScreen(
                 preset = currentRoute.preset,
                 editingRemoteName = currentRoute.editingRemoteName,
                 initialParams = currentRoute.initialParams,
+                isVisible = isVisible,
                 onBack = {
                     route = if (currentRoute.editingRemoteName != null) {
                         RcloneRoute.Root
@@ -713,6 +715,7 @@ internal fun RcloneScreen(
             RcloneRemoteDetailsScreen(
                 remote = currentRoute.remote,
                 activeServe = activeServers[currentRoute.remote.name],
+                isVisible = isVisible,
                 onBrowse = { loadRemoteDirectory(currentRoute.remote, "") },
                 onEdit = { openEditRemote(currentRoute.remote) },
                 onNewTask = {
@@ -752,6 +755,7 @@ internal fun RcloneScreen(
                 existingTask = currentRoute.existing,
                 prefillRemoteName = currentRoute.prefillRemoteName,
                 prefillRemotePath = currentRoute.prefillRemotePath,
+                isVisible = isVisible,
                 onSave = { task, runImmediately ->
                     val updated = if (savedTasks.any { it.id == task.id }) {
                         savedTasks.map { if (it.id == task.id) task else it }
@@ -3038,6 +3042,7 @@ private fun RcloneActiveTransferBanner(
 private fun RcloneRemoteDetailsScreen(
     remote: RcloneRemote,
     activeServe: com.amresalehin.emregallery.rclone.RcloneServeInstance?,
+    isVisible: Boolean = true,
     onBrowse: () -> Unit,
     onEdit: () -> Unit,
     onNewTask: () -> Unit,
@@ -3046,7 +3051,7 @@ private fun RcloneRemoteDetailsScreen(
     onDelete: () -> Unit,
     onBack: () -> Unit
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = isVisible, onBack = onBack)
     val context = LocalContext.current
     var about by remember(remote) { mutableStateOf<RcloneAbout?>(null) }
     var loadingAbout by remember(remote) { mutableStateOf(true) }
@@ -3233,10 +3238,11 @@ private fun RcloneEditTaskScreen(
     existingTask: RcloneSavedTask?,
     prefillRemoteName: String?,
     prefillRemotePath: String,
+    isVisible: Boolean = true,
     onSave: (RcloneSavedTask, runImmediately: Boolean) -> Unit,
     onBack: () -> Unit
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = isVisible, onBack = onBack)
 
     var title by remember(existingTask) {
         mutableStateOf(existingTask?.title.orEmpty())
@@ -3451,11 +3457,12 @@ private fun RcloneEditTaskScreen(
  */
 @Composable
 private fun RcloneAddProviderScreen(
+    isVisible: Boolean = true,
     onSelectProvider: (RcloneProviderPreset) -> Unit,
     onImportConfig: () -> Unit,
     onBack: () -> Unit
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = isVisible, onBack = onBack)
 
     var searchQuery by remember { mutableStateOf("") }
     val categories = remember { listOf("All", "Cloud", "Self-Hosted / NAS", "Virtual") }
@@ -3628,6 +3635,7 @@ private fun RcloneConfigureProviderScreen(
     preset: RcloneProviderPreset,
     editingRemoteName: String? = null,
     initialParams: Map<String, String> = emptyMap(),
+    isVisible: Boolean = true,
     onBack: () -> Unit,
     onImportConfig: () -> Unit,
     onMessage: (String) -> Unit,
@@ -3795,7 +3803,7 @@ private fun RcloneConfigureProviderScreen(
         }
     }
 
-    BackHandler(onBack = ::handleBack)
+    BackHandler(enabled = isVisible, onBack = ::handleBack)
 
     val activeStep = wizardStep
 

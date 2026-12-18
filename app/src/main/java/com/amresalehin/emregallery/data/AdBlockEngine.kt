@@ -63,8 +63,8 @@ object AdBlockEngine {
         ),
         BraveFilterListDescriptor(
             id = "brave_specific",
-            title = "Brave Shields & Unbreak",
-            description = "Brave mobile rules and anti-breakage exceptions"
+            title = "Emre Shields & Unbreak",
+            description = "Emre mobile rules and anti-breakage exceptions"
         ),
         BraveFilterListDescriptor(
             id = "ublock_filters",
@@ -527,10 +527,9 @@ object AdBlockEngine {
 
     fun engineSummary(): String {
         return if (isBraveEngineActive()) {
-            val ver = runCatching { BraveAdBlockNative.nativeVersion() }.getOrDefault("brave-adblock-rust")
-            if (braveRuleCount > 0) "$ver ($braveRuleCount rules)" else ver
+            if (braveRuleCount > 0) "Emre adblock engine ($braveRuleCount rules)" else "Emre adblock engine"
         } else {
-            "Built-in host/path blocklist"
+            "Emre built-in blocklist"
         }
     }
 
@@ -857,7 +856,7 @@ object AdBlockEngine {
                 "var seed=(Math.floor(Math.random()*97)+3);" +
                 "try{Object.defineProperty(navigator,'hardwareConcurrency',{get:function(){return " + (if (strict) "2" else "4") + ";},configurable:true});}catch(e){}" +
                 "try{Object.defineProperty(navigator,'deviceMemory',{get:function(){return " + (if (strict) "2" else "4") + ";},configurable:true});}catch(e){}" +
-                "try{if(navigator.getBattery){navigator.getBattery=function(){return Promise.reject(new Error('Blocked by Brave Shields'));};}}catch(e){}" +
+                "try{if(navigator.getBattery){navigator.getBattery=function(){return Promise.reject(new Error('Blocked by Emre Shields'));};}}catch(e){}" +
                 "try{var origToDataURL=HTMLCanvasElement.prototype.toDataURL;" +
                 "HTMLCanvasElement.prototype.toDataURL=function(){try{var ctx=this.getContext('2d');if(ctx&&this.width>0&&this.height>0){var d=ctx.getImageData(0,0,1,1);d.data[0]=(d.data[0]+(seed%3))&255;ctx.putImageData(d,0,0);}}catch(e){}return origToDataURL.apply(this,arguments);};}catch(e){}" +
                 "try{var origGetParam=WebGLRenderingContext.prototype.getParameter;" +

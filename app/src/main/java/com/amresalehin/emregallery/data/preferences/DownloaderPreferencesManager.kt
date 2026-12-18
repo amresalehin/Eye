@@ -144,7 +144,7 @@ data class BrowserSettingsSnapshot(
     val clearDataOnExit: Boolean = false,
     val showHomeButton: Boolean = true,
     val alwaysShowFullUrls: Boolean = false,
-    val showBraveStatsOnNtp: Boolean = true,
+    val showBraveStatsOnNtp: Boolean = false,
     val protectedMediaDrmEnabled: Boolean = true,
     val muteSitesByDefault: Boolean = false,
     val preferredLanguage: String = "system"
@@ -363,7 +363,7 @@ class DownloaderPreferencesManager(private val context: Context) {
             clearDataOnExit = prefs[KEY_BRAVE_CLEAR_ON_EXIT] ?: syncPrefs.getBoolean(PREF_BRAVE_CLEAR_ON_EXIT, false),
             showHomeButton = prefs[KEY_BRAVE_SHOW_HOME_BTN] ?: syncPrefs.getBoolean(PREF_BRAVE_SHOW_HOME_BTN, true),
             alwaysShowFullUrls = prefs[KEY_BRAVE_FULL_URLS] ?: syncPrefs.getBoolean(PREF_BRAVE_FULL_URLS, false),
-            showBraveStatsOnNtp = prefs[KEY_BRAVE_SHOW_NTP_STATS] ?: syncPrefs.getBoolean(PREF_BRAVE_SHOW_NTP_STATS, true),
+            showBraveStatsOnNtp = prefs[KEY_BRAVE_SHOW_NTP_STATS] ?: syncPrefs.getBoolean(PREF_BRAVE_SHOW_NTP_STATS, false),
             protectedMediaDrmEnabled = prefs[KEY_BRAVE_PROTECTED_DRM] ?: syncPrefs.getBoolean(PREF_BRAVE_PROTECTED_DRM, true),
             muteSitesByDefault = prefs[KEY_BRAVE_MUTE_BY_DEFAULT] ?: syncPrefs.getBoolean(PREF_BRAVE_MUTE_BY_DEFAULT, false),
             preferredLanguage = prefs[KEY_BRAVE_PREFERRED_LANG] ?: syncPrefs.getString(PREF_BRAVE_PREFERRED_LANG, "system").orEmpty().ifBlank { "system" }
@@ -829,7 +829,7 @@ class DownloaderPreferencesManager(private val context: Context) {
             .putBoolean(PREF_BRAVE_CLEAR_ON_EXIT, false)
             .putBoolean(PREF_BRAVE_SHOW_HOME_BTN, true)
             .putBoolean(PREF_BRAVE_FULL_URLS, false)
-            .putBoolean(PREF_BRAVE_SHOW_NTP_STATS, true)
+            .putBoolean(PREF_BRAVE_SHOW_NTP_STATS, false)
             .putBoolean(PREF_BRAVE_PROTECTED_DRM, true)
             .putBoolean(PREF_BRAVE_MUTE_BY_DEFAULT, false)
             .putString(PREF_BRAVE_PREFERRED_LANG, "system")
@@ -887,7 +887,7 @@ class DownloaderPreferencesManager(private val context: Context) {
             it[KEY_BRAVE_CLEAR_ON_EXIT] = false
             it[KEY_BRAVE_SHOW_HOME_BTN] = true
             it[KEY_BRAVE_FULL_URLS] = false
-            it[KEY_BRAVE_SHOW_NTP_STATS] = true
+            it[KEY_BRAVE_SHOW_NTP_STATS] = false
             it[KEY_BRAVE_PROTECTED_DRM] = true
             it[KEY_BRAVE_MUTE_BY_DEFAULT] = false
             it[KEY_BRAVE_PREFERRED_LANG] = "system"

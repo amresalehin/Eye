@@ -1036,53 +1036,6 @@ fun DirectBrowserView(
                             modifier = Modifier.weight(1f)
                         )
 
-                    // Brave Shields button with live blocked tracker/ad counter badge.
-                    if (browserSettings.showShieldsIconInToolbar) {
-                        val activeHost = remember(currentUrl) { AdBlockEngine.normalizeHost(currentUrl) }
-                        val shieldsUpForSite = AdBlockEngine.isShieldsEnabledForUrl(currentUrl)
-                        val hostBlockedCount = if (activeHost.isNotBlank()) {
-                            shieldsStats.blockedByHost[activeHost] ?: 0
-                        } else {
-                            shieldsStats.totalBlocked
-                        }
-                        IconButton(
-                            onClick = { showBraveShieldsPanel = true },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("browser_shields_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Shield,
-                                    contentDescription = "Brave Shields",
-                                    tint = if (shieldsUpForSite) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                if (hostBlockedCount > 0 && shieldsUpForSite) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .offset(x = 5.dp, y = (-4).dp)
-                                    ) {
-                                        Text(
-                                            text = if (hostBlockedCount > 99) "99+" else hostBlockedCount.toString(),
-                                            color = MaterialTheme.colorScheme.onPrimary,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 8.sp,
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     // Chrome-style tab switcher: a rounded outlined tile with the tab count inside.
                     IconButton(
                         onClick = { showTabSwitcher = true },
@@ -1132,13 +1085,6 @@ fun DirectBrowserView(
                             onDismissRequest = { browserMenuExpanded = false },
                             modifier = Modifier.testTag("browser_dropdown_menu")
                         ) {
-                            Text(
-                                "Navigation",
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                             DropdownMenuItem(
                                 text = { Text("Back") },
                                 leadingIcon = {
@@ -1258,13 +1204,6 @@ fun DirectBrowserView(
 
                             HorizontalDivider()
 
-                            Text(
-                                "Eye media tools",
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -1424,13 +1363,6 @@ fun DirectBrowserView(
 
                             HorizontalDivider()
 
-                            Text(
-                                "Browser",
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                             if (browserSettings.readerModeAvailable && currentUrl.isNotBlank()) {
                                 DropdownMenuItem(
                                     text = { Text("Simplified view") },
@@ -1450,7 +1382,7 @@ fun DirectBrowserView(
                             }
 
                             DropdownMenuItem(
-                                text = { Text("Brave Shields") },
+                                text = { Text("Emre Shields") },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Default.Shield,
@@ -2668,7 +2600,7 @@ fun DirectBrowserView(
                         }
                         Toast.makeText(
                             context,
-                            if (count > 0) "Compiled $count Brave filter rules" else "Filter settings saved",
+                            if (count > 0) "Compiled $count Emre filter rules" else "Filter settings saved",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -2823,7 +2755,7 @@ fun DirectBrowserView(
                         }
                         Toast.makeText(
                             context,
-                            if (count > 0) "Rebuilt Brave engine ($count rules)" else "Filter engine refreshed",
+                            if (count > 0) "Rebuilt Emre engine ($count rules)" else "Filter engine refreshed",
                             Toast.LENGTH_SHORT
                         ).show()
                     }

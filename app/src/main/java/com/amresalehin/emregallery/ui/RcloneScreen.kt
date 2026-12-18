@@ -4544,7 +4544,6 @@ private fun RcloneConfigureProviderScreen(
                 }
             }
         }
-<<<<<<< HEAD
         HomeFastScrollStateScrollbar(
             scrollState = configScrollState,
             topContentPadding = 10.dp,
@@ -4552,8 +4551,5 @@ private fun RcloneConfigureProviderScreen(
             thumbColor = MaterialTheme.colorScheme.primary
         )
         }
-=======
->>>>>>> 80992ce8607aab1e870a345ea7c1e379060c9d4a
     }
-
 }

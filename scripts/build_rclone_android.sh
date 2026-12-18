@@ -133,7 +133,7 @@ for ABI in "${ABI_LIST[@]}"; do
     -buildmode=c-shared \
     -trimpath \
     -tags "noselfupdate" \
-    -ldflags="-s -w -X github.com/rclone/rclone/fs.Version=${RCLONE_VERSION} -extldflags='${EXT_LDFLAGS}'" \
+    -ldflags="-s -w -X github.com/rclone/rclone/fs.Version=${RCLONE_VERSION} -extldflags '${EXT_LDFLAGS}'" \
     -o "$ABI_OUT/lib/librclone.so" \
     ./librclone
   popd >/dev/null

@@ -79,6 +79,7 @@ fun GalleryUtilityDestinationHost(
                 onTogglePpOcrScriptPack = { viewModel.togglePpOcrScriptPack(it) },
                 onOpenMap = { viewModel.navigation.navigateTo(Destination.MAP) },
                 onOpenAiSettings = { viewModel.navigation.navigateTo(Destination.AI_SETTINGS) },
+                onRefreshMedia = { viewModel.refreshMedia(userInitiated = true) },
                 onBack = onBack
             )
         }

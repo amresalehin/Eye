@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -63,6 +64,7 @@ fun IndexingStatusScreen(
     onTogglePpOcrScriptPack: ((String) -> Unit)? = null,
     onOpenMap: (() -> Unit)? = null,
     onOpenAiSettings: (() -> Unit)? = null,
+    onRefreshMedia: (() -> Unit)? = null,
     onBack: () -> Unit,
     viewModel: IndexingStatusViewModel = viewModel()
 ) {
@@ -462,7 +464,12 @@ fun IndexingStatusScreen(
             }
 
             Surface(
-                onClick = viewModel::refreshCounts,
+                onClick = {
+                    indexingNotificationsEnabled = isNotificationChannelEnabled(context, AppNotifications.CHANNEL_INDEXING)
+                    onRefreshMedia?.invoke()
+                    viewModel.refreshCounts(userInitiated = true)
+                },
+                enabled = !uiState.isRefreshing,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 tonalElevation = 6.dp,
@@ -471,12 +478,20 @@ fun IndexingStatusScreen(
                 modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Default.Refresh,
-                        contentDescription = "Refresh status",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    if (uiState.isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "Refresh status",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }

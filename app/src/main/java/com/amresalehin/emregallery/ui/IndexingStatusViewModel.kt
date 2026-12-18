@@ -255,6 +255,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     private var ocrCountsJob: kotlinx.coroutines.Job? = null
+    private var refreshCountsJob: kotlinx.coroutines.Job? = null
 
     /**
      * Synchronously aligns UI state with current navigation/OCR prefs and live foreground service
@@ -510,9 +511,23 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun refreshCounts() {
+    fun refreshCounts(userInitiated: Boolean = false) {
         updateEngineState()
-        viewModelScope.launch {
+        if (userInitiated) {
+            IndexingStatusCountsCache.clear(context)
+            syncImmediateSnapshot(
+                media = currentAllMedia.ifEmpty { currentPhotos },
+                ocrEngine = currentOcrEngine,
+                ocrModel = currentOcrModel,
+                mlKitLanguages = currentMlKitLanguages,
+                ppOcrScriptPacks = currentPpOcrScriptPacks
+            )
+            _uiState.update { it.copy(isRefreshing = true) }
+        }
+        refreshCountsJob?.cancel()
+        refreshCountsJob = viewModelScope.launch {
+            val startedAtMs = android.os.SystemClock.elapsedRealtime()
+            try {
             val photos = currentPhotos
             val ocrIsAllFolders = OcrIndexingSettings.isIndexAllFolders(context)
             val ocrSelectedFolders = OcrIndexingSettings.getSelectedFolders(context)
@@ -724,6 +739,17 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     knowledgeScopedTotal = result.knowledgeMultimodalEligible
                 )
             )
+            if (userInitiated) {
+                val elapsed = android.os.SystemClock.elapsedRealtime() - startedAtMs
+                if (elapsed < 280L) {
+                    kotlinx.coroutines.delay(280L - elapsed)
+                }
+            }
+            } finally {
+                if (userInitiated) {
+                    _uiState.update { it.copy(isRefreshing = false) }
+                }
+            }
         }
     }
 

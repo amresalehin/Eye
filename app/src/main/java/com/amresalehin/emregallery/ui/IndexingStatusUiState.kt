@@ -155,6 +155,7 @@ data class KnowledgeIndexingState(
 data class IndexingStatusUiState(
     val totalPhotos: Int = 0,
     val countsReady: Boolean = false,
+    val isRefreshing: Boolean = false,
     val ocr: OcrState = OcrState(),
     val ai: AiIndexingState = AiIndexingState(),
     val semantic: SemanticSearchIndexingState = SemanticSearchIndexingState(),

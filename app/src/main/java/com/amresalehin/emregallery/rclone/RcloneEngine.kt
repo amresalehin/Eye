@@ -348,7 +348,7 @@ object RcloneEngine {
             val cleanPath = normalizeSubPath(entry.path)
             val cacheRoot = File(appContext.cacheDir, "rclone/open_cache").apply { mkdirs() }
             val keyHash = sha256Hex("$cleanRemote|$cleanPath|${entry.size}|${entry.modTime}").take(20)
-            val safeName = entry.name.replace(Regex("[/\\:*?"<>|]"), "_").ifBlank { "file" }
+            val safeName = entry.name.replace(Regex("""[/\\:*?"<>|]"""), "_").ifBlank { "file" }
             val entryDir = File(cacheRoot, keyHash).apply { mkdirs() }
             val targetFile = File(entryDir, safeName)
 

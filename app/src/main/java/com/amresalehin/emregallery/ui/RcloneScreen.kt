@@ -1908,7 +1908,12 @@ internal fun RcloneScreen(
                             modifier = Modifier.size(44.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(entryIconFor(entry), contentDescription = null, modifier = Modifier.size(22.dp))
+                                FileTypeIconBadge(
+                                    icon = entryIconFor(entry),
+                                    badge = resolveFileExtensionBadge(entry.name, mimeType = entry.mimeType, isDir = entry.isDir),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    iconSize = 22.dp
+                                )
                             }
                         }
                         Column(Modifier.weight(1f)) {
@@ -2637,44 +2642,14 @@ private fun RcloneBreadcrumbBar(
     }
 }
 
-private fun entryIconFor(entry: RcloneEntry): ImageVector {
-    if (entry.isDir) return Icons.Default.Folder
-    if (entry.isVideo) return Icons.Default.Videocam
-    if (entry.isImage) return Icons.Default.Image
-    val ext = entry.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-    val mime = entry.mimeType.lowercase(Locale.ROOT)
-    return when {
-        entry.isAudio -> Icons.Default.Audiotrack
-        ext == "pdf" || mime == "application/pdf" -> Icons.Default.PictureAsPdf
-        ext in setOf("xls", "xlsx", "ods", "csv", "tsv") ||
-            mime.contains("spreadsheet") || mime.contains("excel") || mime == "text/csv" ->
-            Icons.Default.TableChart
-        ext in setOf("ppt", "pptx", "odp", "key") ||
-            mime.contains("presentation") || mime.contains("powerpoint") ->
-            Icons.Default.Slideshow
-        ext in setOf("epub", "mobi", "azw", "azw3", "fb2", "djvu", "cbz", "cbr") ||
-            mime == "application/epub+zip" ->
-            Icons.Default.MenuBook
-        ext in setOf("doc", "docx", "odt", "rtf", "pages", "md", "markdown") ||
-            mime.contains("wordprocessing") || mime.contains("msword") ||
-            mime.contains("google-apps.document") ->
-            Icons.Default.Description
-        ext in setOf(
-            "kt", "kts", "java", "py", "js", "jsx", "ts", "tsx", "c", "cpp", "h", "hpp",
-            "cs", "go", "rs", "swift", "dart", "rb", "php", "json", "xml", "yaml", "yml",
-            "toml", "html", "htm", "css", "scss", "sh", "bash", "ps1", "bat", "sql", "gradle", "tex"
-        ) -> Icons.Default.Code
-        ext in setOf("txt", "log", "ini", "cfg", "conf", "env", "properties", "srt", "vtt") ||
-            mime.startsWith("text/") ->
-            Icons.Default.Notes
-        ext in setOf("apk", "apks", "xapk", "aab") ||
-            mime == "application/vnd.android.package-archive" ->
-            Icons.Default.Apps
-        ext in setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tgz") ->
-            Icons.Default.Archive
-        else -> Icons.Default.InsertDriveFile
-    }
-}
+private fun entryIconFor(entry: RcloneEntry): ImageVector = resolveFileTypeIcon(
+    name = entry.name,
+    mimeType = entry.mimeType,
+    isDir = entry.isDir,
+    isImage = entry.isImage,
+    isVideo = entry.isVideo,
+    isAudio = entry.isAudio
+)
 
 private const val MAX_PREVIEW_IMAGE_BYTES = 25L * 1024L * 1024L
 private const val MAX_PREVIEW_VIDEO_BYTES = 512L * 1024L * 1024L
@@ -2763,16 +2738,21 @@ private fun RcloneEntryRow(
                 modifier = Modifier.size(38.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = when {
-                            selected -> Icons.Default.CheckBox
-                            inSelectionMode -> Icons.Default.CheckBoxOutlineBlank
-                            else -> entryIconFor(entry)
-                        },
-                        contentDescription = null,
-                        tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    if (selected || inSelectionMode) {
+                        Icon(
+                            imageVector = if (selected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                            contentDescription = null,
+                            tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        FileTypeIconBadge(
+                            icon = entryIconFor(entry),
+                            badge = resolveFileExtensionBadge(entry.name, mimeType = entry.mimeType, isDir = entry.isDir),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            iconSize = 20.dp
+                        )
+                    }
                     if (showThumb && serveInstance != null) {
                         RcloneEntryPreviewThumb(
                             entry = entry,
@@ -2960,16 +2940,21 @@ private fun RcloneEntryGridCard(
                         modifier = Modifier.size(40.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = when {
-                                    selected -> Icons.Default.CheckBox
-                                    inSelectionMode -> Icons.Default.CheckBoxOutlineBlank
-                                    else -> entryIconFor(entry)
-                                },
-                                contentDescription = null,
-                                tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            if (selected || inSelectionMode) {
+                                Icon(
+                                    imageVector = if (selected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                    contentDescription = null,
+                                    tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            } else {
+                                FileTypeIconBadge(
+                                    icon = entryIconFor(entry),
+                                    badge = resolveFileExtensionBadge(entry.name, mimeType = entry.mimeType, isDir = entry.isDir),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    iconSize = 22.dp
+                                )
+                            }
                         }
                     }
                     if (!inSelectionMode) {

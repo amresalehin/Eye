@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -3195,11 +3196,19 @@ private fun FileGridThumbnail(
             contentAlignment = Alignment.Center
         ) {
             if (!hasLoadedPreview) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
+                val badge = remember(entry.name, entry.extension, entry.mimeType, entry.isDirectory) {
+                    resolveFileExtensionBadge(entry.name, entry.extension, entry.mimeType, entry.isDirectory)
+                }
+                val iconDp = when {
+                    gridColumns <= 2 -> 38.dp
+                    gridColumns == 3 -> 30.dp
+                    else -> 24.dp
+                }
+                FileTypeIconBadge(
+                    icon = icon,
+                    badge = badge,
                     tint = tint,
-                    modifier = Modifier.fillMaxSize(if (gridColumns >= 4) 0.50f else 0.42f)
+                    iconSize = iconDp
                 )
             }
             if (supportsRichPreview) {
@@ -3300,11 +3309,14 @@ private fun FileLeadingThumbnail(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 if (!hasLoadedPreview) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
+                    val badge = remember(entry.name, entry.extension, entry.mimeType, entry.isDirectory) {
+                        resolveFileExtensionBadge(entry.name, entry.extension, entry.mimeType, entry.isDirectory)
+                    }
+                    FileTypeIconBadge(
+                        icon = icon,
+                        badge = badge,
                         tint = tint,
-                        modifier = Modifier.size(size * 0.54f)
+                        iconSize = size * 0.52f
                     )
                 }
                 if (supportsRichPreview) {
@@ -3335,6 +3347,172 @@ private fun FileLeadingThumbnail(
     }
 }
 
+internal fun resolveFileExtensionBadge(
+    name: String,
+    extension: String = "",
+    mimeType: String = "",
+    isDir: Boolean = false
+): String? {
+    if (isDir) return null
+    val mime = mimeType.lowercase(Locale.ROOT)
+    val rawExt = extension
+        .ifBlank { if (name.contains('.')) name.substringAfterLast('.', "") else "" }
+        .trim()
+        .lowercase(Locale.ROOT)
+    if (rawExt.isEmpty()) {
+        return when {
+            mime.contains("google-apps.document") -> "GDOC"
+            mime.contains("google-apps.spreadsheet") -> "GSHT"
+            mime.contains("google-apps.presentation") -> "GSLD"
+            mime.contains("google-apps.form") -> "FORM"
+            mime.contains("google-apps.drawing") -> "DRAW"
+            mime.contains("google-apps.map") -> "MAP"
+            mime == "application/pdf" -> "PDF"
+            else -> null
+        }
+    }
+    return when (rawExt) {
+        "markdown" -> "MD"
+        "jpeg" -> "JPG"
+        "tiff" -> "TIF"
+        "sqlite3", "sqlite" -> "DB"
+        "properties" -> "PROP"
+        "appimage" -> "APP"
+        "torrent" -> "TRNT"
+        "numbers" -> "NUM"
+        "pages" -> "PAGE"
+        else -> rawExt.take(4).uppercase(Locale.ROOT)
+    }
+}
+
+@Composable
+internal fun FileTypeIconBadge(
+    icon: ImageVector,
+    badge: String?,
+    tint: Color,
+    iconSize: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier
+) {
+    if (badge.isNullOrBlank()) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = modifier.size(iconSize)
+        )
+    } else {
+        Column(
+            modifier = modifier,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size((iconSize * 0.78f).coerceAtLeast(12.dp))
+            )
+            Text(
+                text = badge,
+                color = tint,
+                fontSize = (iconSize.value * 0.34f).coerceIn(6.5f, 11f).sp,
+                lineHeight = (iconSize.value * 0.36f).coerceIn(7f, 12f).sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                letterSpacing = 0.sp
+            )
+        }
+    }
+}
+
+internal fun resolveFileTypeIcon(
+    name: String,
+    extension: String = "",
+    mimeType: String = "",
+    isDir: Boolean = false,
+    isImage: Boolean = false,
+    isVideo: Boolean = false,
+    isAudio: Boolean = false,
+    isTextEditable: Boolean = false
+): ImageVector {
+    if (isDir) return Icons.Default.Folder
+    val ext = extension
+        .ifBlank { name.substringAfterLast('.', "") }
+        .lowercase(Locale.ROOT)
+    val mime = mimeType.lowercase(Locale.ROOT)
+    return when {
+        // Specific visual types before generic image/video checks
+        ext == "gif" || mime == "image/gif" -> Icons.Default.Gif
+        ext in setOf("svg", "svgz", "ai", "eps") || mime == "image/svg+xml" -> Icons.Default.Palette
+        isVideo || mime.startsWith("video/") -> Icons.Default.Videocam
+        isImage || mime.startsWith("image/") || mime.contains("google-apps.drawing") -> Icons.Default.Image
+        isAudio || mime.startsWith("audio/") || mime.contains("google-apps.audio") -> Icons.Default.Audiotrack
+
+        // Documents & office
+        ext == "pdf" || mime == "application/pdf" -> Icons.Default.PictureAsPdf
+        ext in setOf("xls", "xlsx", "xlsm", "ods", "csv", "tsv", "numbers") ||
+            mime.contains("spreadsheet") || mime.contains("excel") || mime == "text/csv" ->
+            Icons.Default.TableChart
+        ext in setOf("ppt", "pptx", "pptm", "odp", "key") ||
+            mime.contains("presentation") || mime.contains("powerpoint") ->
+            Icons.Default.Slideshow
+        ext in setOf("epub", "mobi", "azw", "azw3", "fb2", "djvu", "cbz", "cbr") ||
+            mime == "application/epub+zip" ->
+            Icons.Default.MenuBook
+        ext in setOf("doc", "docx", "docm", "odt", "rtf", "pages", "md", "markdown") ||
+            mime.contains("wordprocessing") || mime.contains("msword") ||
+            mime.contains("google-apps.document") ->
+            Icons.Default.Description
+
+        // Subtitles & captions
+        ext in setOf("srt", "vtt", "ass", "ssa", "sub", "lrc", "sbv") -> Icons.Default.ClosedCaption
+
+        // Web pages
+        ext in setOf("html", "htm", "xhtml", "mht", "mhtml") || mime == "text/html" -> Icons.Default.Language
+
+        // Calendars
+        ext in setOf("ics", "vcs", "ical") || mime == "text/calendar" -> Icons.Default.CalendarToday
+
+        // Fonts
+        ext in setOf("ttf", "otf", "woff", "woff2", "eot") || mime.startsWith("font/") -> Icons.Default.FontDownload
+
+        // 3D models
+        ext in setOf("obj", "stl", "glb", "gltf", "fbx", "blend", "3ds", "dae", "ply") -> Icons.Default.ViewInAr
+
+        // Databases & disk images
+        ext in setOf("db", "sqlite", "sqlite3", "mdb", "accdb", "parquet", "feather", "arrow", "iso", "img", "vhd", "vhdx", "qcow2", "dmg") ->
+            Icons.Default.Storage
+
+        // Keys, certificates & encrypted containers
+        ext in setOf("pem", "crt", "cer", "key", "jks", "keystore", "p12", "pfx", "pub", "gpg", "pgp", "asc", "kdbx", "age") ->
+            Icons.Default.Key
+
+        // Config & settings
+        ext in setOf("ini", "cfg", "conf", "env", "properties", "toml", "yaml", "yml", "gradle") -> Icons.Default.Tune
+
+        // Source code & structured data
+        ext in setOf(
+            "kt", "kts", "java", "py", "js", "jsx", "mjs", "cjs", "ts", "tsx", "c", "cpp", "cc", "h", "hpp",
+            "cs", "go", "rs", "swift", "dart", "rb", "php", "json", "jsonl", "xml", "css", "scss", "sass",
+            "less", "sh", "bash", "zsh", "ps1", "bat", "cmd", "sql", "tex", "r", "lua", "pl", "makefile"
+        ) -> Icons.Default.Code
+
+        // Packages & executables
+        ext in setOf("apk", "apks", "xapk", "aab", "exe", "msi", "deb", "rpm", "appimage") ||
+            mime == "application/vnd.android.package-archive" ->
+            Icons.Default.Apps
+
+        // Archives
+        ext in setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tgz", "lz4") -> Icons.Default.Archive
+
+        // Plain text
+        isTextEditable || ext in setOf("txt", "log", "me", "nfo", "readme") || mime.startsWith("text/") ->
+            Icons.Default.Notes
+
+        else -> Icons.Default.InsertDriveFile
+    }
+}
+
 @Composable
 private fun resolveFileVisualStyle(entry: FileEntry): Triple<ImageVector, Color, Color> {
     val iconTint = if (entry.isDirectory) {
@@ -3347,38 +3525,16 @@ private fun resolveFileVisualStyle(entry: FileEntry): Triple<ImageVector, Color,
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
     }
-    val ext = entry.extension
-        .ifBlank { entry.name.substringAfterLast('.', "") }
-        .lowercase(Locale.ROOT)
-    val mime = entry.mimeType.lowercase(Locale.ROOT)
-    val icon = when {
-        entry.isDirectory -> Icons.Default.Folder
-        entry.category == FileCategory.AUDIO -> Icons.Default.Audiotrack
-        entry.category == FileCategory.ARCHIVES -> Icons.Default.Archive
-        entry.category == FileCategory.APKS -> Icons.Default.Apps
-        ext == "pdf" || mime == "application/pdf" -> Icons.Default.PictureAsPdf
-        ext in setOf("xls", "xlsx", "ods", "csv", "tsv") ||
-            mime.contains("spreadsheet") || mime.contains("excel") || mime == "text/csv" ->
-            Icons.Default.TableChart
-        ext in setOf("ppt", "pptx", "odp", "key") ||
-            mime.contains("presentation") || mime.contains("powerpoint") ->
-            Icons.Default.Slideshow
-        ext in setOf("epub", "mobi", "azw", "azw3", "fb2", "djvu", "cbz", "cbr") ||
-            mime == "application/epub+zip" ->
-            Icons.Default.MenuBook
-        ext in setOf(
-            "kt", "kts", "java", "py", "js", "jsx", "ts", "tsx", "c", "cpp", "h", "hpp",
-            "cs", "go", "rs", "swift", "dart", "rb", "php", "json", "xml", "yaml", "yml",
-            "toml", "html", "htm", "css", "scss", "sh", "bash", "ps1", "bat", "sql", "gradle", "tex"
-        ) -> Icons.Default.Code
-        ext in setOf("doc", "docx", "odt", "rtf", "pages", "md", "markdown") ||
-            mime.contains("wordprocessing") || mime.contains("msword") ||
-            entry.category == FileCategory.DOCUMENTS ->
-            Icons.Default.Description
-        entry.isTextEditable || ext in setOf("txt", "log", "ini", "cfg", "conf", "env", "properties", "srt", "vtt") ->
-            Icons.Default.Notes
-        else -> Icons.Default.InsertDriveFile
-    }
+    val icon = resolveFileTypeIcon(
+        name = entry.name,
+        extension = entry.extension,
+        mimeType = entry.mimeType,
+        isDir = entry.isDirectory,
+        isImage = entry.category == FileCategory.IMAGES,
+        isVideo = entry.category == FileCategory.VIDEOS,
+        isAudio = entry.category == FileCategory.AUDIO,
+        isTextEditable = entry.isTextEditable
+    )
     return Triple(icon, iconTint, containerColor)
 }
 

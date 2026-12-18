@@ -135,3 +135,9 @@
 -keep class com.amresalehin.emregallery.rclone.RcloneTransferService {
     public <init>();
 }
+
+# Bundled Brave adblock-rust JNI bridge
+-keep class com.amresalehin.emregallery.data.BraveAdBlockNative {
+    native <methods>;
+    *;
+}

@@ -1446,8 +1446,8 @@ object MediaCaptureEngine {
         if (request == null) return null
         val reqUrl = request.url.toString()
 
-        // 1. Instant zero-payload response for ad/tracker networks
-        if (AdBlockEngine.isAdOrTracker(reqUrl, request.url.host)) {
+        // 1. Instant zero-payload response for ad/tracker networks (Brave adblock-rust)
+        if (AdBlockEngine.shouldBlockRequest(request, baseUrl)) {
             return AdBlockEngine.createEmptyResponse()
         }
 

@@ -514,7 +514,7 @@ class BrowserMediaExtractor(private val context: Context) {
                         if (!isCurrentRun() || request == null) return null
                         val uri = request.url ?: return null
                         val reqUrl = uri.toString()
-                        if (AdBlockEngine.isAdOrTracker(reqUrl, uri.host)) {
+                        if (AdBlockEngine.shouldBlockRequest(request, normalizedUrl)) {
                             return AdBlockEngine.createEmptyResponse()
                         }
                         val candidateUrl = MediaCaptureEngine.matchCandidateMediaUrl(request)

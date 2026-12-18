@@ -139,6 +139,7 @@ class GalleryApplication : Application() {
             kotlinx.coroutines.delay(600L)
             launch { com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication) }
             launch { com.arjun.gander.GanderRuntime.warmUpWebView(this@GalleryApplication) }
+            launch { com.amresalehin.emregallery.data.AdBlockEngine.initialize(this@GalleryApplication) }
             launch { com.amresalehin.emregallery.files.FileExplorerEngine.prewarmPersistentIndex(this@GalleryApplication) }
             launch {
                 com.amresalehin.emregallery.data.DownloadActivityManager.initialize(this@GalleryApplication)

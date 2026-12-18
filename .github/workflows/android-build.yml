@@ -28,6 +28,7 @@ env:
   CMAKE_VERSION: 3.22.1
   LLAMA_CPP_COMMIT: db1165480c214ae0634bb6ad8a6ddc3783f6022b
   RCLONE_VERSION: v1.76.1
+  BRAVE_ADBLOCK_VERSION: 0.13.7
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
 
@@ -282,6 +283,30 @@ jobs:
           set -euo pipefail
           bash scripts/build_rclone_android.sh "$TARGET_ABIS"
 
+      - name: Set up Rust for Brave adblock-rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Cache Brave adblock-rust native library and filter lists
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/brave-adblock-android
+            app/src/main/assets/adblock/brave_default_lists.txt.gz
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: brave-adblock-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.BRAVE_ADBLOCK_VERSION }}-${{ hashFiles('native/brave-adblock-jni/**', 'scripts/build_brave_adblock_android.sh', 'scripts/bundle_brave_adblock_lists.sh') }}
+          restore-keys: |
+            brave-adblock-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.BRAVE_ADBLOCK_VERSION }}-
+
+      - name: Build Brave adblock-rust JNI and bundle filter lists
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build_brave_adblock_android.sh "$TARGET_ABIS"
+          bash scripts/bundle_brave_adblock_lists.sh
+
       - name: Cache native CMake build
         uses: actions/cache@v4
         with:
@@ -376,6 +401,7 @@ jobs:
             local HAS_EXIFTOOL_SO=0
             local HAS_RCLONE_SO=0
             local HAS_RCLONE_GO_SO=0
+            local HAS_BRAVE_ADBLOCK_SO=0
             while IFS= read -r APK_ENTRY; do
               [ -n "$APK_ENTRY" ] || continue
               local DEST="$TMP_NATIVE_DIR/$APK_ENTRY"
@@ -393,6 +419,9 @@ jobs:
               fi
               if [ "$APK_ENTRY" = "lib/arm64-v8a/librclone.so" ]; then
                 HAS_RCLONE_GO_SO=1
+              fi
+              if [ "$APK_ENTRY" = "lib/arm64-v8a/libemre_adblock.so" ]; then
+                HAS_BRAVE_ADBLOCK_SO=1
               fi
               if "$LLVM_READELF" --sections --wide "$DEST" | grep -Eq '[.](z?debug)_[[:alnum:]_]+'; then
                 echo "$APK_LABEL contains native debug sections: $APK_ENTRY"
@@ -417,7 +446,11 @@ jobs:
               echo "$APK_LABEL is missing lib/arm64-v8a/librclone.so or libemre_rclone.so (bundled Rclone runtime)"
               exit 1
             fi
-            echo "$APK_LABEL: verified $NATIVE_COUNT native libraries (including libemre_llama_ocr.so, libperl_exiftool.so & libemre_rclone.so) with no debug sections."
+            if [ "$HAS_BRAVE_ADBLOCK_SO" -ne 1 ]; then
+              echo "$APK_LABEL is missing lib/arm64-v8a/libemre_adblock.so (bundled Brave adblock-rust runtime)"
+              exit 1
+            fi
+            echo "$APK_LABEL: verified $NATIVE_COUNT native libraries (including libemre_llama_ocr.so, libperl_exiftool.so, libemre_rclone.so & libemre_adblock.so) with no debug sections."
           }
 
           BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)

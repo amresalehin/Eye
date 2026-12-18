@@ -1803,6 +1803,11 @@ fun DirectBrowserView(
                                             if (pageZoomPercent != 100 && latestJavaScriptEnabled) {
                                                 view?.evaluateJavascript(buildPageZoomScript(pageZoomPercent), null)
                                             }
+                                            if (latestAdBlockingEnabled && latestJavaScriptEnabled) {
+                                                AdBlockEngine.getCosmeticHideScript(it)?.let { cosmeticJs ->
+                                                    view?.evaluateJavascript(cosmeticJs, null)
+                                                }
+                                            }
                                             if (it != lastScannedDomUrl) {
                                                 lastScannedDomUrl = it
                                                 pendingDomScanJob?.cancel()
@@ -1903,7 +1908,7 @@ fun DirectBrowserView(
                                     if (scheme != "http" && scheme != "https") return null
                                     val reqUrl = uri.toString()
 
-                                    if (latestAdBlockingEnabled && AdBlockEngine.isAdOrTracker(reqUrl, uri.host)) {
+                                    if (latestAdBlockingEnabled && AdBlockEngine.shouldBlockRequest(request, activeBaseUrlRef.get())) {
                                         return AdBlockEngine.createEmptyResponse()
                                     }
 

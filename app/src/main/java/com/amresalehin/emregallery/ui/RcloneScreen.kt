@@ -216,6 +216,7 @@ private sealed interface RcloneRoute {
 @Composable
 internal fun RcloneScreen(
     localStorageRoot: String,
+    isVisible: Boolean = true,
     onOpenMediaInViewer: (MediaItem, List<MediaItem>) -> Unit,
     onOpenFileInViewer: (FileEntry, FileViewerMode) -> Unit,
     onMessage: (String) -> Unit,
@@ -783,7 +784,7 @@ internal fun RcloneScreen(
     val currentRemotePath = browserRoute?.path.orEmpty()
     val inSelectionMode = activeRemote != null && selectedEntryPaths.isNotEmpty()
 
-    BackHandler(enabled = activeRemote != null) {
+    BackHandler(enabled = isVisible && activeRemote != null) {
         if (browserFabExpanded) {
             browserFabExpanded = false
             return@BackHandler

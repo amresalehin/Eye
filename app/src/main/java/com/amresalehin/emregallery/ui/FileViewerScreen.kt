@@ -8,6 +8,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -447,30 +449,46 @@ private fun FloatingPillActionButton(
 @Composable
 private fun FileViewerFastScrollRail(
     progress: Float,
+    indicatorLabel: (Float) -> String,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val thumbHeight = 28.dp
-    val trackInset = 14.dp
+    val thumbHeight = FAST_SCROLLBAR_THUMB_HEIGHT_DP.dp
+    val thumbWidth = FAST_SCROLLBAR_THUMB_WIDTH_DP.dp
     val thumbHeightPx = with(density) { thumbHeight.toPx() }
-    val trackInsetPx = with(density) { trackInset.toPx() }
     var isDragging by remember { mutableStateOf(false) }
+    var isVisible by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableFloatStateOf(progress.coerceIn(0f, 1f)) }
     val displayedProgress = if (isDragging) dragProgress else progress.coerceIn(0f, 1f)
 
+    LaunchedEffect(progress, isDragging) {
+        isVisible = true
+        if (!isDragging) {
+            delay(650L)
+            if (!isDragging) isVisible = false
+        }
+    }
+
+    val scrollbarAlpha by animateFloatAsState(
+        targetValue = if (isVisible || isDragging) 1f else 0f,
+        animationSpec = tween(durationMillis = if (isVisible || isDragging) 0 else 180),
+        label = "file viewer fast scrollbar visibility"
+    )
+
     fun progressAt(y: Float, height: Float): Float {
-        val travel = (height - trackInsetPx * 2f - thumbHeightPx).coerceAtLeast(1f)
-        return ((y - trackInsetPx - thumbHeightPx / 2f) / travel).coerceIn(0f, 1f)
+        val travel = (height - thumbHeightPx).coerceAtLeast(1f)
+        return ((y - thumbHeightPx / 2f) / travel).coerceIn(0f, 1f)
     }
 
     BoxWithConstraints(
         modifier = modifier
-            .width(30.dp)
+            .width(36.dp)
             .fillMaxHeight()
             .pointerInput(Unit) {
                 detectTapGestures { tap ->
                     val selected = progressAt(tap.y, size.height.toFloat())
+                    isVisible = true
                     dragProgress = selected
                     onSeek(selected)
                 }
@@ -479,6 +497,7 @@ private fun FileViewerFastScrollRail(
                 detectDragGestures(
                     onDragStart = { start ->
                         isDragging = true
+                        isVisible = true
                         dragProgress = progressAt(start.y, size.height.toFloat())
                     },
                     onDragEnd = {
@@ -495,35 +514,56 @@ private fun FileViewerFastScrollRail(
                 )
             }
     ) {
-        val thumbTravel = (maxHeight - trackInset - trackInset - thumbHeight).coerceAtLeast(0.dp)
-        Box(
+        val actualThumbHeight = thumbHeight.coerceAtMost(maxHeight)
+        val thumbTravel = (maxHeight - actualThumbHeight).coerceAtLeast(0.dp)
+        val previewHeight = 42.dp
+        val previewTop = (
+            thumbTravel * displayedProgress + actualThumbHeight / 2f - previewHeight / 2f
+        ).coerceIn(0.dp, (maxHeight - previewHeight).coerceAtLeast(0.dp))
+
+        Surface(
             modifier = Modifier
-                .align(Alignment.Center)
-                .width(3.dp)
-                .fillMaxHeight()
-                .padding(vertical = trackInset)
-                .background(
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f),
-                    CircleShape
-                )
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = trackInset + thumbTravel * displayedProgress)
-                .size(width = 16.dp, height = thumbHeight)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary),
-            contentAlignment = Alignment.Center
+                .align(Alignment.TopEnd)
+                .offset(x = (-44).dp, y = previewTop)
+                .widthIn(min = 112.dp, max = 184.dp)
+                .heightIn(min = previewHeight)
+                .graphicsLayer { alpha = scrollbarAlpha },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shadowElevation = 4.dp
         ) {
             Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(14.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f))
-            )
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = indicatorLabel(displayedProgress),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = (-1.5).dp, y = thumbTravel * displayedProgress)
+                .size(width = thumbWidth, height = actualThumbHeight)
+                .graphicsLayer { alpha = scrollbarAlpha }
+                .clip(CircleShape)
+                .background(
+                    MaterialTheme.colorScheme.primary.copy(
+                        alpha = if (isDragging) 1f else 0.92f
+                    )
+                )
+        )
     }
 }
 
@@ -857,12 +897,14 @@ private fun PdfViewerContent(
                         if (allowPageFastScroll) {
                             FileViewerFastScrollRail(
                                 progress = currentPage.toFloat() / (pageCount - 1).coerceAtLeast(1).toFloat(),
+                                indicatorLabel = { selected ->
+                                    "Page ${((selected * (pageCount - 1)).toInt() + 1).coerceIn(1, pageCount)} / $pageCount"
+                                },
                                 onSeek = { selected ->
                                     currentPage = (selected * (pageCount - 1)).toInt().coerceIn(0, pageCount - 1)
                                 },
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
-                                    .padding(end = 4.dp)
                                     .padding(vertical = 16.dp)
                             )
                         }
@@ -1635,14 +1677,16 @@ private fun HexViewerContent(
                         val maxOffset = ((totalBytes - 1L).coerceAtLeast(0L) / HEX_PAGE_SIZE) * HEX_PAGE_SIZE
                         FileViewerFastScrollRail(
                             progress = (offset.toDouble() / totalBytes.coerceAtLeast(1L).toDouble()).toFloat(),
+                            indicatorLabel = { selected ->
+                                "Offset ${formatBytes((selected * totalBytes.toDouble()).toLong())}"
+                            },
                             onSeek = { selected ->
                                 val selectedOffset = (selected * totalBytes.toDouble()).toLong()
                                 offset = ((selectedOffset / HEX_PAGE_SIZE) * HEX_PAGE_SIZE).coerceIn(0L, maxOffset)
                             },
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
-                                .padding(end = 4.dp)
-                                    .padding(vertical = 16.dp)
+                                .padding(vertical = 16.dp)
                         )
                     }
                 }
@@ -2089,6 +2133,9 @@ private fun TextEditorContent(
                                 activeChunk?.takeIf { it.totalBytes > 0L }?.let { chunkForScroll ->
                                     FileViewerFastScrollRail(
                                         progress = (chunkForScroll.startOffset.toDouble() / chunkForScroll.totalBytes.toDouble()).toFloat(),
+                                        indicatorLabel = { selected ->
+                                            "${formatBytes((selected * chunkForScroll.totalBytes.toDouble()).toLong())} / ${formatBytes(chunkForScroll.totalBytes)}"
+                                        },
                                         onSeek = { selected ->
                                             val maxOffset = (chunkForScroll.totalBytes - 1L).coerceAtLeast(0L)
                                             val targetOffset = (selected * chunkForScroll.totalBytes.toDouble())
@@ -2099,8 +2146,7 @@ private fun TextEditorContent(
                                         },
                                         modifier = Modifier
                                             .align(Alignment.CenterEnd)
-                                            .padding(end = 4.dp)
-                                    .padding(vertical = 16.dp)
+                                            .padding(vertical = 16.dp)
                                     )
                                 }
                             }

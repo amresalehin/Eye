@@ -109,6 +109,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -1169,11 +1170,6 @@ private fun EmbeddingGraphTopBar(
                     onClick = onToggleGyro,
                     modifier = Modifier
                         .size(38.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (gyroEnabled) MaterialTheme.colorScheme.inverseSurface
-                            else Color.Transparent
-                        )
                         .semantics {
                             contentDescription = if (gyroEnabled) "Disable 3D motion" else "Enable 3D motion"
                         }
@@ -1183,8 +1179,9 @@ private fun EmbeddingGraphTopBar(
                         active = gyroEnabled,
                         yawRad = yawRad,
                         pitchRad = pitchRad,
-                        tint = if (gyroEnabled) MaterialTheme.colorScheme.inverseOnSurface
+                        tint = if (gyroEnabled) MaterialTheme.colorScheme.onSurface
                         else MaterialTheme.colorScheme.onSurfaceVariant,
+                        cutoutColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1212,6 +1209,7 @@ private fun DynamicGyroOrbitalIcon(
     yawRad: Float,
     pitchRad: Float,
     tint: Color,
+    cutoutColor: Color = Color.Transparent,
     modifier: Modifier = Modifier
 ) {
     val orbitPhase by if (active) {
@@ -1287,6 +1285,29 @@ private fun DynamicGyroOrbitalIcon(
             radius = if (active) 2.1.dp.toPx() else 1.7.dp.toPx(),
             center = Offset(cx, cy)
         )
+
+        // Diagonal disabled slash when gyro is off
+        if (!active) {
+            val start = Offset(size.width * 0.14f, size.height * 0.14f)
+            val end = Offset(size.width * 0.86f, size.height * 0.86f)
+            if (cutoutColor != Color.Transparent) {
+                val gapOffset = 1.25.dp.toPx()
+                drawLine(
+                    color = cutoutColor,
+                    start = Offset(start.x + gapOffset, start.y - gapOffset),
+                    end = Offset(end.x + gapOffset, end.y - gapOffset),
+                    strokeWidth = strokePx * 1.4f,
+                    cap = StrokeCap.Round
+                )
+            }
+            drawLine(
+                color = tint,
+                start = start,
+                end = end,
+                strokeWidth = strokePx * 1.15f,
+                cap = StrokeCap.Round
+            )
+        }
     }
 }
 

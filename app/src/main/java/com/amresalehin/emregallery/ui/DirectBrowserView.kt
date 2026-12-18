@@ -1137,23 +1137,6 @@ fun DirectBrowserView(
 
                             HorizontalDivider()
 
-                            DropdownMenuItem(
-                                text = { Text("Scan page for media") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.TravelExplore,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                enabled = currentUrl.isNotBlank(),
-                                onClick = {
-                                    browserMenuExpanded = false
-                                    scanCurrentPageDOM(webViewInstance)
-                                },
-                                modifier = Modifier.testTag("browser_menu_scan_page")
-                            )
-
                             Text(
                                 "Eye media tools",
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),

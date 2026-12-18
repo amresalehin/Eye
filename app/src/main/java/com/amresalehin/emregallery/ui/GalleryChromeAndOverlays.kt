@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -291,11 +290,9 @@ fun BoxScope.GalleryChromeAndOverlays(
         }
     }
 
-    SnackbarHost(
+    GalleryFloatingSnackbarHost(
         hostState = snackbarHostState,
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .padding(bottom = bottomContentPadding)
+        modifier = Modifier.align(Alignment.BottomCenter)
     )
 
     if (bulkMetadataEditItems.isNotEmpty()) {

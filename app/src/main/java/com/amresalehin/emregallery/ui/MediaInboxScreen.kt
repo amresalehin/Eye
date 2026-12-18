@@ -212,7 +212,7 @@ fun MediaInboxScreen(
         } else {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
-                snackbarHost = { SnackbarHost(snackbarHostState) },
+                snackbarHost = { GalleryFloatingSnackbarHost(snackbarHostState) },
                 containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = {

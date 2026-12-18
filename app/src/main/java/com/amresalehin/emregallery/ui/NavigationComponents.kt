@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -17,6 +18,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -30,12 +32,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.amresalehin.emregallery.R
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @Composable
 fun FloatingSearchPill(
@@ -537,6 +544,137 @@ fun HomeSelectionToolbar(
                         contentDescription = "Add to album",
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * App-wide floating snackbar host matching the exact shape (RoundedCornerShape(28.dp)),
+ * size (fillMaxWidth x 64.dp), and position (navigationBarsPadding + 16.dp horizontal /
+ * 12.dp vertical padding at Alignment.BottomCenter) of FloatingNavigationBar.
+ */
+@Composable
+fun GalleryFloatingSnackbarHost(
+    hostState: SnackbarHostState,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val dismissThresholdPx = remember(density) { with(density) { 80.dp.toPx() } }
+    val swipeExitDistancePx = remember(density) { with(density) { 360.dp.toPx() } }
+    val scope = rememberCoroutineScope()
+
+    SnackbarHost(
+        hostState = hostState,
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag("gallery_floating_snackbar_host")
+    ) { snackbarData ->
+        val offsetX = remember(snackbarData) { Animatable(0f) }
+
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.inverseSurface,
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            tonalElevation = 6.dp,
+            shadowElevation = 10.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .graphicsLayer {
+                    translationX = offsetX.value
+                    alpha = (1f - abs(offsetX.value) / (dismissThresholdPx * 2.5f)).coerceIn(0.15f, 1f)
+                }
+                .pointerInput(snackbarData) {
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            scope.launch {
+                                offsetX.snapTo(offsetX.value + dragAmount)
+                            }
+                        },
+                        onDragEnd = {
+                            val current = offsetX.value
+                            if (abs(current) >= dismissThresholdPx) {
+                                scope.launch {
+                                    val target = if (current >= 0f) swipeExitDistancePx else -swipeExitDistancePx
+                                    offsetX.animateTo(target, tween(140))
+                                    snackbarData.dismiss()
+                                }
+                            } else {
+                                scope.launch {
+                                    offsetX.animateTo(
+                                        0f,
+                                        spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                offsetX.animateTo(
+                                    0f,
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                            }
+                        }
+                    )
+                }
+                .testTag("gallery_floating_snackbar")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 20.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = snackbarData.visuals.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                snackbarData.visuals.actionLabel?.let { actionLabel ->
+                    TextButton(
+                        onClick = { snackbarData.performAction() },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        )
+                    ) {
+                        Text(
+                            text = actionLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { snackbarData.dismiss() },
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("gallery_floating_snackbar_dismiss")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss",
+                        tint = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.85f),
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

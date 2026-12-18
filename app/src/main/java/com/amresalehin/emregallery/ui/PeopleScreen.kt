@@ -1997,12 +1997,9 @@ fun PeopleScreen(
             )
         }
     }
-    SnackbarHost(
+    GalleryFloatingSnackbarHost(
         hostState = snackbarHostState,
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .navigationBarsPadding()
-            .padding(bottom = if (showPeopleBottomBar) PEOPLE_FLOATING_BAR_CLEARANCE else 12.dp)
+        modifier = Modifier.align(Alignment.BottomCenter)
     )
     }
 

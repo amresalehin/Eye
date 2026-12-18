@@ -414,7 +414,7 @@ class GanderDocumentController(
         web.loadUrl(url)
     }
 
-    private fun openChannel(web: WebView, topBarHeightDp: Int, footRoomDp: Int) {
+    private fun openChannel(web: ScrollProbeWebView, topBarHeightDp: Int, footRoomDp: Int) {
         channel.close()
         val opened = channel.open(web) { message ->
             if (destroyed || message == null) return@open

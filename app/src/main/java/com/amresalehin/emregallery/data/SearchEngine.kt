@@ -1692,13 +1692,17 @@ class SearchEngine(private val context: Context) {
             filter.gpsFilter != GpsFilter.ALL &&
             PhotoMapLocationCache.hasMediaLocationPermission(context)
         ) {
-            val cachedLocations = withContext(Dispatchers.IO) {
+            val (cachedLocations, unifiedGpsUris) = withContext(Dispatchers.IO) {
                 locationCache.prepareForMediaLocationPermission(context)
                 locationCache.scanMediaBatch(context, candidateList)
-                locationCache.loadAll()
+                val locs = locationCache.loadAll()
+                val unified = runCatching {
+                    com.amresalehin.emregallery.metadata.UnifiedMetadataStore.getInstance(context).mediaUrisWithGps()
+                }.getOrDefault(emptySet())
+                locs to unified
             }
             candidateList = candidateList.filter { item ->
-                val hasLocation = cachedLocations[item.uri]?.point != null
+                val hasLocation = cachedLocations[item.uri]?.point != null || item.uri in unifiedGpsUris
                 when (filter.gpsFilter) {
                     GpsFilter.ALL -> true
                     GpsFilter.HAS_GPS -> hasLocation
@@ -1711,15 +1715,19 @@ class SearchEngine(private val context: Context) {
         candidateList = when (filter.ocrTextFilter) {
             OcrTextFilter.ALL -> candidateList
             OcrTextFilter.HAS_TEXT -> {
-                val urisWithText = runCatching {
-                    com.amresalehin.emregallery.ocr.OcrResultStore.get(context).mediaUrisWithText()
-                }.getOrDefault(emptySet())
+                val urisWithText = withContext(Dispatchers.IO) {
+                    runCatching {
+                        com.amresalehin.emregallery.ocr.OcrResultStore.get(context).mediaUrisWithText()
+                    }.getOrDefault(emptySet())
+                }
                 candidateList.filter { item -> item.uri in urisWithText }
             }
             OcrTextFilter.NO_TEXT -> {
-                val urisWithText = runCatching {
-                    com.amresalehin.emregallery.ocr.OcrResultStore.get(context).mediaUrisWithText()
-                }.getOrDefault(emptySet())
+                val urisWithText = withContext(Dispatchers.IO) {
+                    runCatching {
+                        com.amresalehin.emregallery.ocr.OcrResultStore.get(context).mediaUrisWithText()
+                    }.getOrDefault(emptySet())
+                }
                 candidateList.filter { item -> item.uri !in urisWithText }
             }
         }
@@ -1728,17 +1736,21 @@ class SearchEngine(private val context: Context) {
         candidateList = when (filter.faceFilter) {
             FaceFilter.ALL -> candidateList
             FaceFilter.HAS_FACE -> {
-                val mediaWithFaces = runCatching {
-                    faceStore.getMediaUrisWithFaces(faceEngineId)
-                }.getOrDefault(emptySet())
+                val mediaWithFaces = withContext(Dispatchers.IO) {
+                    runCatching {
+                        faceStore.getMediaUrisWithFaces(faceEngineId)
+                    }.getOrDefault(emptySet())
+                }
                 candidateList.filter { item ->
                     item.uri in mediaWithFaces || customPeopleMap[item.uri]?.isNotEmpty() == true
                 }
             }
             FaceFilter.NO_FACE -> {
-                val mediaWithFaces = runCatching {
-                    faceStore.getMediaUrisWithFaces(faceEngineId)
-                }.getOrDefault(emptySet())
+                val mediaWithFaces = withContext(Dispatchers.IO) {
+                    runCatching {
+                        faceStore.getMediaUrisWithFaces(faceEngineId)
+                    }.getOrDefault(emptySet())
+                }
                 candidateList.filter { item ->
                     item.uri !in mediaWithFaces && customPeopleMap[item.uri].isNullOrEmpty()
                 }
@@ -1750,7 +1762,9 @@ class SearchEngine(private val context: Context) {
         val aiAnalysesForFilters = if (
             filter.selectedAiCollection != null || filter.aiFilter != AiFilter.ALL
         ) {
-            runCatching { aiStore.getAllCompleted() }.getOrDefault(emptyMap())
+            withContext(Dispatchers.IO) {
+                runCatching { aiStore.getAllCompleted() }.getOrDefault(emptyMap())
+            }
         } else {
             emptyMap()
         }
@@ -3883,6 +3897,139 @@ class SearchEngine(private val context: Context) {
         }
 
         return results
+    }
+
+    /**
+     * Applies quick-filter-row attribute filters (media type, favourites, date range,
+     * GPS, OCR text, faces/people, and AI analysis) to any media collection such as
+     * folder or album screens using the same indexed stores as global search.
+     */
+    suspend fun filterMediaByAttributes(
+        media: List<MediaItem>,
+        filter: SearchFilterState,
+        favourites: Set<String> = emptySet(),
+        customPeopleMap: Map<String, Set<String>> = emptyMap(),
+        faceEngineId: String = com.amresalehin.emregallery.face.BuffaloLFaceEngine.ENGINE_ID
+    ): List<MediaItem> = withContext(Dispatchers.Default) {
+        if (media.isEmpty() || filter.isDefault) return@withContext media
+
+        var candidateList = when (filter.mediaType) {
+            MediaTypeFilter.ALL -> media
+            MediaTypeFilter.PHOTOS -> media.filterNot { it.isVideo || isGif(it) }
+            MediaTypeFilter.VIDEOS -> media.filter { it.isVideo }
+            MediaTypeFilter.GIFS -> media.filter { isGif(it) }
+        }
+
+        if (filter.favoritesOnly) {
+            candidateList = candidateList.filter { it.uri in favourites }
+        }
+
+        val now = System.currentTimeMillis()
+        candidateList = when (val time = filter.timeRange) {
+            is TimeRangeFilter.AllTime -> candidateList
+            is TimeRangeFilter.Last30Days -> {
+                val thirtyDaysAgo = now - 30L * 24 * 60 * 60 * 1000L
+                candidateList.filter { getItemTimestamp(it) >= thirtyDaysAgo }
+            }
+            is TimeRangeFilter.Last90Days -> {
+                val ninetyDaysAgo = now - 90L * 24 * 60 * 60 * 1000L
+                candidateList.filter { getItemTimestamp(it) >= ninetyDaysAgo }
+            }
+            is TimeRangeFilter.Custom -> {
+                candidateList.filter {
+                    val t = getItemTimestamp(it)
+                    t in time.startMillis..time.endMillis
+                }
+            }
+        }
+
+        if (candidateList.isEmpty()) return@withContext emptyList()
+
+        if (
+            filter.gpsFilter != GpsFilter.ALL &&
+            PhotoMapLocationCache.hasMediaLocationPermission(context)
+        ) {
+            val (cachedLocations, unifiedGpsUris) = withContext(Dispatchers.IO) {
+                locationCache.prepareForMediaLocationPermission(context)
+                locationCache.scanMediaBatch(context, candidateList)
+                val locs = locationCache.loadAll()
+                val unified = runCatching {
+                    com.amresalehin.emregallery.metadata.UnifiedMetadataStore.getInstance(context).mediaUrisWithGps()
+                }.getOrDefault(emptySet())
+                locs to unified
+            }
+            candidateList = candidateList.filter { item ->
+                val hasLocation = cachedLocations[item.uri]?.point != null || item.uri in unifiedGpsUris
+                when (filter.gpsFilter) {
+                    GpsFilter.ALL -> true
+                    GpsFilter.HAS_GPS -> hasLocation
+                    GpsFilter.NO_GPS -> !hasLocation
+                }
+            }
+        }
+
+        if (candidateList.isEmpty()) return@withContext emptyList()
+
+        candidateList = when (filter.ocrTextFilter) {
+            OcrTextFilter.ALL -> candidateList
+            OcrTextFilter.HAS_TEXT -> {
+                val urisWithText = withContext(Dispatchers.IO) {
+                    runCatching {
+                        com.amresalehin.emregallery.ocr.OcrResultStore.get(context).mediaUrisWithText()
+                    }.getOrDefault(emptySet())
+                }
+                candidateList.filter { item -> item.uri in urisWithText }
+            }
+            OcrTextFilter.NO_TEXT -> {
+                val urisWithText = withContext(Dispatchers.IO) {
+                    runCatching {
+                        com.amresalehin.emregallery.ocr.OcrResultStore.get(context).mediaUrisWithText()
+                    }.getOrDefault(emptySet())
+                }
+                candidateList.filter { item -> item.uri !in urisWithText }
+            }
+        }
+
+        if (candidateList.isEmpty()) return@withContext emptyList()
+
+        candidateList = when (filter.faceFilter) {
+            FaceFilter.ALL -> candidateList
+            FaceFilter.HAS_FACE -> {
+                val mediaWithFaces = withContext(Dispatchers.IO) {
+                    runCatching {
+                        faceStore.getMediaUrisWithFaces(faceEngineId)
+                    }.getOrDefault(emptySet())
+                }
+                candidateList.filter { item ->
+                    item.uri in mediaWithFaces || customPeopleMap[item.uri]?.isNotEmpty() == true
+                }
+            }
+            FaceFilter.NO_FACE -> {
+                val mediaWithFaces = withContext(Dispatchers.IO) {
+                    runCatching {
+                        faceStore.getMediaUrisWithFaces(faceEngineId)
+                    }.getOrDefault(emptySet())
+                }
+                candidateList.filter { item ->
+                    item.uri !in mediaWithFaces && customPeopleMap[item.uri].isNullOrEmpty()
+                }
+            }
+        }
+
+        if (candidateList.isEmpty()) return@withContext emptyList()
+
+        if (filter.aiFilter != AiFilter.ALL) {
+            val aiAnalyses = withContext(Dispatchers.IO) {
+                runCatching { aiStore.getAllCompleted() }.getOrDefault(emptyMap())
+            }
+            candidateList = when (filter.aiFilter) {
+                AiFilter.ALL -> candidateList
+                AiFilter.AI_ANALYZED -> candidateList.filter { it.uri in aiAnalyses }
+                AiFilter.NOT_ANALYZED -> candidateList.filter { it.uri !in aiAnalyses }
+            }
+        }
+
+        candidateList
     }
 
     private fun getItemTimestamp(item: MediaItem): Long {

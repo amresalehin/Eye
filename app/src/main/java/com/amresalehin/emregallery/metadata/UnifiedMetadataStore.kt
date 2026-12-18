@@ -333,6 +333,20 @@ class UnifiedMetadataStore(context: Context) :
         return uris
     }
 
+    /** Bulk set of media URIs that have valid non-zero GPS coordinates in unified metadata. */
+    fun mediaUrisWithGps(): Set<String> {
+        val uris = HashSet<String>()
+        runCatching {
+            readableDatabase.rawQuery(
+                "SELECT media_uri FROM $TABLE_METADATA WHERE latitude IS NOT NULL AND longitude IS NOT NULL AND NOT (latitude = 0.0 AND longitude = 0.0)",
+                null
+            ).use { c ->
+                while (c.moveToNext()) uris.add(c.getString(0))
+            }
+        }
+        return uris
+    }
+
     private fun upsertInternal(db: SQLiteDatabase, m: UnifiedMediaMetadata) {
         val cv = ContentValues().apply {
             put("media_uri", m.mediaUri)

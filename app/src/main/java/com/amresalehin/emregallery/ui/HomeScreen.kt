@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.ui
 
 import android.Manifest
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,9 +66,16 @@ import com.amresalehin.emregallery.data.DEFAULT_RAM_PREFETCH_ITEMS
 import com.amresalehin.emregallery.data.DEFAULT_RAM_MICRO_BATCH_SIZE
 import com.amresalehin.emregallery.data.FAST_FLING_RAM_PREFETCH_ITEMS
 import com.amresalehin.emregallery.data.FAST_FLING_MICRO_BATCH_SIZE
+import com.amresalehin.emregallery.data.AiFilter
+import com.amresalehin.emregallery.data.FaceFilter
+import com.amresalehin.emregallery.data.GpsFilter
 import com.amresalehin.emregallery.data.MediaItem
-import com.amresalehin.emregallery.data.SearchFilterState
 import com.amresalehin.emregallery.data.MediaTypeFilter
+import com.amresalehin.emregallery.data.OcrTextFilter
+import com.amresalehin.emregallery.data.PhotoMapLocationCache
+import com.amresalehin.emregallery.data.SearchEngine
+import com.amresalehin.emregallery.data.SearchFilterState
+import com.amresalehin.emregallery.data.TimeRangeFilter
 import com.amresalehin.emregallery.data.buildGranularLookAheadPlan
 import com.amresalehin.emregallery.data.isFastScrollJump
 import kotlinx.coroutines.Dispatchers
@@ -387,10 +396,86 @@ fun HomeScreen(
     var collectionSearchQuery by rememberSaveable(collectionMediaType, albumTitle) { mutableStateOf("") }
     var collectionFilterState by remember(collectionMediaType, albumTitle) { mutableStateOf(SearchFilterState()) }
     var showCollectionViewOptions by remember { mutableStateOf(false) }
+    var showCollectionDatePickerDialog by remember { mutableStateOf(false) }
     val collectionSearchFocusRequester = remember(collectionMediaType, albumTitle) { FocusRequester() }
-    val collectionDisplayMedia = remember(media, collectionSearchQuery, collectionFilterState, isCollectionMediaView) {
+
+    var pendingCollectionLocationFilter by remember { mutableStateOf<SearchFilterState?>(null) }
+    val collectionLocationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val requestedFilter = pendingCollectionLocationFilter
+        pendingCollectionLocationFilter = null
+        if (granted && PhotoMapLocationCache.hasMediaLocationPermission(context)) {
+            requestedFilter?.let { collectionFilterState = it }
+        } else if (requestedFilter != null) {
+            Toast.makeText(
+                context,
+                "Allow media location access to use location filters.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+    fun applyCollectionFilter(newFilter: SearchFilterState) {
+        if (
+            newFilter.gpsFilter != GpsFilter.ALL &&
+            !PhotoMapLocationCache.hasMediaLocationPermission(context)
+        ) {
+            pendingCollectionLocationFilter = newFilter
+            collectionFilterState = newFilter.copy(gpsFilter = GpsFilter.ALL)
+            collectionLocationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+        } else {
+            pendingCollectionLocationFilter = null
+            collectionFilterState = newFilter
+        }
+    }
+
+    val customPeopleMap by homePrefsRepo.customPeopleMap.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val rawFaceEngineId by remember(context) {
+        com.amresalehin.emregallery.face.FaceRecognitionSettings.activeEngineFlow(context)
+    }.collectAsStateWithLifecycle()
+    val collectionFaceEngineId = if (rawFaceEngineId == com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID) {
+        com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID
+    } else {
+        com.amresalehin.emregallery.face.BuffaloLFaceEngine.ENGINE_ID
+    }
+    var collectionIndexTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isCollectionMediaView) {
+        if (!isCollectionMediaView) return@LaunchedEffect
+        coroutineScope {
+            launch {
+                com.amresalehin.emregallery.ai.AiStoreEvents.updates.collect { collectionIndexTick++ }
+            }
+            launch {
+                com.amresalehin.emregallery.face.FaceStoreEvents.peopleUpdates.collect { collectionIndexTick++ }
+            }
+            launch {
+                com.amresalehin.emregallery.face.FaceStoreEvents.mediaUpdates.collect { collectionIndexTick++ }
+            }
+            launch {
+                var first = true
+                com.amresalehin.emregallery.ocr.OcrSyncEvents.dataVersion.collect {
+                    if (first) {
+                        first = false
+                    } else {
+                        collectionIndexTick++
+                    }
+                }
+            }
+        }
+    }
+
+    val collectionBaseFilteredMedia = remember(
+        media,
+        collectionSearchQuery,
+        collectionFilterState.mediaType,
+        collectionFilterState.favoritesOnly,
+        collectionFilterState.timeRange,
+        favouritesSet,
+        isCollectionMediaView
+    ) {
         if (!isCollectionMediaView) media else {
             val query = collectionSearchQuery.trim()
+            val now = System.currentTimeMillis()
             media.filter { item ->
                 val matchesQuery = query.isBlank() || item.name.contains(query, ignoreCase = true) ||
                     item.relativePath.contains(query, ignoreCase = true)
@@ -400,9 +485,66 @@ fun HomeScreen(
                     MediaTypeFilter.VIDEOS -> item.isVideo
                     MediaTypeFilter.GIFS -> com.amresalehin.emregallery.data.MediaClassifier.isGif(item)
                 }
-                matchesQuery && matchesType
+                val matchesFav = !collectionFilterState.favoritesOnly || item.uri in favouritesSet
+                val itemTimestamp = if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L
+                val matchesTime = when (val time = collectionFilterState.timeRange) {
+                    is TimeRangeFilter.AllTime -> true
+                    is TimeRangeFilter.Last30Days -> itemTimestamp >= now - 30L * 24 * 60 * 60 * 1000L
+                    is TimeRangeFilter.Last90Days -> itemTimestamp >= now - 90L * 24 * 60 * 60 * 1000L
+                    is TimeRangeFilter.Custom -> itemTimestamp in time.startMillis..time.endMillis
+                }
+                matchesQuery && matchesType && matchesFav && matchesTime
             }
         }
+    }
+
+    val needsAsyncCollectionFilters = isCollectionMediaView && (
+        collectionFilterState.gpsFilter != GpsFilter.ALL ||
+        collectionFilterState.ocrTextFilter != OcrTextFilter.ALL ||
+        collectionFilterState.faceFilter != FaceFilter.ALL ||
+        collectionFilterState.aiFilter != AiFilter.ALL
+    )
+    val collectionSearchEngine = remember(context) { SearchEngine(context) }
+    var asyncFilteredCollectionMedia by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var isFilteringCollection by remember { mutableStateOf(false) }
+
+    LaunchedEffect(
+        collectionBaseFilteredMedia,
+        collectionFilterState.gpsFilter,
+        collectionFilterState.ocrTextFilter,
+        collectionFilterState.faceFilter,
+        collectionFilterState.aiFilter,
+        customPeopleMap,
+        collectionFaceEngineId,
+        collectionIndexTick,
+        needsAsyncCollectionFilters
+    ) {
+        if (!needsAsyncCollectionFilters) {
+            asyncFilteredCollectionMedia = null
+            isFilteringCollection = false
+            return@LaunchedEffect
+        }
+        isFilteringCollection = true
+        val asyncOnlyFilter = SearchFilterState(
+            gpsFilter = collectionFilterState.gpsFilter,
+            ocrTextFilter = collectionFilterState.ocrTextFilter,
+            faceFilter = collectionFilterState.faceFilter,
+            aiFilter = collectionFilterState.aiFilter
+        )
+        asyncFilteredCollectionMedia = collectionSearchEngine.filterMediaByAttributes(
+            media = collectionBaseFilteredMedia,
+            filter = asyncOnlyFilter,
+            favourites = favouritesSet,
+            customPeopleMap = customPeopleMap,
+            faceEngineId = collectionFaceEngineId
+        )
+        isFilteringCollection = false
+    }
+
+    val collectionDisplayMedia = if (needsAsyncCollectionFilters) {
+        asyncFilteredCollectionMedia ?: emptyList()
+    } else {
+        collectionBaseFilteredMedia
     }
 
     BackHandler(enabled = isVisible && selectionMode) {
@@ -1383,7 +1525,7 @@ fun HomeScreen(
                         }
                     }
                 }
-            } else if (sortedMedia.isEmpty() && !loading && collectionDisplayMedia.isEmpty()) {
+            } else if (sortedMedia.isEmpty() && !loading && !isFilteringCollection && collectionDisplayMedia.isEmpty()) {
                 item {
                     Box(
                         modifier = Modifier
@@ -1392,24 +1534,30 @@ fun HomeScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         if (albumTitle != null) {
+                            val hasCollectionQueryOrFilter = collectionSearchQuery.isNotBlank() || !collectionFilterState.isDefault
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(54.dp), tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.height(12.dp))
                                 Text(
-                                    if (collectionSearchQuery.isNotBlank()) "No matching media" else if (collectionMediaType == "folder") "No media in this folder" else "No photos in this album",
+                                    if (hasCollectionQueryOrFilter) "No matching media" else if (collectionMediaType == "folder") "No media in this folder" else "No photos in this album",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    if (collectionSearchQuery.isNotBlank()) "Try a different name or search term."
+                                    if (hasCollectionQueryOrFilter) "Try adjusting your search or filters."
                                     else if (collectionMediaType == "folder") "This folder does not contain accessible photos or videos."
                                     else "Add photos from your gallery to populate this album.",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodySmall
                                 )
-                                if (onAddPhotosToAlbum != null) {
+                                if (!collectionFilterState.isDefault) {
+                                    Spacer(Modifier.height(14.dp))
+                                    OutlinedButton(onClick = { collectionFilterState = SearchFilterState() }) {
+                                        Text("Clear filters")
+                                    }
+                                } else if (onAddPhotosToAlbum != null) {
                                     Spacer(Modifier.height(16.dp))
                                     Button(onClick = onAddPhotosToAlbum) {
                                         Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
@@ -1584,9 +1732,10 @@ fun HomeScreen(
                 ) {
                     SearchFilterChipsRow(
                         filterState = collectionFilterState,
-                        onFilterChange = { collectionFilterState = it },
+                        onFilterChange = { applyCollectionFilter(it) },
                         dynamicChips = emptyList(),
                         onToggleDynamicChip = {},
+                        onRequestCustomDatePicker = { showCollectionDatePickerDialog = true },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1634,6 +1783,20 @@ fun HomeScreen(
             showListOption = true,
             listViewSelected = collectionListView,
             onListViewSelected = onCollectionListViewChange
+        )
+    }
+
+    if (isCollectionMediaView && showCollectionDatePickerDialog) {
+        val isDarkCollectionTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        CustomDateRangeDialog(
+            onDismiss = { showCollectionDatePickerDialog = false },
+            onDateRangeSelected = { startMillis, endMillis ->
+                collectionFilterState = collectionFilterState.copy(
+                    timeRange = TimeRangeFilter.Custom(startMillis, endMillis)
+                )
+                showCollectionDatePickerDialog = false
+            },
+            isDark = isDarkCollectionTheme
         )
     }
 }

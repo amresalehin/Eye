@@ -296,7 +296,7 @@ internal class OcrResultStore(
     fun mediaUrisWithText(): Set<String> = synchronized(DATABASE_LOCK) {
         val uris = HashSet<String>()
         readableDatabase.rawQuery(
-            "SELECT DISTINCT media_uri FROM ocr_results WHERE status = 'SUCCESS' AND recognized_text != ''",
+            "SELECT DISTINCT media_uri FROM ocr_results WHERE status = 'SUCCESS' AND TRIM(recognized_text) != ''",
             null
         ).use { cursor ->
             while (cursor.moveToNext()) {

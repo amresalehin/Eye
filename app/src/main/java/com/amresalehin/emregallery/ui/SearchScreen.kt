@@ -57,6 +57,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -661,7 +663,12 @@ fun SearchScreen(
                                 filterState.selectedPlace != null -> filterState.selectedPlace
                                 filterState.selectedTag != null -> "#${filterState.selectedTag}"
                                 filterState.selectedAiCollection != null -> filterState.selectedAiCollection
+                                filterState.gpsFilter == GpsFilter.HAS_GPS -> "With Location"
+                                filterState.gpsFilter == GpsFilter.NO_GPS -> "Without Location"
                                 filterState.ocrTextFilter == OcrTextFilter.HAS_TEXT -> "Documents"
+                                filterState.ocrTextFilter == OcrTextFilter.NO_TEXT -> "Without Text"
+                                filterState.faceFilter == FaceFilter.HAS_FACE -> "With People"
+                                filterState.faceFilter == FaceFilter.NO_FACE -> "Without People"
                                 filterState.aiFilter == AiFilter.AI_ANALYZED -> "AI Analyzed"
                                 filterState.favoritesOnly -> "Favorites"
                                 filterState.mediaType == MediaTypeFilter.PHOTOS -> "Photos"
@@ -1078,35 +1085,16 @@ private fun DiscoveryContent(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     items(MediaColorPaletteStore.NAMED_COLORS, key = { it.key }) { colorFilter ->
-                        Surface(
+                        Box(
                             modifier = Modifier
-                                .height(36.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
+                                .background(Color(colorFilter.sampleArgb))
+                                .border(1.dp, dividerCol, CircleShape)
                                 .clickable { onSelectColor(colorFilter) }
-                                .testTag("discovery_color_${colorFilter.key}"),
-                            shape = CircleShape,
-                            color = cardSurface,
-                            border = BorderStroke(1.dp, dividerCol)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 8.dp, end = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(colorFilter.sampleArgb))
-                                        .border(0.75.dp, dividerCol, CircleShape)
-                                )
-                                Text(
-                                    text = colorFilter.label,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = textColor
-                                )
-                            }
-                        }
+                                .semantics { contentDescription = colorFilter.label }
+                                .testTag("discovery_color_${colorFilter.key}")
+                        )
                     }
                 }
             }
@@ -2192,7 +2180,7 @@ private fun CompactMediaListRow(
  * Custom Date Range Picker Dialog.
  */
 @Composable
-private fun CustomDateRangeDialog(
+internal fun CustomDateRangeDialog(
     onDismiss: () -> Unit,
     onDateRangeSelected: (startMillis: Long, endMillis: Long) -> Unit,
     isDark: Boolean = false

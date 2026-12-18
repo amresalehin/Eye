@@ -5,8 +5,10 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,7 +48,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +69,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -89,9 +91,9 @@ import com.amresalehin.emregallery.data.preferences.DownloaderVideoQuality
 
 enum class BraveSettingsRoute(val title: String) {
     MAIN("Browser settings"),
-    SHIELDS_AND_PRIVACY("Emre Shields & privacy"),
-    CONTENT_FILTERING("Content filtering"),
-    SEARCH_ENGINES("Search engines"),
+    SHIELDS_AND_PRIVACY("Shields"),
+    CONTENT_FILTERING("Filters"),
+    SEARCH_ENGINES("Search"),
     MEDIA("Media"),
     APPEARANCE("Appearance"),
     HOMEPAGE("Homepage"),
@@ -100,8 +102,8 @@ enum class BraveSettingsRoute(val title: String) {
     DOWNLOADS("Downloads"),
     SITE_SETTINGS("Site settings"),
     LANGUAGES("Languages"),
-    CLEAR_BROWSING_DATA("Clear browsing data"),
-    ABOUT_ENGINE("About Emre engine")
+    CLEAR_BROWSING_DATA("Clear data"),
+    ABOUT_ENGINE("Engine")
 }
 
 data class ClearBrowsingDataSelection(
@@ -120,6 +122,12 @@ data class BraveDownloadsSettingsSnapshot(
     val maxConcurrentDownloads: Int = 3
 )
 
+private data class BrowserSettingsGridEntry(
+    val title: String,
+    val icon: ImageVector,
+    val route: BraveSettingsRoute
+)
+
 private val BRAVE_LANGUAGE_OPTIONS = listOf(
     "system" to "System default",
     "en-US" to "English (US)",
@@ -133,11 +141,8 @@ private val BRAVE_LANGUAGE_OPTIONS = listOf(
     "ar" to "Arabic"
 )
 
-private fun languageDisplayLabel(code: String): String =
-    BRAVE_LANGUAGE_OPTIONS.firstOrNull { it.first.equals(code, ignoreCase = true) }?.second ?: code
-
 /**
- * Per-site Brave Shields panel opened from the browser overflow menu.
+ * Per-site Emre Shields panel opened from the browser overflow menu.
  */
 @Composable
 fun BraveShieldsPanelDialog(
@@ -225,12 +230,12 @@ fun BraveShieldsPanelDialog(
                     .fillMaxWidth()
                     .heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -258,9 +263,9 @@ fun BraveShieldsPanelDialog(
 
                 AnimatedVisibility(visible = showBlockedList && recentBlocked.isNotEmpty()) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -282,8 +287,9 @@ fun BraveShieldsPanelDialog(
 
                 Surface(
                     onClick = { showAdvancedControls = !showAdvancedControls },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -294,7 +300,7 @@ fun BraveShieldsPanelDialog(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Advanced controls",
+                            text = "Advanced",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
                         )
@@ -361,7 +367,7 @@ fun BraveShieldsPanelDialog(
                 },
                 modifier = Modifier.testTag("brave_shields_open_global_settings")
             ) {
-                Text("Global defaults")
+                Text("Defaults")
             }
         },
         dismissButton = {
@@ -373,7 +379,7 @@ fun BraveShieldsPanelDialog(
 }
 
 /**
- * Clean, minimal Brave Browser Settings screen with all functional sub-screens.
+ * Emre Browser Settings matching Emre Gallery's 2-column tile grid and zero-explanatory-text style.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -501,16 +507,12 @@ fun BraveBrowserSettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             when (currentRoute) {
                 BraveSettingsRoute.MAIN -> {
-                    BraveSettingsHubContent(
-                        settings = settings,
-                        downloadsSettings = downloadsSettings,
-                        onNavigate = { currentRoute = it }
-                    )
+                    BraveSettingsHubContent(onNavigate = { currentRoute = it })
                 }
 
                 BraveSettingsRoute.SHIELDS_AND_PRIVACY -> {
@@ -560,7 +562,7 @@ fun BraveBrowserSettingsScreen(
 
                 BraveSettingsRoute.MEDIA -> {
                     BraveSettingsSwitchRow(
-                        title = "Allow media autoplay",
+                        title = "Autoplay",
                         checked = settings.allowAutoplay,
                         onCheckedChange = onAllowAutoplayChange
                     )
@@ -602,14 +604,13 @@ fun BraveBrowserSettingsScreen(
                         checked = settings.swipeToRefreshEnabled,
                         onCheckedChange = onSwipeToRefreshChange
                     )
-                    HorizontalDivider()
                     BraveSettingsSwitchRow(
                         title = "Desktop site by default",
                         checked = settings.desktopSiteByDefault,
                         onCheckedChange = onDesktopSiteByDefaultChange
                     )
                     BraveSettingsSwitchRow(
-                        title = "Allow website darkening",
+                        title = "Website darkening",
                         checked = settings.darkenWebsites,
                         onCheckedChange = onDarkenWebsitesChange,
                         enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -633,39 +634,49 @@ fun BraveBrowserSettingsScreen(
                         onCheckedChange = onCloseTabsOnExitChange
                     )
                     BraveSettingsSwitchRow(
-                        title = "Enable tab groups",
+                        title = "Tab groups",
                         checked = settings.enableTabGroups,
                         onCheckedChange = onEnableTabGroupsChange
                     )
                 }
 
                 BraveSettingsRoute.ACCESSIBILITY -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        tonalElevation = 2.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "Page text size",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = "${settings.textZoom}%",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Page text size",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "${settings.textZoom}%",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Slider(
+                                value = settings.textZoom.toFloat().coerceIn(50f, 200f),
+                                onValueChange = { onTextZoomChange(it.toInt().coerceIn(50, 200)) },
+                                valueRange = 50f..200f,
+                                steps = 29,
+                                modifier = Modifier.testTag("browser_text_zoom_slider")
                             )
                         }
-                        Slider(
-                            value = settings.textZoom.toFloat().coerceIn(50f, 200f),
-                            onValueChange = { onTextZoomChange(it.toInt().coerceIn(50, 200)) },
-                            valueRange = 50f..200f,
-                            steps = 29,
-                            modifier = Modifier.testTag("browser_text_zoom_slider")
-                        )
                     }
-                    HorizontalDivider()
                     BraveSettingsSwitchRow(
                         title = "Pinch to zoom",
                         checked = settings.pinchZoomEnabled,
@@ -728,7 +739,7 @@ fun BraveBrowserSettingsScreen(
                         onCheckedChange = onBlockMixedContentChange
                     )
                     BraveSettingsSwitchRow(
-                        title = "Mute sites by default",
+                        title = "Mute sites",
                         checked = settings.muteSitesByDefault,
                         onCheckedChange = onMuteSitesByDefaultChange
                     )
@@ -738,11 +749,10 @@ fun BraveBrowserSettingsScreen(
                         onCheckedChange = onProtectedMediaDrmChange
                     )
                     BraveSettingsSwitchRow(
-                        title = "Block external app links",
+                        title = "Block external apps",
                         checked = settings.blockExternalApps,
                         onCheckedChange = onBlockExternalAppsChange
                     )
-                    HorizontalDivider()
                     BraveSettingsSwitchRow(
                         title = "Location",
                         checked = settings.geolocationEnabled,
@@ -765,9 +775,10 @@ fun BraveBrowserSettingsScreen(
                         val selected = settings.preferredLanguage.equals(code, ignoreCase = true)
                         Surface(
                             onClick = { onPreferredLanguageChange(code) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = if (selected) MaterialTheme.colorScheme.secondaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                            else MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -783,7 +794,7 @@ fun BraveBrowserSettingsScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                 )
                             }
@@ -838,94 +849,82 @@ fun BraveBrowserSettingsScreen(
 
 @Composable
 private fun BraveSettingsHubContent(
-    settings: BrowserSettingsSnapshot,
-    downloadsSettings: BraveDownloadsSettingsSnapshot,
     onNavigate: (BraveSettingsRoute) -> Unit
 ) {
-    BraveSettingsNavRow(
-        icon = Icons.Default.Shield,
-        title = "Emre Shields & privacy",
-        value = settings.shieldsBlockingMode.label,
-        onClick = { onNavigate(BraveSettingsRoute.SHIELDS_AND_PRIVACY) }
-    )
-    BraveSettingsNavRow(
-        icon = Icons.Default.Search,
-        title = "Search engines",
-        value = settings.searchEngine.shortLabel,
-        onClick = { onNavigate(BraveSettingsRoute.SEARCH_ENGINES) }
-    )
-    BraveSettingsNavRow(
-        icon = Icons.Default.FilterList,
-        title = "Content filtering",
-        value = "${settings.enabledFilterLists.size} lists",
-        onClick = { onNavigate(BraveSettingsRoute.CONTENT_FILTERING) }
-    )
-    BraveSettingsNavRow(
-        icon = Icons.Default.PlayCircle,
-        title = "Media",
-        value = "",
-        onClick = { onNavigate(BraveSettingsRoute.MEDIA) }
-    )
-
-    HorizontalDivider()
-
-    BraveSettingsNavRow(
-        icon = Icons.Default.Palette,
-        title = "Appearance",
-        value = if (settings.bottomToolbarEnabled) "Bottom" else "Top",
-        onClick = { onNavigate(BraveSettingsRoute.APPEARANCE) }
-    )
-    BraveSettingsNavRow(
-        icon = Icons.Default.Home,
-        title = "Homepage",
-        value = if (settings.homepageUrl.isBlank()) "Default" else "Custom",
-        onClick = { onNavigate(BraveSettingsRoute.HOMEPAGE) }
-    )
-    BraveSettingsNavRow(
-        icon = Icons.Default.Layers,
-        title = "Tabs",
-        value = "",
-        onClick = { onNavigate(BraveSettingsRoute.TABS) }
-    )
-    BraveSettingsNavRow(
-        icon = Icons.Default.Tune,
-        title = "Accessibility",
-        value = "${settings.textZoom}%",
-        onClick = { onNavigate(BraveSettingsRoute.ACCESSIBILITY) }
-    )
-    BraveSettingsNavRow(
-        icon = Icons.Default.Download,
-        title = "Downloads",
-        value = downloadsSettings.videoQualityCap.id,
-        onClick = { onNavigate(BraveSettingsRoute.DOWNLOADS) }
-    )
-
-    HorizontalDivider()
-
-    BraveSettingsNavRow(
-        icon = Icons.Default.Language,
-        title = "Site settings",
-        value = "",
-        onClick = { onNavigate(BraveSettingsRoute.SITE_SETTINGS) }
-    )
-    BraveSettingsNavRow(
-        icon = Icons.Default.Language,
-        title = "Languages",
-        value = languageDisplayLabel(settings.preferredLanguage),
-        onClick = { onNavigate(BraveSettingsRoute.LANGUAGES) }
-    )
-    BraveSettingsNavRow(
-        icon = Icons.Default.DeleteSweep,
-        title = "Clear browsing data",
-        value = "",
-        onClick = { onNavigate(BraveSettingsRoute.CLEAR_BROWSING_DATA) }
-    )
-    BraveSettingsNavRow(
-        icon = Icons.Default.Info,
-        title = "About Emre engine",
-        value = "",
-        onClick = { onNavigate(BraveSettingsRoute.ABOUT_ENGINE) }
-    )
+    val tiles = remember {
+        listOf(
+            BrowserSettingsGridEntry("Shields", Icons.Default.Shield, BraveSettingsRoute.SHIELDS_AND_PRIVACY),
+            BrowserSettingsGridEntry("Search", Icons.Default.Search, BraveSettingsRoute.SEARCH_ENGINES),
+            BrowserSettingsGridEntry("Filters", Icons.Default.FilterList, BraveSettingsRoute.CONTENT_FILTERING),
+            BrowserSettingsGridEntry("Media", Icons.Default.PlayCircle, BraveSettingsRoute.MEDIA),
+            BrowserSettingsGridEntry("Appearance", Icons.Default.Palette, BraveSettingsRoute.APPEARANCE),
+            BrowserSettingsGridEntry("Homepage", Icons.Default.Home, BraveSettingsRoute.HOMEPAGE),
+            BrowserSettingsGridEntry("Tabs", Icons.Default.Layers, BraveSettingsRoute.TABS),
+            BrowserSettingsGridEntry("Accessibility", Icons.Default.Tune, BraveSettingsRoute.ACCESSIBILITY),
+            BrowserSettingsGridEntry("Downloads", Icons.Default.Download, BraveSettingsRoute.DOWNLOADS),
+            BrowserSettingsGridEntry("Site settings", Icons.Default.Language, BraveSettingsRoute.SITE_SETTINGS),
+            BrowserSettingsGridEntry("Languages", Icons.Default.Language, BraveSettingsRoute.LANGUAGES),
+            BrowserSettingsGridEntry("Clear data", Icons.Default.DeleteSweep, BraveSettingsRoute.CLEAR_BROWSING_DATA),
+            BrowserSettingsGridEntry("Engine", Icons.Default.Info, BraveSettingsRoute.ABOUT_ENGINE)
+        )
+    }
+    val rows = remember(tiles) { tiles.chunked(2) }
+    rows.forEach { row ->
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            row.forEach { entry ->
+                Surface(
+                    onClick = { onNavigate(entry.route) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(64.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 2.dp,
+                    shadowElevation = 3.5.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = entry.icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Text(
+                            text = entry.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+            if (row.size == 1) {
+                Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
 }
 
 @Composable
@@ -955,67 +954,65 @@ private fun BraveShieldsAndPrivacyContent(
     onOpenClearBrowsingData: () -> Unit
 ) {
     BraveRadioGroupCard(
-        title = "Block trackers & ads",
+        title = "Trackers & ads",
         options = BraveShieldsBlockingMode.entries,
         selected = settings.shieldsBlockingMode,
         labelOf = { it.label },
         onSelect = onShieldsBlockingModeChange
     )
     BraveRadioGroupCard(
-        title = "Upgrade connections to HTTPS",
+        title = "HTTPS upgrade",
         options = BraveHttpsUpgradeMode.entries,
         selected = settings.httpsUpgradeMode,
         labelOf = { it.label },
         onSelect = onHttpsUpgradeModeChange
     )
     BraveRadioGroupCard(
-        title = "Block cookies",
+        title = "Cookies",
         options = BraveCookieBlockingMode.entries,
         selected = settings.cookieBlockingMode,
         labelOf = { it.label },
         onSelect = onCookieBlockingModeChange
     )
     BraveRadioGroupCard(
-        title = "Block fingerprinting",
+        title = "Fingerprinting",
         options = BraveFingerprintingMode.entries,
         selected = settings.fingerprintingMode,
         labelOf = { it.label },
         onSelect = onFingerprintingModeChange
     )
-
-    HorizontalDivider()
     BraveSettingsSwitchRow(
         title = "Cosmetic filtering",
         checked = settings.cosmeticFilteringEnabled,
         onCheckedChange = onCosmeticFilteringChange
     )
     BraveSettingsSwitchRow(
-        title = "Block cookie consent notices",
+        title = "Block cookie notices",
         checked = settings.blockCookieConsentNotices,
         onCheckedChange = onBlockCookieConsentNoticesChange
     )
     BraveSettingsSwitchRow(
-        title = "Block social trackers & logins",
+        title = "Block social trackers",
         checked = settings.blockSocialTrackers,
         onCheckedChange = onBlockSocialTrackersChange
     )
     BraveSettingsSwitchRow(
-        title = "Block \"Switch to App\" notices",
+        title = "Block app banners",
         checked = settings.blockSwitchToAppNotices,
         onCheckedChange = onBlockSwitchToAppNoticesChange
     )
     BraveSettingsSwitchRow(
-        title = "Strip tracking URL parameters",
+        title = "Strip tracking URLs",
         checked = settings.blockTrackingParams,
         onCheckedChange = onBlockTrackingParamsChange
     )
     BraveSettingsSwitchRow(
-        title = "Auto-redirect AMP pages",
+        title = "Auto-redirect AMP",
         checked = settings.deAmpEnabled,
         onCheckedChange = onDeAmpChange
     )
     BraveSettingsSwitchRow(
-        title = "Block WebRTC IP leaks",
+        title = "Block WebRTC leaks",
         checked = settings.blockWebRtcLeaks,
         onCheckedChange = onBlockWebRtcLeaksChange
     )
@@ -1026,34 +1023,32 @@ private fun BraveShieldsAndPrivacyContent(
     )
     BraveSettingsNavRow(
         icon = Icons.Default.FilterList,
-        title = "Content filtering",
-        value = "${settings.enabledFilterLists.size} lists",
+        title = "Filters",
+        value = "${settings.enabledFilterLists.size}",
         onClick = onOpenContentFiltering
     )
-
-    HorizontalDivider()
     BraveSettingsSwitchRow(
-        title = "Private Browsing Only",
+        title = "Private only",
         checked = settings.privateBrowsingOnly,
         onCheckedChange = onPrivateBrowsingOnlyChange
     )
     BraveSettingsSwitchRow(
-        title = "Send \"Do Not Track\" & GPC",
+        title = "Do Not Track",
         checked = settings.sendDoNotTrack,
         onCheckedChange = onSendDoNotTrackChange
     )
     BraveSettingsSwitchRow(
-        title = "Forget me when I close a site",
+        title = "Forget on close",
         checked = settings.forgetSiteDataOnClose,
         onCheckedChange = onForgetSiteDataOnCloseChange
     )
     BraveSettingsSwitchRow(
-        title = "Clear browsing data on exit",
+        title = "Clear on exit",
         checked = settings.clearDataOnExit,
         onCheckedChange = onClearDataOnExitChange
     )
     BraveSettingsSwitchRow(
-        title = "Save browsing history",
+        title = "Save history",
         checked = settings.saveHistory && !settings.privateBrowsingOnly,
         onCheckedChange = onSaveHistoryChange,
         enabled = !settings.privateBrowsingOnly
@@ -1065,13 +1060,12 @@ private fun BraveShieldsAndPrivacyContent(
     )
     BraveSettingsNavRow(
         icon = Icons.Default.DeleteSweep,
-        title = "Clear browsing data",
+        title = "Clear data",
         value = "",
         onClick = onOpenClearBrowsingData
     )
 
     if (settings.disabledShieldsHosts.isNotEmpty()) {
-        HorizontalDivider()
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1088,8 +1082,9 @@ private fun BraveShieldsAndPrivacyContent(
         }
         settings.disabledShieldsHosts.sorted().forEach { host ->
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -1110,7 +1105,7 @@ private fun BraveShieldsAndPrivacyContent(
                     ) {
                         Icon(
                             imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "Re-enable Shields for $host",
+                            contentDescription = "Remove",
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1142,7 +1137,6 @@ private fun BraveContentFilteringContent(
         )
     }
 
-    HorizontalDivider()
     OutlinedTextField(
         value = customRulesDraft,
         onValueChange = { customRulesDraft = it },
@@ -1152,7 +1146,6 @@ private fun BraveContentFilteringContent(
             .testTag("brave_custom_filters_input"),
         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
         label = { Text("Custom filters") },
-        placeholder = { Text("||ads.example.com^") },
         maxLines = 12
     )
     Row(
@@ -1165,7 +1158,7 @@ private fun BraveContentFilteringContent(
         ) {
             Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Apply rules")
+            Text("Apply")
         }
         if (customRulesDraft.isNotBlank()) {
             OutlinedButton(
@@ -1201,9 +1194,8 @@ private fun BraveSearchEnginesContent(
         labelOf = { it.label },
         onSelect = onPrivateSearchEngineChange
     )
-    HorizontalDivider()
     BraveSettingsSwitchRow(
-        title = "Autocomplete suggestions",
+        title = "Autocomplete",
         checked = settings.searchSuggestionsEnabled,
         onCheckedChange = onSearchSuggestionsChange
     )
@@ -1276,7 +1268,6 @@ private fun BraveHomepageContent(
         }
     }
 
-    HorizontalDivider()
     BraveSettingsSwitchRow(
         title = "Show Emre Stats",
         checked = settings.showBraveStatsOnNtp,
@@ -1304,53 +1295,63 @@ private fun BraveDownloadsSettingsContent(
     onMaxConcurrentDownloadsChange: (Int) -> Unit
 ) {
     BraveRadioGroupCard(
-        title = "Folder organization",
+        title = "Folders",
         options = DownloaderSubfolderMode.entries,
         selected = downloadsSettings.subfolderMode,
         labelOf = { it.label },
         onSelect = onSubfolderModeChange
     )
     BraveRadioGroupCard(
-        title = "Video quality cap",
+        title = "Video quality",
         options = DownloaderVideoQuality.entries,
         selected = downloadsSettings.videoQualityCap,
         labelOf = { it.label },
         onSelect = onVideoQualityCapChange
     )
-    HorizontalDivider()
     BraveSettingsSwitchRow(
-        title = "Audio-only mode",
+        title = "Audio only",
         checked = downloadsSettings.audioOnlyMode,
         onCheckedChange = onAudioOnlyModeChange
     )
     BraveSettingsSwitchRow(
-        title = "Wi-Fi only downloads",
+        title = "Wi-Fi only",
         checked = downloadsSettings.wifiOnlyDownloads,
         onCheckedChange = onWifiOnlyDownloadsChange
     )
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = "Max concurrent downloads",
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium
-            )
-            Text(
-                text = "${downloadsSettings.maxConcurrentDownloads}",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Concurrent downloads",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "${downloadsSettings.maxConcurrentDownloads}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Slider(
+                value = downloadsSettings.maxConcurrentDownloads.toFloat().coerceIn(1f, 6f),
+                onValueChange = { onMaxConcurrentDownloadsChange(it.toInt().coerceIn(1, 6)) },
+                valueRange = 1f..6f,
+                steps = 4
             )
         }
-        Slider(
-            value = downloadsSettings.maxConcurrentDownloads.toFloat().coerceIn(1f, 6f),
-            onValueChange = { onMaxConcurrentDownloadsChange(it.toInt().coerceIn(1, 6)) },
-            valueRange = 1f..6f,
-            steps = 4
-        )
     }
 }
 
@@ -1370,23 +1371,22 @@ private fun BraveClearBrowsingDataContent(
     val anySelected = clearHistory || clearCookies || clearCache || clearFormData || clearExceptions
 
     BraveSettingsSwitchRow(
-        title = "Clear data on exit",
+        title = "Clear on exit",
         checked = clearDataOnExit,
         onCheckedChange = onClearDataOnExitChange
     )
-    HorizontalDivider()
     BraveCheckboxRow(
-        title = "Browsing history",
+        title = "History",
         checked = clearHistory,
         onCheckedChange = { clearHistory = it }
     )
     BraveCheckboxRow(
-        title = "Cookies and site data",
+        title = "Cookies & site data",
         checked = clearCookies,
         onCheckedChange = { clearCookies = it }
     )
     BraveCheckboxRow(
-        title = "Cached images and files",
+        title = "Cache",
         checked = clearCache,
         onCheckedChange = { clearCache = it }
     )
@@ -1396,12 +1396,11 @@ private fun BraveClearBrowsingDataContent(
         onCheckedChange = { clearFormData = it }
     )
     BraveCheckboxRow(
-        title = "Shields site exceptions ($disabledHostsCount)",
+        title = "Shields exceptions ($disabledHostsCount)",
         checked = clearExceptions,
         onCheckedChange = { clearExceptions = it }
     )
 
-    Spacer(Modifier.height(4.dp))
     Button(
         onClick = {
             onClear(
@@ -1416,7 +1415,7 @@ private fun BraveClearBrowsingDataContent(
         },
         enabled = anySelected,
         modifier = Modifier.fillMaxWidth().testTag("browser_confirm_clear_data"),
-        shape = RoundedCornerShape(14.dp)
+        shape = RoundedCornerShape(16.dp)
     ) {
         Icon(Icons.Default.DeleteSweep, contentDescription = null)
         Spacer(Modifier.width(8.dp))
@@ -1432,14 +1431,15 @@ private fun BraveAboutEngineContent(
     onRequestResetAll: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = AdBlockEngine.engineSummary(),
@@ -1447,8 +1447,8 @@ private fun BraveAboutEngineContent(
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Engine: ${if (stats.nativeEngineActive) "Rust JNI" else "Fallback"} • $enabledFilterCount lists • ${stats.totalBlocked} blocked",
-                style = MaterialTheme.typography.bodySmall,
+                text = "$enabledFilterCount lists • ${stats.totalBlocked} blocked",
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -1457,17 +1457,17 @@ private fun BraveAboutEngineContent(
     OutlinedButton(
         onClick = onRebuildEngine,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp)
+        shape = RoundedCornerShape(16.dp)
     ) {
         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
-        Text("Rebuild filter cache")
+        Text("Rebuild cache")
     }
 
     OutlinedButton(
         onClick = onRequestResetAll,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp)
+        shape = RoundedCornerShape(16.dp)
     ) {
         Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
@@ -1484,8 +1484,10 @@ private fun BraveSettingsNavRow(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1503,8 +1505,8 @@ private fun BraveSettingsNavRow(
             )
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1514,8 +1516,7 @@ private fun BraveSettingsNavRow(
                     text = value,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 1
                 )
             }
             Icon(
@@ -1535,24 +1536,32 @@ private fun BraveSettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     enabled: Boolean = true
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f)
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                enabled = enabled
+            )
+        }
     }
 }
 
@@ -1564,8 +1573,10 @@ private fun BraveCheckboxRow(
 ) {
     Surface(
         onClick = { onCheckedChange(!checked) },
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1578,8 +1589,8 @@ private fun BraveCheckboxRow(
             Checkbox(checked = checked, onCheckedChange = onCheckedChange)
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -1595,13 +1606,14 @@ private fun <T> BraveRadioGroupCard(
     onSelect: (T) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
@@ -1643,21 +1655,23 @@ private fun BraveCycleOptionRow(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
             )
             Text(

@@ -512,4 +512,104 @@ class RcloneEngineTest {
         assertEquals(conf, parsed.configText)
         assertEquals(tasks, parsed.savedTasks)
     }
+
+    @Test
+    fun isOAuthLoopbackCallbackUrl_distinguishesAuthStartFromCallback() {
+        val authUrl = "http://127.0.0.1:53682/auth?state=abc123"
+        assertFalse(RcloneEngine.isOAuthLoopbackCallbackUrl(authUrl, authUrl))
+        assertFalse(RcloneEngine.isOAuthLoopbackCallbackUrl("https://accounts.google.com/o/oauth2/auth?code=123", authUrl))
+        assertFalse(RcloneEngine.isOAuthLoopbackCallbackUrl("http://127.0.0.1:53682/", authUrl))
+        assertTrue(RcloneEngine.isOAuthLoopbackCallbackUrl("http://127.0.0.1:53682/?code=4/0Af&state=abc123", authUrl))
+        assertTrue(RcloneEngine.isOAuthLoopbackCallbackUrl("http://localhost:53682/?state=abc123&code=xyz", authUrl))
+        assertTrue(RcloneEngine.isOAuthLoopbackCallbackUrl("http://127.0.0.1:53682/?error=access_denied&state=abc123", authUrl))
+        assertFalse(RcloneEngine.isOAuthLoopbackCallbackUrl("http://127.0.0.1:9999/?code=4/0Af&state=abc123", authUrl))
+    }
+
+    @Test
+    fun authorizeOAuthInBrowser_recoversWhenJobExpiresAfterTokenSaved() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        var openedUrl: String? = null
+        var statusPolls = 0
+
+        RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, _ ->
+            when (method) {
+                "config/oauthstop" -> RcloneRpcResult(200, "{}")
+                "config/update" -> RcloneRpcResult(200, """{"jobid":91}""")
+                "config/oauthstatus" -> RcloneRpcResult(
+                    200,
+                    """{"status":"running","authUrl":"http://127.0.0.1:53682/auth?state=gdrive-1"}"""
+                )
+                "job/status" -> {
+                    statusPolls++
+                    if (statusPolls == 1) {
+                        RcloneRpcResult(200, """{"id":91,"finished":false,"success":false}""")
+                    } else {
+                        RcloneRpcResult(404, """{"error":"job not found"}""")
+                    }
+                }
+                "config/get" -> RcloneRpcResult(
+                    200,
+                    """{"type":"drive","token":"{\"access_token\":\"ya29.valid\"}"}"""
+                )
+                else -> RcloneRpcResult(404, """{"error":"unexpected: $method"}""")
+            }
+        }
+
+        val step = RcloneEngine.authorizeOAuthInBrowser(
+            context = ctx,
+            name = "my_drive",
+            state = "*oauth-islocal,,",
+            onOpenAuthUrl = { openedUrl = it },
+            pollIntervalMs = 10L,
+            postCallbackGraceMs = 20L
+        ).getOrThrow()
+
+        assertEquals("http://127.0.0.1:53682/auth?state=gdrive-1", openedUrl)
+        assertTrue(step.isComplete)
+    }
+
+    @Test
+    fun authorizeOAuthInBrowser_completesWhenOAuthServerStopsAndTokenExists() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        var oauthStatusCalls = 0
+        var callbackHit = false
+
+        RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, _ ->
+            when (method) {
+                "config/oauthstop" -> RcloneRpcResult(200, "{}")
+                "config/update" -> RcloneRpcResult(200, """{"jobid":92}""")
+                "config/oauthstatus" -> {
+                    oauthStatusCalls++
+                    if (oauthStatusCalls == 1) {
+                        RcloneRpcResult(
+                            200,
+                            """{"status":"running","authUrl":"http://127.0.0.1:53682/auth?state=box-1"}"""
+                        )
+                    } else {
+                        callbackHit = true
+                        RcloneRpcResult(200, """{"status":"stopped"}""")
+                    }
+                }
+                "job/status" -> RcloneRpcResult(200, """{"id":92,"finished":false,"success":false}""")
+                "config/get" -> RcloneRpcResult(
+                    200,
+                    """{"type":"box","token":"{\"access_token\":\"box-token-123\"}"}"""
+                )
+                else -> RcloneRpcResult(404, """{"error":"unexpected: $method"}""")
+            }
+        }
+
+        val step = RcloneEngine.authorizeOAuthInBrowser(
+            context = ctx,
+            name = "my_box",
+            state = "*oauth-islocal,,",
+            onOpenAuthUrl = { },
+            hasCallbackCompleted = { callbackHit },
+            pollIntervalMs = 10L,
+            postCallbackGraceMs = 20L
+        ).getOrThrow()
+
+        assertTrue(callbackHit)
+        assertTrue(step.isComplete)
+    }
 }

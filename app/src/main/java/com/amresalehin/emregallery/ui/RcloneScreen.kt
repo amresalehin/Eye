@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -153,9 +154,10 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 private enum class RcloneTab(val label: String, val icon: ImageVector) {
-    REMOTES("Remotes", Icons.Default.CloudDownload),
+    REMOTES("Remotes", RcloneIcons.RcloneLogo),
     TRANSFERS("Tasks", Icons.Default.CompareArrows),
     CONFIG("Config", Icons.Default.Description),
     RPC("RPC", Icons.Default.Tune)
@@ -958,7 +960,7 @@ internal fun RcloneScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Default.CloudDownload,
+                                        imageVector = RcloneIcons.RcloneLogo,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(30.dp)
@@ -1867,13 +1869,7 @@ private fun RcloneBottomNavigationBar(
     }
 }
 
-private fun providerIconFor(type: String): ImageVector = when (type.lowercase(Locale.ROOT)) {
-    "crypt" -> Icons.Default.Shield
-    "s3", "b2", "local", "memory" -> Icons.Default.Storage
-    "sftp", "ftp", "smb", "webdav", "http" -> Icons.Default.DesktopWindows
-    "union", "combine", "alias", "chunker", "compress" -> Icons.Default.Layers
-    else -> Icons.Default.CloudDownload
-}
+private fun providerIconFor(type: String): ImageVector = RcloneIcons.forProvider(type)
 
 private fun displayNameForRemoteType(type: String): String =
     RcloneProviderPresets.ALL.firstOrNull { it.type.equals(type, ignoreCase = true) }?.displayName
@@ -2953,9 +2949,18 @@ private fun RcloneConfigureProviderScreen(
     var wizardAnswer by remember(preset, editingRemoteName) { mutableStateOf("") }
     var isWorking by remember(preset, editingRemoteName) { mutableStateOf(false) }
     var capturedAuthUrl by remember(preset, editingRemoteName) { mutableStateOf<String?>(null) }
+    var inAppBrowserUrl by remember(preset, editingRemoteName) { mutableStateOf<String?>(null) }
+    var browserNavRequestId by remember(preset, editingRemoteName) { mutableStateOf(0) }
+    var browserCallbackDetected by remember(preset, editingRemoteName) { mutableStateOf(false) }
+    val callbackObservedFlag = remember(preset, editingRemoteName) { AtomicBoolean(false) }
     var activeOAuthJob by remember(preset, editingRemoteName) { mutableStateOf<Job?>(null) }
 
-    fun openBrowserUrl(url: String) {
+    fun openInAppBrowserUrl(url: String) {
+        inAppBrowserUrl = url
+        browserNavRequestId += 1
+    }
+
+    fun openExternalBrowserUrl(url: String) {
         runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                 addCategory(Intent.CATEGORY_BROWSABLE)
@@ -2982,9 +2987,16 @@ private fun RcloneConfigureProviderScreen(
         }
         isWorking = false
         capturedAuthUrl = null
+        inAppBrowserUrl = null
+        browserCallbackDetected = false
+        callbackObservedFlag.set(false)
     }
 
     fun handleBack() {
+        if (inAppBrowserUrl != null) {
+            inAppBrowserUrl = null
+            return
+        }
         stopActiveOAuth()
         if (wizardStep != null) wizardStep = null else onBack()
     }
@@ -2992,6 +3004,9 @@ private fun RcloneConfigureProviderScreen(
     fun handleStep(step: RcloneConfigStep) {
         isWorking = false
         capturedAuthUrl = null
+        inAppBrowserUrl = null
+        browserCallbackDetected = false
+        callbackObservedFlag.set(false)
         activeOAuthJob = null
         if (step.isComplete) {
             wizardStep = null
@@ -3011,6 +3026,7 @@ private fun RcloneConfigureProviderScreen(
 
     val activeStep = wizardStep
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -3129,6 +3145,9 @@ private fun RcloneConfigureProviderScreen(
                                 onClick = {
                                     isWorking = true
                                     capturedAuthUrl = null
+                                    inAppBrowserUrl = null
+                                    browserCallbackDetected = false
+                                    callbackObservedFlag.set(false)
                                     activeOAuthJob = scope.launch {
                                         try {
                                             RcloneEngine.authorizeOAuthInBrowser(
@@ -3137,19 +3156,26 @@ private fun RcloneConfigureProviderScreen(
                                                 state = activeStep.state,
                                                 onOpenAuthUrl = { authUrl ->
                                                     capturedAuthUrl = authUrl
-                                                    openBrowserUrl(authUrl)
-                                                }
+                                                    openInAppBrowserUrl(authUrl)
+                                                },
+                                                hasCallbackCompleted = { callbackObservedFlag.get() }
                                             ).onSuccess { nextStep ->
                                                 handleStep(nextStep)
                                             }.onFailure { err ->
                                                 isWorking = false
                                                 capturedAuthUrl = null
+                                                inAppBrowserUrl = null
+                                                browserCallbackDetected = false
+                                                callbackObservedFlag.set(false)
                                                 activeOAuthJob = null
                                                 onMessage(err.message ?: "OAuth sign-in failed")
                                             }
                                         } catch (_: CancellationException) {
                                             isWorking = false
                                             capturedAuthUrl = null
+                                            inAppBrowserUrl = null
+                                            browserCallbackDetected = false
+                                            callbackObservedFlag.set(false)
                                             activeOAuthJob = null
                                         }
                                     }
@@ -3348,26 +3374,41 @@ private fun RcloneConfigureProviderScreen(
                                 }
                             }
                             Text(
-                                text = if (isWorking) "Waiting for Browser Sign-In" else "Authorize ${preset.displayName}",
+                                text = when {
+                                    browserCallbackDetected -> "Completing ${preset.displayName} Sign-In…"
+                                    isWorking -> "Waiting for In-App Sign-In"
+                                    else -> "Authorize ${preset.displayName}"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = if (isWorking) {
-                                    "Approve access in your browser, then switch back to this screen to finish."
-                                } else {
-                                    "Tap below to open ${preset.displayName} sign-in in your browser. Rclone will capture the token automatically over localhost."
+                                text = when {
+                                    browserCallbackDetected -> "Authorization callback received. Saving credentials and finalizing setup…"
+                                    isWorking -> "Approve access in the in-app browser to finish automatically."
+                                    else -> "Tap below to open ${preset.displayName} sign-in in the in-app browser. Rclone will capture the token automatically over localhost."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             capturedAuthUrl?.let { url ->
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilledTonalButton(onClick = { openBrowserUrl(url) }, modifier = Modifier.weight(1f)) {
-                                        Text("Open Browser")
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = { openInAppBrowserUrl(url) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Open In-App Browser")
                                     }
-                                    OutlinedButton(onClick = { copyUrlToClipboard(url) }, modifier = Modifier.weight(1f)) {
-                                        Text("Copy Link")
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(onClick = { openExternalBrowserUrl(url) }, modifier = Modifier.weight(1f)) {
+                                            Text("External Browser")
+                                        }
+                                        OutlinedButton(onClick = { copyUrlToClipboard(url) }, modifier = Modifier.weight(1f)) {
+                                            Text("Copy Link")
+                                        }
                                     }
                                 }
                             }
@@ -3458,5 +3499,109 @@ private fun RcloneConfigureProviderScreen(
                 }
             }
         }
+    }
+
+    val activeBrowserUrl = inAppBrowserUrl
+    if (activeBrowserUrl != null) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("rclone_oauth_in_app_browser")
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = providerIconFor(preset.type),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Sign in to ${preset.displayName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (browserCallbackDetected) {
+                                    "Authorization received, finishing…"
+                                } else {
+                                    "In-app browser"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (browserCallbackDetected) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            IconButton(onClick = { openExternalBrowserUrl(activeBrowserUrl) }) {
+                                Icon(
+                                    imageVector = Icons.Default.Language,
+                                    contentDescription = "Open in external browser",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        IconButton(onClick = { inAppBrowserUrl = null }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close browser",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                DirectBrowserView(
+                    initialUrl = activeBrowserUrl,
+                    navigationRequestId = browserNavRequestId,
+                    onClose = { inAppBrowserUrl = null },
+                    onUrlChange = { url ->
+                        if (RcloneEngine.isOAuthLoopbackCallbackUrl(url, capturedAuthUrl)) {
+                            callbackObservedFlag.set(true)
+                            browserCallbackDetected = true
+                        }
+                    },
+                    onMediaExtracted = {},
+                    onBatchExtracted = { _, _, _ -> },
+                    onSwitchToMediaTab = {},
+                    isActive = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            }
+        }
+    }
     }
 }

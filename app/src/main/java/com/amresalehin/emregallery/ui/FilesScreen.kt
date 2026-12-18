@@ -2463,7 +2463,7 @@ private fun FilesRootDashboard(
                     CollectionTile(
                         title = "Rclone",
                         count = "Cloud remotes",
-                        icon = Icons.Default.CloudDownload,
+                        icon = RcloneIcons.RcloneLogo,
                         iconTint = MaterialTheme.colorScheme.onSurface,
                         iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
                         onClick = onOpenRclone,

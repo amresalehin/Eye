@@ -12,6 +12,7 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -214,25 +215,99 @@ object RcloneEngine {
     }
 
     /**
+     * Returns `true` when [url] is the loopback OAuth redirect callback returning to
+     * Rclone's local listener (for example `http://127.0.0.1:53682/?code=...&state=...`),
+     * excluding the initial `/auth` launch URL.
+     */
+    fun isOAuthLoopbackCallbackUrl(url: String, expectedAuthUrl: String? = null): Boolean {
+        val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val scheme = parsed.scheme?.lowercase(Locale.ROOT) ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        val host = parsed.host?.lowercase(Locale.ROOT) ?: return false
+        if (host != "127.0.0.1" && host != "localhost" && host != "::1" && host != "[::1]") {
+            return false
+        }
+        val expectedPort = expectedAuthUrl
+            ?.let { runCatching { Uri.parse(it).port }.getOrNull() }
+            ?.takeIf { it > 0 }
+            ?: 53682
+        val actualPort = parsed.port
+        if (actualPort > 0 && actualPort != expectedPort) return false
+        if (actualPort <= 0 && expectedPort != 80 && expectedPort != 443) return false
+        val normalizedPath = (parsed.path ?: "").trimEnd('/').lowercase(Locale.ROOT)
+        if (normalizedPath == "/auth") return false
+        return !parsed.getQueryParameter("code").isNullOrBlank() ||
+            !parsed.getQueryParameter("state").isNullOrBlank() ||
+            !parsed.getQueryParameter("access_token").isNullOrBlank() ||
+            !parsed.getQueryParameter("error").isNullOrBlank()
+    }
+
+    /**
+     * Checks whether Rclone has already persisted a non-empty OAuth `token` for [name]
+     * via `config/get` (falling back to scanning `rclone.conf` on disk).
+     */
+    suspend fun hasRemoteToken(context: Context, name: String): Boolean {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return false
+        val payload = JSONObject().put("name", cleanName)
+        val res = runCatching { RcloneNativeBridge.rpc(context, "config/get", payload.toString()) }.getOrNull()
+        if (res != null && res.isSuccess) {
+            val token = runCatching { JSONObject(res.output).optString("token") }.getOrNull()?.trim().orEmpty()
+            if (token.isNotEmpty() && token != "{}" && token != "null") {
+                return true
+            }
+        }
+        val configText = readConfigText(context)
+        if (configText.isBlank()) return false
+        var inTargetSection = false
+        for (rawLine in configText.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.startsWith("[") && line.endsWith("]") && line.length > 2) {
+                inTargetSection = line.substring(1, line.length - 1).trim() == cleanName
+            } else if (inTargetSection) {
+                val eq = line.indexOf('=')
+                if (eq > 0) {
+                    val key = line.substring(0, eq).trim()
+                    val value = line.substring(eq + 1).trim()
+                    if (key.equals("token", ignoreCase = true) &&
+                        value.isNotEmpty() &&
+                        value != "{}" &&
+                        value != "null"
+                    ) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    /**
      * Executes Rclone's local loopback OAuth flow (`config_is_local = true`) asynchronously,
      * stops any stale port-53682 listener first, obtains the auth URL via `config/oauthstatus`
      * (with JNI stdio capture fallback), invokes [onOpenAuthUrl] to launch the browser,
      * and waits for Rclone's OAuth callback to complete.
+     *
+     * Handles both standard `job/status` completion and cases where the async RC job expires
+     * or stops reporting after the loopback callback has already saved the OAuth token.
      */
     suspend fun authorizeOAuthInBrowser(
         context: Context,
         name: String,
         state: String,
         onOpenAuthUrl: (String) -> Unit,
+        hasCallbackCompleted: () -> Boolean = { false },
         pollIntervalMs: Long = 150L,
-        timeoutMs: Long = 180_000L
+        timeoutMs: Long = 180_000L,
+        postCallbackGraceMs: Long = 1_500L
     ): Result<RcloneConfigStep> {
         // Ensure any previous cancelled OAuth listener on 127.0.0.1:53682 is stopped first
         runCatching { stopOAuthServer(context) }
         RcloneNativeBridge.consumeCapturedAuthUrl()
 
+        val cleanName = name.trim()
         val payload = JSONObject().apply {
-            put("name", name.trim())
+            put("name", cleanName)
             put("parameters", JSONObject())
             put(
                 "opt",
@@ -250,15 +325,24 @@ object RcloneEngine {
         }
         val jobId = runCatching { JSONObject(startRes.output).optLong("jobid", -1L) }.getOrDefault(-1L)
         if (jobId <= 0L) {
+            reloadConfig(context)
             return Result.success(parseConfigStep(startRes.output))
         }
 
         var browserLaunched = false
+        var oauthServerSeenRunning = false
+        var oauthServerStoppedAtMs = 0L
+        var callbackSeenAtMs = 0L
         val deadline = System.currentTimeMillis() + timeoutMs
         try {
             while (System.currentTimeMillis() < deadline) {
+                val now = System.currentTimeMillis()
                 if (!browserLaunched) {
-                    val fromRc = getOAuthStatus(context)
+                    val oauthStatus = getOAuthStatus(context)
+                    if (oauthStatus?.running == true) {
+                        oauthServerSeenRunning = true
+                    }
+                    val fromRc = oauthStatus
                         ?.takeIf { it.running }
                         ?.authUrl
                     val captured = fromRc ?: RcloneNativeBridge.consumeCapturedAuthUrl()
@@ -271,9 +355,52 @@ object RcloneEngine {
                 val status = statusRes.getOrNull()
                 if (status != null && status.finished) {
                     return if (status.success) {
+                        reloadConfig(context)
                         Result.success(parseConfigStep(status.outputJson ?: "{}"))
                     } else {
                         Result.failure(IllegalStateException(status.error ?: "OAuth authorization failed"))
+                    }
+                }
+                if (browserLaunched) {
+                    if (callbackSeenAtMs == 0L && runCatching { hasCallbackCompleted() }.getOrDefault(false)) {
+                        callbackSeenAtMs = now
+                    }
+                    if (statusRes.isFailure) {
+                        // Async RC jobs can expire after job_expire_duration (60s) while the user
+                        // completes sign-in; recover cleanly if Rclone already persisted the token.
+                        if (hasRemoteToken(context, cleanName)) {
+                            reloadConfig(context)
+                            return Result.success(RcloneConfigStep(state = ""))
+                        }
+                    } else {
+                        val oauthStatus = getOAuthStatus(context)
+                        if (oauthStatus?.running == true) {
+                            oauthServerSeenRunning = true
+                            oauthServerStoppedAtMs = 0L
+                        } else if (oauthStatus != null && !oauthStatus.running &&
+                            (oauthServerSeenRunning || callbackSeenAtMs > 0L)
+                        ) {
+                            if (oauthServerStoppedAtMs == 0L) {
+                                oauthServerStoppedAtMs = now
+                            }
+                        }
+                        val oauthStopReady = oauthServerStoppedAtMs > 0L &&
+                            (now - oauthServerStoppedAtMs) >= postCallbackGraceMs
+                        val callbackReady = callbackSeenAtMs > 0L &&
+                            (now - callbackSeenAtMs) >= (postCallbackGraceMs + 1_000L)
+                        if ((oauthStopReady || callbackReady) && hasRemoteToken(context, cleanName)) {
+                            val finalCheck = getJobStatus(context, jobId).getOrNull()
+                            if (finalCheck != null && finalCheck.finished) {
+                                return if (finalCheck.success) {
+                                    reloadConfig(context)
+                                    Result.success(parseConfigStep(finalCheck.outputJson ?: "{}"))
+                                } else {
+                                    Result.failure(IllegalStateException(finalCheck.error ?: "OAuth authorization failed"))
+                                }
+                            }
+                            reloadConfig(context)
+                            return Result.success(RcloneConfigStep(state = ""))
+                        }
                     }
                 }
                 delay(pollIntervalMs)

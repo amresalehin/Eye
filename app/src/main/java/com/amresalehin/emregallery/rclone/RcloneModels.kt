@@ -320,7 +320,7 @@ object RcloneProviderPresets {
                 RcloneFieldSpec("access_key_id", "Access Key ID", required = true),
                 RcloneFieldSpec("secret_access_key", "Secret Access Key", required = true, isSecret = true),
                 RcloneFieldSpec("endpoint", "Endpoint URL", "https://..."),
-                RcloneFieldSpec("region", "Region", "auto / us-east-1", defaultValue = "auto")
+                RcloneFieldSpec("region", "Region", "us-east-1 (or auto for Cloudflare R2)")
             )
         ),
         RcloneProviderPreset(
@@ -354,7 +354,8 @@ object RcloneProviderPresets {
                 RcloneFieldSpec("host", "Host", "192.168.1.10", required = true),
                 RcloneFieldSpec("port", "Port", "22", defaultValue = "22"),
                 RcloneFieldSpec("user", "Username", required = true),
-                RcloneFieldSpec("pass", "Password", isSecret = true)
+                RcloneFieldSpec("pass", "Password", isSecret = true),
+                RcloneFieldSpec("key_file", "SSH Private Key Path (optional)", "/storage/emulated/0/.ssh/id_ed25519")
             )
         ),
         RcloneProviderPreset(

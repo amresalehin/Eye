@@ -83,6 +83,8 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -2925,12 +2927,37 @@ private fun RcloneConfigureProviderScreen(
     var remoteName by remember(preset, editingRemoteName) {
         mutableStateOf(editingRemoteName ?: preset.defaultRemoteName)
     }
-    val fieldValues = remember(preset, editingRemoteName, initialParams) {
-        mutableStateMapOf<String, String>().apply {
-            preset.fields.forEach { put(it.key, initialParams[it.key] ?: it.defaultValue) }
-            initialParams.forEach { (k, v) -> if (!containsKey(k)) put(k, v) }
+    val initialSavedOAuthCreds = remember(preset, editingRemoteName) {
+        if (preset.requiresOAuth) RcloneEngine.loadOAuthClientCredentials(context, preset.type)
+        else "" to ""
+    }
+    var savedClientId by remember(preset, editingRemoteName) { mutableStateOf(initialSavedOAuthCreds.first) }
+    var savedClientSecret by remember(preset, editingRemoteName) { mutableStateOf(initialSavedOAuthCreds.second) }
+    val hasSavedOAuthCreds = savedClientId.isNotBlank() || savedClientSecret.isNotBlank()
+
+    val initialFieldSnapshot = remember(preset, editingRemoteName, initialParams) {
+        buildMap<String, String> {
+            preset.fields.forEach { spec ->
+                val initial = when {
+                    isEditMode && spec.key in RcloneEngine.OBSCURED_PASSWORD_KEYS -> ""
+                    initialParams.containsKey(spec.key) -> initialParams[spec.key].orEmpty()
+                    !isEditMode && preset.requiresOAuth && spec.key == "client_id" && initialSavedOAuthCreds.first.isNotBlank() -> initialSavedOAuthCreds.first
+                    !isEditMode && preset.requiresOAuth && spec.key == "client_secret" && initialSavedOAuthCreds.second.isNotBlank() -> initialSavedOAuthCreds.second
+                    else -> spec.defaultValue
+                }
+                put(spec.key, initial)
+            }
+            initialParams.forEach { (k, v) ->
+                if (!containsKey(k) && !(isEditMode && k in RcloneEngine.OBSCURED_PASSWORD_KEYS)) {
+                    put(k, v)
+                }
+            }
         }
     }
+    val fieldValues = remember(preset, editingRemoteName, initialParams) {
+        mutableStateMapOf<String, String>().apply { putAll(initialFieldSnapshot) }
+    }
+    val secretVisibility = remember(preset, editingRemoteName) { mutableStateMapOf<String, Boolean>() }
 
     val isGoogleOAuth = preset.type == "drive" || preset.type == "googlephotos"
     val primaryFields = remember(preset) {
@@ -2942,12 +2969,39 @@ private fun RcloneConfigureProviderScreen(
         else emptyList()
     }
     var showAdvancedOptions by remember(preset, isEditMode) {
-        mutableStateOf(isGoogleOAuth || initialParams.containsKey("client_id"))
+        mutableStateOf(isGoogleOAuth || initialParams.containsKey("client_id") || hasSavedOAuthCreds)
     }
 
     var wizardStep by remember(preset, editingRemoteName) { mutableStateOf<RcloneConfigStep?>(null) }
     var wizardAnswer by remember(preset, editingRemoteName) { mutableStateOf("") }
     var isWorking by remember(preset, editingRemoteName) { mutableStateOf(false) }
+    var workingAction by remember(preset, editingRemoteName) { mutableStateOf<String?>(null) }
+
+    val currentClientId = fieldValues["client_id"].orEmpty().trim()
+    val currentClientSecret = fieldValues["client_secret"].orEmpty().trim()
+    val hasEnteredOAuthCreds = currentClientId.isNotEmpty() || currentClientSecret.isNotEmpty()
+    val oauthCredsMatchSaved = hasSavedOAuthCreds &&
+        currentClientId == savedClientId &&
+        currentClientSecret == savedClientSecret
+
+    val hasFormChanges = !isEditMode || fieldValues.any { (k, v) ->
+        v.trim() != initialFieldSnapshot[k].orEmpty().trim()
+    }
+    val missingRequiredFields = preset.fields.filter { spec ->
+        spec.required &&
+            !(isEditMode && spec.key in RcloneEngine.OBSCURED_PASSWORD_KEYS) &&
+            fieldValues[spec.key].isNullOrBlank()
+    }
+    val canSubmitConfig = !isWorking && RcloneEngine.isValidRemoteName(remoteName) && missingRequiredFields.isEmpty()
+
+    fun persistOAuthClientIfPresent() {
+        if (!preset.requiresOAuth) return
+        if (currentClientId.isNotEmpty() || currentClientSecret.isNotEmpty()) {
+            RcloneEngine.saveOAuthClientCredentials(context, preset.type, currentClientId, currentClientSecret)
+            savedClientId = currentClientId
+            savedClientSecret = currentClientSecret
+        }
+    }
     var capturedAuthUrl by remember(preset, editingRemoteName) { mutableStateOf<String?>(null) }
     var inAppBrowserUrl by remember(preset, editingRemoteName) { mutableStateOf<String?>(null) }
     var browserNavRequestId by remember(preset, editingRemoteName) { mutableStateOf(0) }
@@ -3055,78 +3109,168 @@ private fun RcloneConfigureProviderScreen(
             ) {
                 when {
                     activeStep == null -> {
-                        Button(
-                            enabled = !isWorking && RcloneEngine.isValidRemoteName(remoteName),
-                            onClick = {
-                                isWorking = true
-                                scope.launch {
-                                    when {
-                                        isEditMode -> {
-                                            RcloneEngine.updateRemote(
-                                                context = context,
-                                                name = remoteName.trim(),
-                                                parameters = fieldValues.toMap()
-                                            ).onSuccess {
-                                                isWorking = false
-                                                onCompleted(remoteName.trim())
-                                            }.onFailure { err ->
-                                                isWorking = false
-                                                onMessage(err.message ?: "Failed to update remote")
-                                            }
-                                        }
-                                        preset.requiresOAuth -> {
-                                            RcloneEngine.startInteractiveCreate(
-                                                context = context,
-                                                name = remoteName.trim(),
-                                                type = preset.type,
-                                                parameters = fieldValues.toMap()
-                                            ).onSuccess { step ->
-                                                handleStep(step)
-                                            }.onFailure { err ->
-                                                isWorking = false
-                                                onMessage(err.message ?: "Failed to start OAuth setup")
-                                            }
-                                        }
-                                        else -> {
-                                            RcloneEngine.createRemote(
-                                                context = context,
-                                                name = remoteName.trim(),
-                                                type = preset.type,
-                                                parameters = fieldValues.toMap()
-                                            ).onSuccess {
-                                                isWorking = false
-                                                onCompleted(remoteName.trim())
-                                            }.onFailure { err ->
-                                                isWorking = false
-                                                onMessage(err.message ?: "Failed to create remote")
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                            ),
-                            modifier = Modifier.fillMaxWidth().height(50.dp)
+                        val primaryEnabled = canSubmitConfig && (!isEditMode || hasFormChanges)
+                        val primaryLabel = when {
+                            isWorking && workingAction == "save" -> "Saving…"
+                            isWorking && workingAction == "oauth" -> "Preparing ${preset.displayName}…"
+                            isWorking && workingAction == "create" -> "Creating ${remoteName.trim()}…"
+                            missingRequiredFields.isNotEmpty() -> "Fill Required Fields"
+                            isEditMode && !hasFormChanges -> "No Changes"
+                            isEditMode -> "Save Changes"
+                            preset.requiresOAuth && hasEnteredOAuthCreds -> "Save & Sign In to ${preset.displayName}"
+                            preset.requiresOAuth -> "Continue to ${preset.displayName} Sign-In"
+                            else -> "Create ${remoteName.trim().ifBlank { "Remote" }}"
+                        }
+                        val secondaryLabel = when {
+                            isWorking && workingAction == "reauth" -> "Starting Re-authorization…"
+                            isWorking && workingAction == "save_draft" -> "Saving ${remoteName.trim()}…"
+                            isEditMode && hasFormChanges -> "Save & Re-authorize"
+                            isEditMode -> "Re-authorize ${preset.displayName}"
+                            else -> "Save Without Sign-In"
+                        }
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (isWorking) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.inverseOnSurface
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(if (isEditMode) "Saving…" else "Preparing ${preset.displayName}…")
-                            } else {
+                            AnimatedVisibility(visible = missingRequiredFields.isNotEmpty()) {
                                 Text(
-                                    when {
-                                        isEditMode -> "Save Changes"
-                                        preset.requiresOAuth -> "Continue to Browser Sign-In"
-                                        else -> "Create Remote"
-                                    }
+                                    text = "Required: ${missingRequiredFields.joinToString(", ") { it.label }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            Button(
+                                enabled = primaryEnabled,
+                                onClick = {
+                                    isWorking = true
+                                    workingAction = when {
+                                        isEditMode -> "save"
+                                        preset.requiresOAuth -> "oauth"
+                                        else -> "create"
+                                    }
+                                    persistOAuthClientIfPresent()
+                                    scope.launch {
+                                        when {
+                                            isEditMode -> {
+                                                RcloneEngine.updateRemote(
+                                                    context = context,
+                                                    name = remoteName.trim(),
+                                                    parameters = fieldValues.toMap()
+                                                ).onSuccess {
+                                                    isWorking = false
+                                                    workingAction = null
+                                                    onCompleted(remoteName.trim())
+                                                }.onFailure { err ->
+                                                    isWorking = false
+                                                    workingAction = null
+                                                    onMessage(err.message ?: "Failed to update remote")
+                                                }
+                                            }
+                                            preset.requiresOAuth -> {
+                                                RcloneEngine.startInteractiveCreate(
+                                                    context = context,
+                                                    name = remoteName.trim(),
+                                                    type = preset.type,
+                                                    parameters = fieldValues.toMap()
+                                                ).onSuccess { step ->
+                                                    workingAction = null
+                                                    handleStep(step)
+                                                }.onFailure { err ->
+                                                    isWorking = false
+                                                    workingAction = null
+                                                    onMessage(err.message ?: "Failed to start OAuth setup")
+                                                }
+                                            }
+                                            else -> {
+                                                RcloneEngine.createRemote(
+                                                    context = context,
+                                                    name = remoteName.trim(),
+                                                    type = preset.type,
+                                                    parameters = fieldValues.toMap()
+                                                ).onSuccess {
+                                                    isWorking = false
+                                                    workingAction = null
+                                                    onCompleted(remoteName.trim())
+                                                }.onFailure { err ->
+                                                    isWorking = false
+                                                    workingAction = null
+                                                    onMessage(err.message ?: "Failed to create remote")
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                ),
+                                modifier = Modifier.fillMaxWidth().height(50.dp)
+                            ) {
+                                if (isWorking && workingAction in setOf("save", "oauth", "create")) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.inverseOnSurface
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                }
+                                Text(primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (preset.requiresOAuth) {
+                                OutlinedButton(
+                                    enabled = canSubmitConfig,
+                                    onClick = {
+                                        isWorking = true
+                                        workingAction = if (isEditMode) "reauth" else "save_draft"
+                                        persistOAuthClientIfPresent()
+                                        scope.launch {
+                                            if (isEditMode) {
+                                                RcloneEngine.startInteractiveUpdate(
+                                                    context = context,
+                                                    name = remoteName.trim(),
+                                                    parameters = fieldValues.toMap()
+                                                ).onSuccess { step ->
+                                                    workingAction = null
+                                                    handleStep(step)
+                                                }.onFailure { err ->
+                                                    isWorking = false
+                                                    workingAction = null
+                                                    onMessage(err.message ?: "Failed to start re-authorization")
+                                                }
+                                            } else {
+                                                RcloneEngine.createRemote(
+                                                    context = context,
+                                                    name = remoteName.trim(),
+                                                    type = preset.type,
+                                                    parameters = fieldValues.toMap()
+                                                ).onSuccess {
+                                                    isWorking = false
+                                                    workingAction = null
+                                                    onMessage("Saved ${remoteName.trim()} — edit anytime to sign in")
+                                                    onCompleted(remoteName.trim())
+                                                }.onFailure { err ->
+                                                    isWorking = false
+                                                    workingAction = null
+                                                    onMessage(err.message ?: "Failed to save remote")
+                                                }
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                                ) {
+                                    if (isWorking && workingAction in setOf("reauth", "save_draft")) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    Text(secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                     }
@@ -3134,11 +3278,21 @@ private fun RcloneConfigureProviderScreen(
                     activeStep.isOAuthLocalPrompt -> {
                         if (isWorking) {
                             OutlinedButton(
+                                enabled = !browserCallbackDetected,
                                 onClick = { stopActiveOAuth() },
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.fillMaxWidth().height(50.dp)
                             ) {
-                                Text("Cancel Sign-In")
+                                if (browserCallbackDetected) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Finalizing Sign-In…")
+                                } else {
+                                    Text("Cancel Sign-In")
+                                }
                             }
                         } else {
                             Button(
@@ -3194,7 +3348,7 @@ private fun RcloneConfigureProviderScreen(
 
                     else -> {
                         Button(
-                            enabled = !isWorking,
+                            enabled = !isWorking && (!activeStep.required || wizardAnswer.isNotBlank()),
                             onClick = {
                                 isWorking = true
                                 scope.launch {
@@ -3283,13 +3437,31 @@ private fun RcloneConfigureProviderScreen(
                     )
 
                     primaryFields.forEach { spec ->
+                        val isKeptObscuredPassword = isEditMode && spec.key in RcloneEngine.OBSCURED_PASSWORD_KEYS
+                        val showSecret = secretVisibility[spec.key] == true
+                        val placeholderText = when {
+                            isKeptObscuredPassword -> "Leave blank to keep current password"
+                            spec.placeholder.isNotEmpty() -> spec.placeholder
+                            else -> ""
+                        }
+                        val labelText = if (spec.required && !isKeptObscuredPassword) "${spec.label} *" else spec.label
                         OutlinedTextField(
                             value = fieldValues[spec.key].orEmpty(),
                             onValueChange = { fieldValues[spec.key] = it },
-                            label = { Text(spec.label) },
-                            placeholder = if (spec.placeholder.isNotEmpty()) { { Text(spec.placeholder) } } else null,
+                            label = { Text(labelText) },
+                            placeholder = if (placeholderText.isNotEmpty()) { { Text(placeholderText) } } else null,
                             singleLine = true,
-                            visualTransformation = if (spec.isSecret) PasswordVisualTransformation() else VisualTransformation.None,
+                            visualTransformation = if (spec.isSecret && !showSecret) PasswordVisualTransformation() else VisualTransformation.None,
+                            trailingIcon = if (spec.isSecret) {
+                                {
+                                    IconButton(onClick = { secretVisibility[spec.key] = !showSecret }) {
+                                        Icon(
+                                            imageVector = if (showSecret) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (showSecret) "Hide" else "Show"
+                                        )
+                                    }
+                                }
+                            } else null,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -3325,15 +3497,77 @@ private fun RcloneConfigureProviderScreen(
                                         Text(preset.oauthHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     advancedOAuthFields.forEach { spec ->
+                                        val showSecret = secretVisibility[spec.key] == true
                                         OutlinedTextField(
                                             value = fieldValues[spec.key].orEmpty(),
                                             onValueChange = { fieldValues[spec.key] = it },
                                             label = { Text(spec.label) },
                                             placeholder = if (spec.placeholder.isNotEmpty()) { { Text(spec.placeholder) } } else null,
                                             singleLine = true,
-                                            visualTransformation = if (spec.isSecret) PasswordVisualTransformation() else VisualTransformation.None,
+                                            visualTransformation = if (spec.isSecret && !showSecret) PasswordVisualTransformation() else VisualTransformation.None,
+                                            trailingIcon = if (spec.isSecret) {
+                                                {
+                                                    IconButton(onClick = { secretVisibility[spec.key] = !showSecret }) {
+                                                        Icon(
+                                                            imageVector = if (showSecret) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                            contentDescription = if (showSecret) "Hide" else "Show"
+                                                        )
+                                                    }
+                                                }
+                                            } else null,
                                             modifier = Modifier.fillMaxWidth()
                                         )
+                                    }
+                                    AnimatedVisibility(visible = hasEnteredOAuthCreds || hasSavedOAuthCreds) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (hasEnteredOAuthCreds) {
+                                                FilledTonalButton(
+                                                    enabled = !oauthCredsMatchSaved,
+                                                    onClick = {
+                                                        RcloneEngine.saveOAuthClientCredentials(
+                                                            context = context,
+                                                            providerType = preset.type,
+                                                            clientId = currentClientId,
+                                                            clientSecret = currentClientSecret
+                                                        )
+                                                        savedClientId = currentClientId
+                                                        savedClientSecret = currentClientSecret
+                                                        onMessage("Saved ${preset.displayName} Client ID & Secret for reuse")
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(
+                                                        when {
+                                                            oauthCredsMatchSaved -> "Saved"
+                                                            hasSavedOAuthCreds -> "Update Saved"
+                                                            else -> "Save Credentials"
+                                                        },
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            if (hasSavedOAuthCreds) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        RcloneEngine.clearOAuthClientCredentials(context, preset.type)
+                                                        fieldValues["client_id"] = ""
+                                                        fieldValues["client_secret"] = ""
+                                                        savedClientId = ""
+                                                        savedClientSecret = ""
+                                                        onMessage("Cleared saved ${preset.displayName} credentials")
+                                                    },
+                                                    modifier = if (!hasEnteredOAuthCreds) Modifier.fillMaxWidth() else Modifier
+                                                ) {
+                                                    Text(if (!hasEnteredOAuthCreds) "Clear Saved Credentials" else "Clear")
+                                                }
+                                            }
+                                        }
                                     }
                                     if (isGoogleOAuth && !isEditMode) {
                                         OutlinedButton(onClick = onImportConfig, modifier = Modifier.fillMaxWidth()) {

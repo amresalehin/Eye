@@ -612,4 +612,53 @@ class RcloneEngineTest {
         assertTrue(callbackHit)
         assertTrue(step.isComplete)
     }
+
+    @Test
+    fun oauthClientCredentials_saveLoadAndClearPerProvider() {
+        val ctx = RuntimeEnvironment.getApplication()
+        RcloneEngine.clearOAuthClientCredentials(ctx, "drive")
+        assertEquals("" to "", RcloneEngine.loadOAuthClientCredentials(ctx, "drive"))
+
+        RcloneEngine.saveOAuthClientCredentials(ctx, "drive", " my-client-id ", " my-secret ")
+        assertEquals("my-client-id" to "my-secret", RcloneEngine.loadOAuthClientCredentials(ctx, "drive"))
+        assertEquals("" to "", RcloneEngine.loadOAuthClientCredentials(ctx, "onedrive"))
+
+        RcloneEngine.clearOAuthClientCredentials(ctx, "drive")
+        assertEquals("" to "", RcloneEngine.loadOAuthClientCredentials(ctx, "drive"))
+    }
+
+    @Test
+    fun updateRemote_skipsBlankObscuredPasswordsAndStartInteractiveUpdateRequestsReauth() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        var lastParams: JSONObject? = null
+        var lastOpt: JSONObject? = null
+
+        RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, input ->
+            assertEquals("config/update", method)
+            val req = JSONObject(input)
+            lastParams = req.getJSONObject("parameters")
+            lastOpt = req.getJSONObject("opt")
+            RcloneRpcResult(200, """{"State":"*oauth-islocal,,","Option":{"Name":"config_is_local","Type":"bool"}}""")
+        }
+
+        assertTrue(
+            RcloneEngine.updateRemote(
+                ctx,
+                "my_sftp",
+                mapOf("host" to "10.0.0.5", "pass" to "   ", "password" to "")
+            ).isSuccess
+        )
+        assertEquals("10.0.0.5", lastParams?.optString("host"))
+        assertFalse(lastParams?.has("pass") == true)
+        assertFalse(lastParams?.has("password") == true)
+
+        val step = RcloneEngine.startInteractiveUpdate(
+            ctx,
+            "my_drive",
+            mapOf("client_id" to "cid-1", "client_secret" to "sec-1")
+        ).getOrThrow()
+        assertTrue(lastOpt?.optBoolean("all", false) == true)
+        assertTrue(lastOpt?.optBoolean("nonInteractive", false) == true)
+        assertTrue(step.isOAuthLocalPrompt)
+    }
 }

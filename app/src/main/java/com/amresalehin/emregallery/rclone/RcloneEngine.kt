@@ -23,6 +23,49 @@ import java.util.zip.ZipOutputStream
 object RcloneEngine {
 
     private val REMOTE_NAME_REGEX = Regex("^[A-Za-z0-9_.-]+$")
+    private const val PREFS_OAUTH_CLIENTS = "rclone_oauth_clients"
+
+    /**
+     * Config keys that Rclone stores in obscured form; leaving them blank during edit
+     * preserves the existing obscured secret instead of double-obscuring or wiping it.
+     */
+    val OBSCURED_PASSWORD_KEYS: Set<String> = setOf("pass", "password", "password2")
+
+    fun saveOAuthClientCredentials(
+        context: Context,
+        providerType: String,
+        clientId: String,
+        clientSecret: String
+    ) {
+        val key = providerType.trim().lowercase(Locale.ROOT)
+        if (key.isEmpty()) return
+        val prefs = context.getSharedPreferences(PREFS_OAUTH_CLIENTS, Context.MODE_PRIVATE)
+        val cleanId = clientId.trim()
+        val cleanSecret = clientSecret.trim()
+        prefs.edit().apply {
+            if (cleanId.isEmpty()) remove("${key}_client_id") else putString("${key}_client_id", cleanId)
+            if (cleanSecret.isEmpty()) remove("${key}_client_secret") else putString("${key}_client_secret", cleanSecret)
+        }.apply()
+    }
+
+    fun loadOAuthClientCredentials(context: Context, providerType: String): Pair<String, String> {
+        val key = providerType.trim().lowercase(Locale.ROOT)
+        if (key.isEmpty()) return "" to ""
+        val prefs = context.getSharedPreferences(PREFS_OAUTH_CLIENTS, Context.MODE_PRIVATE)
+        val id = prefs.getString("${key}_client_id", "").orEmpty()
+        val secret = prefs.getString("${key}_client_secret", "").orEmpty()
+        return id to secret
+    }
+
+    fun clearOAuthClientCredentials(context: Context, providerType: String) {
+        val key = providerType.trim().lowercase(Locale.ROOT)
+        if (key.isEmpty()) return
+        context.getSharedPreferences(PREFS_OAUTH_CLIENTS, Context.MODE_PRIVATE)
+            .edit()
+            .remove("${key}_client_id")
+            .remove("${key}_client_secret")
+            .apply()
+    }
 
     fun isAvailable(): Boolean = RcloneNativeBridge.isAvailable()
 
@@ -111,10 +154,11 @@ object RcloneEngine {
             put("name", cleanName)
             put("type", cleanType)
             put("parameters", paramsJson)
-            put("opt", JSONObject().put("obscure", true))
+            put("opt", JSONObject().put("obscure", true).put("nonInteractive", true))
         }
         val res = RcloneNativeBridge.rpc(context, "config/create", payload.toString())
         return if (res.isSuccess) {
+            reloadConfig(context)
             Result.success(Unit)
         } else {
             Result.failure(IllegalStateException(extractErrorMessage(res)))
@@ -478,8 +522,9 @@ object RcloneEngine {
         val paramsJson = JSONObject()
         parameters.forEach { (k, v) ->
             val key = k.trim()
-            if (key.isNotEmpty()) {
-                paramsJson.put(key, v.trim())
+            val trimmed = v.trim()
+            if (key.isNotEmpty() && !(key in OBSCURED_PASSWORD_KEYS && trimmed.isEmpty())) {
+                paramsJson.put(key, trimmed)
             }
         }
         val payload = JSONObject().apply {
@@ -488,8 +533,53 @@ object RcloneEngine {
             put("opt", JSONObject().put("obscure", true).put("nonInteractive", true))
         }
         val res = RcloneNativeBridge.rpc(context, "config/update", payload.toString())
-        return if (res.isSuccess) Result.success(Unit)
-        else Result.failure(IllegalStateException(extractErrorMessage(res)))
+        return if (res.isSuccess) {
+            reloadConfig(context)
+            Result.success(Unit)
+        } else {
+            Result.failure(IllegalStateException(extractErrorMessage(res)))
+        }
+    }
+
+    /**
+     * Updates an existing remote's parameters and starts Rclone's interactive config/re-auth
+     * state machine (`config/update` with `all=true`, `nonInteractive=true`), allowing OAuth
+     * remotes to re-authorize after changing `client_id` / `client_secret` or token expiry.
+     */
+    suspend fun startInteractiveUpdate(
+        context: Context,
+        name: String,
+        parameters: Map<String, String> = emptyMap()
+    ): Result<RcloneConfigStep> {
+        val cleanName = name.trim()
+        if (!isValidRemoteName(cleanName)) {
+            return Result.failure(IllegalArgumentException("Remote name must use letters, digits, _, ., or -"))
+        }
+        val paramsJson = JSONObject()
+        parameters.forEach { (k, v) ->
+            val key = k.trim()
+            val trimmed = v.trim()
+            if (key.isNotEmpty() && !(key in OBSCURED_PASSWORD_KEYS && trimmed.isEmpty())) {
+                paramsJson.put(key, trimmed)
+            }
+        }
+        val payload = JSONObject().apply {
+            put("name", cleanName)
+            put("parameters", paramsJson)
+            put(
+                "opt",
+                JSONObject()
+                    .put("obscure", true)
+                    .put("nonInteractive", true)
+                    .put("all", true)
+            )
+        }
+        val res = RcloneNativeBridge.rpc(context, "config/update", payload.toString())
+        if (!res.isSuccess) {
+            return Result.failure(IllegalStateException(extractErrorMessage(res)))
+        }
+        reloadConfig(context)
+        return Result.success(parseConfigStep(res.output))
     }
 
     suspend fun moveFile(

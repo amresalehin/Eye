@@ -1085,57 +1085,244 @@ fun DirectBrowserView(
                             onDismissRequest = { browserMenuExpanded = false },
                             modifier = Modifier.testTag("browser_dropdown_menu")
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Back") },
-                                leadingIcon = {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        browserMenuExpanded = false
+                                        webViewInstance?.goBack()
+                                    },
+                                    enabled = canGoBack,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("browser_menu_back")
+                                ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = null,
+                                        contentDescription = "Back",
                                         modifier = Modifier.size(20.dp)
                                     )
-                                },
-                                enabled = canGoBack,
-                                onClick = {
-                                    browserMenuExpanded = false
-                                    webViewInstance?.goBack()
-                                },
-                                modifier = Modifier.testTag("browser_menu_back")
-                            )
+                                }
 
-                            DropdownMenuItem(
-                                text = { Text("Forward") },
-                                leadingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        browserMenuExpanded = false
+                                        webViewInstance?.goForward()
+                                    },
+                                    enabled = canGoForward,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("browser_menu_forward")
+                                ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = "Forward",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        browserMenuExpanded = false
+                                        if (isLoading) webViewInstance?.stopLoading()
+                                        else webViewInstance?.reload()
+                                    },
+                                    enabled = currentUrl.isNotBlank() || isLoading,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("browser_menu_reload")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isLoading) Icons.Default.Close else Icons.Default.Refresh,
+                                        contentDescription = if (isLoading) "Stop loading" else "Reload",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider()
+
+                            DropdownMenuItem(
+                                text = { Text("Home") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Home,
                                         contentDescription = null,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 },
-                                enabled = canGoForward,
                                 onClick = {
                                     browserMenuExpanded = false
-                                    webViewInstance?.goForward()
+                                    navigateToBrowserHome()
                                 },
-                                modifier = Modifier.testTag("browser_menu_forward")
+                                modifier = Modifier.testTag("browser_menu_home")
                             )
 
                             DropdownMenuItem(
-                                text = { Text(if (isLoading) "Stop loading" else "Reload") },
+                                text = {
+                                    Text(
+                                        if (discoveredCount > 0) "Discovered media ($discoveredCount)" else "Discovered media"
+                                    )
+                                },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (isLoading) Icons.Default.Close else Icons.Default.Refresh,
+                                        imageVector = Icons.Default.PermMedia,
                                         contentDescription = null,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 },
-                                enabled = currentUrl.isNotBlank() || isLoading,
                                 onClick = {
                                     browserMenuExpanded = false
-                                    if (isLoading) webViewInstance?.stopLoading()
-                                    else webViewInstance?.reload()
+                                    onSwitchToMediaTab()
                                 },
-                                modifier = Modifier.testTag("browser_menu_reload")
+                                modifier = Modifier.testTag("browser_menu_discovered_media")
                             )
+
+                            DropdownMenuItem(
+                                text = { Text(if (currentSiteIsSaved) "Remove saved shortcut" else "Save to shortcuts") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (currentSiteIsSaved) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                enabled = currentUrl.isNotBlank(),
+                                onClick = {
+                                    browserMenuExpanded = false
+                                    val targetUrl = currentUrl
+                                    val targetTitle = pageTitle
+                                    coroutineScope.launch {
+                                        if (currentSiteIsSaved) {
+                                            historyManager.removeSavedSite(targetUrl)
+                                        } else {
+                                            historyManager.saveSite(targetUrl, targetTitle)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("browser_menu_save_shortcut")
+                            )
+
+                            HorizontalDivider()
+
+                            DropdownMenuItem(
+                                text = { Text("Share URL") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                enabled = currentUrl.isNotBlank(),
+                                onClick = {
+                                    browserMenuExpanded = false
+                                    if (currentUrl.isNotBlank()) {
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, currentUrl)
+                                        }
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent.createChooser(shareIntent, "Share URL").apply {
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                            )
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("browser_menu_share_url")
+                            )
+
+                            DropdownMenuItem(
+                                text = { Text("Copy URL") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                enabled = currentUrl.isNotBlank(),
+                                onClick = {
+                                    browserMenuExpanded = false
+                                    if (currentUrl.isNotBlank()) {
+                                        clipboardManager.setText(AnnotatedString(currentUrl))
+                                        Toast.makeText(context, "URL copied", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.testTag("browser_menu_copy_url")
+                            )
+
+                            DropdownMenuItem(
+                                text = { Text("Open in external browser") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                enabled = currentUrl.isNotBlank(),
+                                onClick = {
+                                    browserMenuExpanded = false
+                                    if (currentUrl.isNotBlank()) {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        runCatching { context.startActivity(intent) }
+                                    }
+                                },
+                                modifier = Modifier.testTag("browser_menu_open_external")
+                            )
+
+                            HorizontalDivider()
+
+                            DropdownMenuItem(
+                                text = { Text("Desktop site") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.DesktopWindows,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = if (isDesktopMode) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    browserMenuExpanded = false
+                                    isDesktopMode = !isDesktopMode
+                                },
+                                modifier = Modifier.testTag("browser_menu_desktop_site")
+                            )
+
+                            if (browserSettings.readerModeAvailable && currentUrl.isNotBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text("Simplified view") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.MenuBook,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        browserMenuExpanded = false
+                                        webViewInstance?.evaluateJavascript(AdBlockEngine.getReaderModeScript(), null)
+                                    },
+                                    modifier = Modifier.testTag("browser_menu_reader_mode")
+                                )
+                            }
 
                             Row(
                                 modifier = Modifier
@@ -1205,183 +1392,6 @@ fun DirectBrowserView(
                             HorizontalDivider()
 
                             DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (discoveredCount > 0) "Discovered media ($discoveredCount)" else "Discovered media"
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.PermMedia,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    browserMenuExpanded = false
-                                    onSwitchToMediaTab()
-                                },
-                                modifier = Modifier.testTag("browser_menu_discovered_media")
-                            )
-
-                            DropdownMenuItem(
-                                text = { Text(if (currentSiteIsSaved) "Remove saved shortcut" else "Save to shortcuts") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (currentSiteIsSaved) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                enabled = currentUrl.isNotBlank(),
-                                onClick = {
-                                    browserMenuExpanded = false
-                                    val targetUrl = currentUrl
-                                    val targetTitle = pageTitle
-                                    coroutineScope.launch {
-                                        if (currentSiteIsSaved) {
-                                            historyManager.removeSavedSite(targetUrl)
-                                        } else {
-                                            historyManager.saveSite(targetUrl, targetTitle)
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.testTag("browser_menu_save_shortcut")
-                            )
-
-                            DropdownMenuItem(
-                                text = { Text("Home") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Home,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    browserMenuExpanded = false
-                                    navigateToBrowserHome()
-                                },
-                                modifier = Modifier.testTag("browser_menu_home")
-                            )
-
-                            DropdownMenuItem(
-                                text = { Text("Desktop site") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.DesktopWindows,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                trailingIcon = {
-                                    Icon(
-                                        imageVector = if (isDesktopMode) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    browserMenuExpanded = false
-                                    isDesktopMode = !isDesktopMode
-                                },
-                                modifier = Modifier.testTag("browser_menu_desktop_site")
-                            )
-
-                            HorizontalDivider()
-
-                            DropdownMenuItem(
-                                text = { Text("Copy URL") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.ContentCopy,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                enabled = currentUrl.isNotBlank(),
-                                onClick = {
-                                    browserMenuExpanded = false
-                                    if (currentUrl.isNotBlank()) {
-                                        clipboardManager.setText(AnnotatedString(currentUrl))
-                                        Toast.makeText(context, "URL copied", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                modifier = Modifier.testTag("browser_menu_copy_url")
-                            )
-
-                            DropdownMenuItem(
-                                text = { Text("Share URL") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Share,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                enabled = currentUrl.isNotBlank(),
-                                onClick = {
-                                    browserMenuExpanded = false
-                                    if (currentUrl.isNotBlank()) {
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, currentUrl)
-                                        }
-                                        runCatching {
-                                            context.startActivity(
-                                                Intent.createChooser(shareIntent, "Share URL").apply {
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                }
-                                            )
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.testTag("browser_menu_share_url")
-                            )
-
-                            DropdownMenuItem(
-                                text = { Text("Open in external browser") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                enabled = currentUrl.isNotBlank(),
-                                onClick = {
-                                    browserMenuExpanded = false
-                                    if (currentUrl.isNotBlank()) {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        runCatching { context.startActivity(intent) }
-                                    }
-                                },
-                                modifier = Modifier.testTag("browser_menu_open_external")
-                            )
-
-                            HorizontalDivider()
-
-                            if (browserSettings.readerModeAvailable && currentUrl.isNotBlank()) {
-                                DropdownMenuItem(
-                                    text = { Text("Simplified view") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.MenuBook,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        browserMenuExpanded = false
-                                        webViewInstance?.evaluateJavascript(AdBlockEngine.getReaderModeScript(), null)
-                                    },
-                                    modifier = Modifier.testTag("browser_menu_reader_mode")
-                                )
-                            }
-
-                            DropdownMenuItem(
                                 text = { Text("Emre Shields") },
                                 leadingIcon = {
                                     Icon(
@@ -1395,6 +1405,23 @@ fun DirectBrowserView(
                                     showBraveShieldsPanel = true
                                 },
                                 modifier = Modifier.testTag("browser_menu_brave_shields")
+                            )
+
+                            DropdownMenuItem(
+                                text = { Text("Browser settings") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    browserMenuExpanded = false
+                                    browserSettingsInitialRoute = BraveSettingsRoute.MAIN
+                                    showBrowserSettings = true
+                                },
+                                modifier = Modifier.testTag("browser_menu_settings")
                             )
 
                             if (onClose != null) {
@@ -1436,23 +1463,6 @@ fun DirectBrowserView(
                                     modifier = Modifier.testTag("browser_menu_close_browser")
                                 )
                             }
-
-                            DropdownMenuItem(
-                                text = { Text("Browser settings") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Settings,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    browserMenuExpanded = false
-                                    browserSettingsInitialRoute = BraveSettingsRoute.MAIN
-                                    showBrowserSettings = true
-                                },
-                                modifier = Modifier.testTag("browser_menu_settings")
-                            )
                         }
                     }
                     }

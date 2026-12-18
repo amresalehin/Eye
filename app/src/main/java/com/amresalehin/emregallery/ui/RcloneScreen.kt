@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -214,8 +216,9 @@ internal fun RcloneScreen(
     var browserFabExpanded by remember { mutableStateOf(false) }
     var propertiesSheetEntry by remember { mutableStateOf<RcloneEntry?>(null) }
 
-    // Config editor state
+    // Config editor & Round Sync import/export state
     var configText by remember { mutableStateOf("") }
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
 
     // RPC console state
     var rpcMethod by remember { mutableStateOf("core/version") }
@@ -320,6 +323,66 @@ internal fun RcloneScreen(
         onMessage(toast)
     }
 
+    fun executeImportUri(uri: Uri, merge: Boolean) {
+        scope.launch {
+            isLoading = true
+            RcloneEngine.importFromUri(context, uri, merge)
+                .onSuccess { summary ->
+                    val count = summary.remoteNames.size
+                    val taskPart = if (summary.importedTaskCount > 0) " and ${summary.importedTaskCount} task(s)" else ""
+                    val action = if (summary.merged) "Merged" else "Imported"
+                    onMessage("$action $count remote(s)$taskPart — ready to use")
+                    route = RcloneRoute.Root
+                    activeTab = RcloneTab.REMOTES
+                    loadRemotes()
+                }
+                .onFailure { err ->
+                    isLoading = false
+                    onMessage(err.message ?: "Failed to import config file")
+                }
+        }
+    }
+
+    val importFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            if (remotes.isEmpty() && configText.isBlank()) {
+                executeImportUri(uri, merge = false)
+            } else {
+                pendingImportUri = uri
+            }
+        }
+    }
+
+    val exportConfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                RcloneEngine.exportConfigToUri(context, uri)
+                    .onSuccess { onMessage("Exported rclone.conf") }
+                    .onFailure { onMessage(it.message ?: "Failed to export rclone.conf") }
+            }
+        }
+    }
+
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                RcloneEngine.exportBackupZipToUri(context, uri)
+                    .onSuccess { onMessage("Exported full backup (.zip)") }
+                    .onFailure { onMessage(it.message ?: "Failed to export backup zip") }
+            }
+        }
+    }
+
+    fun launchImportFilePicker() {
+        importFileLauncher.launch(arrayOf("*/*"))
+    }
+
     LaunchedEffect(Unit) {
         loadRemotes()
     }
@@ -331,10 +394,7 @@ internal fun RcloneScreen(
                 onSelectProvider = { preset ->
                     route = RcloneRoute.ConfigureProvider(preset)
                 },
-                onImportConfig = {
-                    route = RcloneRoute.Root
-                    activeTab = RcloneTab.CONFIG
-                },
+                onImportConfig = { launchImportFilePicker() },
                 onBack = { route = RcloneRoute.Root }
             )
             return
@@ -352,10 +412,7 @@ internal fun RcloneScreen(
                         RcloneRoute.AddProviderPicker
                     }
                 },
-                onImportConfig = {
-                    route = RcloneRoute.Root
-                    activeTab = RcloneTab.CONFIG
-                },
+                onImportConfig = { launchImportFilePicker() },
                 onMessage = onMessage,
                 onCompleted = { savedName ->
                     val wasEdit = currentRoute.editingRemoteName != null
@@ -933,7 +990,7 @@ internal fun RcloneScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text("Add Remote")
                                 }
-                                OutlinedButton(onClick = { activeTab = RcloneTab.CONFIG }) {
+                                OutlinedButton(onClick = { launchImportFilePicker() }) {
                                     Text("Import Config")
                                 }
                             }
@@ -1132,6 +1189,64 @@ internal fun RcloneScreen(
                                                 Icon(Icons.Default.Stop, contentDescription = "Stop", modifier = Modifier.size(18.dp))
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "Import & Export Backup",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Select an rclone.conf or Round Sync .zip backup to auto-configure remotes and tasks immediately.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Button(
+                                    onClick = { launchImportFilePicker() },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Import rclone.conf / .zip")
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { exportConfLauncher.launch("rclone.conf") },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Export .conf")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { exportZipLauncher.launch("emre-rclone-backup.zip") },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Export .zip")
                                     }
                                 }
                             }
@@ -1480,6 +1595,39 @@ internal fun RcloneScreen(
                 }
             )
         }
+    }
+
+    pendingImportUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingImportUri = null },
+            title = { Text("Import Configuration") },
+            text = {
+                Text(
+                    "You already have remotes configured. Merge will keep your existing remotes and add or update the imported ones; Replace will overwrite your current config."
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        pendingImportUri = null
+                        executeImportUri(uri, merge = false)
+                    }) { Text("Replace") }
+                    Button(
+                        onClick = {
+                            pendingImportUri = null
+                            executeImportUri(uri, merge = true)
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        )
+                    ) { Text("Merge") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImportUri = null }) { Text("Cancel") }
+            }
+        )
     }
 
     pendingDeleteRemote?.let { target ->

@@ -462,4 +462,54 @@ class RcloneEngineTest {
         val parsed = RcloneEngine.parseSavedTasks(json)
         assertEquals(tasks, parsed)
     }
+
+    @Test
+    fun mergeRcloneConfigs_updatesMatchingAndPreservesOthers() {
+        val existing = """
+            [gdrive]
+            type = drive
+            token = old_token
+
+            [nas]
+            type = sftp
+            host = 192.168.1.10
+        """.trimIndent()
+        val incoming = """
+            [gdrive]
+            type = drive
+            token = new_token
+
+            [onedrive]
+            type = onedrive
+            drive_type = personal
+        """.trimIndent()
+
+        val merged = RcloneEngine.mergeRcloneConfigs(existing, incoming)
+        val sections = RcloneEngine.parseConfigSectionNames(merged)
+        assertEquals(listOf("gdrive", "nas", "onedrive"), sections)
+        assertTrue(merged.contains("token = new_token"))
+        assertFalse(merged.contains("token = old_token"))
+        assertTrue(merged.contains("host = 192.168.1.10"))
+    }
+
+    @Test
+    fun backupZip_roundTripsConfigAndTasks() {
+        val conf = "[gdrive]\ntype = drive\n"
+        val tasks = listOf(
+            RcloneSavedTask(
+                id = "t-zip-1",
+                title = "Camera Sync",
+                remoteName = "gdrive",
+                remotePath = "Camera",
+                localPath = "/storage/emulated/0/DCIM",
+                mode = RcloneTransferMode.SYNC,
+                direction = RcloneTaskDirection.UPLOAD
+            )
+        )
+        val zipBytes = RcloneEngine.buildBackupZipBytes(conf, tasks)
+        val parsed = RcloneEngine.parseImportedBytes(zipBytes).getOrThrow()
+        assertTrue(parsed.isZipBackup)
+        assertEquals(conf, parsed.configText)
+        assertEquals(tasks, parsed.savedTasks)
+    }
 }

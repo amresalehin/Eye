@@ -28,8 +28,6 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.*
 import com.amresalehin.emregallery.ai.AiStoreEvents
-import com.amresalehin.emregallery.data.preferences.AiConfig
-import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.semantic.MediaKnowledgeEvents
 import com.amresalehin.emregallery.semantic.SemanticStoreEvents
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
@@ -151,9 +149,6 @@ fun SearchScreen(
 
     // Search & Filter State
     var filterState by remember { mutableStateOf(SearchFilterState()) }
-    var aiNaturalSearchEnabled by remember { mutableStateOf(false) }
-    val aiPrefs = remember(context) { AiPreferencesManager(context.applicationContext) }
-    val aiConfig by aiPrefs.aiConfig.collectAsState(initial = AiConfig())
     var pendingLocationFilter by remember { mutableStateOf<SearchFilterState?>(null) }
     val locationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -263,8 +258,7 @@ fun SearchScreen(
         colorDataVersion,
         customPlaces,
         faceEngineId,
-        faceStoreUpdateTick,
-        aiNaturalSearchEnabled
+        faceStoreUpdateTick
     ) { Any() }
     var completedSearchRequestKey by remember { mutableStateOf<Any?>(null) }
     val isSearchRunning = shouldComputeSearchResults &&
@@ -435,7 +429,7 @@ fun SearchScreen(
             completedSearchRequestKey = searchRequestKey
 
             // Phase 2: Background fuzzy, semantic/knowledge vector, and optional AI Q&A enrichment.
-            if (query.isNotBlank() || aiNaturalSearchEnabled) {
+            if (query.isNotBlank()) {
                 val enrichedResults = searchEngine.searchMedia(
                     query = query,
                     media = allMedia,
@@ -448,7 +442,7 @@ fun SearchScreen(
                     sortOrder = sortOrder,
                     mediaByUri = allMediaByUri,
                     faceEngineId = faceEngineId,
-                    useAiQueryTranslation = aiNaturalSearchEnabled,
+                    useAiQueryTranslation = false,
                     includeHeavyEnrichment = true
                 )
                 currentCoroutineContext().ensureActive()
@@ -550,18 +544,6 @@ fun SearchScreen(
                 },
                 showResultActions = isResultsScreen,
                 onOpenViewOptionsSheet = { showViewOptionsSheet = true },
-                aiNaturalSearchEnabled = aiNaturalSearchEnabled,
-                onToggleAiNaturalSearch = {
-                    if (!aiNaturalSearchEnabled && (!aiConfig.enabled || !aiConfig.isConfigured)) {
-                        Toast.makeText(
-                            context,
-                            "Configure and enable an AI provider in Settings to use AI search.",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    } else {
-                        aiNaturalSearchEnabled = !aiNaturalSearchEnabled
-                    }
-                },
                 focusRequester = focusRequester,
                 isDark = isDark
             )

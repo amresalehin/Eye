@@ -91,8 +91,6 @@ fun SearchBarCapsule(
     onBack: () -> Unit,
     showResultActions: Boolean = false,
     onOpenViewOptionsSheet: () -> Unit = {},
-    aiNaturalSearchEnabled: Boolean = false,
-    onToggleAiNaturalSearch: () -> Unit = {},
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
     isDark: Boolean = false,
@@ -150,7 +148,7 @@ fun SearchBarCapsule(
             ) {
                 if (query.isEmpty()) {
                     Text(
-                        text = if (aiNaturalSearchEnabled) "Ask AI, e.g. dinner after my exam…" else placeholder,
+                        text = placeholder,
                         style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                         color = secondaryText,
                         maxLines = 1,
@@ -201,25 +199,6 @@ fun SearchBarCapsule(
                 }
             }
 
-            // Explicit toggle for LLM natural-language query translation (never automatic).
-            IconButton(
-                onClick = onToggleAiNaturalSearch,
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (aiNaturalSearchEnabled) MaterialTheme.colorScheme.primaryContainer
-                        else Color.Transparent
-                    )
-                    .testTag("search_ai_toggle_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.AutoAwesome,
-                    contentDescription = if (aiNaturalSearchEnabled) "Disable AI natural search" else "Enable AI natural search",
-                    tint = if (aiNaturalSearchEnabled) MaterialTheme.colorScheme.primary else secondaryText,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
 
             // Open the same View, Sort and Group settings sheet used by Home.
             if (showResultActions) {

@@ -11,6 +11,7 @@ import java.io.File
  * - Runs Rclone's Go RPC engine directly inside the app process via `System.loadLibrary("emre_rclone")`
  *   (compatible with `useLegacyPackaging = false`, 16 KB page sizes, and Android 10–16 W^X).
  * - Stores `rclone.conf` under `filesDir/rclone/rclone.conf` and temp/cache under `cacheDir/rclone/`.
+ * - Captures local OAuth browser URLs (`http://127.0.0.1:53682/auth?state=...`) emitted by rclone.
  * - Falls back gracefully (`isAvailable() == false`) in unit tests or local builds where
  *   `libemre_rclone.so` has not been compiled yet.
  */
@@ -32,6 +33,9 @@ object RcloneNativeBridge {
     @Volatile
     internal var testTransportOverride: RpcTransport? = null
 
+    @Volatile
+    internal var testAuthUrlProvider: (() -> String?)? = null
+
     @JvmStatic
     private external fun nativeSetEnv(key: String, value: String): Boolean
 
@@ -40,6 +44,9 @@ object RcloneNativeBridge {
 
     @JvmStatic
     private external fun nativeFinalize()
+
+    @JvmStatic
+    private external fun nativeConsumeAuthUrl(): String?
 
     @JvmStatic
     private external fun nativeRpc(method: String, inputJson: String): Array<String>?
@@ -93,6 +100,12 @@ object RcloneNativeBridge {
             runtimeInitialized = true
             return true
         }
+    }
+
+    fun consumeCapturedAuthUrl(): String? {
+        testAuthUrlProvider?.let { return it.invoke() }
+        if (!isNativeLibraryLoaded()) return null
+        return runCatching { nativeConsumeAuthUrl() }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     suspend fun rpc(

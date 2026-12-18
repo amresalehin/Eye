@@ -1759,6 +1759,7 @@ fun FilesScreen(
             FileExplorerToolScreen.RCLONE -> {
                 RcloneScreen(
                     localStorageRoot = toolScanRoot,
+                    onOpenMediaInViewer = onOpenMediaInViewer,
                     onMessage = onShowMessage,
                     onBack = { activeToolScreen = null }
                 )

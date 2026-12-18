@@ -1,9 +1,11 @@
 #include <jni.h>
 #include <android/log.h>
+#include <unistd.h>
 #include <atomic>
 #include <cstdlib>
 #include <mutex>
 #include <string>
+#include <thread>
 
 #include "librclone.h"
 
@@ -14,6 +16,74 @@
 namespace {
 std::mutex g_init_mutex;
 std::atomic<bool> g_initialized{false};
+std::atomic<bool> g_log_pipe_started{false};
+
+std::mutex g_auth_url_mutex;
+std::string g_captured_auth_url;
+
+void extractAuthUrlFromLine(const std::string& line) {
+    const std::string prefix = "http://127.0.0.1:";
+    size_t pos = line.find(prefix);
+    if (pos == std::string::npos) {
+        return;
+    }
+    size_t end = pos;
+    while (end < line.size()) {
+        unsigned char ch = static_cast<unsigned char>(line[end]);
+        if (ch <= 0x20 || ch == '"' || ch == '\'' || ch == '<' || ch == '>' || ch == ')') {
+            break;
+        }
+        ++end;
+    }
+    std::string candidate = line.substr(pos, end - pos);
+    if (candidate.find("/auth") != std::string::npos) {
+        std::lock_guard<std::mutex> lock(g_auth_url_mutex);
+        g_captured_auth_url = candidate;
+        LOGI("Captured local OAuth URL: %s", candidate.c_str());
+    }
+}
+
+void startStdioCaptureOnce() {
+    bool expected = false;
+    if (!g_log_pipe_started.compare_exchange_strong(expected, true)) {
+        return;
+    }
+    int pipeFds[2];
+    if (pipe(pipeFds) != 0) {
+        LOGE("Failed to create stdio pipe for rclone OAuth URL capture");
+        return;
+    }
+    dup2(pipeFds[1], STDOUT_FILENO);
+    dup2(pipeFds[1], STDERR_FILENO);
+    close(pipeFds[1]);
+
+    int readFd = pipeFds[0];
+    std::thread([readFd]() {
+        char buf[1024];
+        std::string pending;
+        ssize_t n;
+        while ((n = read(readFd, buf, sizeof(buf))) > 0) {
+            pending.append(buf, static_cast<size_t>(n));
+            size_t nl;
+            while ((nl = pending.find('\n')) != std::string::npos) {
+                std::string line = pending.substr(0, nl);
+                pending.erase(0, nl + 1);
+                if (!line.empty() && line.back() == '\r') {
+                    line.pop_back();
+                }
+                if (!line.empty()) {
+                    LOGI("%s", line.c_str());
+                    extractAuthUrlFromLine(line);
+                }
+            }
+            if (pending.size() > 8192) {
+                extractAuthUrlFromLine(pending);
+                pending.clear();
+            }
+        }
+        close(readFd);
+    }).detach();
+}
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -46,6 +116,7 @@ Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeInitialize(
 ) {
     std::lock_guard<std::mutex> lock(g_init_mutex);
     if (!g_initialized.load(std::memory_order_acquire)) {
+        startStdioCaptureOnce();
         RcloneInitialize();
         g_initialized.store(true, std::memory_order_release);
         LOGI("librclone initialized in-process");
@@ -63,6 +134,24 @@ Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeFinalize(
         g_initialized.store(false, std::memory_order_release);
         LOGI("librclone finalized");
     }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeConsumeAuthUrl(
+    JNIEnv* env,
+    jclass /* clazz */
+) {
+    std::string url;
+    {
+        std::lock_guard<std::mutex> lock(g_auth_url_mutex);
+        if (!g_captured_auth_url.empty()) {
+            url.swap(g_captured_auth_url);
+        }
+    }
+    if (url.empty()) {
+        return nullptr;
+    }
+    return env->NewStringUTF(url.c_str());
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
@@ -90,6 +179,7 @@ Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeRpc(
     if (!g_initialized.load(std::memory_order_acquire)) {
         std::lock_guard<std::mutex> lock(g_init_mutex);
         if (!g_initialized.load(std::memory_order_acquire)) {
+            startStdioCaptureOnce();
             RcloneInitialize();
             g_initialized.store(true, std::memory_order_release);
         }

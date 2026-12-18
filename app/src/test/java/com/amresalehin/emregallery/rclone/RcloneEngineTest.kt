@@ -21,6 +21,8 @@ class RcloneEngineTest {
     @After
     fun tearDown() {
         RcloneNativeBridge.testTransportOverride = null
+        RcloneNativeBridge.testAuthUrlProvider = null
+        RcloneServeManager.resetForTests()
     }
 
     @Test
@@ -110,7 +112,70 @@ class RcloneEngineTest {
     }
 
     @Test
-    fun listEntries_sortsFoldersFirstThenAlphabetically() = runBlocking {
+    fun interactiveOAuthFlow_capturesBrowserUrlAndCompletes() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        var statusPollCount = 0
+        var authUrlDelivered = false
+        var openedUrl: String? = null
+
+        RcloneNativeBridge.testAuthUrlProvider = {
+            if (!authUrlDelivered && statusPollCount >= 0) {
+                authUrlDelivered = true
+                "http://127.0.0.1:53682/auth?state=test-token-123"
+            } else null
+        }
+
+        RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, input ->
+            val req = JSONObject(input)
+            when (method) {
+                "config/create" -> {
+                    assertTrue(req.getJSONObject("opt").getBoolean("nonInteractive"))
+                    RcloneRpcResult(
+                        200,
+                        """{"State":"*oauth-islocal,teamdrive,,","Option":{"Name":"config_is_local","Type":"bool","Default":true}}"""
+                    )
+                }
+                "config/update" -> {
+                    assertTrue(req.getBoolean("_async"))
+                    assertEquals("true", req.getJSONObject("opt").getString("result"))
+                    RcloneRpcResult(200, """{"jobid":77}""")
+                }
+                "job/status" -> {
+                    statusPollCount++
+                    RcloneRpcResult(
+                        200,
+                        """{"id":77,"finished":true,"success":true,"output":{"State":""}}"""
+                    )
+                }
+                else -> RcloneRpcResult(404, """{"error":"unexpected"}""")
+            }
+        }
+
+        val step1 = RcloneEngine.startInteractiveCreate(ctx, "my_gdrive", "drive").getOrThrow()
+        assertTrue(step1.isOAuthLocalPrompt)
+
+        // Drain happens first, so reset delivery flag after startInteractiveCreate
+        authUrlDelivered = false
+        var drainCount = 0
+        RcloneNativeBridge.testAuthUrlProvider = {
+            drainCount++
+            if (drainCount == 2) "http://127.0.0.1:53682/auth?state=test-token-123" else null
+        }
+
+        val finalStep = RcloneEngine.authorizeOAuthInBrowser(
+            context = ctx,
+            name = "my_gdrive",
+            state = step1.state,
+            onOpenAuthUrl = { openedUrl = it },
+            pollIntervalMs = 10L
+        ).getOrThrow()
+
+        assertEquals("http://127.0.0.1:53682/auth?state=test-token-123", openedUrl)
+        assertTrue(finalStep.isComplete)
+    }
+
+    @Test
+    fun listEntries_sortsFoldersFirstAndDetectsStreamableMedia() = runBlocking {
         val ctx = RuntimeEnvironment.getApplication()
         RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, input ->
             assertEquals("operations/list", method)
@@ -122,7 +187,7 @@ class RcloneEngineTest {
                 output = """
                 {
                   "list": [
-                    {"Path":"Photos/2026/b.jpg","Name":"b.jpg","Size":2048,"MimeType":"image/jpeg","ModTime":"2026-12-01T10:00:00Z","IsDir":false},
+                    {"Path":"Photos/2026/clip.mp4","Name":"clip.mp4","Size":2048,"MimeType":"video/mp4","ModTime":"2026-12-01T10:00:00Z","IsDir":false},
                     {"Path":"Photos/2026/Trips","Name":"Trips","Size":-1,"MimeType":"inode/directory","ModTime":"2026-12-01T10:00:00Z","IsDir":true},
                     {"Path":"Photos/2026/a.jpg","Name":"a.jpg","Size":1024,"MimeType":"image/jpeg","ModTime":"2026-12-01T10:00:00Z","IsDir":false}
                   ]
@@ -134,22 +199,71 @@ class RcloneEngineTest {
         val entries = RcloneEngine.listEntries(ctx, "cloud:", "/Photos/2026/").getOrThrow()
         assertEquals(3, entries.size)
         assertTrue(entries[0].isDir)
-        assertEquals("Trips", entries[0].name)
-        assertEquals("a.jpg", entries[1].name)
-        assertEquals(1024L, entries[1].size)
-        assertEquals("b.jpg", entries[2].name)
+        assertFalse(entries[0].isStreamableMedia)
+        assertTrue(entries[1].isImage)
+        assertTrue(entries[1].isStreamableMedia)
+        assertTrue(entries[2].isVideo)
+        assertTrue(entries[2].isStreamableMedia)
     }
 
     @Test
-    fun syncAndJobStatus_parseAsyncJobIdAndProgress() = runBlocking {
+    fun serveManager_startsReusesEncodesAndStopsHttpServer() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        var startCalls = 0
+        var stopCalls = 0
+        RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, input ->
+            val req = JSONObject(input)
+            when (method) {
+                "serve/start" -> {
+                    startCalls++
+                    assertEquals("http", req.getString("type"))
+                    assertEquals("gdrive:", req.getString("fs"))
+                    assertEquals("127.0.0.1:0", req.getString("addr"))
+                    RcloneRpcResult(200, """{"id":"http-abc","addr":"127.0.0.1:45123"}""")
+                }
+                "serve/stop" -> {
+                    stopCalls++
+                    assertEquals("http-abc", req.getString("id"))
+                    RcloneRpcResult(200, "{}")
+                }
+                else -> RcloneRpcResult(404, """{"error":"unexpected"}""")
+            }
+        }
+
+        val s1 = RcloneServeManager.ensureHttpServer(ctx, "gdrive").getOrThrow()
+        val s2 = RcloneServeManager.ensureHttpServer(ctx, "gdrive:").getOrThrow()
+        assertEquals(1, startCalls)
+        assertEquals(s1.id, s2.id)
+
+        val entry = RcloneEntry(
+            path = "My Trips/Kolkata 2026/clip 1.mp4",
+            name = "clip 1.mp4",
+            size = 9_000_000L,
+            mimeType = "video/mp4",
+            modTime = "2026-12-10T12:00:00Z",
+            isDir = false
+        )
+        val mediaItem = RcloneServeManager.toStreamMediaItem(s1, entry)
+        assertEquals("http://127.0.0.1:45123/My%20Trips/Kolkata%202026/clip%201.mp4", mediaItem.uri)
+        assertTrue(mediaItem.isVideo)
+
+        RcloneServeManager.stopRemoteServer(ctx, "gdrive").getOrThrow()
+        assertEquals(1, stopCalls)
+        assertTrue(RcloneServeManager.servers.value.isEmpty())
+    }
+
+    @Test
+    fun bisyncAndJobStatus_parseAsyncJobIdAndProgress() = runBlocking {
         val ctx = RuntimeEnvironment.getApplication()
         RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, input ->
             val req = JSONObject(input)
             when (method) {
-                "sync/copy" -> {
-                    assertEquals("/storage/emulated/0/DCIM", req.getString("srcFs"))
-                    assertEquals("cloud:Backup", req.getString("dstFs"))
+                "sync/bisync" -> {
+                    assertEquals("/storage/emulated/0/DCIM", req.getString("path1"))
+                    assertEquals("cloud:Backup", req.getString("path2"))
+                    assertTrue(req.getBoolean("resync"))
                     assertTrue(req.getBoolean("_async"))
+                    assertEquals("grp-1", req.getString("_group"))
                     RcloneRpcResult(200, """{"jobid":42}""")
                 }
                 "job/status" -> {
@@ -164,7 +278,14 @@ class RcloneEngineTest {
             }
         }
 
-        val jobId = RcloneEngine.copy(ctx, "/storage/emulated/0/DCIM", "cloud:Backup", async = true).getOrThrow()
+        val jobId = RcloneEngine.bisync(
+            context = ctx,
+            path1 = "/storage/emulated/0/DCIM",
+            path2 = "cloud:Backup",
+            resync = true,
+            async = true,
+            group = "grp-1"
+        ).getOrThrow()
         assertEquals(42L, jobId)
 
         val status = RcloneEngine.getJobStatus(ctx, 42L).getOrThrow()
@@ -173,7 +294,7 @@ class RcloneEngineTest {
         assertNull(status.error)
         assertEquals(3.5, status.durationSec, 0.001)
 
-        val stats = RcloneEngine.getStats(ctx).getOrThrow()
+        val stats = RcloneEngine.getStats(ctx, "grp-1").getOrThrow()
         assertEquals(5120L, stats.bytes)
         assertEquals(10240L, stats.totalBytes)
         assertEquals(5L, stats.etaSec)

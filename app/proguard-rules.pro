@@ -132,3 +132,6 @@
     native <methods>;
     *;
 }
+-keep class com.amresalehin.emregallery.rclone.RcloneTransferService {
+    public <init>();
+}

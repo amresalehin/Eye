@@ -49,6 +49,7 @@
         android:enableOnBackInvokedCallback="true"
         android:largeHeap="true"
         android:hardwareAccelerated="true"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.EmreGallery">
         <meta-data
             android:name="com.google.mlkit.vision.DEPENDENCIES"
@@ -67,6 +68,10 @@
             tools:node="merge" />
         <service
             android:name=".files.FileTransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".rclone.RcloneTransferService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <receiver

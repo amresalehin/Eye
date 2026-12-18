@@ -32,7 +32,35 @@ data class RcloneEntry(
     val mimeType: String,
     val modTime: String,
     val isDir: Boolean
-)
+) {
+    val isVideo: Boolean
+        get() {
+            if (isDir) return false
+            if (mimeType.startsWith("video/", ignoreCase = true)) return true
+            val ext = name.substringAfterLast('.', "").lowercase()
+            return ext in VIDEO_EXTENSIONS
+        }
+
+    val isImage: Boolean
+        get() {
+            if (isDir) return false
+            if (mimeType.startsWith("image/", ignoreCase = true)) return true
+            val ext = name.substringAfterLast('.', "").lowercase()
+            return ext in IMAGE_EXTENSIONS
+        }
+
+    val isStreamableMedia: Boolean
+        get() = isVideo || isImage
+
+    companion object {
+        private val VIDEO_EXTENSIONS = setOf(
+            "mp4", "mkv", "webm", "mov", "avi", "m4v", "3gp", "ts", "m2ts", "flv", "wmv"
+        )
+        private val IMAGE_EXTENSIONS = setOf(
+            "jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "avif", "bmp", "dng", "tiff", "tif"
+        )
+    }
+}
 
 @Immutable
 data class RcloneAbout(
@@ -48,7 +76,8 @@ data class RcloneJobStatus(
     val finished: Boolean,
     val success: Boolean,
     val error: String? = null,
-    val durationSec: Double = 0.0
+    val durationSec: Double = 0.0,
+    val outputJson: String? = null
 )
 
 @Immutable
@@ -60,6 +89,70 @@ data class RcloneTransferStats(
     val totalTransfers: Int,
     val errors: Int,
     val etaSec: Long?
+)
+
+@Immutable
+data class RcloneServeInstance(
+    val id: String,
+    val remoteName: String,
+    val addr: String,
+    val type: String = "http"
+)
+
+@Immutable
+data class RcloneConfigExample(
+    val value: String,
+    val help: String
+)
+
+@Immutable
+data class RcloneConfigStep(
+    val state: String,
+    val optionName: String = "",
+    val optionHelp: String = "",
+    val optionType: String = "string",
+    val defaultValue: String = "",
+    val examples: List<RcloneConfigExample> = emptyList(),
+    val error: String = ""
+) {
+    val isComplete: Boolean get() = state.isBlank()
+    val isOAuthLocalPrompt: Boolean
+        get() = state.startsWith("*oauth-islocal") || optionName == "config_is_local"
+}
+
+enum class RcloneTransferMode(val label: String) {
+    COPY("Copy"),
+    SYNC("Sync"),
+    BISYNC("Bisync"),
+    DOWNLOAD("Download")
+}
+
+@Immutable
+data class RcloneActiveTransfer(
+    val jobId: Long,
+    val group: String,
+    val label: String,
+    val mode: RcloneTransferMode,
+    val bytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speedBytesPerSec: Double = 0.0,
+    val transfers: Int = 0,
+    val totalTransfers: Int = 0,
+    val errors: Int = 0,
+    val etaSec: Long? = null
+) {
+    val fraction: Float
+        get() = when {
+            totalBytes > 0L -> (bytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            totalTransfers > 0 -> (transfers.toFloat() / totalTransfers.toFloat()).coerceIn(0f, 1f)
+            else -> 0f
+        }
+}
+
+@Immutable
+data class RcloneTransferUiState(
+    val activeTransfer: RcloneActiveTransfer? = null,
+    val lastStatusMessage: String? = null
 )
 
 @Immutable
@@ -76,11 +169,45 @@ data class RcloneFieldSpec(
 data class RcloneProviderPreset(
     val type: String,
     val displayName: String,
-    val fields: List<RcloneFieldSpec>
+    val requiresOAuth: Boolean = false,
+    val fields: List<RcloneFieldSpec> = emptyList()
 )
 
 object RcloneProviderPresets {
     val ALL: List<RcloneProviderPreset> = listOf(
+        RcloneProviderPreset(
+            type = "drive",
+            displayName = "Google Drive",
+            requiresOAuth = true,
+            fields = listOf(
+                RcloneFieldSpec("scope", "Scope", "drive, drive.readonly", defaultValue = "drive")
+            )
+        ),
+        RcloneProviderPreset(
+            type = "onedrive",
+            displayName = "OneDrive",
+            requiresOAuth = true
+        ),
+        RcloneProviderPreset(
+            type = "dropbox",
+            displayName = "Dropbox",
+            requiresOAuth = true
+        ),
+        RcloneProviderPreset(
+            type = "googlephotos",
+            displayName = "Google Photos",
+            requiresOAuth = true
+        ),
+        RcloneProviderPreset(
+            type = "box",
+            displayName = "Box",
+            requiresOAuth = true
+        ),
+        RcloneProviderPreset(
+            type = "pcloud",
+            displayName = "pCloud",
+            requiresOAuth = true
+        ),
         RcloneProviderPreset(
             type = "s3",
             displayName = "S3 / R2 / MinIO",

@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.rclone
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -111,6 +112,165 @@ object RcloneEngine {
         }
     }
 
+    /**
+     * Starts Rclone's non-interactive config state machine (`config/create` with `nonInteractive=true`),
+     * used for OAuth providers (Google Drive, OneDrive, Dropbox, Google Photos, Box, pCloud).
+     */
+    suspend fun startInteractiveCreate(
+        context: Context,
+        name: String,
+        type: String,
+        parameters: Map<String, String> = emptyMap()
+    ): Result<RcloneConfigStep> {
+        val cleanName = name.trim()
+        if (!isValidRemoteName(cleanName)) {
+            return Result.failure(IllegalArgumentException("Remote name must use letters, digits, _, ., or -"))
+        }
+        val cleanType = type.trim()
+        if (cleanType.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Remote type cannot be empty"))
+        }
+        val paramsJson = JSONObject()
+        parameters.forEach { (k, v) ->
+            val key = k.trim()
+            if (key.isNotEmpty() && v.isNotBlank()) {
+                paramsJson.put(key, v.trim())
+            }
+        }
+        val payload = JSONObject().apply {
+            put("name", cleanName)
+            put("type", cleanType)
+            put("parameters", paramsJson)
+            put("opt", JSONObject().put("obscure", true).put("nonInteractive", true))
+        }
+        val res = RcloneNativeBridge.rpc(context, "config/create", payload.toString())
+        if (!res.isSuccess) {
+            return Result.failure(IllegalStateException(extractErrorMessage(res)))
+        }
+        return Result.success(parseConfigStep(res.output))
+    }
+
+    /**
+     * Advances Rclone's interactive config state machine (`config/update` with `state` + `result`).
+     */
+    suspend fun continueInteractiveConfig(
+        context: Context,
+        name: String,
+        state: String,
+        resultValue: String
+    ): Result<RcloneConfigStep> {
+        val payload = JSONObject().apply {
+            put("name", name.trim())
+            put("parameters", JSONObject())
+            put(
+                "opt",
+                JSONObject()
+                    .put("nonInteractive", true)
+                    .put("continue", true)
+                    .put("state", state)
+                    .put("result", resultValue)
+            )
+        }
+        val res = RcloneNativeBridge.rpc(context, "config/update", payload.toString())
+        if (!res.isSuccess) {
+            return Result.failure(IllegalStateException(extractErrorMessage(res)))
+        }
+        return Result.success(parseConfigStep(res.output))
+    }
+
+    /**
+     * Executes Rclone's local loopback OAuth flow (`config_is_local = true`) asynchronously,
+     * captures the emitted `http://127.0.0.1:53682/auth?state=...` URL, invokes [onOpenAuthUrl]
+     * to open the browser, and waits for Rclone's OAuth callback to complete.
+     */
+    suspend fun authorizeOAuthInBrowser(
+        context: Context,
+        name: String,
+        state: String,
+        onOpenAuthUrl: (String) -> Unit,
+        pollIntervalMs: Long = 150L,
+        timeoutMs: Long = 180_000L
+    ): Result<RcloneConfigStep> {
+        // Drain any stale captured URL before starting
+        RcloneNativeBridge.consumeCapturedAuthUrl()
+
+        val payload = JSONObject().apply {
+            put("name", name.trim())
+            put("parameters", JSONObject())
+            put(
+                "opt",
+                JSONObject()
+                    .put("nonInteractive", true)
+                    .put("continue", true)
+                    .put("state", state)
+                    .put("result", "true")
+            )
+            put("_async", true)
+        }
+        val startRes = RcloneNativeBridge.rpc(context, "config/update", payload.toString())
+        if (!startRes.isSuccess) {
+            return Result.failure(IllegalStateException(extractErrorMessage(startRes)))
+        }
+        val jobId = runCatching { JSONObject(startRes.output).optLong("jobid", -1L) }.getOrDefault(-1L)
+        if (jobId <= 0L) {
+            return Result.success(parseConfigStep(startRes.output))
+        }
+
+        var browserLaunched = false
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (!browserLaunched) {
+                val captured = RcloneNativeBridge.consumeCapturedAuthUrl()
+                if (!captured.isNullOrBlank()) {
+                    browserLaunched = true
+                    onOpenAuthUrl(captured)
+                }
+            }
+            val statusRes = getJobStatus(context, jobId)
+            val status = statusRes.getOrNull()
+            if (status != null && status.finished) {
+                return if (status.success) {
+                    Result.success(parseConfigStep(status.outputJson ?: "{}"))
+                } else {
+                    Result.failure(IllegalStateException(status.error ?: "OAuth authorization failed"))
+                }
+            }
+            delay(pollIntervalMs)
+        }
+        stopJob(context, jobId)
+        return Result.failure(IllegalStateException("Timed out waiting for OAuth sign-in"))
+    }
+
+    internal fun parseConfigStep(json: String): RcloneConfigStep {
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return RcloneConfigStep(state = "")
+        val state = obj.optString("State").trim()
+        val error = obj.optString("Error").trim()
+        val opt = obj.optJSONObject("Option")
+        val examples = mutableListOf<RcloneConfigExample>()
+        val exArr = opt?.optJSONArray("Examples")
+        if (exArr != null) {
+            for (i in 0 until exArr.length()) {
+                val ex = exArr.optJSONObject(i) ?: continue
+                examples.add(
+                    RcloneConfigExample(
+                        value = ex.optString("Value"),
+                        help = ex.optString("Help")
+                    )
+                )
+            }
+        }
+        return RcloneConfigStep(
+            state = state,
+            optionName = opt?.optString("Name").orEmpty(),
+            optionHelp = opt?.optString("Help").orEmpty(),
+            optionType = opt?.optString("Type").orEmpty().ifBlank { "string" },
+            defaultValue = opt?.optString("DefaultStr").orEmpty()
+                .ifBlank { opt?.opt("Default")?.toString().orEmpty() },
+            examples = examples,
+            error = error
+        )
+    }
+
     suspend fun deleteRemote(context: Context, name: String): Result<Unit> {
         val payload = JSONObject().put("name", name.trim())
         val res = RcloneNativeBridge.rpc(context, "config/delete", payload.toString())
@@ -215,7 +375,8 @@ object RcloneEngine {
         srcRemote: String,
         dstFs: String,
         dstRemote: String,
-        async: Boolean = false
+        async: Boolean = false,
+        group: String? = null
     ): Result<Long?> {
         val payload = JSONObject().apply {
             put("srcFs", srcFs)
@@ -223,6 +384,7 @@ object RcloneEngine {
             put("dstFs", dstFs)
             put("dstRemote", normalizeSubPath(dstRemote))
             if (async) put("_async", true)
+            if (!group.isNullOrBlank()) put("_group", group)
         }
         val res = RcloneNativeBridge.rpc(context, "operations/copyfile", payload.toString())
         if (!res.isSuccess) {
@@ -238,34 +400,64 @@ object RcloneEngine {
         context: Context,
         srcFs: String,
         dstFs: String,
-        async: Boolean = true
-    ): Result<Long?> = runSyncLike(context, "sync/sync", srcFs, dstFs, async)
+        async: Boolean = true,
+        group: String? = null
+    ): Result<Long?> = runSyncLike(context, "sync/sync", srcFs, dstFs, async, group)
 
     suspend fun copy(
         context: Context,
         srcFs: String,
         dstFs: String,
-        async: Boolean = true
-    ): Result<Long?> = runSyncLike(context, "sync/copy", srcFs, dstFs, async)
+        async: Boolean = true,
+        group: String? = null
+    ): Result<Long?> = runSyncLike(context, "sync/copy", srcFs, dstFs, async, group)
 
     suspend fun move(
         context: Context,
         srcFs: String,
         dstFs: String,
-        async: Boolean = true
-    ): Result<Long?> = runSyncLike(context, "sync/move", srcFs, dstFs, async)
+        async: Boolean = true,
+        group: String? = null
+    ): Result<Long?> = runSyncLike(context, "sync/move", srcFs, dstFs, async, group)
+
+    suspend fun bisync(
+        context: Context,
+        path1: String,
+        path2: String,
+        resync: Boolean = false,
+        async: Boolean = true,
+        group: String? = null
+    ): Result<Long?> {
+        val payload = JSONObject().apply {
+            put("path1", path1)
+            put("path2", path2)
+            if (resync) put("resync", true)
+            if (async) put("_async", true)
+            if (!group.isNullOrBlank()) put("_group", group)
+        }
+        val res = RcloneNativeBridge.rpc(context, "sync/bisync", payload.toString())
+        if (!res.isSuccess) {
+            return Result.failure(IllegalStateException(extractErrorMessage(res)))
+        }
+        val jobId = runCatching { JSONObject(res.output).optLong("jobid", -1L) }
+            .getOrDefault(-1L)
+            .takeIf { it > 0L }
+        return Result.success(jobId)
+    }
 
     private suspend fun runSyncLike(
         context: Context,
         method: String,
         srcFs: String,
         dstFs: String,
-        async: Boolean
+        async: Boolean,
+        group: String?
     ): Result<Long?> {
         val payload = JSONObject().apply {
             put("srcFs", srcFs)
             put("dstFs", dstFs)
             if (async) put("_async", true)
+            if (!group.isNullOrBlank()) put("_group", group)
         }
         val res = RcloneNativeBridge.rpc(context, method, payload.toString())
         if (!res.isSuccess) {
@@ -275,6 +467,68 @@ object RcloneEngine {
             .getOrDefault(-1L)
             .takeIf { it > 0L }
         return Result.success(jobId)
+    }
+
+    suspend fun serveStart(
+        context: Context,
+        remoteName: String,
+        type: String = "http",
+        addr: String = "127.0.0.1:0",
+        vfsCacheMode: String = "minimal"
+    ): Result<RcloneServeInstance> {
+        val payload = JSONObject().apply {
+            put("type", type)
+            put("fs", normalizeRemoteFs(remoteName))
+            put("addr", addr)
+            put("vfsOpt", JSONObject().put("CacheMode", vfsCacheMode))
+        }
+        val res = RcloneNativeBridge.rpc(context, "serve/start", payload.toString())
+        if (!res.isSuccess) {
+            return Result.failure(IllegalStateException(extractErrorMessage(res)))
+        }
+        val obj = runCatching { JSONObject(res.output) }.getOrNull()
+        val id = obj?.optString("id").orEmpty()
+        val boundAddr = obj?.optString("addr").orEmpty()
+        if (id.isBlank() || boundAddr.isBlank()) {
+            return Result.failure(IllegalStateException("serve/start returned incomplete server info"))
+        }
+        return Result.success(
+            RcloneServeInstance(
+                id = id,
+                remoteName = remoteName.trim().removeSuffix(":"),
+                addr = boundAddr,
+                type = type
+            )
+        )
+    }
+
+    suspend fun serveStop(context: Context, serverId: String): Result<Unit> {
+        val payload = JSONObject().put("id", serverId)
+        val res = RcloneNativeBridge.rpc(context, "serve/stop", payload.toString())
+        return if (res.isSuccess) Result.success(Unit)
+        else Result.failure(IllegalStateException(extractErrorMessage(res)))
+    }
+
+    suspend fun serveList(context: Context): Result<List<RcloneServeInstance>> {
+        val res = RcloneNativeBridge.rpc(context, "serve/list", "{}")
+        if (!res.isSuccess) {
+            return Result.failure(IllegalStateException(extractErrorMessage(res)))
+        }
+        val obj = runCatching { JSONObject(res.output) }.getOrNull()
+        val arr = obj?.optJSONArray("list") ?: return Result.success(emptyList())
+        val out = ArrayList<RcloneServeInstance>(arr.length())
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val id = item.optString("id")
+            val addr = item.optString("addr")
+            val params = item.optJSONObject("params")
+            val fs = params?.optString("fs").orEmpty().removeSuffix(":")
+            val type = params?.optString("type").orEmpty().ifBlank { "http" }
+            if (id.isNotBlank() && addr.isNotBlank()) {
+                out.add(RcloneServeInstance(id = id, remoteName = fs, addr = addr, type = type))
+            }
+        }
+        return Result.success(out)
     }
 
     suspend fun getJobStatus(context: Context, jobId: Long): Result<RcloneJobStatus> {
@@ -293,12 +547,14 @@ object RcloneEngine {
             success = false,
             error = "Invalid job status payload"
         )
+        val outputObj = obj.optJSONObject("output")
         return RcloneJobStatus(
             jobId = obj.optLong("id", jobId),
             finished = obj.optBoolean("finished", false),
             success = obj.optBoolean("success", false),
             error = obj.optString("error").takeIf { it.isNotBlank() },
-            durationSec = obj.optDouble("duration", 0.0)
+            durationSec = obj.optDouble("duration", 0.0),
+            outputJson = outputObj?.toString()
         )
     }
 

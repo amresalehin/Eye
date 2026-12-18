@@ -1301,6 +1301,9 @@ fun FilesScreen(
                                     onOpenConvert = {
                                         convertInitialPaths = emptyList()
                                         activeToolScreen = FileExplorerToolScreen.CONVERT
+                                    },
+                                    onOpenRclone = {
+                                        activeToolScreen = FileExplorerToolScreen.RCLONE
                                     }
                                 )
                             }
@@ -1751,6 +1754,13 @@ fun FilesScreen(
                         convertInitialPaths = emptyList()
                         activeToolScreen = null
                     }
+                )
+            }
+            FileExplorerToolScreen.RCLONE -> {
+                RcloneScreen(
+                    localStorageRoot = toolScanRoot,
+                    onMessage = onShowMessage,
+                    onBack = { activeToolScreen = null }
                 )
             }
             null -> Unit
@@ -2316,7 +2326,8 @@ private fun FilesRootDashboard(
     onOpenAppManager: () -> Unit,
     onOpenStorageAccess: () -> Unit,
     onOpenTree: () -> Unit,
-    onOpenConvert: () -> Unit
+    onOpenConvert: () -> Unit,
+    onOpenRclone: () -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
@@ -2443,6 +2454,18 @@ private fun FilesRootDashboard(
                             .testTag("files_tool_saf")
                     )
                 }
+
+                CollectionTile(
+                    title = "Rclone",
+                    count = "Cloud remotes",
+                    icon = Icons.Default.CloudDownload,
+                    iconTint = MaterialTheme.colorScheme.onSurface,
+                    iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    onClick = onOpenRclone,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("files_tool_rclone")
+                )
             }
         }
 

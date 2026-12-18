@@ -126,3 +126,9 @@
 -keep class com.amresalehin.emregallery.metadata.RealExifToolBridge {
     private static native int nativeRunExifTool(java.lang.String, java.lang.String, java.lang.String, java.lang.String);
 }
+
+# Bundled Rclone librclone JNI bridge
+-keep class com.amresalehin.emregallery.rclone.RcloneNativeBridge {
+    native <methods>;
+    *;
+}

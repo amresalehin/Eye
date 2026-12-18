@@ -22,7 +22,8 @@ enum class FileExplorerToolScreen(val title: String) {
     SAF("Storage Access & SAF"),
     APP_MANAGER("App Manager"),
     TREE("Tree"),
-    CONVERT("Convert")
+    CONVERT("Convert"),
+    RCLONE("Rclone")
 }
 
 enum class FileSortField(val label: String) {

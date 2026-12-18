@@ -27,6 +27,7 @@ env:
   NDK_VERSION: 27.2.12479018
   CMAKE_VERSION: 3.22.1
   LLAMA_CPP_COMMIT: db1165480c214ae0634bb6ad8a6ddc3783f6022b
+  RCLONE_VERSION: v1.76.1
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
 
@@ -262,6 +263,25 @@ jobs:
           bash scripts/build_perl_android.sh "$TARGET_ABIS"
           bash scripts/bundle_exiftool_assets.sh "third_party/perl-android/arm64-v8a/perl-lib"
 
+      - name: Set up Go for librclone
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          cache: true
+
+      - name: Cache Android librclone
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/rclone-android
+          key: rclone-android-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.RCLONE_VERSION }}-${{ hashFiles('scripts/build_rclone_android.sh') }}
+
+      - name: Build Android librclone
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build_rclone_android.sh "$TARGET_ABIS"
+
       - name: Cache native CMake build
         uses: actions/cache@v4
         with:
@@ -338,11 +358,11 @@ jobs:
             exit 1
           fi
 
-          MAX_APK_BYTES=$((180 * 1024 * 1024))
+          MAX_APK_BYTES=$((250 * 1024 * 1024))
           OPTIMIZED_BYTES=$(stat -c '%s' "$OPTIMIZED_APK")
           echo "Optimized APK: $OPTIMIZED_BYTES bytes"
           if [ "$OPTIMIZED_BYTES" -gt "$MAX_APK_BYTES" ]; then
-            echo "Optimized APK exceeds the 180 MiB regression budget"
+            echo "Optimized APK exceeds the 250 MiB regression budget"
             exit 1
           fi
 
@@ -354,6 +374,7 @@ jobs:
             local NATIVE_COUNT=0
             local HAS_DEEP_READ_SO=0
             local HAS_EXIFTOOL_SO=0
+            local HAS_RCLONE_SO=0
             while IFS= read -r APK_ENTRY; do
               [ -n "$APK_ENTRY" ] || continue
               local DEST="$TMP_NATIVE_DIR/$APK_ENTRY"
@@ -365,6 +386,9 @@ jobs:
               fi
               if [ "$APK_ENTRY" = "lib/arm64-v8a/libperl_exiftool.so" ]; then
                 HAS_EXIFTOOL_SO=1
+              fi
+              if [ "$APK_ENTRY" = "lib/arm64-v8a/libemre_rclone.so" ]; then
+                HAS_RCLONE_SO=1
               fi
               if "$LLVM_READELF" --sections --wide "$DEST" | grep -Eq '[.](z?debug)_[[:alnum:]_]+'; then
                 echo "$APK_LABEL contains native debug sections: $APK_ENTRY"
@@ -385,7 +409,11 @@ jobs:
               echo "$APK_LABEL is missing lib/arm64-v8a/libperl_exiftool.so (Phil Harvey ExifTool runtime)"
               exit 1
             fi
-            echo "$APK_LABEL: verified $NATIVE_COUNT native libraries (including libemre_llama_ocr.so & libperl_exiftool.so) with no debug sections."
+            if [ "$HAS_RCLONE_SO" -ne 1 ]; then
+              echo "$APK_LABEL is missing lib/arm64-v8a/libemre_rclone.so (bundled Rclone runtime)"
+              exit 1
+            fi
+            echo "$APK_LABEL: verified $NATIVE_COUNT native libraries (including libemre_llama_ocr.so, libperl_exiftool.so & libemre_rclone.so) with no debug sections."
           }
 
           BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
@@ -414,7 +442,7 @@ jobs:
             DEBUG_BYTES=$(stat -c '%s' "$DEBUG_APK")
             echo "Debug APK: $DEBUG_BYTES bytes"
             if [ "$DEBUG_BYTES" -gt "$MAX_APK_BYTES" ]; then
-              echo "Debug APK exceeds the 180 MiB regression budget"
+              echo "Debug APK exceeds the 250 MiB regression budget"
               exit 1
             fi
             if [ "$OPTIMIZED_BYTES" -ge "$DEBUG_BYTES" ]; then

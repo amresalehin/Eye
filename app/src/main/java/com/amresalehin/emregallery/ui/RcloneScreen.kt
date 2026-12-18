@@ -222,6 +222,8 @@ internal fun RcloneScreen(
 
     // Config editor & Round Sync import/export state
     var configText by remember { mutableStateOf("") }
+    var savedConfigText by remember { mutableStateOf("") }
+    var savingConfig by remember { mutableStateOf(false) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
 
     // RPC console state
@@ -248,7 +250,9 @@ internal fun RcloneScreen(
                     .onFailure { onMessage(it.message ?: "Failed to load remotes") }
             }
             savedTasks = RcloneEngine.loadSavedTasks(context)
-            configText = RcloneEngine.readConfigText(context)
+            val loadedConfig = RcloneEngine.readConfigText(context)
+            configText = loadedConfig
+            savedConfigText = loadedConfig
             isLoading = false
         }
     }
@@ -1237,6 +1241,7 @@ internal fun RcloneScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     OutlinedButton(
+                                        enabled = configText.isNotBlank(),
                                         onClick = { exportConfLauncher.launch("rclone.conf") },
                                         modifier = Modifier.weight(1f)
                                     ) {
@@ -1245,6 +1250,7 @@ internal fun RcloneScreen(
                                         Text("Export .conf")
                                     }
                                     OutlinedButton(
+                                        enabled = configText.isNotBlank() || savedTasks.isNotEmpty(),
                                         onClick = { exportZipLauncher.launch("emre-rclone-backup.zip") },
                                         modifier = Modifier.weight(1f)
                                     ) {
@@ -1256,6 +1262,7 @@ internal fun RcloneScreen(
                             }
                         }
 
+                        val hasConfigChanges = configText != savedConfigText
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1266,7 +1273,7 @@ internal fun RcloneScreen(
                                     val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
                                     if (!pasted.isNullOrBlank()) {
                                         configText = if (configText.isBlank()) pasted else "$configText\n\n$pasted"
-                                        onMessage("Pasted into rclone.conf — tap Save to apply")
+                                        onMessage("Pasted into rclone.conf — tap Save Changes to apply")
                                     } else {
                                         onMessage("Clipboard is empty")
                                     }
@@ -1278,6 +1285,7 @@ internal fun RcloneScreen(
                                 Text("Paste")
                             }
                             OutlinedButton(
+                                enabled = configText.isNotBlank(),
                                 onClick = { copyText("rclone.conf", configText, "Copied rclone.conf") },
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -1289,7 +1297,7 @@ internal fun RcloneScreen(
                         OutlinedTextField(
                             value = configText,
                             onValueChange = { configText = it },
-                            label = { Text("rclone.conf") },
+                            label = { Text(if (hasConfigChanges) "rclone.conf (unsaved changes)" else "rclone.conf") },
                             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1300,25 +1308,35 @@ internal fun RcloneScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             OutlinedButton(
+                                enabled = !savingConfig,
                                 onClick = {
                                     scope.launch {
-                                        configText = RcloneEngine.readConfigText(context)
+                                        val reloaded = RcloneEngine.readConfigText(context)
+                                        configText = reloaded
+                                        savedConfigText = reloaded
                                         onMessage("Reloaded rclone.conf")
                                     }
                                 },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Reload")
+                                Text(if (hasConfigChanges) "Discard" else "Reload")
                             }
                             Button(
+                                enabled = !savingConfig && hasConfigChanges,
                                 onClick = {
+                                    savingConfig = true
                                     scope.launch {
                                         RcloneEngine.writeConfigText(context, configText)
                                             .onSuccess {
+                                                savedConfigText = configText
+                                                savingConfig = false
                                                 onMessage("Saved rclone.conf")
                                                 loadRemotes()
                                             }
-                                            .onFailure { onMessage(it.message ?: "Failed to save config") }
+                                            .onFailure {
+                                                savingConfig = false
+                                                onMessage(it.message ?: "Failed to save config")
+                                            }
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(
@@ -1327,7 +1345,17 @@ internal fun RcloneScreen(
                                 ),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Save")
+                                if (savingConfig) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.inverseOnSurface
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Saving…")
+                                } else {
+                                    Text(if (hasConfigChanges) "Save Changes" else "Saved")
+                                }
                             }
                         }
                     }
@@ -1369,28 +1397,56 @@ internal fun RcloneScreen(
                             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Button(
-                            enabled = !rpcRunning,
-                            onClick = {
-                                scope.launch {
-                                    rpcRunning = true
-                                    val res = RcloneEngine.runRawRpc(context, rpcMethod, rpcPayload)
-                                    val formatted = runCatching {
-                                        JSONObject(res.output).toString(2)
-                                    }.getOrDefault(res.output)
-                                    rpcOutput = "HTTP ${res.status}\n$formatted"
-                                    rpcRunning = false
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                            ),
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (rpcRunning) "Running…" else "Execute RPC")
+                            Button(
+                                enabled = !rpcRunning && rpcMethod.isNotBlank(),
+                                onClick = {
+                                    scope.launch {
+                                        rpcRunning = true
+                                        val res = RcloneEngine.runRawRpc(context, rpcMethod, rpcPayload)
+                                        val formatted = runCatching {
+                                            JSONObject(res.output).toString(2)
+                                        }.getOrDefault(res.output)
+                                        rpcOutput = "HTTP ${res.status}\n$formatted"
+                                        rpcRunning = false
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (rpcRunning) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.inverseOnSurface
+                                    )
+                                } else {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    when {
+                                        rpcRunning -> "Running…"
+                                        rpcMethod.isBlank() -> "Enter RC Method"
+                                        else -> "Execute RPC"
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (rpcOutput.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = { copyText("Rclone RPC", rpcOutput, "Copied RPC output") }
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                            }
                         }
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -1536,7 +1592,7 @@ internal fun RcloneScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = folderName.isNotBlank(),
+                    enabled = folderName.isNotBlank() && !folderName.contains('/'),
                     onClick = {
                         val target = listOf(currentRemotePath, folderName.trim())
                             .filter { it.isNotEmpty() }
@@ -1577,7 +1633,7 @@ internal fun RcloneScreen(
                 },
                 confirmButton = {
                     TextButton(
-                        enabled = newName.isNotBlank() && newName.trim() != entry.name,
+                        enabled = newName.isNotBlank() && !newName.contains('/') && newName.trim() != entry.name,
                         onClick = {
                             val parent = entry.path.substringBeforeLast('/', "")
                             val dstPath = listOf(parent, newName.trim()).filter { it.isNotEmpty() }.joinToString("/")
@@ -2396,8 +2452,9 @@ private fun RcloneRemoteDetailsScreen(
     var about by remember(remote) { mutableStateOf<RcloneAbout?>(null) }
     var loadingAbout by remember(remote) { mutableStateOf(true) }
     var aboutError by remember(remote) { mutableStateOf<String?>(null) }
+    var refreshNonce by remember(remote) { mutableStateOf(0) }
 
-    LaunchedEffect(remote) {
+    LaunchedEffect(remote, refreshNonce) {
         loadingAbout = true
         aboutError = null
         RcloneEngine.about(context, remote.name)
@@ -2440,11 +2497,30 @@ private fun RcloneRemoteDetailsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("Storage Quota", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(providerIconFor(remote.type), contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Storage Quota", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (!loadingAbout) {
+                            IconButton(
+                                onClick = { refreshNonce += 1 },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Refresh,
+                                    contentDescription = "Refresh quota",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                     when {
                         loadingAbout -> {
@@ -2605,6 +2681,14 @@ private fun RcloneEditTaskScreen(
         )
     }
 
+    val hasTaskChanges = existingTask == null ||
+        title.trim() != existingTask.title.trim() ||
+        selectedRemote.trim() != existingTask.remoteName.trim() ||
+        RcloneEngine.normalizeSubPath(remotePath) != RcloneEngine.normalizeSubPath(existingTask.remotePath) ||
+        localPath.trim() != existingTask.localPath.trim() ||
+        mode != existingTask.mode ||
+        (if (mode == RcloneTransferMode.BISYNC) RcloneTaskDirection.BIDIRECTIONAL else direction) != existingTask.direction ||
+        (mode == RcloneTransferMode.BISYNC && bisyncResync) != existingTask.bisyncResync
     val canSave = selectedRemote.isNotBlank() && localPath.isNotBlank()
 
     Scaffold(
@@ -2620,34 +2704,64 @@ private fun RcloneEditTaskScreen(
             )
         },
         bottomBar = {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedButton(
-                    enabled = canSave,
-                    onClick = { onSave(buildTask(), false) },
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.weight(1f).height(50.dp)
-                ) {
-                    Text("Save")
+                if (remotes.isEmpty()) {
+                    Text(
+                        text = "Add a remote first to create a sync task.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (localPath.isBlank()) {
+                    Text(
+                        text = "Enter a local folder path to continue.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Button(
-                    enabled = canSave,
-                    onClick = { onSave(buildTask(), true) },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                    ),
-                    modifier = Modifier.weight(1f).height(50.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Save & Run")
+                    OutlinedButton(
+                        enabled = canSave && hasTaskChanges,
+                        onClick = { onSave(buildTask(), false) },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.weight(1f).height(50.dp)
+                    ) {
+                        Text(
+                            when {
+                                existingTask == null -> "Save"
+                                hasTaskChanges -> "Save Changes"
+                                else -> "No Changes"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        enabled = canSave,
+                        onClick = { onSave(buildTask(), true) },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        ),
+                        modifier = Modifier.weight(1f).height(50.dp)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (existingTask != null && !hasTaskChanges) "Run Task" else "Save & Run",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

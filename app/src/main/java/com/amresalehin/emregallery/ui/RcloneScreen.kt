@@ -34,10 +34,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -119,6 +122,10 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -135,6 +142,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.files.FileEntry
+import com.amresalehin.emregallery.files.FileExplorerEngine
+import com.amresalehin.emregallery.files.FileExplorerHardening
+import com.amresalehin.emregallery.files.FileOpenStrategy
 import com.amresalehin.emregallery.rclone.RcloneAbout
 import com.amresalehin.emregallery.rclone.RcloneActiveTransfer
 import com.amresalehin.emregallery.rclone.RcloneConfigStep
@@ -198,6 +209,7 @@ private sealed interface RcloneRoute {
 internal fun RcloneScreen(
     localStorageRoot: String,
     onOpenMediaInViewer: (MediaItem, List<MediaItem>) -> Unit,
+    onOpenFileInViewer: (FileEntry, FileViewerMode) -> Unit,
     onMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -216,7 +228,9 @@ internal fun RcloneScreen(
     var isLoading by remember { mutableStateOf(true) }
     var isRefreshingDirectory by remember { mutableStateOf(false) }
     var directoryLoadJob by remember { mutableStateOf<Job?>(null) }
+    var prefetchJob by remember { mutableStateOf<Job?>(null) }
     var prewarmJob by remember { mutableStateOf<Job?>(null) }
+    var openingFileName by remember { mutableStateOf<String?>(null) }
 
     // Remote browser state
     var entries by remember { mutableStateOf<List<RcloneEntry>>(emptyList()) }
@@ -293,13 +307,26 @@ internal fun RcloneScreen(
         browserFabExpanded = false
 
         directoryLoadJob?.cancel()
+        prefetchJob?.cancel()
 
-        val cached = if (!forceRefresh) RcloneEngine.getCachedEntries(remote.name, cleanPath) else null
-        if (cached != null) {
-            entries = cached.entries
+        fun scheduleSubdirPrefetch(loaded: List<RcloneEntry>) {
+            prefetchJob?.cancel()
+            if (loaded.any { it.isDir }) {
+                prefetchJob = scope.launch(Dispatchers.IO) {
+                    RcloneEngine.prefetchSubdirectories(context, remote.name, loaded)
+                }
+            }
+        }
+
+        val wantModTime = sortOrder == RcloneSortOrder.MODIFIED_DESC
+        val memCached = if (!forceRefresh) RcloneEngine.getCachedEntries(remote.name, cleanPath) else null
+        val memSatisfiesSort = memCached != null && (!wantModTime || memCached.entries.none { !it.isDir && it.modTime.isBlank() })
+        if (memCached != null) {
+            entries = memCached.entries
             isLoading = false
-            if (cached.isFresh) {
+            if (memCached.isFresh && memSatisfiesSort) {
                 isRefreshingDirectory = false
+                scheduleSubdirPrefetch(memCached.entries)
                 return
             }
             isRefreshingDirectory = true
@@ -314,13 +341,35 @@ internal fun RcloneScreen(
 
         directoryLoadJob = scope.launch {
             try {
+                var effectiveCached = memCached
+                if (!forceRefresh && effectiveCached == null) {
+                    val diskCached = withContext(Dispatchers.IO) {
+                        RcloneEngine.getCachedEntries(remote.name, cleanPath, context)
+                    }
+                    if (diskCached != null) {
+                        effectiveCached = diskCached
+                        entries = diskCached.entries
+                        isLoading = false
+                        val diskSatisfiesSort = !wantModTime || diskCached.entries.none { !it.isDir && it.modTime.isBlank() }
+                        if (diskCached.isFresh && diskSatisfiesSort) {
+                            isRefreshingDirectory = false
+                            scheduleSubdirPrefetch(diskCached.entries)
+                            return@launch
+                        }
+                        isRefreshingDirectory = true
+                    }
+                }
                 RcloneEngine.listEntries(
                     context = context,
                     remoteName = remote.name,
                     remotePath = cleanPath,
-                    forceRefresh = forceRefresh || cached != null
+                    forceRefresh = forceRefresh || effectiveCached != null,
+                    includeModTime = wantModTime
                 )
-                    .onSuccess { entries = it }
+                    .onSuccess { loaded ->
+                        entries = loaded
+                        scheduleSubdirPrefetch(loaded)
+                    }
                     .onFailure { onMessage(it.message ?: "Failed to list ${remote.name}:/$cleanPath") }
             } finally {
                 isLoading = false
@@ -369,15 +418,71 @@ internal fun RcloneScreen(
         scope.launch {
             RcloneServeManager.ensureHttpServer(context, remote.name)
                 .onSuccess { server ->
-                    val siblingMedia = entries
-                        .filter { it.isStreamableMedia }
-                        .map { RcloneServeManager.toStreamMediaItem(server, it) }
-                    val targetItem = RcloneServeManager.toStreamMediaItem(server, target)
-                    val list = if (siblingMedia.any { it.uri == targetItem.uri }) siblingMedia else listOf(targetItem)
+                    val currentEntries = entries
+                    val (targetItem, list) = withContext(Dispatchers.Default) {
+                        val allMedia = currentEntries.filter { it.isStreamableMedia }
+                        val targetIdx = allMedia.indexOfFirst { it.path == target.path }
+                        val windowed = if (allMedia.size > 200 && targetIdx >= 0) {
+                            val start = (targetIdx - 100).coerceAtLeast(0)
+                            val end = (start + 200).coerceAtMost(allMedia.size)
+                            allMedia.subList(start, end)
+                        } else {
+                            allMedia.take(200)
+                        }
+                        val mapped = windowed.map { RcloneServeManager.toStreamMediaItem(server, it) }
+                        val item = RcloneServeManager.toStreamMediaItem(server, target)
+                        val finalList = if (mapped.any { it.uri == item.uri }) mapped else listOf(item)
+                        item to finalList
+                    }
                     onOpenMediaInViewer(targetItem, list)
                 }
                 .onFailure { err ->
                     onMessage(err.message ?: "Failed to start local stream")
+                }
+        }
+    }
+
+    fun openRemoteFile(remote: RcloneRemote, entry: RcloneEntry, forceExternal: Boolean = false) {
+        if (entry.isDir) {
+            loadRemoteDirectory(remote, entry.path)
+            return
+        }
+        if (entry.isStreamableMedia && !forceExternal) {
+            streamRemoteMedia(remote, entry)
+            return
+        }
+        scope.launch {
+            openingFileName = entry.name
+            val cachedFileRes = RcloneEngine.openRemoteFileToPreviewCache(context, remote.name, entry)
+            openingFileName = null
+            cachedFileRes
+                .onSuccess { file ->
+                    val fileEntry = withContext(Dispatchers.IO) {
+                        FileExplorerEngine.toFileEntry(file)
+                    }
+                    if (forceExternal) {
+                        if (!FileExplorerEngine.openWithSystemApp(context, fileEntry)) {
+                            onMessage("No app found to open ${entry.name}")
+                        }
+                        return@onSuccess
+                    }
+                    when (FileExplorerHardening.resolveOpenStrategy(fileEntry)) {
+                        FileOpenStrategy.GALLERY_VIEWER -> streamRemoteMedia(remote, entry)
+                        FileOpenStrategy.PDF_VIEWER,
+                        FileOpenStrategy.GANDER_VIEWER -> onOpenFileInViewer(fileEntry, FileViewerMode.DOCUMENT)
+                        FileOpenStrategy.AUDIO_PLAYER -> onOpenFileInViewer(fileEntry, FileViewerMode.AUDIO)
+                        FileOpenStrategy.ZIP_BROWSER -> onOpenFileInViewer(fileEntry, FileViewerMode.ZIP)
+                        FileOpenStrategy.APK_INSPECTOR -> onOpenFileInViewer(fileEntry, FileViewerMode.APK)
+                        FileOpenStrategy.TEXT_EDITOR -> onOpenFileInViewer(fileEntry, FileViewerMode.TEXT)
+                        FileOpenStrategy.HEX_OR_EXTERNAL -> {
+                            if (!FileExplorerEngine.openWithSystemApp(context, fileEntry)) {
+                                onOpenFileInViewer(fileEntry, FileViewerMode.HEX)
+                            }
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    onMessage(err.message ?: "Failed to open ${entry.name}")
                 }
         }
     }
@@ -706,6 +811,12 @@ internal fun RcloneScreen(
                                             onClick = {
                                                 sortOrder = order
                                                 showSortMenu = false
+                                                if (order == RcloneSortOrder.MODIFIED_DESC &&
+                                                    activeRemote != null &&
+                                                    entries.any { !it.isDir && it.modTime.isBlank() }
+                                                ) {
+                                                    loadRemoteDirectory(activeRemote, currentRemotePath, forceRefresh = true)
+                                                }
                                             }
                                         )
                                     }
@@ -897,24 +1008,38 @@ internal fun RcloneScreen(
                         currentPath = currentRemotePath,
                         onNavigate = { targetPath -> loadRemoteDirectory(activeRemote, targetPath) }
                     )
-                    if (isRefreshingDirectory) {
+                    if (isRefreshingDirectory || openingFileName != null) {
                         LinearProgressIndicator(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(2.dp)
                         )
                     }
+                    openingFileName?.let { fileName ->
+                        Text(
+                            text = "Opening $fileName…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
 
                     val filteredSorted = remember(entries, searchQuery, sortOrder) {
-                        val q = searchQuery.trim().lowercase(Locale.ROOT)
-                        val base = if (q.isEmpty()) entries else entries.filter { it.name.lowercase(Locale.ROOT).contains(q) }
-                        val comparator = when (sortOrder) {
-                            RcloneSortOrder.NAME_ASC -> compareByDescending<RcloneEntry> { it.isDir }.thenBy { it.name.lowercase(Locale.ROOT) }
-                            RcloneSortOrder.NAME_DESC -> compareByDescending<RcloneEntry> { it.isDir }.thenByDescending { it.name.lowercase(Locale.ROOT) }
-                            RcloneSortOrder.SIZE_DESC -> compareByDescending<RcloneEntry> { it.isDir }.thenByDescending { it.size }
-                            RcloneSortOrder.MODIFIED_DESC -> compareByDescending<RcloneEntry> { it.isDir }.thenByDescending { it.modTime }
+                        val q = searchQuery.trim()
+                        if (q.isEmpty() && sortOrder == RcloneSortOrder.NAME_ASC) {
+                            entries
+                        } else {
+                            val base = if (q.isEmpty()) entries else entries.filter { it.name.contains(q, ignoreCase = true) }
+                            val comparator = when (sortOrder) {
+                                RcloneSortOrder.NAME_ASC -> compareByDescending<RcloneEntry> { it.isDir }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+                                RcloneSortOrder.NAME_DESC -> compareByDescending<RcloneEntry> { it.isDir }.thenByDescending(String.CASE_INSENSITIVE_ORDER) { it.name }
+                                RcloneSortOrder.SIZE_DESC -> compareByDescending<RcloneEntry> { it.isDir }.thenByDescending { it.size }
+                                RcloneSortOrder.MODIFIED_DESC -> compareByDescending<RcloneEntry> { it.isDir }.thenByDescending { it.modTime }
+                            }
+                            base.sortedWith(comparator)
                         }
-                        base.sortedWith(comparator)
                     }
 
                     fun toggleSelection(entry: RcloneEntry) {
@@ -948,41 +1073,78 @@ internal fun RcloneScreen(
                                 )
                             }
                         }
-                    } else if (isGridView) {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(filteredSorted, key = { "${it.isDir}:${it.path}" }) { entry ->
-                                val selected = entry.path in selectedEntryPaths
-                                RcloneEntryGridCard(
-                                    entry = entry,
-                                    selected = selected,
-                                    inSelectionMode = inSelectionMode,
-                                    onClick = {
-                                        if (inSelectionMode) {
-                                            toggleSelection(entry)
-                                        } else when {
-                                            entry.isDir -> loadRemoteDirectory(activeRemote, entry.path)
-                                            entry.isStreamableMedia -> streamRemoteMedia(activeRemote, entry)
-                                            else -> propertiesSheetEntry = entry
-                                        }
-                                    },
-                                    onLongClick = { toggleSelection(entry) },
-                                    onMore = { propertiesSheetEntry = entry }
-                                )
-                            }
-                        }
                     } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(filteredSorted, key = { "${it.isDir}:${it.path}" }) { entry ->
+                        val gridState = remember(activeRemote.name, currentRemotePath) { LazyGridState() }
+                        val listState = remember(activeRemote.name, currentRemotePath) { LazyListState() }
+
+                        LaunchedEffect(activeRemote.name, currentRemotePath, isGridView, filteredSorted) {
+                            if (filteredSorted.none { it.isDir }) return@LaunchedEffect
+                            snapshotFlow {
+                                val visible = if (isGridView) {
+                                    gridState.layoutInfo.visibleItemsInfo.map { it.index }
+                                } else {
+                                    listState.layoutInfo.visibleItemsInfo.map { it.index }
+                                }
+                                val first = visible.minOrNull() ?: 0
+                                val last = visible.maxOrNull() ?: (minOf(filteredSorted.size, 8) - 1)
+                                first to last
+                            }
+                                .distinctUntilChanged()
+                                .collectLatest { (first, last) ->
+                                    delay(180L)
+                                    val start = first.coerceIn(0, filteredSorted.lastIndex)
+                                    val end = minOf(filteredSorted.lastIndex, last + 4)
+                                    if (start <= end) {
+                                        val windowDirs = filteredSorted.subList(start, end + 1)
+                                            .filter { it.isDir }
+                                        if (windowDirs.isNotEmpty()) {
+                                            RcloneEngine.prefetchSubdirectories(
+                                                context = context,
+                                                remoteName = activeRemote.name,
+                                                entries = windowDirs,
+                                                maxDirs = 8,
+                                                concurrency = 3
+                                            )
+                                        }
+                                    }
+                                }
+                        }
+
+                        if (isGridView) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(2),
+                                state = gridState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                itemsIndexed(filteredSorted, key = { index, it -> "${it.isDir}:${it.path}:$index" }) { _, entry ->
+                                    val selected = entry.path in selectedEntryPaths
+                                    RcloneEntryGridCard(
+                                        entry = entry,
+                                        selected = selected,
+                                        inSelectionMode = inSelectionMode,
+                                        onClick = {
+                                            if (inSelectionMode) {
+                                                toggleSelection(entry)
+                                            } else {
+                                                openRemoteFile(activeRemote, entry)
+                                            }
+                                        },
+                                        onLongClick = { toggleSelection(entry) },
+                                        onMore = { propertiesSheetEntry = entry }
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                            itemsIndexed(filteredSorted, key = { index, it -> "${it.isDir}:${it.path}:$index" }) { _, entry ->
                                 val selected = entry.path in selectedEntryPaths
                                 RcloneEntryRow(
                                     entry = entry,
@@ -991,10 +1153,8 @@ internal fun RcloneScreen(
                                     onClick = {
                                         if (inSelectionMode) {
                                             toggleSelection(entry)
-                                        } else when {
-                                            entry.isDir -> loadRemoteDirectory(activeRemote, entry.path)
-                                            entry.isStreamableMedia -> streamRemoteMedia(activeRemote, entry)
-                                            else -> propertiesSheetEntry = entry
+                                        } else {
+                                            openRemoteFile(activeRemote, entry)
                                         }
                                     },
                                     onLongClick = { toggleSelection(entry) },
@@ -1004,6 +1164,7 @@ internal fun RcloneScreen(
                                     onMore = { propertiesSheetEntry = entry }
                                 )
                             }
+                        }
                         }
                     }
                 }
@@ -1600,10 +1761,17 @@ internal fun RcloneScreen(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
-                    if (entry.isStreamableMedia) {
-                        RcloneSheetActionRow("Stream in viewer", Icons.Default.PlayCircle) {
+                    if (!entry.isDir) {
+                        RcloneSheetActionRow(
+                            label = if (entry.isStreamableMedia) "Stream in viewer" else "Open directly",
+                            icon = if (entry.isStreamableMedia) Icons.Default.PlayCircle else Icons.Default.Visibility
+                        ) {
                             propertiesSheetEntry = null
-                            streamRemoteMedia(remote, entry)
+                            openRemoteFile(remote, entry, forceExternal = false)
+                        }
+                        RcloneSheetActionRow("Open with another app", Icons.Default.Language) {
+                            propertiesSheetEntry = null
+                            openRemoteFile(remote, entry, forceExternal = true)
                         }
                     }
                     if (!entry.isDir) {

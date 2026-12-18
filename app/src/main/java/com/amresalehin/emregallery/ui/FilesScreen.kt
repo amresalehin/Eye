@@ -1760,6 +1760,7 @@ fun FilesScreen(
                 RcloneScreen(
                     localStorageRoot = toolScanRoot,
                     onOpenMediaInViewer = onOpenMediaInViewer,
+                    onOpenFileInViewer = onOpenFileInViewer,
                     onMessage = onShowMessage,
                     onBack = { activeToolScreen = null }
                 )

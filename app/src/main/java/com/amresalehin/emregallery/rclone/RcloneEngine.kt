@@ -2,21 +2,38 @@ package com.amresalehin.emregallery.rclone
 
 import android.content.Context
 import android.net.Uri
+import android.util.JsonReader
+import android.util.JsonToken
+import android.util.JsonWriter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -72,9 +89,14 @@ object RcloneEngine {
             .apply()
     }
 
-    private const val DIR_CACHE_FRESH_TTL_MS = 120_000L
-    private const val DIR_CACHE_STALE_TTL_MS = 600_000L
+    private const val DIR_CACHE_FRESH_TTL_MS = 300_000L // 5 min (matches rclone VFS --dir-cache-time)
+    private const val DIR_CACHE_STALE_TTL_MS = 1_800_000L // 30 min (matches FsCacheExpireDuration)
+    private const val DIR_CACHE_DISK_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
     private const val MAX_CACHED_DIRS = 128
+    private const val MAX_DISK_CACHED_DIRS = 160
+    private const val OPEN_CACHE_MAX_BYTES = 150L * 1024L * 1024L
+
+    private val diskCacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private data class DirCacheKey(
         val remoteName: String,
@@ -103,49 +125,320 @@ object RcloneEngine {
             path = normalizeSubPath(remotePath)
         )
 
-    fun getCachedEntries(remoteName: String, remotePath: String = ""): CachedDirectorySnapshot? {
-        val key = cacheKey(remoteName, remotePath)
-        val cached = directoryCache[key] ?: return null
-        val ageMs = System.currentTimeMillis() - cached.fetchedAtMs
-        if (ageMs > DIR_CACHE_STALE_TTL_MS) {
-            directoryCache.remove(key, cached)
-            return null
+    private fun sha256Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) {
+            sb.append(Character.forDigit((b.toInt() shr 4) and 0xF, 16))
+            sb.append(Character.forDigit(b.toInt() and 0xF, 16))
         }
-        return CachedDirectorySnapshot(
-            entries = cached.entries,
-            isFresh = ageMs <= DIR_CACHE_FRESH_TTL_MS
-        )
+        return sb.toString()
     }
 
-    fun invalidateDirectoryCache(remoteName: String? = null, remotePath: String? = null) {
+    private fun dirCacheRoot(context: Context): File {
+        val appContext = context.applicationContext ?: context
+        return File(appContext.cacheDir, "rclone/dir_cache").apply { mkdirs() }
+    }
+
+    private fun dirCacheFile(context: Context, key: DirCacheKey): File {
+        val safeRemote = key.remoteName.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        val hash = sha256Hex("${key.remoteName}|${key.path}").take(24)
+        return File(dirCacheRoot(context), "${safeRemote}__${hash}.json")
+    }
+
+    private fun readDiskDirCache(context: Context, key: DirCacheKey): CachedDirEntries? {
+        val file = dirCacheFile(context, key)
+        if (!file.isFile) return null
+        return runCatching {
+            var fetchedAt = 0L
+            val parsed = ArrayList<RcloneEntry>()
+            JsonReader(InputStreamReader(BufferedInputStream(FileInputStream(file), 16 * 1024), Charsets.UTF_8)).use { reader ->
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "fetchedAtMs" -> fetchedAt = reader.nextLong()
+                        "entries" -> {
+                            reader.beginArray()
+                            while (reader.hasNext()) {
+                                var p = ""
+                                var n = ""
+                                var sz = -1L
+                                var mime = ""
+                                var mod = ""
+                                var dir = false
+                                reader.beginObject()
+                                while (reader.hasNext()) {
+                                    when (reader.nextName()) {
+                                        "p" -> p = nextSafeString(reader)
+                                        "n" -> n = nextSafeString(reader)
+                                        "s" -> sz = nextSafeLong(reader, -1L)
+                                        "m" -> mime = nextSafeString(reader)
+                                        "t" -> mod = nextSafeString(reader)
+                                        "d" -> dir = nextSafeBoolean(reader, false)
+                                        else -> reader.skipValue()
+                                    }
+                                }
+                                reader.endObject()
+                                if (n.isNotBlank()) {
+                                    parsed.add(RcloneEntry(p, n, sz, mime, mod, dir))
+                                }
+                            }
+                            reader.endArray()
+                        }
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+            }
+            if (fetchedAt <= 0L) fetchedAt = file.lastModified()
+            val ageMs = System.currentTimeMillis() - fetchedAt
+            if (ageMs > DIR_CACHE_DISK_MAX_AGE_MS) {
+                runCatching { file.delete() }
+                null
+            } else {
+                CachedDirEntries(entries = parsed, fetchedAtMs = fetchedAt)
+            }
+        }.getOrNull()
+    }
+
+    private fun writeDiskDirCache(context: Context, key: DirCacheKey, cached: CachedDirEntries) {
+        runCatching {
+            val root = dirCacheRoot(context)
+            val target = dirCacheFile(context, key)
+            val tmp = File(root, "${target.name}.tmp")
+            JsonWriter(OutputStreamWriter(BufferedOutputStream(FileOutputStream(tmp), 16 * 1024), Charsets.UTF_8)).use { writer ->
+                writer.beginObject()
+                writer.name("fetchedAtMs").value(cached.fetchedAtMs)
+                writer.name("entries")
+                writer.beginArray()
+                for (entry in cached.entries) {
+                    writer.beginObject()
+                    writer.name("p").value(entry.path)
+                    writer.name("n").value(entry.name)
+                    writer.name("s").value(entry.size)
+                    writer.name("m").value(entry.mimeType)
+                    writer.name("t").value(entry.modTime)
+                    writer.name("d").value(entry.isDir)
+                    writer.endObject()
+                }
+                writer.endArray()
+                writer.endObject()
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            val files = root.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            if (files != null && files.size > MAX_DISK_CACHED_DIRS) {
+                files.sortedBy { it.lastModified() }
+                    .take(files.size - MAX_DISK_CACHED_DIRS)
+                    .forEach { runCatching { it.delete() } }
+            }
+        }
+    }
+
+    @JvmOverloads
+    fun getCachedEntries(
+        remoteName: String,
+        remotePath: String = "",
+        context: Context? = null
+    ): CachedDirectorySnapshot? {
+        val key = cacheKey(remoteName, remotePath)
+        val inMemory = directoryCache[key]
+        if (inMemory != null) {
+            val ageMs = System.currentTimeMillis() - inMemory.fetchedAtMs
+            if (ageMs <= DIR_CACHE_STALE_TTL_MS) {
+                return CachedDirectorySnapshot(
+                    entries = inMemory.entries,
+                    isFresh = ageMs <= DIR_CACHE_FRESH_TTL_MS
+                )
+            }
+            directoryCache.remove(key, inMemory)
+        }
+        if (context != null) {
+            val fromDisk = readDiskDirCache(context, key)
+            if (fromDisk != null) {
+                directoryCache[key] = fromDisk
+                val ageMs = System.currentTimeMillis() - fromDisk.fetchedAtMs
+                return CachedDirectorySnapshot(
+                    entries = fromDisk.entries,
+                    isFresh = ageMs <= DIR_CACHE_FRESH_TTL_MS
+                )
+            }
+        }
+        return null
+    }
+
+    @JvmOverloads
+    fun invalidateDirectoryCache(
+        remoteName: String? = null,
+        remotePath: String? = null,
+        context: Context? = null
+    ) {
         if (remoteName.isNullOrBlank()) {
             directoryCache.clear()
+            if (context != null) {
+                runCatching { dirCacheRoot(context).listFiles()?.forEach { it.delete() } }
+            }
             return
         }
         val cleanRemote = remoteName.trim().removeSuffix(":")
         if (remotePath == null) {
             directoryCache.keys.removeAll { it.remoteName == cleanRemote }
+            if (context != null) {
+                val safePrefix = cleanRemote.replace(Regex("[^A-Za-z0-9_.-]"), "_") + "__"
+                runCatching {
+                    dirCacheRoot(context).listFiles()?.forEach { f ->
+                        if (f.name.startsWith(safePrefix)) f.delete()
+                    }
+                }
+            }
         } else {
-            directoryCache.remove(DirCacheKey(cleanRemote, normalizeSubPath(remotePath)))
+            val key = DirCacheKey(cleanRemote, normalizeSubPath(remotePath))
+            directoryCache.remove(key)
+            if (context != null) {
+                runCatching { dirCacheFile(context, key).delete() }
+            }
         }
     }
 
-    internal fun clearDirectoryCacheForTests() {
+    internal fun clearDirectoryCacheForTests(context: Context? = null) {
         directoryCache.clear()
         inFlightListings.clear()
+        if (context != null) {
+            runCatching { dirCacheRoot(context).listFiles()?.forEach { it.delete() } }
+        }
     }
 
-    private fun putCachedEntries(key: DirCacheKey, entries: List<RcloneEntry>) {
+    private fun putCachedEntries(context: Context, key: DirCacheKey, entries: List<RcloneEntry>) {
         if (directoryCache.size >= MAX_CACHED_DIRS && !directoryCache.containsKey(key)) {
             val oldest = directoryCache.entries.minByOrNull { it.value.fetchedAtMs }?.key
             if (oldest != null) {
                 directoryCache.remove(oldest)
             }
         }
-        directoryCache[key] = CachedDirEntries(
+        val cached = CachedDirEntries(
             entries = entries,
             fetchedAtMs = System.currentTimeMillis()
         )
+        directoryCache[key] = cached
+        if (RcloneNativeBridge.testTransportOverride != null) {
+            writeDiskDirCache(context, key, cached)
+        } else {
+            val appContext = context.applicationContext ?: context
+            diskCacheScope.launch {
+                writeDiskDirCache(appContext, key, cached)
+            }
+        }
+    }
+
+    /**
+     * Streams a remote file into a managed LRU preview cache (`cacheDir/rclone/open_cache/`)
+     * so non-media files (PDF, Office, audio, text, ZIP, APK, etc.) can be opened directly
+     * without manually downloading them into user storage. Re-opening the same version is instant.
+     */
+    suspend fun openRemoteFileToPreviewCache(
+        context: Context,
+        remoteName: String,
+        entry: RcloneEntry
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val appContext = context.applicationContext ?: context
+            val cleanRemote = remoteName.trim().removeSuffix(":")
+            val cleanPath = normalizeSubPath(entry.path)
+            val cacheRoot = File(appContext.cacheDir, "rclone/open_cache").apply { mkdirs() }
+            val keyHash = sha256Hex("$cleanRemote|$cleanPath|${entry.size}|${entry.modTime}").take(20)
+            val safeName = entry.name.replace(Regex("[/\\:*?"<>|]"), "_").ifBlank { "file" }
+            val entryDir = File(cacheRoot, keyHash).apply { mkdirs() }
+            val targetFile = File(entryDir, safeName)
+
+            if (targetFile.isFile && targetFile.length() > 0L && (entry.size <= 0L || targetFile.length() == entry.size)) {
+                targetFile.setLastModified(System.currentTimeMillis())
+                return@runCatching targetFile
+            }
+
+            val tmpFile = File(entryDir, "$safeName.part")
+            if (tmpFile.exists()) tmpFile.delete()
+
+            var fetched = false
+            val server = RcloneServeManager.ensureHttpServer(appContext, cleanRemote).getOrNull()
+            if (server != null) {
+                val streamUrl = RcloneServeManager.buildStreamUrl(server, cleanPath)
+                fetched = runCatching {
+                    val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 15_000
+                        readTimeout = 60_000
+                        requestMethod = "GET"
+                    }
+                    try {
+                        val code = conn.responseCode
+                        if (code !in 200..299) error("HTTP $code")
+                        BufferedInputStream(conn.inputStream, 32 * 1024).use { input ->
+                            BufferedOutputStream(FileOutputStream(tmpFile), 32 * 1024).use { output ->
+                                val buf = ByteArray(32 * 1024)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    output.write(buf, 0, n)
+                                }
+                            }
+                        }
+                        true
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.getOrDefault(false)
+            }
+
+            if (!fetched) {
+                val copyRes = copyFile(
+                    context = appContext,
+                    srcFs = normalizeRemoteFs(cleanRemote),
+                    srcRemote = cleanPath,
+                    dstFs = entryDir.absolutePath,
+                    dstRemote = tmpFile.name,
+                    async = false
+                )
+                if (copyRes.isFailure) {
+                    tmpFile.delete()
+                    throw copyRes.exceptionOrNull() ?: IllegalStateException("Failed to open ${entry.name}")
+                }
+            }
+
+            if (!tmpFile.isFile) {
+                error("Could not retrieve ${entry.name}")
+            }
+            if (!tmpFile.renameTo(targetFile)) {
+                tmpFile.copyTo(targetFile, overwrite = true)
+                tmpFile.delete()
+            }
+            targetFile.setLastModified(System.currentTimeMillis())
+            pruneOpenPreviewCache(cacheRoot, keepFile = targetFile)
+            targetFile
+        }
+    }
+
+    private fun pruneOpenPreviewCache(cacheRoot: File, keepFile: File) {
+        runCatching {
+            val allFiles = cacheRoot.walkTopDown()
+                .filter { it.isFile && !it.name.endsWith(".part") }
+                .toList()
+            var totalBytes = allFiles.sumOf { it.length() }
+            if (totalBytes <= OPEN_CACHE_MAX_BYTES) return@runCatching
+            for (f in allFiles.sortedBy { it.lastModified() }) {
+                if (totalBytes <= OPEN_CACHE_MAX_BYTES) break
+                if (f.absolutePath == keepFile.absolutePath) continue
+                val len = f.length()
+                if (f.delete()) {
+                    totalBytes -= len
+                    f.parentFile?.let { parent ->
+                        if (parent != cacheRoot && parent.listFiles().isNullOrEmpty()) {
+                            parent.delete()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -162,7 +455,7 @@ object RcloneEngine {
         coroutineScope {
             targets.map { remote ->
                 async {
-                    val existing = getCachedEntries(remote.name, "")
+                    val existing = getCachedEntries(remote.name, "", context)
                     if (existing == null || !existing.isFresh) {
                         try {
                             listEntries(context, remote.name, "", forceRefresh = false)
@@ -170,6 +463,48 @@ object RcloneEngine {
                             throw ce
                         } catch (_: Throwable) {
                             // Best-effort background warmup; ignore offline/auth errors silently
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    /**
+     * Prefetches the first visible child folders of the current directory in the background
+     * (bounded concurrency) so tapping into a subfolder resolves instantly from cache or
+     * attaches to an already in-flight listing request.
+     */
+    suspend fun prefetchSubdirectories(
+        context: Context,
+        remoteName: String,
+        entries: List<RcloneEntry>,
+        maxDirs: Int = 6,
+        concurrency: Int = 3
+    ) = withContext(Dispatchers.IO) {
+        if (entries.isEmpty() || !isAvailable(context)) return@withContext
+        val cleanRemote = remoteName.trim().removeSuffix(":")
+        val subDirs = entries
+            .asSequence()
+            .filter { it.isDir && it.path.isNotBlank() }
+            .take(maxDirs.coerceAtLeast(1))
+            .toList()
+        if (subDirs.isEmpty()) return@withContext
+        val gate = Semaphore(concurrency.coerceAtLeast(1))
+        coroutineScope {
+            subDirs.map { dir ->
+                async {
+                    val cleanSub = normalizeSubPath(dir.path)
+                    val existing = getCachedEntries(cleanRemote, cleanSub, context)
+                    if (existing == null || !existing.isFresh) {
+                        gate.withPermit {
+                            try {
+                                listEntries(context, cleanRemote, cleanSub, forceRefresh = false)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                // Best-effort lookahead; ignore network/auth errors silently
+                            }
                         }
                     }
                 }
@@ -720,8 +1055,8 @@ object RcloneEngine {
         }
         val res = RcloneNativeBridge.rpc(context, "operations/movefile", payload.toString())
         return if (res.isSuccess) {
-            invalidateDirectoryCache(srcFs, normalizeSubPath(srcRemote).substringBeforeLast('/', ""))
-            invalidateDirectoryCache(dstFs, normalizeSubPath(dstRemote).substringBeforeLast('/', ""))
+            invalidateDirectoryCache(srcFs, normalizeSubPath(srcRemote).substringBeforeLast('/', ""), context)
+            invalidateDirectoryCache(dstFs, normalizeSubPath(dstRemote).substringBeforeLast('/', ""), context)
             Result.success(Unit)
         } else {
             Result.failure(IllegalStateException(extractErrorMessage(res)))
@@ -807,7 +1142,7 @@ object RcloneEngine {
         val payload = JSONObject().put("name", name.trim())
         val res = RcloneNativeBridge.rpc(context, "config/delete", payload.toString())
         return if (res.isSuccess) {
-            invalidateDirectoryCache(name)
+            invalidateDirectoryCache(name, context = context)
             Result.success(Unit)
         } else {
             Result.failure(IllegalStateException(extractErrorMessage(res)))
@@ -818,12 +1153,13 @@ object RcloneEngine {
         context: Context,
         remoteName: String,
         remotePath: String = "",
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        includeModTime: Boolean = false
     ): Result<List<RcloneEntry>> {
         val key = cacheKey(remoteName, remotePath)
         if (!forceRefresh) {
             val cached = getCachedEntries(key.remoteName, key.path)
-            if (cached != null && cached.isFresh) {
+            if (cached != null && cached.isFresh && (!includeModTime || cached.entries.none { !it.isDir && it.modTime.isBlank() })) {
                 return Result.success(cached.entries)
             }
             inFlightListings[key]?.let { existing ->
@@ -840,16 +1176,26 @@ object RcloneEngine {
         }
 
         val result = try {
+            // Fast listing options matching official rclone GUI / RC best practices:
+            // - recurse=false keeps single-directory scope explicit
+            // - noMimeType=true skips per-entry fs.MimeType() lookups (extension detection handles media/files)
+            // - noModTime=true (default) eliminates per-object HEAD/STAT round-trips on S3/B2/WebDAV/HTTP/SFTP
+            val opt = JSONObject().apply {
+                put("recurse", false)
+                put("noMimeType", true)
+                put("noModTime", !includeModTime)
+            }
             val payload = JSONObject().apply {
                 put("fs", normalizeRemoteFs(key.remoteName))
                 put("remote", key.path)
+                put("opt", opt)
             }
-            val res = RcloneNativeBridge.rpc(context, "operations/list", payload.toString())
+            val res = RcloneNativeBridge.rpcBytes(context, "operations/list", payload.toString())
             if (!res.isSuccess) {
-                Result.failure(IllegalStateException(extractErrorMessage(res)))
+                Result.failure(IllegalStateException(extractErrorMessage(RcloneRpcResult(res.status, res.outputString()))))
             } else {
-                val parsed = withContext(Dispatchers.Default) { parseEntries(res.output) }
-                putCachedEntries(key, parsed)
+                val parsed = withContext(Dispatchers.Default) { parseEntries(res.outputBytes) }
+                putCachedEntries(context, key, parsed)
                 Result.success(parsed)
             }
         } catch (ce: CancellationException) {
@@ -869,26 +1215,110 @@ object RcloneEngine {
         return result
     }
 
-    internal fun parseEntries(json: String): List<RcloneEntry> {
-        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
-        val arr = obj.optJSONArray("list") ?: return emptyList()
-        val out = ArrayList<RcloneEntry>(arr.length())
-        for (i in 0 until arr.length()) {
-            val item = arr.optJSONObject(i) ?: continue
-            val name = item.optString("Name").ifBlank { item.optString("Path").substringAfterLast('/') }
-            if (name.isBlank()) continue
-            out.add(
-                RcloneEntry(
-                    path = item.optString("Path"),
-                    name = name,
-                    size = item.optLong("Size", -1L),
-                    mimeType = item.optString("MimeType"),
-                    modTime = item.optString("ModTime"),
-                    isDir = item.optBoolean("IsDir", false)
-                )
-            )
+    private fun nextSafeString(reader: JsonReader): String =
+        when (reader.peek()) {
+            JsonToken.NULL -> {
+                reader.nextNull()
+                ""
+            }
+            JsonToken.STRING -> reader.nextString()
+            JsonToken.NUMBER -> reader.nextString()
+            JsonToken.BOOLEAN -> reader.nextBoolean().toString()
+            else -> {
+                reader.skipValue()
+                ""
+            }
         }
-        return out.sortedWith(compareByDescending<RcloneEntry> { it.isDir }.thenBy { it.name.lowercase() })
+
+    private fun nextSafeLong(reader: JsonReader, defaultValue: Long): Long =
+        when (reader.peek()) {
+            JsonToken.NULL -> {
+                reader.nextNull()
+                defaultValue
+            }
+            JsonToken.NUMBER -> runCatching { reader.nextLong() }.getOrDefault(defaultValue)
+            JsonToken.STRING -> reader.nextString().toLongOrNull() ?: defaultValue
+            else -> {
+                reader.skipValue()
+                defaultValue
+            }
+        }
+
+    private fun nextSafeBoolean(reader: JsonReader, defaultValue: Boolean): Boolean =
+        when (reader.peek()) {
+            JsonToken.NULL -> {
+                reader.nextNull()
+                defaultValue
+            }
+            JsonToken.BOOLEAN -> reader.nextBoolean()
+            JsonToken.STRING -> reader.nextString().equals("true", ignoreCase = true)
+            else -> {
+                reader.skipValue()
+                defaultValue
+            }
+        }
+
+    internal fun parseEntries(json: String): List<RcloneEntry> =
+        parseEntries(json.toByteArray(Charsets.UTF_8))
+
+    internal fun parseEntries(bytes: ByteArray): List<RcloneEntry> {
+        if (bytes.isEmpty()) return emptyList()
+        val out = ArrayList<RcloneEntry>(64)
+        runCatching {
+            JsonReader(InputStreamReader(ByteArrayInputStream(bytes), Charsets.UTF_8)).use { reader ->
+                reader.isLenient = true
+                if (reader.peek() != JsonToken.BEGIN_OBJECT) return emptyList()
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    if (reader.nextName() == "list" && reader.peek() == JsonToken.BEGIN_ARRAY) {
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                                reader.skipValue()
+                                continue
+                            }
+                            var path = ""
+                            var name = ""
+                            var size = -1L
+                            var mimeType = ""
+                            var modTime = ""
+                            var isDir = false
+                            reader.beginObject()
+                            while (reader.hasNext()) {
+                                when (reader.nextName()) {
+                                    "Path" -> path = nextSafeString(reader)
+                                    "Name" -> name = nextSafeString(reader)
+                                    "Size" -> size = nextSafeLong(reader, -1L)
+                                    "MimeType" -> mimeType = nextSafeString(reader)
+                                    "ModTime" -> modTime = nextSafeString(reader)
+                                    "IsDir" -> isDir = nextSafeBoolean(reader, false)
+                                    else -> reader.skipValue()
+                                }
+                            }
+                            reader.endObject()
+                            val resolvedName = name.ifBlank { path.substringAfterLast('/') }
+                            if (resolvedName.isNotBlank()) {
+                                out.add(
+                                    RcloneEntry(
+                                        path = path,
+                                        name = resolvedName,
+                                        size = size,
+                                        mimeType = mimeType,
+                                        modTime = modTime,
+                                        isDir = isDir
+                                    )
+                                )
+                            }
+                        }
+                        reader.endArray()
+                    } else {
+                        reader.skipValue()
+                    }
+                }
+                reader.endObject()
+            }
+        }
+        return out.sortedWith(compareByDescending<RcloneEntry> { it.isDir }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
 
     suspend fun about(context: Context, remoteName: String): Result<RcloneAbout> {
@@ -919,7 +1349,7 @@ object RcloneEngine {
         }
         val res = RcloneNativeBridge.rpc(context, "operations/mkdir", payload.toString())
         return if (res.isSuccess) {
-            invalidateDirectoryCache(remoteName, cleanPath.substringBeforeLast('/', ""))
+            invalidateDirectoryCache(remoteName, cleanPath.substringBeforeLast('/', ""), context)
             Result.success(Unit)
         } else {
             Result.failure(IllegalStateException(extractErrorMessage(res)))
@@ -934,7 +1364,7 @@ object RcloneEngine {
         }
         val res = RcloneNativeBridge.rpc(context, "operations/deletefile", payload.toString())
         return if (res.isSuccess) {
-            invalidateDirectoryCache(remoteName, cleanPath.substringBeforeLast('/', ""))
+            invalidateDirectoryCache(remoteName, cleanPath.substringBeforeLast('/', ""), context)
             Result.success(Unit)
         } else {
             Result.failure(IllegalStateException(extractErrorMessage(res)))
@@ -949,7 +1379,7 @@ object RcloneEngine {
         }
         val res = RcloneNativeBridge.rpc(context, "operations/purge", payload.toString())
         return if (res.isSuccess) {
-            invalidateDirectoryCache(remoteName)
+            invalidateDirectoryCache(remoteName, context = context)
             Result.success(Unit)
         } else {
             Result.failure(IllegalStateException(extractErrorMessage(res)))
@@ -1210,7 +1640,7 @@ object RcloneEngine {
      * without restarting the app.
      */
     suspend fun reloadConfig(context: Context) {
-        invalidateDirectoryCache()
+        invalidateDirectoryCache(context = context)
         val file = RcloneNativeBridge.configFile(context)
         if (!isAvailable(context)) return
         runCatching {

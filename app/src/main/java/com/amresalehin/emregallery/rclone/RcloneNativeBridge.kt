@@ -18,7 +18,9 @@ import java.io.File
  *   `RCLONE_*` environment variables).
  * - Configures global performance defaults (`UseServerModTime`, 30-minute `FsCacheExpireDuration`)
  *   via `options/set` right after `RcloneInitialize()`.
- * - Captures local OAuth browser URLs (`http://127.0.0.1:53682/auth?state=...`) emitted by rclone.
+ * - Uses binary-safe `nativeRpcBytes` returning raw UTF-8 bytes so 4-byte UTF-8 filenames (emojis,
+ *   CJK Ext-B) never trigger ART's `NewStringUTF` Modified-UTF-8 abort, and large directory listings
+ *   can be streamed directly into `JsonReader` without building giant DOM trees.
  * - Falls back gracefully (`isAvailable() == false`) in unit tests or local builds where
  *   `libemre_rclone.so` has not been compiled yet.
  */
@@ -28,7 +30,17 @@ object RcloneNativeBridge {
         fun call(method: String, inputJson: String): RcloneRpcResult
     }
 
+    data class RcloneRpcBytesResult(
+        val status: Int,
+        val outputBytes: ByteArray
+    ) {
+        val isSuccess: Boolean get() = status in 200..299
+        fun outputString(): String =
+            if (outputBytes.isEmpty()) "{}" else String(outputBytes, Charsets.UTF_8).ifBlank { "{}" }
+    }
+
     private const val FS_CACHE_EXPIRE_DURATION_NS = 1_800_000_000_000L // 30 minutes
+    private const val CONNECT_TIMEOUT_NS = 15_000_000_000L // 15 seconds
 
     @Volatile
     private var nativeLoadAttempted = false
@@ -56,6 +68,9 @@ object RcloneNativeBridge {
 
     @JvmStatic
     private external fun nativeConsumeAuthUrl(): String?
+
+    @JvmStatic
+    private external fun nativeRpcBytes(method: String, inputJson: String): ByteArray?
 
     @JvmStatic
     private external fun nativeRpc(method: String, inputJson: String): Array<String>?
@@ -155,18 +170,42 @@ object RcloneNativeBridge {
             // Explicitly bind our persistent rclone.conf path immediately after init so
             // saved remotes are loaded on every fresh launch before the first RPC runs.
             val setPathPayload = JSONObject().put("path", dirs.confFile.absolutePath).toString()
-            runCatching { nativeRpc("config/setpath", setPathPayload) }
+            runCatching { nativeRpcBytes("config/setpath", setPathPayload) }
 
-            // Tune global rclone options for faster mobile cloud browsing:
+            // Tune global rclone options for fast GUI-style cloud browsing:
             // - UseServerModTime avoids per-object HEAD requests on S3/B2/HTTP/Swift listings
-            // - 30-minute FsCacheExpireDuration keeps backend Fs/OAuth/HTTP2 pools warm
-            val perfOptionsPayload = JSONObject().put(
-                "main",
-                JSONObject()
-                    .put("UseServerModTime", true)
-                    .put("FsCacheExpireDuration", FS_CACHE_EXPIRE_DURATION_NS)
-            ).toString()
-            runCatching { nativeRpc("options/set", perfOptionsPayload) }
+            // - 30-minute FsCacheExpireDuration keeps backend Fs/dircache/OAuth/HTTP2 pools warm
+            // - Checkers=16 doubles concurrent directory/stat workers
+            // - UseMmap returns large listing buffers to Android OS immediately
+            // - ConnectTimeout=15s & LowLevelRetries=3 fail fast on dead/flaky endpoints
+            val perfOptions = linkedMapOf<String, Any>(
+                "UseServerModTime" to true,
+                "FsCacheExpireDuration" to FS_CACHE_EXPIRE_DURATION_NS,
+                "Checkers" to 16,
+                "UseMmap" to true,
+                "ConnectTimeout" to CONNECT_TIMEOUT_NS,
+                "LowLevelRetries" to 3
+            )
+            val batchedMain = JSONObject().apply {
+                perfOptions.forEach { (k, v) -> put(k, v) }
+            }
+            val batchedRes = runCatching {
+                nativeRpcBytes("options/set", JSONObject().put("main", batchedMain).toString())
+            }.getOrNull()
+            val batchedOk = batchedRes != null && batchedRes.size >= 4 && (
+                (((batchedRes[0].toInt() and 0xFF) shl 24) or
+                    ((batchedRes[1].toInt() and 0xFF) shl 16) or
+                    ((batchedRes[2].toInt() and 0xFF) shl 8) or
+                    (batchedRes[3].toInt() and 0xFF)) in 200..299
+            )
+            if (!batchedOk) {
+                perfOptions.forEach { (k, v) ->
+                    runCatching {
+                        val single = JSONObject().put("main", JSONObject().put(k, v)).toString()
+                        nativeRpcBytes("options/set", single)
+                    }
+                }
+            }
 
             runtimeInitialized = true
             return true
@@ -179,31 +218,50 @@ object RcloneNativeBridge {
         return runCatching { nativeConsumeAuthUrl() }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
+    suspend fun rpcBytes(
+        context: Context,
+        method: String,
+        inputJson: String = "{}"
+    ): RcloneRpcBytesResult = withContext(Dispatchers.IO) {
+        val override = testTransportOverride
+        if (override != null) {
+            val res = override.call(method, inputJson)
+            return@withContext RcloneRpcBytesResult(
+                status = res.status,
+                outputBytes = res.output.toByteArray(Charsets.UTF_8)
+            )
+        }
+        if (!ensureInitialized(context)) {
+            return@withContext RcloneRpcBytesResult(
+                status = 503,
+                outputBytes = """{"error":"libemre_rclone.so is not loaded in this build"}""".toByteArray(Charsets.UTF_8)
+            )
+        }
+        val packed = runCatching { nativeRpcBytes(method, inputJson) }.getOrNull()
+        if (packed == null || packed.size < 4) {
+            return@withContext RcloneRpcBytesResult(
+                status = 500,
+                outputBytes = """{"error":"nativeRpcBytes returned an empty response"}""".toByteArray(Charsets.UTF_8)
+            )
+        }
+        val status = ((packed[0].toInt() and 0xFF) shl 24) or
+            ((packed[1].toInt() and 0xFF) shl 16) or
+            ((packed[2].toInt() and 0xFF) shl 8) or
+            (packed[3].toInt() and 0xFF)
+        val payload = packed.copyOfRange(4, packed.size)
+        RcloneRpcBytesResult(status = status, outputBytes = payload)
+    }
+
     suspend fun rpc(
         context: Context,
         method: String,
         inputJson: String = "{}"
-    ): RcloneRpcResult = withContext(Dispatchers.IO) {
-        val override = testTransportOverride
-        if (override != null) {
-            return@withContext override.call(method, inputJson)
-        }
-        if (!ensureInitialized(context)) {
-            return@withContext RcloneRpcResult(
-                status = 503,
-                output = """{"error":"libemre_rclone.so is not loaded in this build"}"""
-            )
-        }
-        val raw = runCatching { nativeRpc(method, inputJson) }.getOrNull()
-        if (raw == null || raw.size < 2) {
-            return@withContext RcloneRpcResult(
-                status = 500,
-                output = """{"error":"nativeRpc returned an empty response"}"""
-            )
-        }
-        val status = raw[0].toIntOrNull() ?: 500
-        val output = raw[1].ifBlank { "{}" }
-        RcloneRpcResult(status = status, output = output)
+    ): RcloneRpcResult {
+        val bytesRes = rpcBytes(context, method, inputJson)
+        return RcloneRpcResult(
+            status = bytesRes.status,
+            output = bytesRes.outputString()
+        )
     }
 
     fun shutdown() {

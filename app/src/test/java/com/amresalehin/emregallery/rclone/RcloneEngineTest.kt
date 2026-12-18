@@ -23,7 +23,7 @@ class RcloneEngineTest {
         RcloneNativeBridge.testTransportOverride = null
         RcloneNativeBridge.testAuthUrlProvider = null
         RcloneServeManager.resetForTests()
-        RcloneEngine.clearDirectoryCacheForTests()
+        RcloneEngine.clearDirectoryCacheForTests(RuntimeEnvironment.getApplication())
     }
 
     @Test
@@ -745,5 +745,105 @@ class RcloneEngineTest {
         assertNull(RcloneEngine.getCachedEntries("cloud", ""))
         RcloneEngine.listEntries(ctx, "cloud", "").getOrThrow()
         assertEquals(3, listCalls)
+    }
+
+    @Test
+    fun parseEntries_handlesFourByteEmojiAndLargeListings() {
+        val sb = StringBuilder()
+        sb.append("{\"list\":[")
+        for (i in 0 until 1500) {
+            if (i > 0) sb.append(',')
+            sb.append("{\"Path\":\"Trips/📷_photo_")
+            sb.append(i)
+            sb.append(".jpg\",\"Name\":\"📷_photo_")
+            sb.append(i)
+            sb.append(".jpg\",\"Size\":1024,\"MimeType\":\"image/jpeg\",\"ModTime\":\"2026-12-01T10:00:00Z\",\"IsDir\":false}")
+        }
+        sb.append("]}")
+        val parsed = RcloneEngine.parseEntries(sb.toString().toByteArray(Charsets.UTF_8))
+        assertEquals(1500, parsed.size)
+        assertTrue(parsed.first().name.startsWith("📷_photo_"))
+    }
+
+    @Test
+    fun directoryCache_persistsToDiskAcrossFreshLaunchAndInvalidates() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, _ ->
+            when (method) {
+                "operations/list" -> RcloneRpcResult(
+                    200,
+                    """{"list":[{"Path":"Docs/report.pdf","Name":"report.pdf","Size":4096,"MimeType":"application/pdf","ModTime":"2026-12-10T10:00:00Z","IsDir":false}]}"""
+                )
+                else -> RcloneRpcResult(404, """{"error":"unexpected: $method"}""")
+            }
+        }
+
+        val fetched = RcloneEngine.listEntries(ctx, "gdrive", "Docs").getOrThrow()
+        assertEquals(1, fetched.size)
+
+        // Simulate fresh launch by clearing only in-memory cache (context = null)
+        RcloneEngine.clearDirectoryCacheForTests(context = null)
+        assertNull(RcloneEngine.getCachedEntries("gdrive", "Docs", context = null))
+
+        // Hydrate from disk cache on fresh launch
+        val hydrated = RcloneEngine.getCachedEntries("gdrive", "Docs", context = ctx)
+        assertNotNull(hydrated)
+        assertEquals(1, hydrated!!.entries.size)
+        assertEquals("report.pdf", hydrated.entries[0].name)
+
+        // Disk invalidation removes persisted cache too
+        RcloneEngine.invalidateDirectoryCache("gdrive", "Docs", context = ctx)
+        RcloneEngine.clearDirectoryCacheForTests(context = null)
+        assertNull(RcloneEngine.getCachedEntries("gdrive", "Docs", context = ctx))
+    }
+
+    @Test
+    fun listEntries_sendsFastListOptAndPrefetchesSubdirectories() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        val seenCalls = mutableListOf<Pair<String, JSONObject>>()
+        RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, input ->
+            val obj = JSONObject(input)
+            seenCalls.add(method to obj)
+            when (method) {
+                "operations/list" -> {
+                    val remote = obj.optString("remote")
+                    when (remote) {
+                        "" -> RcloneRpcResult(
+                            200,
+                            """{"list":[{"Path":"Photos","Name":"Photos","Size":-1,"IsDir":true},{"Path":"Docs","Name":"Docs","Size":-1,"IsDir":true},{"Path":"readme.txt","Name":"readme.txt","Size":12,"IsDir":false}]}"""
+                        )
+                        "Photos" -> RcloneRpcResult(
+                            200,
+                            """{"list":[{"Path":"Photos/a.jpg","Name":"a.jpg","Size":100,"ModTime":"2026-12-10T10:00:00Z","IsDir":false}]}"""
+                        )
+                        "Docs" -> RcloneRpcResult(
+                            200,
+                            """{"list":[{"Path":"Docs/b.pdf","Name":"b.pdf","Size":200,"IsDir":false}]}"""
+                        )
+                        else -> RcloneRpcResult(200, """{"list":[]}""")
+                    }
+                }
+                else -> RcloneRpcResult(404, """{"error":"unexpected: $method"}""")
+            }
+        }
+
+        // Default fast listing passes recurse=false, noMimeType=true, noModTime=true
+        val rootEntries = RcloneEngine.listEntries(ctx, "gdrive", "").getOrThrow()
+        assertEquals(3, rootEntries.size)
+        val firstOpt = seenCalls.first().second.getJSONObject("opt")
+        assertFalse(firstOpt.getBoolean("recurse"))
+        assertTrue(firstOpt.getBoolean("noMimeType"))
+        assertTrue(firstOpt.getBoolean("noModTime"))
+
+        // Prefetch warms child folders into cache
+        RcloneEngine.prefetchSubdirectories(ctx, "gdrive", rootEntries)
+        assertNotNull(RcloneEngine.getCachedEntries("gdrive", "Photos"))
+        assertNotNull(RcloneEngine.getCachedEntries("gdrive", "Docs"))
+
+        // Requesting modTime sets noModTime=false
+        RcloneEngine.listEntries(ctx, "gdrive", "Photos", forceRefresh = true, includeModTime = true).getOrThrow()
+        val lastOpt = seenCalls.last().second.getJSONObject("opt")
+        assertFalse(lastOpt.getBoolean("noModTime"))
+        assertTrue(lastOpt.getBoolean("noMimeType"))
     }
 }

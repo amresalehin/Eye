@@ -383,7 +383,7 @@ fun HomeScreen(
     }
     // Keep collection media clear of the solid search-and-filter header overlay.
 
-    val listTopContentPadding = if (isCollectionMediaView) topContentPadding + 42.dp else topContentPadding
+    val listTopContentPadding = if (isCollectionMediaView) topContentPadding + 56.dp else topContentPadding
     var collectionSearchQuery by rememberSaveable(collectionMediaType, albumTitle) { mutableStateOf("") }
     var collectionFilterState by remember(collectionMediaType, albumTitle) { mutableStateOf(SearchFilterState()) }
     var showCollectionViewOptions by remember { mutableStateOf(false) }

@@ -42,6 +42,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -413,7 +414,8 @@ fun SearchScreen(
     // The request key drives the UI loading state synchronously, before this effect runs.
     LaunchedEffect(searchRequestKey, stage, faceEngineId, faceStoreUpdateTick) {
         if (shouldComputeSearchResults) {
-            val results = searchEngine.searchMedia(
+            // Phase 1: Instant indexed/lexical results matching live-suggestion speed.
+            val fastResults = searchEngine.searchMedia(
                 query = query,
                 media = allMedia,
                 filter = filterState,
@@ -425,12 +427,33 @@ fun SearchScreen(
                 sortOrder = sortOrder,
                 mediaByUri = allMediaByUri,
                 faceEngineId = faceEngineId,
-                useAiQueryTranslation = aiNaturalSearchEnabled
+                useAiQueryTranslation = false,
+                includeHeavyEnrichment = false
             )
-            // Do not publish results from a request which was cancelled by newer input.
             currentCoroutineContext().ensureActive()
-            searchResultsData = results
+            searchResultsData = fastResults
             completedSearchRequestKey = searchRequestKey
+
+            // Phase 2: Background fuzzy, semantic/knowledge vector, and optional AI Q&A enrichment.
+            if (query.isNotBlank() || aiNaturalSearchEnabled) {
+                val enrichedResults = searchEngine.searchMedia(
+                    query = query,
+                    media = allMedia,
+                    filter = filterState,
+                    sortMode = null,
+                    customAlbums = customAlbums,
+                    customTagsMap = customTagsMap,
+                    customPeopleMap = customPeopleMap,
+                    favourites = favourites,
+                    sortOrder = sortOrder,
+                    mediaByUri = allMediaByUri,
+                    faceEngineId = faceEngineId,
+                    useAiQueryTranslation = aiNaturalSearchEnabled,
+                    includeHeavyEnrichment = true
+                )
+                currentCoroutineContext().ensureActive()
+                searchResultsData = enrichedResults
+            }
         }
     }
 
@@ -547,7 +570,8 @@ fun SearchScreen(
             AnimatedVisibility(
                 visible = WindowInsets.isImeVisible || (isResultsScreen && showResultFilterRow),
                 enter = expandVertically(tween(200)) + fadeIn(tween(150)),
-                exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
+                exit = shrinkVertically(tween(200)) + fadeOut(tween(150)),
+                modifier = Modifier.clipToBounds()
             ) {
                 Column {
                     Spacer(Modifier.height(8.dp))
@@ -597,37 +621,9 @@ fun SearchScreen(
             Spacer(Modifier.height(6.dp))
 
             // SCREEN BODY ACCORDING TO CURRENT STAGE
-            Box(modifier = Modifier.fillMaxSize().weight(1f)) {
+            Box(modifier = Modifier.fillMaxSize().weight(1f).clipToBounds()) {
                 when {
                     stage == SearchStage.RESULTS || (!filterState.isDefault && stage == SearchStage.DISCOVERY) -> {
-                        var selectedMatchCategory by remember(searchResultsData.query, filterState) {
-                            mutableStateOf<SearchMatchCategory?>(null)
-                        }
-                        val matchCategoryCounts = remember(searchResultsData.items, searchResultsData.matchCategoriesByUri) {
-                            val counts = LinkedHashMap<SearchMatchCategory, Int>()
-                            for (item in searchResultsData.items) {
-                                val cats = searchResultsData.matchCategoriesByUri[item.uri] ?: continue
-                                for (cat in cats) {
-                                    counts[cat] = (counts[cat] ?: 0) + 1
-                                }
-                            }
-                            counts.entries.sortedByDescending { it.value }
-                        }
-                        val displayedResultsData = remember(searchResultsData, selectedMatchCategory) {
-                            val cat = selectedMatchCategory
-                            if (cat == null) {
-                                searchResultsData
-                            } else {
-                                val filtered = searchResultsData.items.filter { item ->
-                                    searchResultsData.matchCategoriesByUri[item.uri]?.contains(cat) == true
-                                }
-                                searchResultsData.copy(
-                                    items = filtered,
-                                    totalPhotosCount = filtered.count { !it.isVideo },
-                                    totalVideosCount = filtered.count { it.isVideo }
-                                )
-                            }
-                        }
                         Column(modifier = Modifier.fillMaxSize()) {
                             val kbAnswer = searchResultsData.aiKnowledgeAnswer
                             if (!kbAnswer.isNullOrBlank() && !isSearchRunning) {
@@ -662,80 +658,10 @@ fun SearchScreen(
                                     }
                                 }
                             }
-                            // Found-by match category filter pills (categorizes results by how they were matched)
-                            if (!isSearchRunning && matchCategoryCounts.isNotEmpty() && searchResultsData.items.isNotEmpty()) {
-                                AnimatedVisibility(
-                                    visible = showResultFilterRow,
-                                    enter = expandVertically(tween(180)) + fadeIn(tween(140)),
-                                    exit = shrinkVertically(tween(180)) + fadeOut(tween(120))
-                                ) {
-                                    LazyRow(
-                                    flingBehavior = rememberGalleryFlingBehavior(),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    item(key = "match_cat_all") {
-                                        val isSelected = selectedMatchCategory == null
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else cardSurface,
-                                            border = if (isSelected) null else BorderStroke(1.dp, dividerColor),
-                                            modifier = Modifier
-                                                .height(32.dp)
-                                                .clip(CircleShape)
-                                                .clickable { selectedMatchCategory = null }
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.padding(horizontal = 12.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = "All (${searchResultsData.items.size})",
-                                                    style = MaterialTheme.typography.labelMedium.copy(
-                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                                                    ),
-                                                    color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else textColor
-                                                )
-                                            }
-                                        }
-                                    }
-                                    items(matchCategoryCounts, key = { it.key.name }) { (category, count) ->
-                                        val isSelected = selectedMatchCategory == category
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else cardSurface,
-                                            border = if (isSelected) null else BorderStroke(1.dp, dividerColor),
-                                            modifier = Modifier
-                                                .height(32.dp)
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    selectedMatchCategory = if (isSelected) null else category
-                                                }
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.padding(horizontal = 12.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = "${category.label} ($count)",
-                                                    style = MaterialTheme.typography.labelMedium.copy(
-                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                                                    ),
-                                                    color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else textColor
-                                                )
-                                            }
-                                        }
-                                    }
-                                    }
-                                }
-                            }
                             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                         SubmittedResultsContent(
                             query = query,
-                            resultsData = displayedResultsData,
+                            resultsData = searchResultsData,
                             isSearching = isSearchRunning,
                             resultsListState = submittedResultsListState,
                             gridColumns = gridColumns,
@@ -767,7 +693,7 @@ fun SearchScreen(
                                 collapsedGroups[key] = !(collapsedGroups[key] ?: false)
                             },
                             onOpenMedia = { item ->
-                                onOpenMedia(item, displayedResultsData.items)
+                                onOpenMedia(item, searchResultsData.items)
                             },
                             onShareSelected = onShareSelected,
                             onMoveSelectedToLocked = onMoveSelectedToLocked,

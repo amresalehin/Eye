@@ -1261,7 +1261,8 @@ class SearchEngine(private val context: Context) {
         sortOrder: String = "date_desc",
         mediaByUri: Map<String, MediaItem>? = null,
         faceEngineId: String = FaceRecognitionSettings.getActiveEngine(context),
-        useAiQueryTranslation: Boolean = false
+        useAiQueryTranslation: Boolean = false,
+        includeHeavyEnrichment: Boolean = true
     ): SearchResultData = withContext(Dispatchers.Default) {
         val q = query.trim()
         val now = System.currentTimeMillis()
@@ -1342,19 +1343,19 @@ class SearchEngine(private val context: Context) {
             coroutineScope {
                 val ai = async(Dispatchers.IO) {
                     if (freeText.isBlank()) emptyMap()
-                    else try { aiStore.searchCompleted(freeText) }
+                    else try { aiStore.searchCompleted(freeText, allowFuzzy = includeHeavyEnrichment) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; runCatching { android.util.Log.w("SearchEngine", "Suppressed exception: ${e.message}", e) }; emptyMap() }
                 }
                 val ocr = async(Dispatchers.IO) {
                     if (freeText.isBlank()) emptySet()
-                    else try { TesseractOcr.searchCachedResults(context, freeText) }
+                    else try { TesseractOcr.searchCachedResults(context, freeText, allowFuzzy = includeHeavyEnrichment) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; runCatching { android.util.Log.w("SearchEngine", "Suppressed exception: ${e.message}", e) }; emptySet() }
                 }
                 val activeSemanticProfile = SemanticIndexingSettings.getSelectedProfile(context)
                 val semantic = async(Dispatchers.IO) {
-                    if (semanticQuery.isBlank() || !SemanticModelManager.isInstalled(context, activeSemanticProfile)) {
+                    if (!includeHeavyEnrichment || semanticQuery.isBlank() || !SemanticModelManager.isInstalled(context, activeSemanticProfile)) {
                         emptyMap()
                     } else {
                         try {
@@ -1380,7 +1381,7 @@ class SearchEngine(private val context: Context) {
                 }
                 val knowledge = async(Dispatchers.IO) {
                     val kbQuery = semanticQuery.ifBlank { freeText }
-                    if (kbQuery.isBlank() || !SemanticModelManager.isKnowledgeModelInstalled(context, activeSemanticProfile)) {
+                    if (!includeHeavyEnrichment || kbQuery.isBlank() || !SemanticModelManager.isKnowledgeModelInstalled(context, activeSemanticProfile)) {
                         emptyMap()
                     } else {
                         try {
@@ -1417,9 +1418,10 @@ class SearchEngine(private val context: Context) {
         val semanticScoresByUri = indexHits.semantic
         val knowledgeHitsByUri = indexHits.knowledge
         val knowledgeScoresByUri = knowledgeHitsByUri.mapValues { it.value.similarity }
+        val freeTextLower = freeText.lowercase(Locale.ROOT)
         val coreMatchScores = if (freeText.isBlank()) emptyMap() else {
             media.asSequence().mapNotNull { item ->
-                val score = computeCoreMatchScore(item, freeText)
+                val score = computeCoreMatchScore(item, freeTextLower, allowFuzzy = includeHeavyEnrichment)
                 if (score > 0) item.uri to score else null
             }.toMap()
         }
@@ -1471,7 +1473,7 @@ class SearchEngine(private val context: Context) {
                 runCatchingNonCancellation {
                     val store = MediaColorPaletteStore.getInstance(context)
                     var hits = store.getUrisForColor(freeTextColorKey)
-                    if (hits.isEmpty()) {
+                    if (hits.isEmpty() && includeHeavyEnrichment) {
                         // Lazily extract palettes for a bounded recent slice so color search works out of the box.
                         for (item in media.asSequence().filterNot { it.isTrashed }.take(120)) {
                             if (store.getCachedPalette(item.uri) == null) {
@@ -2014,7 +2016,9 @@ class SearchEngine(private val context: Context) {
         val hasNameOrFolderClause = parsedQuery.filterClauses.any {
             !it.negated && it.key in setOf(SearchOperatorKey.NAME, SearchOperatorKey.FOLDER, SearchOperatorKey.ALBUM)
         }
-        val matchCategoriesByUri = HashMap<String, Set<SearchMatchCategory>>(rankedFinalList.size)
+        val matchCategoriesByUri = if (!includeHeavyEnrichment) {
+            emptyMap()
+        } else HashMap<String, Set<SearchMatchCategory>>(rankedFinalList.size).also { outCats ->
         for (item in rankedFinalList) {
             val uri = item.uri
             val cats = LinkedHashSet<SearchMatchCategory>()
@@ -2061,8 +2065,9 @@ class SearchEngine(private val context: Context) {
                 cats.add(SearchMatchCategory.COLOR)
             }
             if (cats.isNotEmpty()) {
-                matchCategoriesByUri[uri] = cats
+                outCats[uri] = cats
             }
+        }
         }
 
         SearchResultData(
@@ -2081,23 +2086,22 @@ class SearchEngine(private val context: Context) {
      * Compatibility fallback for an empty/unavailable media index (for example, before
      * the first MediaStore batch has reached SQLite). Normal searches use SQL scores.
      */
-    private fun computeCoreMatchScore(item: MediaItem, query: String): Int {
-        val q = query.lowercase(Locale.ROOT)
+    private fun computeCoreMatchScore(item: MediaItem, queryLower: String, allowFuzzy: Boolean = true): Int {
         val name = item.name.lowercase(Locale.ROOT)
         val path = item.relativePath.lowercase(Locale.ROOT)
         var score = 0
-        if (name.startsWith(q)) {
+        if (name.startsWith(queryLower)) {
             score += 100
-        } else if (name.contains(q)) {
+        } else if (name.contains(queryLower)) {
             score += 60
-        } else {
-            val fuzzyName = FuzzySearchMatcher.score(name, q)
+        } else if (allowFuzzy) {
+            val fuzzyName = FuzzySearchMatcher.score(name, queryLower)
             if (fuzzyName > 0) score += (fuzzyName * 45) / 100
         }
-        if (path.contains(q)) {
+        if (path.contains(queryLower)) {
             score += 30
-        } else {
-            val fuzzyPath = FuzzySearchMatcher.score(path, q)
+        } else if (allowFuzzy) {
+            val fuzzyPath = FuzzySearchMatcher.score(path, queryLower)
             if (fuzzyPath > 0) score += (fuzzyPath * 24) / 100
         }
         return score

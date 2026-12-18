@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Cross-compiles rclone's librclone as a C shared library (librclone.so + librclone.h)
+# Cross-compiles a lean build of rclone's librclone (librclone.so + librclone.h)
 # for Android ABIs using Go + Android NDK Clang.
-# Note: Go does not support -buildmode=c-archive on android/arm64; -buildmode=c-shared is required.
+#
+# Size optimization:
+#   By default, upstream backend/all pulls in ~70 backends (Oracle OCI, Azure SDK,
+#   HDFS/Kerberos, IBM Cloud, Proton/Gluon, Storj, Apache Arrow, etc.), inflating
+#   the uncompressed 16KB-aligned librclone.so to ~65-75 MiB inside the APK.
+#   We trim backend/all/all.go to the essential personal/cloud/NAS/virtual backends
+#   (24 backends) while keeping the full rclone RC/RPC engine, OAuth, bisync, and serve.
 #
 # Output layout:
 #   third_party/rclone-android/<abi>/lib/librclone.so
@@ -15,6 +21,8 @@ set -euo pipefail
 RCLONE_VERSION="${RCLONE_VERSION:-v1.76.1}"
 ANDROID_API="${ANDROID_API:-26}"
 TARGET_ABIS="${1:-${TARGET_ABIS:-arm64-v8a}}"
+# Set RCLONE_FULL_BACKENDS=1 to include all ~70 upstream backends instead of the lean mobile set.
+RCLONE_FULL_BACKENDS="${RCLONE_FULL_BACKENDS:-0}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK_DIR="$ROOT_DIR/third_party/rclone-src"
@@ -107,6 +115,63 @@ for ABI in "${ABI_LIST[@]}"; do
     tar -xzf "$WORK_DIR/$RCLONE_TAR" -C "$RCLONE_SRC" --strip-components=1
   fi
 
+  if [ "$RCLONE_FULL_BACKENDS" != "1" ]; then
+    python3 - "$RCLONE_SRC" << 'PY'
+import re, sys
+from pathlib import Path
+
+src = Path(sys.argv[1])
+
+# Keep the 24 most useful cloud, self-hosted, NAS, and virtual backends for Android
+# (drops ~50 heavyweight enterprise SDKs: Oracle OCI, Azure, HDFS/Kerberos, IBM, Proton, Storj, Arrow, etc.)
+KEEP_BACKENDS = {
+    "alias", "b2", "box", "chunker", "combine", "compress", "crypt",
+    "drive", "dropbox", "ftp", "googlephotos", "http", "koofr", "local",
+    "mega", "memory", "onedrive", "pcloud", "s3", "sftp", "smb",
+    "union", "webdav", "yandex",
+}
+
+backend_all = src / "backend/all/all.go"
+if backend_all.is_file():
+    lines = backend_all.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept, removed = 0, 0
+    out = []
+    pat = re.compile(r'^\s*_\s+"github\.com/rclone/rclone/backend/([^"]+)"')
+    for line in lines:
+        m = pat.match(line)
+        if m:
+            if m.group(1) in KEEP_BACKENDS:
+                out.append(line)
+                kept += 1
+            else:
+                removed += 1
+        else:
+            out.append(line)
+    backend_all.write_text("".join(out), encoding="utf-8")
+    print(f"Trimmed backend/all/all.go: kept {kept} backends, dropped {removed} enterprise/unused backends")
+
+# Keep core RC commands, bisync, and serve (drop FUSE mount, CLI docs/autocomplete, selfupdate, test, ncdu)
+DROP_CMDS = {
+    "cmount", "genautocomplete", "gendocs", "mount", "mount2", "ncdu",
+    "nfsmount", "selfupdate", "test",
+}
+cmd_all = src / "cmd/all/all.go"
+if cmd_all.is_file():
+    lines = cmd_all.read_text(encoding="utf-8").splitlines(keepends=True)
+    removed = 0
+    out = []
+    pat = re.compile(r'^\s*_\s+"github\.com/rclone/rclone/cmd/([^"/]+)(?:/[^"]*)?"')
+    for line in lines:
+        m = pat.match(line)
+        if m and m.group(1) in DROP_CMDS:
+            removed += 1
+        else:
+            out.append(line)
+    cmd_all.write_text("".join(out), encoding="utf-8")
+    print(f"Trimmed cmd/all/all.go: dropped {removed} desktop-only CLI commands")
+PY
+  fi
+
   CC_BIN="${TOOLCHAIN}/bin/${TARGET_TRIPLE}${ANDROID_API}-clang"
   CXX_BIN="${TOOLCHAIN}/bin/${TARGET_TRIPLE}${ANDROID_API}-clang++"
   STRIP_BIN="${TOOLCHAIN}/bin/llvm-strip"
@@ -119,7 +184,7 @@ for ABI in "${ABI_LIST[@]}"; do
 
   EXT_LDFLAGS="-Wl,-soname,librclone.so -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"
 
-  echo "Building librclone.so ($RCLONE_VERSION) for $ABI (GOARCH=$GO_ARCH, API=$ANDROID_API)..."
+  echo "Building lean librclone.so ($RCLONE_VERSION) for $ABI (GOARCH=$GO_ARCH, API=$ANDROID_API)..."
   pushd "$RCLONE_SRC" >/dev/null
   CGO_ENABLED=1 \
   GOOS=android \

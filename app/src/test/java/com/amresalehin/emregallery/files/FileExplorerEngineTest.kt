@@ -472,7 +472,7 @@ class FileExplorerEngineTest {
     @Test
     fun readTextChunkFastSeekAlignsToLineBoundary() {
         val file = tempFolder.newFile("fast_seek.txt")
-        val expected = "alpha line\\nbravo line\\ncharlie final line"
+        val expected = "alpha line\nbravo line\ncharlie final line"
         file.writeText(expected, Charsets.UTF_8)
 
         val offsetInsideSecondLine = expected.indexOf("bravo") + 3
@@ -483,7 +483,7 @@ class FileExplorerEngineTest {
             alignToLineBoundary = true
         ).getOrThrow()
 
-        assertTrue(chunk.text.startsWith("bravo line\\n"))
+        assertTrue(chunk.text.startsWith("bravo line\n"))
         assertTrue(chunk.text.contains("charlie final line"))
     }
 

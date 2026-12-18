@@ -2180,18 +2180,7 @@ object FileExplorerEngine {
                     }
                     if (newlineIndex >= 0) {
                         readOffset = safeOffset - scanSize + newlineIndex + 1L
-                    } else {
-                        raf.seek(safeOffset)
-                        var value = raf.read()
-                        var forwardScanned = 0
-                        while (value >= 0 && value != '\n'.code && forwardScanned < 64 * 1024) {
-                            value = raf.read()
-                            forwardScanned++
-                        }
-                        if (value == '\n'.code) {
-                            readOffset = raf.filePointer
-                        }
-                    }
+
                 }
             }
         }
@@ -2222,15 +2211,15 @@ object FileExplorerEngine {
         if (bytesRead <= 0) {
             return@runCatching TextFileChunk(
                 text = "",
-                startOffset = safeOffset,
-                endOffset = safeOffset,
+                startOffset = readOffset,
+                endOffset = readOffset,
                 totalBytes = totalBytes,
-                hasMore = safeOffset < totalBytes,
+                hasMore = readOffset < totalBytes,
                 isFullFile = false
             )
         }
 
-        val reachedEof = safeOffset + bytesRead >= totalBytes
+        val reachedEof = readOffset + bytesRead >= totalBytes
         var leadingSkip = 0
         if (readOffset > 0L) {
             while (leadingSkip < bytesRead && leadingSkip < 3 && (buffer[leadingSkip].toInt() and 0xC0) == 0x80) {

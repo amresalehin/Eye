@@ -12,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -443,6 +444,89 @@ private fun FloatingPillActionButton(
 }
 
 @Composable
+private fun FileViewerFastScrollRail(
+    progress: Float,
+    onSeek: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val thumbHeight = 28.dp
+    val trackInset = 14.dp
+    val thumbHeightPx = with(density) { thumbHeight.toPx() }
+    val trackInsetPx = with(density) { trackInset.toPx() }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragProgress by remember { mutableFloatStateOf(progress.coerceIn(0f, 1f)) }
+    val displayedProgress = if (isDragging) dragProgress else progress.coerceIn(0f, 1f)
+
+    fun progressAt(y: Float, height: Float): Float {
+        val travel = (height - trackInsetPx * 2f - thumbHeightPx).coerceAtLeast(1f)
+        return ((y - trackInsetPx - thumbHeightPx / 2f) / travel).coerceIn(0f, 1f)
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .width(30.dp)
+            .fillMaxHeight()
+            .pointerInput(Unit) {
+                detectTapGestures { tap ->
+                    val selected = progressAt(tap.y, size.height)
+                    dragProgress = selected
+                    onSeek(selected)
+                }
+            }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { start ->
+                        isDragging = true
+                        dragProgress = progressAt(start.y, size.height)
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        onSeek(dragProgress)
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        dragProgress = progressAt(change.position.y, size.height)
+                    }
+                )
+            }
+    ) {
+        val thumbTravel = (maxHeight - trackInset - trackInset - thumbHeight).coerceAtLeast(0.dp)
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .width(3.dp)
+                .fillMaxHeight()
+                .padding(vertical = trackInset)
+                .background(
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f),
+                    CircleShape
+                )
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = trackInset + thumbTravel * displayedProgress)
+                .size(width = 16.dp, height = thumbHeight)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(14.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f))
+            )
+        }
+    }
+}
+
+@Composable
 internal fun FileViewerStatePlaceholder(
     loading: Boolean = false,
     loadingLabel: String? = null,
@@ -600,6 +684,7 @@ private fun PdfViewerContent(
     }
 
     val renderBucketWidth = if (zoom > 1.5f) 2200 else 1280
+    val allowPageFastScroll = pageCount >= 8 && zoom <= 1.001f
     LaunchedEffect(pdfSession, currentPage, pageCount, renderBucketWidth) {
         val session = pdfSession ?: return@LaunchedEffect
         if (pageCount <= 0 || currentPage !in 0 until pageCount) return@LaunchedEffect
@@ -710,7 +795,13 @@ private fun PdfViewerContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(entry.path) { detectTapGestures(onTap = { showControls = !showControls }) },
+                .pointerInput(entry.path, allowPageFastScroll) {
+                    detectTapGestures(onTap = { tap ->
+                        if (!allowPageFastScroll || tap.x < size.width - 40.dp.toPx()) {
+                            showControls = !showControls
+                        }
+                    })
+                },
             contentAlignment = Alignment.Center
         ) {
             when {
@@ -723,6 +814,7 @@ private fun PdfViewerContent(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .padding(end = if (allowPageFastScroll) 30.dp else 0.dp)
                                 .pointerInput(currentPage) {
                                     detectTransformGestures { _, pan, gestureZoom, _ ->
                                         val nextZoom = (zoom * gestureZoom).coerceIn(1f, 4f)
@@ -760,6 +852,17 @@ private fun PdfViewerContent(
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
+                        }
+                        if (allowPageFastScroll) {
+                            FileViewerFastScrollRail(
+                                progress = currentPage.toFloat() / (pageCount - 1).coerceAtLeast(1).toFloat(),
+                                onSeek = { selected ->
+                                    currentPage = (selected * (pageCount - 1)).toInt().coerceIn(0, pageCount - 1)
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .padding(end = 4.dp, vertical = 16.dp)
+                            )
                         }
                     }
 
@@ -1497,29 +1600,46 @@ private fun HexViewerContent(
             chunk == null -> Unit
             else -> {
                 val hScroll = rememberScrollState()
-                LazyColumn(
-                    flingBehavior = rememberGalleryFlingBehavior(),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .horizontalScroll(hScroll),
-                    contentPadding = PaddingValues(
-                        start = 14.dp,
-                        end = 14.dp,
-                        top = contentPadding.calculateTopPadding() + 4.dp,
-                        bottom = contentPadding.calculateBottomPadding()
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    items(chunk!!.lines) { line ->
-                        Text(
-                            text = line,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            softWrap = false
+                val allowFastScroll = totalBytes > HEX_PAGE_SIZE * 8L
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        flingBehavior = rememberGalleryFlingBehavior(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(end = if (allowFastScroll) 30.dp else 0.dp)
+                            .horizontalScroll(hScroll),
+                        contentPadding = PaddingValues(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = contentPadding.calculateTopPadding() + 4.dp,
+                            bottom = contentPadding.calculateBottomPadding()
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(chunk!!.lines) { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    if (allowFastScroll) {
+                        val maxOffset = ((totalBytes - 1L).coerceAtLeast(0L) / HEX_PAGE_SIZE) * HEX_PAGE_SIZE
+                        FileViewerFastScrollRail(
+                            progress = (offset.toDouble() / totalBytes.coerceAtLeast(1L).toDouble()).toFloat(),
+                            onSeek = { selected ->
+                                val selectedOffset = (selected * totalBytes.toDouble()).toLong()
+                                offset = ((selectedOffset / HEX_PAGE_SIZE) * HEX_PAGE_SIZE).coerceIn(0L, maxOffset)
+                            },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 4.dp, vertical = 16.dp)
                         )
                     }
                 }
@@ -1591,7 +1711,11 @@ private fun TextEditorContent(
         loadError = null
         formatError = null
         withContext(Dispatchers.IO) {
-            FileExplorerEngine.readTextChunk(entry.path, offset = currentOffset)
+            FileExplorerEngine.readTextChunk(
+                entry.path,
+                offset = currentOffset,
+                alignToLineBoundary = currentOffset > 0L && pageIndex == 0 && pageStartOffsets.size == 1
+            )
         }
             .onSuccess { chunk ->
                 currentChunk = chunk
@@ -1923,37 +2047,57 @@ private fun TextEditorContent(
                                     bottom = contentPadding.calculateBottomPadding()
                                 )
                         ) {
-                            SelectionContainer {
-                                LazyColumn(
-                                    flingBehavior = rememberGalleryFlingBehavior(),
-                                    state = largeTextListState,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    itemsIndexed(largeTextLines) { _, line ->
-                                        val isMatch = searchQuery.isNotEmpty() && line.contains(searchQuery, ignoreCase = true)
-                                        Text(
-                                            text = if (line.isEmpty()) " " else line,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 13.sp,
-                                                lineHeight = 19.sp
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(
-                                                    color = if (isMatch) {
-                                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                                    } else {
-                                                        Color.Transparent
-                                                    },
-                                                    shape = RoundedCornerShape(4.dp)
-                                                )
-                                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                                        )
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                SelectionContainer {
+                                    LazyColumn(
+                                        flingBehavior = rememberGalleryFlingBehavior(),
+                                        state = largeTextListState,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(end = if (activeChunk != null) 28.dp else 0.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        itemsIndexed(largeTextLines) { _, line ->
+                                            val isMatch = searchQuery.isNotEmpty() && line.contains(searchQuery, ignoreCase = true)
+                                            Text(
+                                                text = if (line.isEmpty()) " " else line,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 13.sp,
+                                                    lineHeight = 19.sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(
+                                                        color = if (isMatch) {
+                                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                                        } else {
+                                                            Color.Transparent
+                                                        },
+                                                        shape = RoundedCornerShape(4.dp)
+                                                    )
+                                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
                                     }
+                                }
+                                activeChunk?.takeIf { it.totalBytes > 0L }?.let { chunkForScroll ->
+                                    FileViewerFastScrollRail(
+                                        progress = (chunkForScroll.startOffset.toDouble() / chunkForScroll.totalBytes.toDouble()).toFloat(),
+                                        onSeek = { selected ->
+                                            val maxOffset = (chunkForScroll.totalBytes - 1L).coerceAtLeast(0L)
+                                            val targetOffset = (selected * chunkForScroll.totalBytes.toDouble())
+                                                .toLong()
+                                                .coerceIn(0L, maxOffset)
+                                            pageStartOffsets = listOf(targetOffset)
+                                            pageIndex = 0
+                                        },
+                                        modifier = Modifier
+                                            .align(Alignment.CenterEnd)
+                                            .padding(end = 4.dp, vertical = 16.dp)
+                                    )
                                 }
                             }
                         }

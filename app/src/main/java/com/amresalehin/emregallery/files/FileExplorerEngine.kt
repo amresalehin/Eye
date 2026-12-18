@@ -2118,7 +2118,8 @@ object FileExplorerEngine {
     fun readTextChunk(
         path: String,
         offset: Long = 0L,
-        maxBytes: Int = LARGE_TEXT_CHUNK_BYTES
+        maxBytes: Int = LARGE_TEXT_CHUNK_BYTES,
+        alignToLineBoundary: Boolean = false
     ): Result<TextFileChunk> = runCatching {
         val file = File(path)
         if (!file.exists() || !file.isFile) error("File not found")
@@ -2158,11 +2159,59 @@ object FileExplorerEngine {
             )
         }
 
-        val toRead = minOf(totalBytes - safeOffset, requestedBytes.toLong()).toInt()
+        var readOffset = safeOffset
+        if (alignToLineBoundary && safeOffset > 0L) {
+            RandomAccessFile(file, "r").use { raf ->
+                raf.seek(safeOffset - 1L)
+                if (raf.read() != '\n'.code) {
+                    val scanSize = minOf(safeOffset, 64L * 1024L).toInt()
+                    val scanBuffer = ByteArray(scanSize)
+                    raf.seek(safeOffset - scanSize)
+                    var scannedBytes = 0
+                    while (scannedBytes < scanSize) {
+                        val read = raf.read(scanBuffer, scannedBytes, scanSize - scannedBytes)
+                        if (read <= 0) break
+                        scannedBytes += read
+                    }
+
+                    var newlineIndex = scannedBytes - 1
+                    while (newlineIndex >= 0 && scanBuffer[newlineIndex] != '\n'.code.toByte()) {
+                        newlineIndex--
+                    }
+                    if (newlineIndex >= 0) {
+                        readOffset = safeOffset - scanSize + newlineIndex + 1L
+                    } else {
+                        raf.seek(safeOffset)
+                        var value = raf.read()
+                        var forwardScanned = 0
+                        while (value >= 0 && value != '\n'.code && forwardScanned < 64 * 1024) {
+                            value = raf.read()
+                            forwardScanned++
+                        }
+                        if (value == '\n'.code) {
+                            readOffset = raf.filePointer
+                        }
+                    }
+                }
+            }
+        }
+
+        if (readOffset >= totalBytes) {
+            return@runCatching TextFileChunk(
+                text = "",
+                startOffset = totalBytes,
+                endOffset = totalBytes,
+                totalBytes = totalBytes,
+                hasMore = false,
+                isFullFile = false
+            )
+        }
+
+        val toRead = minOf(totalBytes - readOffset, requestedBytes.toLong()).toInt()
         val buffer = ByteArray(toRead)
         var bytesRead = 0
         RandomAccessFile(file, "r").use { raf ->
-            raf.seek(safeOffset)
+            raf.seek(readOffset)
             while (bytesRead < toRead) {
                 val read = raf.read(buffer, bytesRead, toRead - bytesRead)
                 if (read <= 0) break
@@ -2183,7 +2232,7 @@ object FileExplorerEngine {
 
         val reachedEof = safeOffset + bytesRead >= totalBytes
         var leadingSkip = 0
-        if (safeOffset > 0L) {
+        if (readOffset > 0L) {
             while (leadingSkip < bytesRead && leadingSkip < 3 && (buffer[leadingSkip].toInt() and 0xC0) == 0x80) {
                 leadingSkip++
             }
@@ -2212,8 +2261,8 @@ object FileExplorerEngine {
             validEnd = bytesRead
         }
 
-        val actualStart = safeOffset + leadingSkip
-        val actualEnd = safeOffset + validEnd
+        val actualStart = readOffset + leadingSkip
+        val actualEnd = readOffset + validEnd
         TextFileChunk(
             text = String(buffer, leadingSkip, validEnd - leadingSkip, Charsets.UTF_8),
             startOffset = actualStart,

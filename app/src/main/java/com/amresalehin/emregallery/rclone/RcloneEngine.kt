@@ -317,6 +317,141 @@ object RcloneEngine {
         )
     }
 
+
+    suspend fun getRemoteConfig(context: Context, name: String): Result<Map<String, String>> {
+        val payload = JSONObject().put("name", name.trim())
+        val res = RcloneNativeBridge.rpc(context, "config/get", payload.toString())
+        if (!res.isSuccess) {
+            return Result.failure(IllegalStateException(extractErrorMessage(res)))
+        }
+        val obj = runCatching { JSONObject(res.output) }.getOrNull() ?: JSONObject()
+        val map = LinkedHashMap<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = obj.optString(k)
+            if (k != "type" && k != "token") {
+                map[k] = v
+            }
+        }
+        return Result.success(map)
+    }
+
+    suspend fun updateRemote(
+        context: Context,
+        name: String,
+        parameters: Map<String, String>
+    ): Result<Unit> {
+        val paramsJson = JSONObject()
+        parameters.forEach { (k, v) ->
+            val key = k.trim()
+            if (key.isNotEmpty()) {
+                paramsJson.put(key, v.trim())
+            }
+        }
+        val payload = JSONObject().apply {
+            put("name", name.trim())
+            put("parameters", paramsJson)
+            put("opt", JSONObject().put("obscure", true).put("nonInteractive", true))
+        }
+        val res = RcloneNativeBridge.rpc(context, "config/update", payload.toString())
+        return if (res.isSuccess) Result.success(Unit)
+        else Result.failure(IllegalStateException(extractErrorMessage(res)))
+    }
+
+    suspend fun moveFile(
+        context: Context,
+        srcFs: String,
+        srcRemote: String,
+        dstFs: String,
+        dstRemote: String
+    ): Result<Unit> {
+        val payload = JSONObject().apply {
+            put("srcFs", srcFs)
+            put("srcRemote", normalizeSubPath(srcRemote))
+            put("dstFs", dstFs)
+            put("dstRemote", normalizeSubPath(dstRemote))
+        }
+        val res = RcloneNativeBridge.rpc(context, "operations/movefile", payload.toString())
+        return if (res.isSuccess) Result.success(Unit)
+        else Result.failure(IllegalStateException(extractErrorMessage(res)))
+    }
+
+    suspend fun publicLink(
+        context: Context,
+        remoteName: String,
+        remotePath: String
+    ): Result<String> {
+        val payload = JSONObject().apply {
+            put("fs", normalizeRemoteFs(remoteName))
+            put("remote", normalizeSubPath(remotePath))
+        }
+        val res = RcloneNativeBridge.rpc(context, "operations/publiclink", payload.toString())
+        if (!res.isSuccess) {
+            return Result.failure(IllegalStateException(extractErrorMessage(res)))
+        }
+        val url = runCatching { JSONObject(res.output).optString("url") }.getOrDefault("").trim()
+        return if (url.isNotBlank()) Result.success(url)
+        else Result.failure(IllegalStateException("Remote did not return a public link"))
+    }
+
+    fun loadSavedTasks(context: Context): List<RcloneSavedTask> {
+        val prefs = context.getSharedPreferences("emre_rclone_tasks", Context.MODE_PRIVATE)
+        val raw = prefs.getString("tasks_json", null) ?: return emptyList()
+        return parseSavedTasks(raw)
+    }
+
+    fun saveTasks(context: Context, tasks: List<RcloneSavedTask>) {
+        val prefs = context.getSharedPreferences("emre_rclone_tasks", Context.MODE_PRIVATE)
+        prefs.edit().putString("tasks_json", serializeSavedTasks(tasks)).apply()
+    }
+
+    internal fun serializeSavedTasks(tasks: List<RcloneSavedTask>): String {
+        val arr = JSONArray()
+        tasks.forEach { t ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", t.id)
+                    put("title", t.title)
+                    put("remoteName", t.remoteName)
+                    put("remotePath", t.remotePath)
+                    put("localPath", t.localPath)
+                    put("mode", t.mode.name)
+                    put("direction", t.direction.name)
+                    put("bisyncResync", t.bisyncResync)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    internal fun parseSavedTasks(json: String): List<RcloneSavedTask> = runCatching {
+        val arr = JSONArray(json)
+        val out = ArrayList<RcloneSavedTask>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val mode = runCatching { RcloneTransferMode.valueOf(obj.optString("mode")) }
+                .getOrDefault(RcloneTransferMode.COPY)
+            val direction = runCatching { RcloneTaskDirection.valueOf(obj.optString("direction")) }
+                .getOrDefault(RcloneTaskDirection.UPLOAD)
+            val id = obj.optString("id").ifBlank { continue }
+            val remoteName = obj.optString("remoteName").ifBlank { continue }
+            out.add(
+                RcloneSavedTask(
+                    id = id,
+                    title = obj.optString("title").ifBlank { "$remoteName ${mode.label}" },
+                    remoteName = remoteName,
+                    remotePath = obj.optString("remotePath"),
+                    localPath = obj.optString("localPath"),
+                    mode = mode,
+                    direction = direction,
+                    bisyncResync = obj.optBoolean("bisyncResync", false)
+                )
+            )
+        }
+        out
+    }.getOrDefault(emptyList())
+
     suspend fun deleteRemote(context: Context, name: String): Result<Unit> {
         val payload = JSONObject().put("name", name.trim())
         val res = RcloneNativeBridge.rpc(context, "config/delete", payload.toString())

@@ -402,4 +402,64 @@ class RcloneEngineTest {
         assertTrue(saved.isFile)
         assertEquals(sample, RcloneEngine.readConfigText(ctx))
     }
+
+    @Test
+    fun editMoveAndPublicLink_callExpectedRcMethods() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, input ->
+            val req = JSONObject(input)
+            when (method) {
+                "config/get" -> {
+                    assertEquals("gdrive", req.getString("name"))
+                    RcloneRpcResult(200, """{"type":"drive","scope":"drive","client_id":"abc","token":"secret"}""")
+                }
+                "config/update" -> {
+                    assertEquals("gdrive", req.getString("name"))
+                    assertEquals("drive.readonly", req.getJSONObject("parameters").getString("scope"))
+                    RcloneRpcResult(200, "{}")
+                }
+                "operations/movefile" -> {
+                    assertEquals("gdrive:", req.getString("srcFs"))
+                    assertEquals("old.jpg", req.getString("srcRemote"))
+                    assertEquals("new.jpg", req.getString("dstRemote"))
+                    RcloneRpcResult(200, "{}")
+                }
+                "operations/publiclink" -> {
+                    assertEquals("gdrive:", req.getString("fs"))
+                    assertEquals("new.jpg", req.getString("remote"))
+                    RcloneRpcResult(200, """{"url":"https://drive.google.com/file/d/123"}""")
+                }
+                else -> RcloneRpcResult(404, """{"error":"unexpected: $method"}""")
+            }
+        }
+
+        val cfg = RcloneEngine.getRemoteConfig(ctx, "gdrive").getOrThrow()
+        assertEquals("drive", cfg["scope"])
+        assertEquals("abc", cfg["client_id"])
+        assertFalse(cfg.containsKey("token"))
+
+        assertTrue(RcloneEngine.updateRemote(ctx, "gdrive", mapOf("scope" to "drive.readonly")).isSuccess)
+        assertTrue(RcloneEngine.moveFile(ctx, "gdrive:", "old.jpg", "gdrive:", "new.jpg").isSuccess)
+        val link = RcloneEngine.publicLink(ctx, "gdrive", "new.jpg").getOrThrow()
+        assertEquals("https://drive.google.com/file/d/123", link)
+    }
+
+    @Test
+    fun savedTasks_roundTripSerialization() {
+        val tasks = listOf(
+            RcloneSavedTask(
+                id = "t1",
+                title = "DCIM Backup",
+                remoteName = "onedrive",
+                remotePath = "Camera",
+                localPath = "/storage/emulated/0/DCIM",
+                mode = RcloneTransferMode.SYNC,
+                direction = RcloneTaskDirection.UPLOAD,
+                bisyncResync = false
+            )
+        )
+        val json = RcloneEngine.serializeSavedTasks(tasks)
+        val parsed = RcloneEngine.parseSavedTasks(json)
+        assertEquals(tasks, parsed)
+    }
 }

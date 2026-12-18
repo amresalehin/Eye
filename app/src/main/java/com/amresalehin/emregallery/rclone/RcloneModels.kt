@@ -138,6 +138,25 @@ enum class RcloneTransferMode(val label: String) {
     DOWNLOAD("Download")
 }
 
+enum class RcloneTaskDirection(val label: String) {
+    UPLOAD("Local → Remote"),
+    DOWNLOAD("Remote → Local"),
+    BIDIRECTIONAL("Two-Way (Bisync)")
+}
+
+@Immutable
+data class RcloneSavedTask(
+    val id: String,
+    val title: String,
+    val remoteName: String,
+    val remotePath: String,
+    val localPath: String,
+    val mode: RcloneTransferMode,
+    val direction: RcloneTaskDirection = RcloneTaskDirection.UPLOAD,
+    val bisyncResync: Boolean = false
+)
+
+
 @Immutable
 data class RcloneActiveTransfer(
     val jobId: Long,

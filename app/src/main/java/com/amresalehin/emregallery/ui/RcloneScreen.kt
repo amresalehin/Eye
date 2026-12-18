@@ -6,11 +6,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -41,7 +44,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
@@ -51,17 +57,22 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Stop
@@ -76,19 +87,24 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -122,7 +138,9 @@ import com.amresalehin.emregallery.rclone.RcloneEntry
 import com.amresalehin.emregallery.rclone.RcloneProviderPreset
 import com.amresalehin.emregallery.rclone.RcloneProviderPresets
 import com.amresalehin.emregallery.rclone.RcloneRemote
+import com.amresalehin.emregallery.rclone.RcloneSavedTask
 import com.amresalehin.emregallery.rclone.RcloneServeManager
+import com.amresalehin.emregallery.rclone.RcloneTaskDirection
 import com.amresalehin.emregallery.rclone.RcloneTransferManager
 import com.amresalehin.emregallery.rclone.RcloneTransferMode
 import com.amresalehin.emregallery.rclone.RcloneVersionInfo
@@ -132,6 +150,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+import java.util.UUID
 
 private enum class RcloneTab(val label: String, val icon: ImageVector) {
     REMOTES("Remotes", Icons.Default.CloudDownload),
@@ -150,10 +169,21 @@ private enum class RcloneSortOrder(val label: String) {
 private sealed interface RcloneRoute {
     data object Root : RcloneRoute
     data class RemoteBrowser(val remote: RcloneRemote, val path: String = "") : RcloneRoute
+    data class RemoteDetails(val remote: RcloneRemote) : RcloneRoute
     data object AddProviderPicker : RcloneRoute
-    data class ConfigureProvider(val preset: RcloneProviderPreset) : RcloneRoute
+    data class ConfigureProvider(
+        val preset: RcloneProviderPreset,
+        val editingRemoteName: String? = null,
+        val initialParams: Map<String, String> = emptyMap()
+    ) : RcloneRoute
+    data class EditTask(
+        val existing: RcloneSavedTask? = null,
+        val prefillRemoteName: String? = null,
+        val prefillRemotePath: String = ""
+    ) : RcloneRoute
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RcloneScreen(
     localStorageRoot: String,
@@ -172,6 +202,7 @@ internal fun RcloneScreen(
     var isAvailable by remember { mutableStateOf(RcloneEngine.isAvailable()) }
     var versionInfo by remember { mutableStateOf<RcloneVersionInfo?>(null) }
     var remotes by remember { mutableStateOf<List<RcloneRemote>>(emptyList()) }
+    var savedTasks by remember { mutableStateOf<List<RcloneSavedTask>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
 
     // Remote browser state
@@ -179,13 +210,9 @@ internal fun RcloneScreen(
     var sortOrder by remember { mutableStateOf(RcloneSortOrder.NAME_ASC) }
     var isGridView by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
-
-    // Tasks / Transfers tab state
-    var taskRemoteName by remember { mutableStateOf("") }
-    var taskRemoteSubPath by remember { mutableStateOf("") }
-    var taskLocalPath by remember { mutableStateOf(File(localStorageRoot, "DCIM").absolutePath) }
-    var taskMode by remember { mutableStateOf(RcloneTransferMode.COPY) }
-    var taskBisyncResync by remember { mutableStateOf(true) }
+    var selectedEntryPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var browserFabExpanded by remember { mutableStateOf(false) }
+    var propertiesSheetEntry by remember { mutableStateOf<RcloneEntry?>(null) }
 
     // Config editor state
     var configText by remember { mutableStateOf("") }
@@ -196,11 +223,12 @@ internal fun RcloneScreen(
     var rpcOutput by remember { mutableStateOf("") }
     var rpcRunning by remember { mutableStateOf(false) }
 
-    // Focused confirmation / lightweight dialogs (no provider-adding modal)
+    // Lightweight action dialogs (rename, new folder, delete confirm only)
     var showNewFolderDialog by remember { mutableStateOf(false) }
+    var renameTargetEntry by remember { mutableStateOf<RcloneEntry?>(null) }
     var pendingDeleteRemote by remember { mutableStateOf<RcloneRemote?>(null) }
     var pendingDeleteEntry by remember { mutableStateOf<RcloneEntry?>(null) }
-    var storageInfoTarget by remember { mutableStateOf<Pair<RcloneRemote, RcloneAbout>?>(null) }
+    var pendingBatchDelete by remember { mutableStateOf(false) }
 
     fun loadRemotes() {
         scope.launch {
@@ -209,14 +237,10 @@ internal fun RcloneScreen(
             if (isAvailable) {
                 versionInfo = RcloneEngine.getVersion(context)
                 RcloneEngine.listRemotes(context)
-                    .onSuccess { list ->
-                        remotes = list
-                        if (taskRemoteName.isBlank() && list.isNotEmpty()) {
-                            taskRemoteName = list.first().name
-                        }
-                    }
+                    .onSuccess { remotes = it }
                     .onFailure { onMessage(it.message ?: "Failed to load remotes") }
             }
+            savedTasks = RcloneEngine.loadSavedTasks(context)
             configText = RcloneEngine.readConfigText(context)
             isLoading = false
         }
@@ -226,6 +250,8 @@ internal fun RcloneScreen(
         val cleanPath = RcloneEngine.normalizeSubPath(path)
         route = RcloneRoute.RemoteBrowser(remote, cleanPath)
         searchQuery = ""
+        selectedEntryPaths = emptySet()
+        browserFabExpanded = false
         scope.launch {
             isLoading = true
             RcloneEngine.listEntries(context, remote.name, cleanPath)
@@ -233,6 +259,42 @@ internal fun RcloneScreen(
                 .onFailure { onMessage(it.message ?: "Failed to list ${remote.name}:/$cleanPath") }
             isLoading = false
         }
+    }
+
+    fun openEditRemote(remote: RcloneRemote) {
+        scope.launch {
+            val preset = RcloneProviderPresets.ALL.firstOrNull { it.type.equals(remote.type, ignoreCase = true) }
+                ?: RcloneProviderPreset(
+                    type = remote.type,
+                    displayName = remote.type.uppercase(Locale.ROOT),
+                    defaultRemoteName = remote.name,
+                    category = "Custom"
+                )
+            val params = RcloneEngine.getRemoteConfig(context, remote.name).getOrDefault(emptyMap())
+            route = RcloneRoute.ConfigureProvider(
+                preset = preset,
+                editingRemoteName = remote.name,
+                initialParams = params
+            )
+        }
+    }
+
+    fun runSavedTask(task: RcloneSavedTask) {
+        val cleanSub = RcloneEngine.normalizeSubPath(task.remotePath)
+        val remoteFs = "${RcloneEngine.normalizeRemoteFs(task.remoteName)}$cleanSub"
+        RcloneTransferManager.startFolderTransfer(
+            context = context,
+            mode = task.mode,
+            localFolder = task.localPath,
+            remoteFsPath = remoteFs,
+            direction = task.direction,
+            resync = task.mode == RcloneTransferMode.BISYNC && task.bisyncResync,
+            onFinished = { res ->
+                res.onSuccess { msg -> onMessage("${task.title}: $msg") }
+                    .onFailure { err -> onMessage(err.message ?: "${task.title} failed") }
+            }
+        )
+        onMessage("Started ${task.title}")
     }
 
     fun streamRemoteMedia(remote: RcloneRemote, target: RcloneEntry) {
@@ -252,19 +314,17 @@ internal fun RcloneScreen(
         }
     }
 
-    fun inspectRemoteStorage(remote: RcloneRemote) {
-        scope.launch {
-            RcloneEngine.about(context, remote.name)
-                .onSuccess { about -> storageInfoTarget = remote to about }
-                .onFailure { err -> onMessage(err.message ?: "Storage info unavailable for ${remote.name}") }
-        }
+    fun copyText(label: String, text: String, toast: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+        onMessage(toast)
     }
 
     LaunchedEffect(Unit) {
         loadRemotes()
     }
 
-    // Route dedicated full-screen Add Provider Picker & Configure Provider flows cleanly
+    // Dedicated full-screen Round Sync subscreens
     when (val currentRoute = route) {
         is RcloneRoute.AddProviderPicker -> {
             RcloneAddProviderScreen(
@@ -283,17 +343,93 @@ internal fun RcloneScreen(
         is RcloneRoute.ConfigureProvider -> {
             RcloneConfigureProviderScreen(
                 preset = currentRoute.preset,
-                onBack = { route = RcloneRoute.AddProviderPicker },
+                editingRemoteName = currentRoute.editingRemoteName,
+                initialParams = currentRoute.initialParams,
+                onBack = {
+                    route = if (currentRoute.editingRemoteName != null) {
+                        RcloneRoute.Root
+                    } else {
+                        RcloneRoute.AddProviderPicker
+                    }
+                },
                 onImportConfig = {
                     route = RcloneRoute.Root
                     activeTab = RcloneTab.CONFIG
                 },
                 onMessage = onMessage,
-                onCompleted = { createdName ->
+                onCompleted = { savedName ->
+                    val wasEdit = currentRoute.editingRemoteName != null
                     route = RcloneRoute.Root
                     activeTab = RcloneTab.REMOTES
-                    onMessage("Added remote $createdName")
+                    onMessage(if (wasEdit) "Updated $savedName" else "Added remote $savedName")
                     loadRemotes()
+                }
+            )
+            return
+        }
+
+        is RcloneRoute.RemoteDetails -> {
+            RcloneRemoteDetailsScreen(
+                remote = currentRoute.remote,
+                activeServe = activeServers[currentRoute.remote.name],
+                onBrowse = { loadRemoteDirectory(currentRoute.remote, "") },
+                onEdit = { openEditRemote(currentRoute.remote) },
+                onNewTask = {
+                    route = RcloneRoute.EditTask(
+                        existing = null,
+                        prefillRemoteName = currentRoute.remote.name,
+                        prefillRemotePath = ""
+                    )
+                },
+                onToggleStream = {
+                    scope.launch {
+                        val serving = activeServers[currentRoute.remote.name]
+                        if (serving != null) {
+                            RcloneServeManager.stopRemoteServer(context, currentRoute.remote.name)
+                            onMessage("Stopped local stream for ${currentRoute.remote.name}")
+                        } else {
+                            RcloneServeManager.ensureHttpServer(context, currentRoute.remote.name)
+                                .onSuccess { onMessage("Serving ${currentRoute.remote.name} at http://${it.addr}") }
+                                .onFailure { onMessage(it.message ?: "Failed to start stream") }
+                        }
+                    }
+                },
+                onCopyUrl = { url -> copyText("Rclone Serve URL", url, "Copied stream URL") },
+                onDelete = {
+                    route = RcloneRoute.Root
+                    pendingDeleteRemote = currentRoute.remote
+                },
+                onBack = { route = RcloneRoute.Root }
+            )
+            return
+        }
+
+        is RcloneRoute.EditTask -> {
+            RcloneEditTaskScreen(
+                remotes = remotes,
+                localStorageRoot = localStorageRoot,
+                existingTask = currentRoute.existing,
+                prefillRemoteName = currentRoute.prefillRemoteName,
+                prefillRemotePath = currentRoute.prefillRemotePath,
+                onSave = { task, runImmediately ->
+                    val updated = if (savedTasks.any { it.id == task.id }) {
+                        savedTasks.map { if (it.id == task.id) task else it }
+                    } else {
+                        listOf(task) + savedTasks
+                    }
+                    savedTasks = updated
+                    RcloneEngine.saveTasks(context, updated)
+                    route = RcloneRoute.Root
+                    activeTab = RcloneTab.TRANSFERS
+                    if (runImmediately) {
+                        runSavedTask(task)
+                    } else {
+                        onMessage("Saved task ${task.title}")
+                    }
+                },
+                onBack = {
+                    route = RcloneRoute.Root
+                    activeTab = RcloneTab.TRANSFERS
                 }
             )
             return
@@ -305,8 +441,17 @@ internal fun RcloneScreen(
     val browserRoute = route as? RcloneRoute.RemoteBrowser
     val activeRemote = browserRoute?.remote
     val currentRemotePath = browserRoute?.path.orEmpty()
+    val inSelectionMode = activeRemote != null && selectedEntryPaths.isNotEmpty()
 
     BackHandler(enabled = activeRemote != null) {
+        if (browserFabExpanded) {
+            browserFabExpanded = false
+            return@BackHandler
+        }
+        if (selectedEntryPaths.isNotEmpty()) {
+            selectedEntryPaths = emptySet()
+            return@BackHandler
+        }
         val remote = activeRemote ?: return@BackHandler
         if (currentRemotePath.isNotEmpty()) {
             loadRemoteDirectory(remote, currentRemotePath.substringBeforeLast('/', ""))
@@ -321,6 +466,7 @@ internal fun RcloneScreen(
     val showBottomBar = activeRemote == null
 
     val topTitle = when {
+        inSelectionMode -> "${selectedEntryPaths.size} selected"
         activeRemote != null -> {
             val sub = currentRemotePath.substringAfterLast('/')
             if (sub.isNotBlank()) sub else activeRemote.name
@@ -329,10 +475,12 @@ internal fun RcloneScreen(
         else -> activeTab.label
     }
     val topSubtitle = when {
+        inSelectionMode -> activeRemote?.name
         activeRemote != null && currentRemoteServer != null ->
             "${activeRemote.name}:/$currentRemotePath · Streaming"
         activeRemote != null -> "${activeRemote.name}:/$currentRemotePath"
-        versionInfo != null -> "${remotes.size} remotes · ${versionInfo!!.version}"
+        activeTab == RcloneTab.REMOTES && versionInfo != null -> "${remotes.size} remotes · ${versionInfo!!.version}"
+        activeTab == RcloneTab.TRANSFERS -> "${savedTasks.size} saved tasks"
         !isAvailable -> "Runtime not built"
         else -> null
     }
@@ -347,7 +495,9 @@ internal fun RcloneScreen(
                 title = topTitle,
                 subtitle = topSubtitle,
                 onBack = {
-                    if (activeRemote != null) {
+                    if (inSelectionMode) {
+                        selectedEntryPaths = emptySet()
+                    } else if (activeRemote != null) {
                         if (currentRemotePath.isNotEmpty()) {
                             loadRemoteDirectory(activeRemote, currentRemotePath.substringBeforeLast('/', ""))
                         } else {
@@ -359,80 +509,97 @@ internal fun RcloneScreen(
                         onBack()
                     }
                 },
-                searchQuery = if (activeRemote != null || activeTab == RcloneTab.REMOTES) searchQuery else null,
-                onSearchQueryChange = if (activeRemote != null || activeTab == RcloneTab.REMOTES) { q -> searchQuery = q } else null,
+                searchQuery = if (!inSelectionMode && (activeRemote != null || activeTab == RcloneTab.REMOTES)) searchQuery else null,
+                onSearchQueryChange = if (!inSelectionMode && (activeRemote != null || activeTab == RcloneTab.REMOTES)) { q -> searchQuery = q } else null,
                 searchPlaceholder = if (activeRemote != null) "Search files…" else "Search remotes…",
                 actions = {
-                    if (activeRemote != null) {
-                        if (currentRemoteServer != null) {
+                    when {
+                        inSelectionMode && activeRemote != null -> {
                             IconButton(onClick = {
-                                scope.launch {
-                                    RcloneServeManager.stopRemoteServer(context, activeRemote.name)
-                                    onMessage("Stopped local stream for ${activeRemote.name}")
+                                selectedEntryPaths = if (selectedEntryPaths.size == entries.size) {
+                                    emptySet()
+                                } else {
+                                    entries.map { it.path }.toSet()
                                 }
                             }) {
-                                Icon(
-                                    imageVector = Icons.Default.Stop,
-                                    contentDescription = "Stop local stream",
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
+                                Icon(Icons.Default.SelectAll, contentDescription = "Select all", tint = MaterialTheme.colorScheme.onSurface)
                             }
-                        }
-                        Box {
-                            IconButton(onClick = { showSortMenu = true }) {
-                                Icon(
-                                    imageVector = Icons.Default.SortByAlpha,
-                                    contentDescription = "Sort",
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showSortMenu,
-                                onDismissRequest = { showSortMenu = false }
-                            ) {
-                                RcloneSortOrder.entries.forEach { order ->
-                                    DropdownMenuItem(
-                                        text = { Text(order.label) },
-                                        trailingIcon = if (sortOrder == order) {
-                                            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                        } else null,
-                                        onClick = {
-                                            sortOrder = order
-                                            showSortMenu = false
+                            IconButton(onClick = {
+                                val selectedFiles = entries.filter { !it.isDir && it.path in selectedEntryPaths }
+                                if (selectedFiles.isEmpty()) {
+                                    onMessage("Select files to download")
+                                } else {
+                                    val dstDir = File(localStorageRoot, "Download/Rclone/${activeRemote.name}")
+                                    val first = selectedFiles.first()
+                                    RcloneTransferManager.startDownloadFile(
+                                        context = context,
+                                        remoteName = activeRemote.name,
+                                        remotePath = first.path,
+                                        localDestDir = dstDir,
+                                        fileName = first.name,
+                                        onFinished = { res ->
+                                            res.onSuccess { onMessage("Downloaded ${first.name}") }
+                                                .onFailure { onMessage(it.message ?: "Download failed") }
                                         }
                                     )
+                                    selectedEntryPaths = emptySet()
+                                    onMessage("Downloading ${first.name}…")
                                 }
+                            }) {
+                                Icon(Icons.Default.Download, contentDescription = "Download selected", tint = MaterialTheme.colorScheme.onSurface)
+                            }
+                            IconButton(onClick = { pendingBatchDelete = true }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.onSurface)
                             }
                         }
-                        IconButton(onClick = { isGridView = !isGridView }) {
-                            Icon(
-                                imageVector = if (isGridView) Icons.Default.ViewAgenda else Icons.Default.GridView,
-                                contentDescription = if (isGridView) "List view" else "Grid view",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
+
+                        activeRemote != null -> {
+                            if (currentRemoteServer != null) {
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        RcloneServeManager.stopRemoteServer(context, activeRemote.name)
+                                        onMessage("Stopped local stream for ${activeRemote.name}")
+                                    }
+                                }) {
+                                    Icon(Icons.Default.Stop, contentDescription = "Stop local stream", tint = MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                            Box {
+                                IconButton(onClick = { showSortMenu = true }) {
+                                    Icon(Icons.Default.SortByAlpha, contentDescription = "Sort", tint = MaterialTheme.colorScheme.onSurface)
+                                }
+                                DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                                    RcloneSortOrder.entries.forEach { order ->
+                                        DropdownMenuItem(
+                                            text = { Text(order.label) },
+                                            trailingIcon = if (sortOrder == order) {
+                                                { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                            } else null,
+                                            onClick = {
+                                                sortOrder = order
+                                                showSortMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(onClick = { isGridView = !isGridView }) {
+                                Icon(
+                                    imageVector = if (isGridView) Icons.Default.ViewAgenda else Icons.Default.GridView,
+                                    contentDescription = if (isGridView) "List view" else "Grid view",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            IconButton(onClick = { loadRemoteDirectory(activeRemote, currentRemotePath) }) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.onSurface)
+                            }
                         }
-                        IconButton(onClick = {
-                            taskRemoteName = activeRemote.name
-                            taskRemoteSubPath = currentRemotePath
-                            route = RcloneRoute.Root
-                            activeTab = RcloneTab.TRANSFERS
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.CompareArrows,
-                                contentDescription = "Sync folder",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
+
+                        else -> {
+                            IconButton(onClick = { loadRemotes() }) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.onSurface)
+                            }
                         }
-                    }
-                    IconButton(onClick = {
-                        if (activeRemote != null) loadRemoteDirectory(activeRemote, currentRemotePath)
-                        else loadRemotes()
-                    }) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
                     }
                 }
             )
@@ -450,18 +617,72 @@ internal fun RcloneScreen(
         },
         floatingActionButton = {
             when {
-                activeRemote != null -> {
-                    FloatingActionButton(
-                        onClick = { showNewFolderDialog = true },
-                        shape = RoundedCornerShape(18.dp),
-                        containerColor = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                activeRemote != null && !inSelectionMode -> {
+                    // Round Sync–style FAB Speed Dial inside File Explorer
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.navigationBarsPadding()
                     ) {
-                        Icon(Icons.Default.CreateNewFolder, contentDescription = "New folder")
+                        AnimatedVisibility(visible = browserFabExpanded) {
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                RcloneSpeedDialItem(
+                                    label = if (currentRemoteServer != null) "Stop HTTP serve" else "Serve via HTTP",
+                                    icon = if (currentRemoteServer != null) Icons.Default.Stop else Icons.Default.Language,
+                                    onClick = {
+                                        browserFabExpanded = false
+                                        scope.launch {
+                                            if (currentRemoteServer != null) {
+                                                RcloneServeManager.stopRemoteServer(context, activeRemote.name)
+                                                onMessage("Stopped HTTP server for ${activeRemote.name}")
+                                            } else {
+                                                RcloneServeManager.ensureHttpServer(context, activeRemote.name)
+                                                    .onSuccess { copyText("Serve URL", "http://${it.addr}", "Serving at http://${it.addr} (copied)") }
+                                                    .onFailure { onMessage(it.message ?: "Failed to start serve") }
+                                            }
+                                        }
+                                    }
+                                )
+                                RcloneSpeedDialItem(
+                                    label = "Sync this folder",
+                                    icon = Icons.Default.CompareArrows,
+                                    onClick = {
+                                        browserFabExpanded = false
+                                        route = RcloneRoute.EditTask(
+                                            existing = null,
+                                            prefillRemoteName = activeRemote.name,
+                                            prefillRemotePath = currentRemotePath
+                                        )
+                                    }
+                                )
+                                RcloneSpeedDialItem(
+                                    label = "New folder",
+                                    icon = Icons.Default.CreateNewFolder,
+                                    onClick = {
+                                        browserFabExpanded = false
+                                        showNewFolderDialog = true
+                                    }
+                                )
+                            }
+                        }
+                        FloatingActionButton(
+                            onClick = { browserFabExpanded = !browserFabExpanded },
+                            shape = RoundedCornerShape(18.dp),
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        ) {
+                            Icon(
+                                imageVector = if (browserFabExpanded) Icons.Default.Close else Icons.Default.Add,
+                                contentDescription = "Folder actions"
+                            )
+                        }
                     }
                 }
-                activeTab == RcloneTab.REMOTES -> {
+
+                activeRemote == null && activeTab == RcloneTab.REMOTES -> {
                     FloatingActionButton(
                         onClick = { route = RcloneRoute.AddProviderPicker },
                         shape = RoundedCornerShape(18.dp),
@@ -470,6 +691,24 @@ internal fun RcloneScreen(
                         modifier = Modifier.testTag("rclone_add_remote_button")
                     ) {
                         Icon(Icons.Default.Add, contentDescription = "Add remote")
+                    }
+                }
+
+                activeRemote == null && activeTab == RcloneTab.TRANSFERS -> {
+                    FloatingActionButton(
+                        onClick = {
+                            if (remotes.isEmpty()) {
+                                onMessage("Add a remote first")
+                            } else {
+                                route = RcloneRoute.EditTask(existing = null, prefillRemoteName = remotes.first().name)
+                            }
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        containerColor = MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                        modifier = Modifier.testTag("rclone_add_task_button")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "New sync task")
                     }
                 }
             }
@@ -525,7 +764,6 @@ internal fun RcloneScreen(
 
             when {
                 activeRemote != null -> {
-                    // Round Sync–style interactive breadcrumb bar
                     RcloneBreadcrumbBar(
                         remoteName = activeRemote.name,
                         currentPath = currentRemotePath,
@@ -542,6 +780,14 @@ internal fun RcloneScreen(
                             RcloneSortOrder.MODIFIED_DESC -> compareByDescending<RcloneEntry> { it.isDir }.thenByDescending { it.modTime }
                         }
                         base.sortedWith(comparator)
+                    }
+
+                    fun toggleSelection(entry: RcloneEntry) {
+                        selectedEntryPaths = if (entry.path in selectedEntryPaths) {
+                            selectedEntryPaths - entry.path
+                        } else {
+                            selectedEntryPaths + entry.path
+                        }
                     }
 
                     if (isLoading) {
@@ -576,33 +822,22 @@ internal fun RcloneScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(filteredSorted, key = { "${it.isDir}:${it.path}" }) { entry ->
+                                val selected = entry.path in selectedEntryPaths
                                 RcloneEntryGridCard(
                                     entry = entry,
+                                    selected = selected,
+                                    inSelectionMode = inSelectionMode,
                                     onClick = {
-                                        when {
+                                        if (inSelectionMode) {
+                                            toggleSelection(entry)
+                                        } else when {
                                             entry.isDir -> loadRemoteDirectory(activeRemote, entry.path)
                                             entry.isStreamableMedia -> streamRemoteMedia(activeRemote, entry)
+                                            else -> propertiesSheetEntry = entry
                                         }
                                     },
-                                    onDownload = {
-                                        val dstDir = File(localStorageRoot, "Download/Rclone/${activeRemote.name}")
-                                        RcloneTransferManager.startDownloadFile(
-                                            context = context,
-                                            remoteName = activeRemote.name,
-                                            remotePath = entry.path,
-                                            localDestDir = dstDir,
-                                            fileName = entry.name,
-                                            onFinished = { res ->
-                                                res.onSuccess {
-                                                    onMessage("Saved to Download/Rclone/${activeRemote.name}/${entry.name}")
-                                                }.onFailure { err ->
-                                                    onMessage(err.message ?: "Download failed")
-                                                }
-                                            }
-                                        )
-                                        onMessage("Downloading ${entry.name}…")
-                                    },
-                                    onDelete = { pendingDeleteEntry = entry }
+                                    onLongClick = { toggleSelection(entry) },
+                                    onMore = { propertiesSheetEntry = entry }
                                 )
                             }
                         }
@@ -613,36 +848,25 @@ internal fun RcloneScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(filteredSorted, key = { "${it.isDir}:${it.path}" }) { entry ->
+                                val selected = entry.path in selectedEntryPaths
                                 RcloneEntryRow(
                                     entry = entry,
+                                    selected = selected,
+                                    inSelectionMode = inSelectionMode,
                                     onClick = {
-                                        when {
+                                        if (inSelectionMode) {
+                                            toggleSelection(entry)
+                                        } else when {
                                             entry.isDir -> loadRemoteDirectory(activeRemote, entry.path)
                                             entry.isStreamableMedia -> streamRemoteMedia(activeRemote, entry)
+                                            else -> propertiesSheetEntry = entry
                                         }
                                     },
-                                    onStream = if (entry.isStreamableMedia) {
+                                    onLongClick = { toggleSelection(entry) },
+                                    onStream = if (!inSelectionMode && entry.isStreamableMedia) {
                                         { streamRemoteMedia(activeRemote, entry) }
                                     } else null,
-                                    onDownload = {
-                                        val dstDir = File(localStorageRoot, "Download/Rclone/${activeRemote.name}")
-                                        RcloneTransferManager.startDownloadFile(
-                                            context = context,
-                                            remoteName = activeRemote.name,
-                                            remotePath = entry.path,
-                                            localDestDir = dstDir,
-                                            fileName = entry.name,
-                                            onFinished = { res ->
-                                                res.onSuccess {
-                                                    onMessage("Saved to Download/Rclone/${activeRemote.name}/${entry.name}")
-                                                }.onFailure { err ->
-                                                    onMessage(err.message ?: "Download failed")
-                                                }
-                                            }
-                                        )
-                                        onMessage("Downloading ${entry.name}…")
-                                    },
-                                    onDelete = { pendingDeleteEntry = entry }
+                                    onMore = { propertiesSheetEntry = entry }
                                 )
                             }
                         }
@@ -726,11 +950,10 @@ internal fun RcloneScreen(
                                     remote = remote,
                                     isServing = isServing,
                                     onOpen = { loadRemoteDirectory(remote, "") },
-                                    onStorageInfo = { inspectRemoteStorage(remote) },
-                                    onSync = {
-                                        taskRemoteName = remote.name
-                                        taskRemoteSubPath = ""
-                                        activeTab = RcloneTab.TRANSFERS
+                                    onDetails = { route = RcloneRoute.RemoteDetails(remote) },
+                                    onEdit = { openEditRemote(remote) },
+                                    onNewTask = {
+                                        route = RcloneRoute.EditTask(existing = null, prefillRemoteName = remote.name)
                                     },
                                     onToggleStream = {
                                         scope.launch {
@@ -752,129 +975,105 @@ internal fun RcloneScreen(
                 }
 
                 activeTab == RcloneTab.TRANSFERS -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth()
+                    if (savedTasks.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.size(64.dp)
                             ) {
-                                Text(
-                                    text = "Run Sync Task",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                if (remotes.isEmpty()) {
-                                    Text(
-                                        text = "Add a remote first to run Copy, Sync, or Bisync tasks.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                } else {
-                                    FileToolScrollableChoicePillRow(
-                                        options = remotes.map { it.name },
-                                        selectedOption = taskRemoteName.takeIf { it.isNotBlank() } ?: remotes.first().name,
-                                        labelFor = { it },
-                                        onSelect = { taskRemoteName = it }
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.CompareArrows,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(30.dp)
                                     )
                                 }
-                                OutlinedTextField(
-                                    value = taskLocalPath,
-                                    onValueChange = { taskLocalPath = it },
-                                    label = { Text("Local folder") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = "No sync tasks",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Create reusable Copy, Sync, or Bisync tasks between device folders and remotes",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Button(
+                                enabled = remotes.isNotEmpty(),
+                                onClick = {
+                                    route = RcloneRoute.EditTask(
+                                        existing = null,
+                                        prefillRemoteName = remotes.firstOrNull()?.name
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
                                 )
-                                OutlinedTextField(
-                                    value = taskRemoteSubPath,
-                                    onValueChange = { taskRemoteSubPath = it },
-                                    label = { Text("Remote subfolder (optional)") },
-                                    placeholder = { Text("Backup/Photos") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Create Task")
+                            }
+                            transferState.lastStatusMessage?.let { status ->
+                                Spacer(Modifier.height(14.dp))
+                                Text(
+                                    text = status,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                FileToolScrollableChoicePillRow(
-                                    options = listOf(RcloneTransferMode.COPY, RcloneTransferMode.SYNC, RcloneTransferMode.BISYNC),
-                                    selectedOption = taskMode,
-                                    labelFor = { it.label },
-                                    onSelect = { taskMode = it }
-                                )
-                                if (taskMode == RcloneTransferMode.BISYNC) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { taskBisyncResync = !taskBisyncResync }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            transferState.lastStatusMessage?.let { status ->
+                                item(key = "last_transfer_status") {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Checkbox(
-                                            checked = taskBisyncResync,
-                                            onCheckedChange = { taskBisyncResync = it }
-                                        )
                                         Text(
-                                            text = "Initial resync (--resync)",
-                                            style = MaterialTheme.typography.bodySmall
+                                            text = status,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(12.dp)
                                         )
                                     }
                                 }
-                                Button(
-                                    enabled = remotes.isNotEmpty() && taskLocalPath.isNotBlank() && transferState.activeTransfer == null,
-                                    onClick = {
-                                        val remote = taskRemoteName.ifBlank { remotes.firstOrNull()?.name.orEmpty() }
-                                        if (remote.isNotBlank()) {
-                                            val cleanSub = RcloneEngine.normalizeSubPath(taskRemoteSubPath)
-                                            val dst = "${RcloneEngine.normalizeRemoteFs(remote)}$cleanSub"
-                                            RcloneTransferManager.startFolderTransfer(
-                                                context = context,
-                                                mode = taskMode,
-                                                localFolder = taskLocalPath.trim(),
-                                                remoteFsPath = dst,
-                                                resync = taskMode == RcloneTransferMode.BISYNC && taskBisyncResync,
-                                                onFinished = { res ->
-                                                    res.onSuccess { msg -> onMessage(msg) }
-                                                        .onFailure { err -> onMessage(err.message ?: "Transfer failed") }
-                                                }
-                                            )
-                                            onMessage("Started ${taskMode.label.lowercase(Locale.ROOT)} to $dst")
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Start ${taskMode.label}")
-                                }
                             }
-                        }
-                        transferState.lastStatusMessage?.let { status ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = status,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(12.dp)
+                            items(savedTasks, key = { it.id }) { task ->
+                                RcloneSavedTaskCard(
+                                    task = task,
+                                    isBusy = transferState.activeTransfer != null,
+                                    onRun = { runSavedTask(task) },
+                                    onEdit = { route = RcloneRoute.EditTask(existing = task) },
+                                    onDelete = {
+                                        val updated = savedTasks.filterNot { it.id == task.id }
+                                        savedTasks = updated
+                                        RcloneEngine.saveTasks(context, updated)
+                                        onMessage("Removed task ${task.title}")
+                                    }
                                 )
                             }
                         }
-                        Spacer(Modifier.height(16.dp))
                     }
                 }
 
@@ -885,6 +1084,59 @@ internal fun RcloneScreen(
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        if (activeServers.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Active Local HTTP Serves (${activeServers.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    activeServers.values.forEach { srv ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(srv.remoteName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                                Text(
+                                                    "http://${srv.addr}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { copyText("Serve URL", "http://${srv.addr}", "Copied stream URL") },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy URL", modifier = Modifier.size(16.dp))
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        RcloneServeManager.stopRemoteServer(context, srv.remoteName)
+                                                        onMessage("Stopped ${srv.remoteName} serve")
+                                                    }
+                                                },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(Icons.Default.Stop, contentDescription = "Stop", modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -907,11 +1159,7 @@ internal fun RcloneScreen(
                                 Text("Paste")
                             }
                             OutlinedButton(
-                                onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("rclone.conf", configText))
-                                    onMessage("Copied rclone.conf")
-                                },
+                                onClick = { copyText("rclone.conf", configText, "Copied rclone.conf") },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1048,7 +1296,111 @@ internal fun RcloneScreen(
         }
     }
 
-    // Lightweight action dialogs (New Folder, Storage Info, Delete confirmation)
+    // Round Sync–style File Properties & Actions Bottom Sheet
+    propertiesSheetEntry?.let { entry ->
+        val remote = activeRemote
+        if (remote != null) {
+            ModalBottomSheet(
+                onDismissRequest = { propertiesSheetEntry = null },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(entryIconFor(entry), contentDescription = null, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = entry.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${remote.name}:/${entry.path}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        if (!entry.isDir && entry.size >= 0L) {
+                            Text("Size: ${formatBytes(entry.size)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (entry.mimeType.isNotBlank()) {
+                            Text(entry.mimeType, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                    if (entry.isStreamableMedia) {
+                        RcloneSheetActionRow("Stream in viewer", Icons.Default.PlayCircle) {
+                            propertiesSheetEntry = null
+                            streamRemoteMedia(remote, entry)
+                        }
+                    }
+                    if (!entry.isDir) {
+                        RcloneSheetActionRow("Download to device", Icons.Default.Download) {
+                            propertiesSheetEntry = null
+                            val dstDir = File(localStorageRoot, "Download/Rclone/${remote.name}")
+                            RcloneTransferManager.startDownloadFile(
+                                context = context,
+                                remoteName = remote.name,
+                                remotePath = entry.path,
+                                localDestDir = dstDir,
+                                fileName = entry.name,
+                                onFinished = { res ->
+                                    res.onSuccess { onMessage("Saved to Download/Rclone/${remote.name}/${entry.name}") }
+                                        .onFailure { onMessage(it.message ?: "Download failed") }
+                                }
+                            )
+                            onMessage("Downloading ${entry.name}…")
+                        }
+                        RcloneSheetActionRow("Rename", Icons.Default.Edit) {
+                            propertiesSheetEntry = null
+                            renameTargetEntry = entry
+                        }
+                    }
+                    RcloneSheetActionRow("Create public link", Icons.Default.Share) {
+                        propertiesSheetEntry = null
+                        scope.launch {
+                            RcloneEngine.publicLink(context, remote.name, entry.path)
+                                .onSuccess { url -> copyText("Public Link", url, "Copied public link") }
+                                .onFailure { err -> onMessage(err.message ?: "Public link unsupported on this remote") }
+                        }
+                    }
+                    RcloneSheetActionRow("Delete", Icons.Default.Delete) {
+                        propertiesSheetEntry = null
+                        pendingDeleteEntry = entry
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
+        }
+    }
+
     if (showNewFolderDialog && activeRemote != null) {
         var folderName by remember { mutableStateOf("") }
         AlertDialog(
@@ -1088,37 +1440,46 @@ internal fun RcloneScreen(
         )
     }
 
-    storageInfoTarget?.let { (remote, about) ->
-        AlertDialog(
-            onDismissRequest = { storageInfoTarget = null },
-            title = { Text("${remote.name} Storage") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val total = about.total ?: 0L
-                    val used = about.used ?: 0L
-                    if (total > 0L) {
-                        val frac = (used.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                        LinearProgressIndicator(
-                            progress = { frac },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape)
-                        )
-                    }
-                    about.used?.let { Text("Used: ${formatBytes(it)}", style = MaterialTheme.typography.bodySmall) }
-                    about.free?.let { Text("Free: ${formatBytes(it)}", style = MaterialTheme.typography.bodySmall) }
-                    about.total?.let { Text("Total: ${formatBytes(it)}", style = MaterialTheme.typography.bodySmall) }
-                    about.trashed?.let { Text("Trash: ${formatBytes(it)}", style = MaterialTheme.typography.bodySmall) }
-                    if (about.total == null && about.used == null && about.free == null) {
-                        Text("This remote does not report storage quota.", style = MaterialTheme.typography.bodySmall)
-                    }
+    renameTargetEntry?.let { entry ->
+        val remote = activeRemote
+        if (remote != null) {
+            var newName by remember(entry) { mutableStateOf(entry.name) }
+            AlertDialog(
+                onDismissRequest = { renameTargetEntry = null },
+                title = { Text("Rename") },
+                text = {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("New name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = newName.isNotBlank() && newName.trim() != entry.name,
+                        onClick = {
+                            val parent = entry.path.substringBeforeLast('/', "")
+                            val dstPath = listOf(parent, newName.trim()).filter { it.isNotEmpty() }.joinToString("/")
+                            val fs = RcloneEngine.normalizeRemoteFs(remote.name)
+                            renameTargetEntry = null
+                            scope.launch {
+                                RcloneEngine.moveFile(context, fs, entry.path, fs, dstPath)
+                                    .onSuccess {
+                                        onMessage("Renamed to ${newName.trim()}")
+                                        loadRemoteDirectory(remote, currentRemotePath)
+                                    }
+                                    .onFailure { onMessage(it.message ?: "Rename failed") }
+                            }
+                        }
+                    ) { Text("Rename") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { renameTargetEntry = null }) { Text("Cancel") }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { storageInfoTarget = null }) { Text("Close") }
-            }
-        )
+            )
+        }
     }
 
     pendingDeleteRemote?.let { target ->
@@ -1173,6 +1534,92 @@ internal fun RcloneScreen(
                 TextButton(onClick = { pendingDeleteEntry = null }) { Text("Cancel") }
             }
         )
+    }
+
+    if (pendingBatchDelete && activeRemote != null) {
+        val targets = entries.filter { it.path in selectedEntryPaths }
+        AlertDialog(
+            onDismissRequest = { pendingBatchDelete = false },
+            title = { Text("Delete ${targets.size} items?") },
+            text = { Text("Permanently deletes the selected items on ${activeRemote.name}.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingBatchDelete = false
+                    selectedEntryPaths = emptySet()
+                    scope.launch {
+                        var deleted = 0
+                        targets.forEach { item ->
+                            val res = if (item.isDir) {
+                                RcloneEngine.purgeDir(context, activeRemote.name, item.path)
+                            } else {
+                                RcloneEngine.deleteFile(context, activeRemote.name, item.path)
+                            }
+                            if (res.isSuccess) deleted++
+                        }
+                        onMessage("Deleted $deleted of ${targets.size} items")
+                        loadRemoteDirectory(activeRemote, currentRemotePath)
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBatchDelete = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun RcloneSheetActionRow(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun RcloneSpeedDialItem(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            shadowElevation = 4.dp
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+        SmallFloatingActionButton(
+            onClick = onClick,
+            shape = RoundedCornerShape(14.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp))
+        }
     }
 }
 
@@ -1289,8 +1736,9 @@ private fun RcloneRemoteCard(
     remote: RcloneRemote,
     isServing: Boolean,
     onOpen: () -> Unit,
-    onStorageInfo: () -> Unit,
-    onSync: () -> Unit,
+    onDetails: () -> Unit,
+    onEdit: () -> Unit,
+    onNewTask: () -> Unit,
     onToggleStream: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -1348,7 +1796,7 @@ private fun RcloneRemoteCard(
                             color = MaterialTheme.colorScheme.inverseSurface
                         ) {
                             Text(
-                                text = "STREAMING",
+                                text = "SERVING",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.inverseOnSurface,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
@@ -1371,39 +1819,108 @@ private fun RcloneRemoteCard(
                 ) {
                     DropdownMenuItem(
                         text = { Text("Browse files") },
-                        onClick = {
-                            menuExpanded = false
-                            onOpen()
-                        }
+                        onClick = { menuExpanded = false; onOpen() }
                     )
                     DropdownMenuItem(
-                        text = { Text("Storage info") },
-                        onClick = {
-                            menuExpanded = false
-                            onStorageInfo()
-                        }
+                        text = { Text("Details & storage") },
+                        onClick = { menuExpanded = false; onDetails() }
                     )
                     DropdownMenuItem(
-                        text = { Text("Sync / Copy / Bisync") },
-                        onClick = {
-                            menuExpanded = false
-                            onSync()
-                        }
+                        text = { Text("Edit remote") },
+                        onClick = { menuExpanded = false; onEdit() }
                     )
                     DropdownMenuItem(
-                        text = { Text(if (isServing) "Stop local stream" else "Start local HTTP stream") },
-                        onClick = {
-                            menuExpanded = false
-                            onToggleStream()
-                        }
+                        text = { Text("New sync task") },
+                        onClick = { menuExpanded = false; onNewTask() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (isServing) "Stop HTTP serve" else "Serve via HTTP") },
+                        onClick = { menuExpanded = false; onToggleStream() }
                     )
                     DropdownMenuItem(
                         text = { Text("Delete remote") },
-                        onClick = {
-                            menuExpanded = false
-                            onDelete()
-                        }
+                        onClick = { menuExpanded = false; onDelete() }
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RcloneSavedTaskCard(
+    task: RcloneSavedTask,
+    isBusy: Boolean,
+    onRun: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.size(42.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.CompareArrows,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${task.mode.label} · ${task.direction.label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                Text(
+                    text = "${File(task.localPath).name.ifBlank { task.localPath }} ↔ ${task.remoteName}:/${task.remotePath}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(enabled = !isBusy, onClick = onRun) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "Run task",
+                    tint = if (isBusy) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f) else MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Task options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    DropdownMenuItem(text = { Text("Run now") }, onClick = { menuExpanded = false; onRun() })
+                    DropdownMenuItem(text = { Text("Edit task") }, onClick = { menuExpanded = false; onEdit() })
+                    DropdownMenuItem(text = { Text("Delete task") }, onClick = { menuExpanded = false; onDelete() })
                 }
             }
         }
@@ -1481,23 +1998,28 @@ private fun entryIconFor(entry: RcloneEntry): ImageVector {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RcloneEntryRow(
     entry: RcloneEntry,
+    selected: Boolean,
+    inSelectionMode: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onStream: (() -> Unit)?,
-    onDownload: () -> Unit,
-    onDelete: () -> Unit
+    onMore: () -> Unit
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
-
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = entry.isDir || entry.isStreamableMedia, onClick = onClick)
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Row(
             modifier = Modifier
@@ -1508,14 +2030,18 @@ private fun RcloneEntryRow(
         ) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.size(38.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = entryIconFor(entry),
+                        imageVector = when {
+                            selected -> Icons.Default.CheckBox
+                            inSelectionMode -> Icons.Default.CheckBoxOutlineBlank
+                            else -> entryIconFor(entry)
+                        },
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1529,11 +2055,8 @@ private fun RcloneEntryRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 val meta = buildString {
-                    if (!entry.isDir && entry.size >= 0L) {
-                        append(formatBytes(entry.size))
-                    } else if (entry.isDir) {
-                        append("Folder")
-                    }
+                    if (!entry.isDir && entry.size >= 0L) append(formatBytes(entry.size))
+                    else if (entry.isDir) append("Folder")
                     val datePart = entry.modTime.substringBefore('T').takeIf { it.length == 10 }
                     if (datePart != null) {
                         if (isNotEmpty()) append(" · ")
@@ -1549,76 +2072,41 @@ private fun RcloneEntryRow(
                     )
                 }
             }
-            if (entry.isStreamableMedia && onStream != null) {
-                IconButton(onClick = onStream, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.PlayCircle,
-                        contentDescription = "Stream",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            Box {
-                IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "More",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
-                ) {
-                    if (entry.isStreamableMedia && onStream != null) {
-                        DropdownMenuItem(
-                            text = { Text("Stream in viewer") },
-                            onClick = {
-                                menuExpanded = false
-                                onStream()
-                            }
-                        )
+            if (!inSelectionMode) {
+                if (entry.isStreamableMedia && onStream != null) {
+                    IconButton(onClick = onStream, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.PlayCircle, contentDescription = "Stream", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                     }
-                    if (!entry.isDir) {
-                        DropdownMenuItem(
-                            text = { Text("Download") },
-                            onClick = {
-                                menuExpanded = false
-                                onDownload()
-                            }
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text("Delete") },
-                        onClick = {
-                            menuExpanded = false
-                            onDelete()
-                        }
-                    )
+                }
+                IconButton(onClick = onMore, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Properties", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RcloneEntryGridCard(
     entry: RcloneEntry,
+    selected: Boolean,
+    inSelectionMode: Boolean,
     onClick: () -> Unit,
-    onDownload: () -> Unit,
-    onDelete: () -> Unit
+    onLongClick: () -> Unit,
+    onMore: () -> Unit
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
-
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = entry.isDir || entry.isStreamableMedia, onClick = onClick)
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -1631,47 +2119,25 @@ private fun RcloneEntryGridCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.size(40.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = entryIconFor(entry),
+                            imageVector = when {
+                                selected -> Icons.Default.CheckBox
+                                inSelectionMode -> Icons.Default.CheckBoxOutlineBlank
+                                else -> entryIconFor(entry)
+                            },
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(22.dp)
                         )
                     }
                 }
-                Box {
-                    IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "More",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        if (!entry.isDir) {
-                            DropdownMenuItem(
-                                text = { Text("Download") },
-                                onClick = {
-                                    menuExpanded = false
-                                    onDownload()
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Delete") },
-                            onClick = {
-                                menuExpanded = false
-                                onDelete()
-                            }
-                        )
+                if (!inSelectionMode) {
+                    IconButton(onClick = onMore, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Properties", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1747,28 +2213,17 @@ private fun RcloneActiveTransferBanner(
                     )
                 }
                 IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.Stop,
-                        contentDescription = "Cancel transfer",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Default.Stop, contentDescription = "Cancel transfer", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                 }
             }
             if (transfer.totalBytes > 0L || transfer.totalTransfers > 0) {
                 LinearProgressIndicator(
                     progress = { transfer.fraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape)
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
                 )
             } else {
                 LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape)
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
                 )
             }
         }
@@ -1776,7 +2231,364 @@ private fun RcloneActiveTransferBanner(
 }
 
 /**
- * Full-screen Round Sync–style provider picker (replaces the old floating modal).
+ * Full-screen Round Sync–style Remote Details & Storage Quota subscreen.
+ */
+@Composable
+private fun RcloneRemoteDetailsScreen(
+    remote: RcloneRemote,
+    activeServe: com.amresalehin.emregallery.rclone.RcloneServeInstance?,
+    onBrowse: () -> Unit,
+    onEdit: () -> Unit,
+    onNewTask: () -> Unit,
+    onToggleStream: () -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onDelete: () -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    var about by remember(remote) { mutableStateOf<RcloneAbout?>(null) }
+    var loadingAbout by remember(remote) { mutableStateOf(true) }
+    var aboutError by remember(remote) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(remote) {
+        loadingAbout = true
+        aboutError = null
+        RcloneEngine.about(context, remote.name)
+            .onSuccess { about = it }
+            .onFailure { aboutError = it.message }
+        loadingAbout = false
+    }
+
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("rclone_remote_details_screen"),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            FileToolFloatingTopBar(
+                title = remote.name,
+                subtitle = displayNameForRemoteType(remote.type),
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Storage quota card
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("Storage Quota", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    }
+                    when {
+                        loadingAbout -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text("Fetching storage info…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        aboutError != null -> {
+                            Text(
+                                text = aboutError ?: "Quota not supported by this provider",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        about != null -> {
+                            val total = about!!.total ?: 0L
+                            val used = about!!.used ?: 0L
+                            if (total > 0L) {
+                                val frac = (used.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                LinearProgressIndicator(
+                                    progress = { frac },
+                                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)
+                                )
+                            }
+                            about!!.used?.let { Text("Used: ${formatBytes(it)}", style = MaterialTheme.typography.bodySmall) }
+                            about!!.free?.let { Text("Free: ${formatBytes(it)}", style = MaterialTheme.typography.bodySmall) }
+                            about!!.total?.let { Text("Total: ${formatBytes(it)}", style = MaterialTheme.typography.bodySmall) }
+                            about!!.trashed?.let { Text("Trash: ${formatBytes(it)}", style = MaterialTheme.typography.bodySmall) }
+                            if (about!!.total == null && about!!.used == null && about!!.free == null) {
+                                Text("This remote does not report storage quota.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Local HTTP serve card
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Local HTTP Stream", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    if (activeServe != null) {
+                        Text(
+                            text = "http://${activeServe.addr}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { onCopyUrl("http://${activeServe.addr}") },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Copy URL")
+                            }
+                            FilledTonalButton(
+                                onClick = onToggleStream,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Stop Serve")
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Serve this remote over localhost HTTP for direct video & photo streaming.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(onClick = onToggleStream, modifier = Modifier.fillMaxWidth()) {
+                            Text("Start HTTP Serve")
+                        }
+                    }
+                }
+            }
+
+            // Quick Actions
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(8.dp)) {
+                    RcloneSheetActionRow("Browse files", Icons.Default.Folder, onBrowse)
+                    RcloneSheetActionRow("Edit remote configuration", Icons.Default.Edit, onEdit)
+                    RcloneSheetActionRow("Create sync task", Icons.Default.CompareArrows, onNewTask)
+                    RcloneSheetActionRow("Delete remote", Icons.Default.Delete, onDelete)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen Round Sync–style Create / Edit Sync Task subscreen.
+ */
+@Composable
+private fun RcloneEditTaskScreen(
+    remotes: List<RcloneRemote>,
+    localStorageRoot: String,
+    existingTask: RcloneSavedTask?,
+    prefillRemoteName: String?,
+    prefillRemotePath: String,
+    onSave: (RcloneSavedTask, runImmediately: Boolean) -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    var title by remember(existingTask) {
+        mutableStateOf(existingTask?.title.orEmpty())
+    }
+    var selectedRemote by remember(existingTask, prefillRemoteName) {
+        mutableStateOf(
+            existingTask?.remoteName
+                ?: prefillRemoteName
+                ?: remotes.firstOrNull()?.name.orEmpty()
+        )
+    }
+    var remotePath by remember(existingTask, prefillRemotePath) {
+        mutableStateOf(existingTask?.remotePath ?: prefillRemotePath)
+    }
+    var localPath by remember(existingTask) {
+        mutableStateOf(existingTask?.localPath ?: File(localStorageRoot, "DCIM").absolutePath)
+    }
+    var mode by remember(existingTask) {
+        mutableStateOf(existingTask?.mode ?: RcloneTransferMode.COPY)
+    }
+    var direction by remember(existingTask) {
+        mutableStateOf(existingTask?.direction ?: RcloneTaskDirection.UPLOAD)
+    }
+    var bisyncResync by remember(existingTask) {
+        mutableStateOf(existingTask?.bisyncResync ?: true)
+    }
+
+    fun buildTask(): RcloneSavedTask {
+        val cleanRemote = selectedRemote.trim()
+        val effectiveDir = if (mode == RcloneTransferMode.BISYNC) RcloneTaskDirection.BIDIRECTIONAL else direction
+        val autoTitle = title.trim().ifBlank { "$cleanRemote ${mode.label}" }
+        return RcloneSavedTask(
+            id = existingTask?.id ?: UUID.randomUUID().toString(),
+            title = autoTitle,
+            remoteName = cleanRemote,
+            remotePath = RcloneEngine.normalizeSubPath(remotePath),
+            localPath = localPath.trim(),
+            mode = mode,
+            direction = effectiveDir,
+            bisyncResync = mode == RcloneTransferMode.BISYNC && bisyncResync
+        )
+    }
+
+    val canSave = selectedRemote.isNotBlank() && localPath.isNotBlank()
+
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("rclone_edit_task_screen"),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            FileToolFloatingTopBar(
+                title = if (existingTask == null) "New Sync Task" else "Edit Task",
+                subtitle = selectedRemote.takeIf { it.isNotBlank() },
+                onBack = onBack
+            )
+        },
+        bottomBar = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    enabled = canSave,
+                    onClick = { onSave(buildTask(), false) },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f).height(50.dp)
+                ) {
+                    Text("Save")
+                }
+                Button(
+                    enabled = canSave,
+                    onClick = { onSave(buildTask(), true) },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                    ),
+                    modifier = Modifier.weight(1f).height(50.dp)
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Save & Run")
+                }
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Task title") },
+                placeholder = { Text("Camera Backup") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (remotes.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Remote", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FileToolScrollableChoicePillRow(
+                        options = remotes.map { it.name },
+                        selectedOption = selectedRemote.takeIf { it.isNotBlank() },
+                        labelFor = { it },
+                        onSelect = { selectedRemote = it }
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Mode", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FileToolScrollableChoicePillRow(
+                    options = listOf(RcloneTransferMode.COPY, RcloneTransferMode.SYNC, RcloneTransferMode.BISYNC),
+                    selectedOption = mode,
+                    labelFor = { it.label },
+                    onSelect = {
+                        mode = it
+                        if (it == RcloneTransferMode.BISYNC) direction = RcloneTaskDirection.BIDIRECTIONAL
+                        else if (direction == RcloneTaskDirection.BIDIRECTIONAL) direction = RcloneTaskDirection.UPLOAD
+                    }
+                )
+            }
+            if (mode != RcloneTransferMode.BISYNC) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Direction", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FileToolScrollableChoicePillRow(
+                        options = listOf(RcloneTaskDirection.UPLOAD, RcloneTaskDirection.DOWNLOAD),
+                        selectedOption = direction,
+                        labelFor = { it.label },
+                        onSelect = { direction = it }
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = localPath,
+                onValueChange = { localPath = it },
+                label = { Text("Local folder path") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = remotePath,
+                onValueChange = { remotePath = it },
+                label = { Text("Remote folder path (optional)") },
+                placeholder = { Text("Backup/DCIM") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (mode == RcloneTransferMode.BISYNC) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { bisyncResync = !bisyncResync }
+                ) {
+                    Checkbox(checked = bisyncResync, onCheckedChange = { bisyncResync = it })
+                    Text("Initial resync (--resync)", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen Round Sync–style provider picker.
  */
 @Composable
 private fun RcloneAddProviderScreen(
@@ -1871,11 +2683,7 @@ private fun RcloneAddProviderScreen(
                                 }
                             }
                             Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = "Import rclone.conf",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Text("Import rclone.conf", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     text = "Paste an existing config from Round Sync or desktop rclone",
                                     style = MaterialTheme.typography.bodySmall,
@@ -1884,12 +2692,7 @@ private fun RcloneAddProviderScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -1932,22 +2735,13 @@ private fun RcloneAddProviderScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (item.requiresOAuth) {
-                                        "${item.category} · Browser OAuth"
-                                    } else {
-                                        item.category
-                                    },
+                                    text = if (item.requiresOAuth) "${item.category} · Browser OAuth" else item.category,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -1955,16 +2749,10 @@ private fun RcloneAddProviderScreen(
                 if (filteredPresets.isEmpty()) {
                     item(key = "empty_search") {
                         Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 32.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "No matching providers",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Text("No matching providers", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -1974,11 +2762,13 @@ private fun RcloneAddProviderScreen(
 }
 
 /**
- * Full-screen Round Sync–style remote configuration & interactive browser OAuth wizard.
+ * Full-screen Round Sync–style remote configuration (Create or Edit) & interactive browser OAuth wizard.
  */
 @Composable
 private fun RcloneConfigureProviderScreen(
     preset: RcloneProviderPreset,
+    editingRemoteName: String? = null,
+    initialParams: Map<String, String> = emptyMap(),
     onBack: () -> Unit,
     onImportConfig: () -> Unit,
     onMessage: (String) -> Unit,
@@ -1986,15 +2776,18 @@ private fun RcloneConfigureProviderScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isEditMode = editingRemoteName != null
 
-    var remoteName by remember(preset) { mutableStateOf(preset.defaultRemoteName) }
-    val fieldValues = remember(preset) {
+    var remoteName by remember(preset, editingRemoteName) {
+        mutableStateOf(editingRemoteName ?: preset.defaultRemoteName)
+    }
+    val fieldValues = remember(preset, editingRemoteName, initialParams) {
         mutableStateMapOf<String, String>().apply {
-            preset.fields.forEach { put(it.key, it.defaultValue) }
+            preset.fields.forEach { put(it.key, initialParams[it.key] ?: it.defaultValue) }
+            initialParams.forEach { (k, v) -> if (!containsKey(k)) put(k, v) }
         }
     }
 
-    // Round Sync–style Advanced Options toggle (auto-expanded for Google Drive/Photos due to shared client_id retirement)
     val isGoogleOAuth = preset.type == "drive" || preset.type == "googlephotos"
     val primaryFields = remember(preset) {
         if (preset.requiresOAuth) preset.fields.filter { it.key != "client_id" && it.key != "client_secret" }
@@ -2004,14 +2797,15 @@ private fun RcloneConfigureProviderScreen(
         if (preset.requiresOAuth) preset.fields.filter { it.key == "client_id" || it.key == "client_secret" }
         else emptyList()
     }
-    var showAdvancedOptions by remember(preset) { mutableStateOf(isGoogleOAuth) }
+    var showAdvancedOptions by remember(preset, isEditMode) {
+        mutableStateOf(isGoogleOAuth || initialParams.containsKey("client_id"))
+    }
 
-    // Interactive OAuth / multi-step wizard state
-    var wizardStep by remember(preset) { mutableStateOf<RcloneConfigStep?>(null) }
-    var wizardAnswer by remember(preset) { mutableStateOf("") }
-    var isWorking by remember(preset) { mutableStateOf(false) }
-    var capturedAuthUrl by remember(preset) { mutableStateOf<String?>(null) }
-    var activeOAuthJob by remember(preset) { mutableStateOf<Job?>(null) }
+    var wizardStep by remember(preset, editingRemoteName) { mutableStateOf<RcloneConfigStep?>(null) }
+    var wizardAnswer by remember(preset, editingRemoteName) { mutableStateOf("") }
+    var isWorking by remember(preset, editingRemoteName) { mutableStateOf(false) }
+    var capturedAuthUrl by remember(preset, editingRemoteName) { mutableStateOf<String?>(null) }
+    var activeOAuthJob by remember(preset, editingRemoteName) { mutableStateOf<Job?>(null) }
 
     fun openBrowserUrl(url: String) {
         runCatching {
@@ -2044,11 +2838,7 @@ private fun RcloneConfigureProviderScreen(
 
     fun handleBack() {
         stopActiveOAuth()
-        if (wizardStep != null) {
-            wizardStep = null
-        } else {
-            onBack()
-        }
+        if (wizardStep != null) wizardStep = null else onBack()
     }
 
     fun handleStep(step: RcloneConfigStep) {
@@ -2080,8 +2870,14 @@ private fun RcloneConfigureProviderScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             FileToolFloatingTopBar(
-                title = if (activeStep == null) preset.displayName else remoteName.trim(),
-                subtitle = if (activeStep == null) "Configure remote" else preset.displayName,
+                title = when {
+                    activeStep != null -> remoteName.trim()
+                    isEditMode -> "Edit $editingRemoteName"
+                    else -> preset.displayName
+                },
+                subtitle = if (activeStep == null) {
+                    if (isEditMode) preset.displayName else "Configure remote"
+                } else preset.displayName,
                 onBack = ::handleBack
             )
         },
@@ -2100,30 +2896,46 @@ private fun RcloneConfigureProviderScreen(
                             onClick = {
                                 isWorking = true
                                 scope.launch {
-                                    if (preset.requiresOAuth) {
-                                        RcloneEngine.startInteractiveCreate(
-                                            context = context,
-                                            name = remoteName.trim(),
-                                            type = preset.type,
-                                            parameters = fieldValues.toMap()
-                                        ).onSuccess { step ->
-                                            handleStep(step)
-                                        }.onFailure { err ->
-                                            isWorking = false
-                                            onMessage(err.message ?: "Failed to start OAuth setup")
+                                    when {
+                                        isEditMode -> {
+                                            RcloneEngine.updateRemote(
+                                                context = context,
+                                                name = remoteName.trim(),
+                                                parameters = fieldValues.toMap()
+                                            ).onSuccess {
+                                                isWorking = false
+                                                onCompleted(remoteName.trim())
+                                            }.onFailure { err ->
+                                                isWorking = false
+                                                onMessage(err.message ?: "Failed to update remote")
+                                            }
                                         }
-                                    } else {
-                                        RcloneEngine.createRemote(
-                                            context = context,
-                                            name = remoteName.trim(),
-                                            type = preset.type,
-                                            parameters = fieldValues.toMap()
-                                        ).onSuccess {
-                                            isWorking = false
-                                            onCompleted(remoteName.trim())
-                                        }.onFailure { err ->
-                                            isWorking = false
-                                            onMessage(err.message ?: "Failed to create remote")
+                                        preset.requiresOAuth -> {
+                                            RcloneEngine.startInteractiveCreate(
+                                                context = context,
+                                                name = remoteName.trim(),
+                                                type = preset.type,
+                                                parameters = fieldValues.toMap()
+                                            ).onSuccess { step ->
+                                                handleStep(step)
+                                            }.onFailure { err ->
+                                                isWorking = false
+                                                onMessage(err.message ?: "Failed to start OAuth setup")
+                                            }
+                                        }
+                                        else -> {
+                                            RcloneEngine.createRemote(
+                                                context = context,
+                                                name = remoteName.trim(),
+                                                type = preset.type,
+                                                parameters = fieldValues.toMap()
+                                            ).onSuccess {
+                                                isWorking = false
+                                                onCompleted(remoteName.trim())
+                                            }.onFailure { err ->
+                                                isWorking = false
+                                                onMessage(err.message ?: "Failed to create remote")
+                                            }
                                         }
                                     }
                                 }
@@ -2133,9 +2945,7 @@ private fun RcloneConfigureProviderScreen(
                                 containerColor = MaterialTheme.colorScheme.inverseSurface,
                                 contentColor = MaterialTheme.colorScheme.inverseOnSurface
                             ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
+                            modifier = Modifier.fillMaxWidth().height(50.dp)
                         ) {
                             if (isWorking) {
                                 CircularProgressIndicator(
@@ -2144,9 +2954,15 @@ private fun RcloneConfigureProviderScreen(
                                     color = MaterialTheme.colorScheme.inverseOnSurface
                                 )
                                 Spacer(Modifier.width(10.dp))
-                                Text("Preparing ${preset.displayName}…")
+                                Text(if (isEditMode) "Saving…" else "Preparing ${preset.displayName}…")
                             } else {
-                                Text(if (preset.requiresOAuth) "Continue to Browser Sign-In" else "Create Remote")
+                                Text(
+                                    when {
+                                        isEditMode -> "Save Changes"
+                                        preset.requiresOAuth -> "Continue to Browser Sign-In"
+                                        else -> "Create Remote"
+                                    }
+                                )
                             }
                         }
                     }
@@ -2156,9 +2972,7 @@ private fun RcloneConfigureProviderScreen(
                             OutlinedButton(
                                 onClick = { stopActiveOAuth() },
                                 shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
+                                modifier = Modifier.fillMaxWidth().height(50.dp)
                             ) {
                                 Text("Cancel Sign-In")
                             }
@@ -2197,9 +3011,7 @@ private fun RcloneConfigureProviderScreen(
                                     containerColor = MaterialTheme.colorScheme.inverseSurface,
                                     contentColor = MaterialTheme.colorScheme.inverseOnSurface
                                 ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
+                                modifier = Modifier.fillMaxWidth().height(50.dp)
                             ) {
                                 Text("Sign in with ${preset.displayName}")
                             }
@@ -2230,9 +3042,7 @@ private fun RcloneConfigureProviderScreen(
                                 containerColor = MaterialTheme.colorScheme.inverseSurface,
                                 contentColor = MaterialTheme.colorScheme.inverseOnSurface
                             ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
+                            modifier = Modifier.fillMaxWidth().height(50.dp)
                         ) {
                             Text(if (isWorking) "Applying…" else "Next")
                         }
@@ -2251,7 +3061,6 @@ private fun RcloneConfigureProviderScreen(
         ) {
             when {
                 activeStep == null -> {
-                    // Provider summary header card
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -2269,26 +3078,13 @@ private fun RcloneConfigureProviderScreen(
                                 modifier = Modifier.size(46.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = providerIconFor(preset.type),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(24.dp)
-                                    )
+                                    Icon(providerIconFor(preset.type), contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))
                                 }
                             }
                             Column(Modifier.weight(1f)) {
+                                Text(preset.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    text = preset.displayName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (preset.requiresOAuth) {
-                                        "${preset.category} · Authenticates via browser"
-                                    } else {
-                                        "${preset.category} · Type: ${preset.type}"
-                                    },
+                                    text = if (preset.requiresOAuth) "${preset.category} · Authenticates via browser" else "${preset.category} · Type: ${preset.type}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2296,42 +3092,34 @@ private fun RcloneConfigureProviderScreen(
                         }
                     }
 
-                    // Remote name
                     OutlinedTextField(
                         value = remoteName,
-                        onValueChange = { remoteName = it },
+                        onValueChange = { if (!isEditMode) remoteName = it },
+                        enabled = !isEditMode,
                         label = { Text("Remote name") },
                         placeholder = { Text(preset.defaultRemoteName) },
                         supportingText = {
-                            if (remoteName.isNotBlank() && !RcloneEngine.isValidRemoteName(remoteName)) {
+                            if (!isEditMode && remoteName.isNotBlank() && !RcloneEngine.isValidRemoteName(remoteName)) {
                                 Text("Use letters, digits, _, ., or - (no spaces or leading -)")
                             }
                         },
-                        isError = remoteName.isNotBlank() && !RcloneEngine.isValidRemoteName(remoteName),
+                        isError = !isEditMode && remoteName.isNotBlank() && !RcloneEngine.isValidRemoteName(remoteName),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // Primary provider fields
                     primaryFields.forEach { spec ->
                         OutlinedTextField(
                             value = fieldValues[spec.key].orEmpty(),
                             onValueChange = { fieldValues[spec.key] = it },
                             label = { Text(spec.label) },
-                            placeholder = if (spec.placeholder.isNotEmpty()) {
-                                { Text(spec.placeholder) }
-                            } else null,
+                            placeholder = if (spec.placeholder.isNotEmpty()) { { Text(spec.placeholder) } } else null,
                             singleLine = true,
-                            visualTransformation = if (spec.isSecret) {
-                                PasswordVisualTransformation()
-                            } else {
-                                VisualTransformation.None
-                            },
+                            visualTransformation = if (spec.isSecret) PasswordVisualTransformation() else VisualTransformation.None,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
 
-                    // Round Sync–style Advanced / Custom OAuth Credentials card
                     if (advancedOAuthFields.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -2344,9 +3132,7 @@ private fun RcloneConfigureProviderScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { showAdvancedOptions = !showAdvancedOptions },
+                                    modifier = Modifier.fillMaxWidth().clickable { showAdvancedOptions = !showAdvancedOptions },
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
@@ -2354,54 +3140,29 @@ private fun RcloneConfigureProviderScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Key,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = "Custom OAuth Client ID",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Medium
-                                        )
+                                        Icon(Icons.Default.Key, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                        Text("Custom OAuth Client ID", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
                                     }
-                                    Switch(
-                                        checked = showAdvancedOptions,
-                                        onCheckedChange = { showAdvancedOptions = it }
-                                    )
+                                    Switch(checked = showAdvancedOptions, onCheckedChange = { showAdvancedOptions = it })
                                 }
 
                                 if (showAdvancedOptions) {
                                     if (!preset.oauthHint.isNullOrBlank()) {
-                                        Text(
-                                            text = preset.oauthHint,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        Text(preset.oauthHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     advancedOAuthFields.forEach { spec ->
                                         OutlinedTextField(
                                             value = fieldValues[spec.key].orEmpty(),
                                             onValueChange = { fieldValues[spec.key] = it },
                                             label = { Text(spec.label) },
-                                            placeholder = if (spec.placeholder.isNotEmpty()) {
-                                                { Text(spec.placeholder) }
-                                            } else null,
+                                            placeholder = if (spec.placeholder.isNotEmpty()) { { Text(spec.placeholder) } } else null,
                                             singleLine = true,
-                                            visualTransformation = if (spec.isSecret) {
-                                                PasswordVisualTransformation()
-                                            } else {
-                                                VisualTransformation.None
-                                            },
+                                            visualTransformation = if (spec.isSecret) PasswordVisualTransformation() else VisualTransformation.None,
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }
-                                    if (isGoogleOAuth) {
-                                        OutlinedButton(
-                                            onClick = onImportConfig,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
+                                    if (isGoogleOAuth && !isEditMode) {
+                                        OutlinedButton(onClick = onImportConfig, modifier = Modifier.fillMaxWidth()) {
                                             Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
                                             Text("Or paste existing rclone.conf")
@@ -2432,17 +3193,9 @@ private fun RcloneConfigureProviderScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     if (isWorking) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(26.dp),
-                                            strokeWidth = 2.5.dp
-                                        )
+                                        CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
                                     } else {
-                                        Icon(
-                                            imageVector = providerIconFor(preset.type),
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(26.dp)
-                                        )
+                                        Icon(providerIconFor(preset.type), contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(26.dp))
                                     }
                                 }
                             }
@@ -2461,20 +3214,11 @@ private fun RcloneConfigureProviderScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             capturedAuthUrl?.let { url ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    FilledTonalButton(
-                                        onClick = { openBrowserUrl(url) },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilledTonalButton(onClick = { openBrowserUrl(url) }, modifier = Modifier.weight(1f)) {
                                         Text("Open Browser")
                                     }
-                                    OutlinedButton(
-                                        onClick = { copyUrlToClipboard(url) },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
+                                    OutlinedButton(onClick = { copyUrlToClipboard(url) }, modifier = Modifier.weight(1f)) {
                                         Text("Copy Link")
                                     }
                                 }
@@ -2518,21 +3262,12 @@ private fun RcloneConfigureProviderScreen(
                                     Surface(
                                         onClick = { wizardAnswer = ex.value },
                                         shape = RoundedCornerShape(14.dp),
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.inverseSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainer
-                                        },
-                                        border = BorderStroke(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                        ),
+                                        color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
@@ -2541,33 +3276,20 @@ private fun RcloneConfigureProviderScreen(
                                                     text = ex.help.ifBlank { ex.value },
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     fontWeight = FontWeight.Medium,
-                                                    color = if (selected) {
-                                                        MaterialTheme.colorScheme.inverseOnSurface
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface
-                                                    }
+                                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
                                                 )
                                                 if (ex.help.isNotBlank() && ex.value.isNotBlank() && ex.help != ex.value) {
                                                     Text(
                                                         text = ex.value,
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = if (selected) {
-                                                            MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.75f)
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                                        },
+                                                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
                                             if (selected) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Check,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.inverseOnSurface,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
+                                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.size(18.dp))
                                             }
                                         }
                                     }
@@ -2580,11 +3302,7 @@ private fun RcloneConfigureProviderScreen(
                                 onValueChange = { wizardAnswer = it },
                                 label = { Text(activeStep.optionName.ifBlank { "Value" }) },
                                 singleLine = true,
-                                visualTransformation = if (activeStep.isPassword) {
-                                    PasswordVisualTransformation()
-                                } else {
-                                    VisualTransformation.None
-                                },
+                                visualTransformation = if (activeStep.isPassword) PasswordVisualTransformation() else VisualTransformation.None,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }

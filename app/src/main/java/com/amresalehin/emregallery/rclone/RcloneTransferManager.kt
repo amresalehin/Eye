@@ -69,12 +69,20 @@ object RcloneTransferManager {
         mode: RcloneTransferMode,
         localFolder: String,
         remoteFsPath: String,
+        direction: RcloneTaskDirection = RcloneTaskDirection.UPLOAD,
         resync: Boolean = false,
         onFinished: ((Result<String>) -> Unit)? = null
     ) {
         val appCtx = context.applicationContext
         val group = "emre_rclone_${groupSeq.getAndIncrement()}"
-        val label = "${mode.label}: ${File(localFolder).name.ifBlank { localFolder }} → $remoteFsPath"
+        val localName = File(localFolder).name.ifBlank { localFolder }
+        val isDownload = direction == RcloneTaskDirection.DOWNLOAD || mode == RcloneTransferMode.DOWNLOAD
+        val label = when {
+            mode == RcloneTransferMode.BISYNC || direction == RcloneTaskDirection.BIDIRECTIONAL ->
+                "Bisync: $localName ⇄ $remoteFsPath"
+            isDownload -> "${mode.label}: $remoteFsPath → $localName"
+            else -> "${mode.label}: $localName → $remoteFsPath"
+        }
 
         launchTrackedTransfer(
             context = appCtx,
@@ -82,11 +90,17 @@ object RcloneTransferManager {
             mode = mode,
             group = group,
             startRpc = {
-                when (mode) {
-                    RcloneTransferMode.COPY -> RcloneEngine.copy(appCtx, localFolder, remoteFsPath, async = true, group = group)
-                    RcloneTransferMode.SYNC -> RcloneEngine.sync(appCtx, localFolder, remoteFsPath, async = true, group = group)
-                    RcloneTransferMode.BISYNC -> RcloneEngine.bisync(appCtx, localFolder, remoteFsPath, resync = resync, async = true, group = group)
-                    RcloneTransferMode.DOWNLOAD -> RcloneEngine.copy(appCtx, remoteFsPath, localFolder, async = true, group = group)
+                when {
+                    mode == RcloneTransferMode.BISYNC || direction == RcloneTaskDirection.BIDIRECTIONAL ->
+                        RcloneEngine.bisync(appCtx, localFolder, remoteFsPath, resync = resync, async = true, group = group)
+                    isDownload && mode == RcloneTransferMode.SYNC ->
+                        RcloneEngine.sync(appCtx, remoteFsPath, localFolder, async = true, group = group)
+                    isDownload ->
+                        RcloneEngine.copy(appCtx, remoteFsPath, localFolder, async = true, group = group)
+                    mode == RcloneTransferMode.SYNC ->
+                        RcloneEngine.sync(appCtx, localFolder, remoteFsPath, async = true, group = group)
+                    else ->
+                        RcloneEngine.copy(appCtx, localFolder, remoteFsPath, async = true, group = group)
                 }
             },
             successMessage = "${mode.label} completed",

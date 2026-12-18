@@ -64,6 +64,7 @@ fun IndexingStatusScreen(
     onTogglePpOcrScriptPack: ((String) -> Unit)? = null,
     onOpenMap: (() -> Unit)? = null,
     onOpenAiSettings: (() -> Unit)? = null,
+    isMediaRefreshing: Boolean = false,
     onRefreshMedia: (() -> Unit)? = null,
     onBack: () -> Unit,
     viewModel: IndexingStatusViewModel = viewModel()
@@ -463,13 +464,14 @@ fun IndexingStatusScreen(
                 }
             }
 
+            val isRefreshingAll = uiState.isRefreshing || isMediaRefreshing
             Surface(
                 onClick = {
                     indexingNotificationsEnabled = isNotificationChannelEnabled(context, AppNotifications.CHANNEL_INDEXING)
                     onRefreshMedia?.invoke()
                     viewModel.refreshCounts(userInitiated = true)
                 },
-                enabled = !uiState.isRefreshing,
+                enabled = !isRefreshingAll,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 tonalElevation = 6.dp,
@@ -478,7 +480,7 @@ fun IndexingStatusScreen(
                 modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (uiState.isRefreshing) {
+                    if (isRefreshingAll) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,

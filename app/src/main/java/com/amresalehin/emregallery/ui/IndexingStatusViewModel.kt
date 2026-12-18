@@ -515,6 +515,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         updateEngineState()
         if (userInitiated) {
             IndexingStatusCountsCache.clear(context)
+            com.amresalehin.emregallery.ocr.OcrSyncEvents.notifyModelInventoryChanged()
             syncImmediateSnapshot(
                 media = currentAllMedia.ifEmpty { currentPhotos },
                 ocrEngine = currentOcrEngine,

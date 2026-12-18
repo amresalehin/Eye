@@ -2032,12 +2032,9 @@ fun ActionsTabContent(
                         }
                     }
                 } else if (isPpOcr) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("viewer_ocr_languages_ppocr_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    CenteredScrollablePillRow(
+                        rowModifier = Modifier.testTag("viewer_ocr_languages_ppocr_row"),
+                        spacing = 8.dp
                     ) {
                         PpOcrV5ScriptPack.entries
                             .sortedBy { it.title.lowercase(java.util.Locale.ROOT) }
@@ -2084,12 +2081,9 @@ fun ActionsTabContent(
                         }
                     }
                 } else if (isMlKit) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("viewer_ocr_languages_mlkit_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    CenteredScrollablePillRow(
+                        rowModifier = Modifier.testTag("viewer_ocr_languages_mlkit_row"),
+                        spacing = 8.dp
                     ) {
                         com.amresalehin.emregallery.ocr.MlKitLanguage.entries.forEach { language ->
                             val selected = language.code in detailsState.mlKitLanguages
@@ -2115,12 +2109,9 @@ fun ActionsTabContent(
                         }
                     }
                 } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("viewer_ocr_languages_tesseract_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    CenteredScrollablePillRow(
+                        rowModifier = Modifier.testTag("viewer_ocr_languages_tesseract_row"),
+                        spacing = 8.dp
                     ) {
                         TesseractOcr.supportedLanguages.entries
                             .sortedBy { it.key.lowercase(java.util.Locale.ROOT) }

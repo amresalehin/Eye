@@ -640,12 +640,7 @@ fun FileConverterScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        CenteredScrollablePillRow(spacing = 8.dp) {
                             matchingPresets.forEach { preset ->
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),

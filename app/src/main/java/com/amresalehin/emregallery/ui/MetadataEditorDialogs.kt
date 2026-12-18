@@ -251,10 +251,7 @@ fun MetadataEditorBottomSheet(
                     0 -> {
                         if (presets.isNotEmpty()) {
                             Text("Apply Preset", style = MaterialTheme.typography.labelMedium)
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
+                            CenteredScrollablePillRow(spacing = 6.dp) {
                                 presets.forEach { preset ->
                                     AssistChip(
                                         onClick = {
@@ -331,10 +328,7 @@ fun MetadataEditorBottomSheet(
                         }
 
                         // Color Label
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                        CenteredScrollablePillRow(spacing = 6.dp) {
                             listOf("", "Red", "Yellow", "Green", "Blue", "Purple").forEach { lbl ->
                                 FilterChip(
                                     selected = label.equals(lbl, ignoreCase = true),
@@ -580,10 +574,7 @@ fun MetadataEditorBottomSheet(
                 // Write mode selector
                 Spacer(Modifier.height(4.dp))
                 Text("Write Strategy", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                CenteredScrollablePillRow(spacing = 6.dp) {
                     MetadataWriteMode.entries.forEach { mode ->
                         FilterChip(
                             selected = writeMode == mode,

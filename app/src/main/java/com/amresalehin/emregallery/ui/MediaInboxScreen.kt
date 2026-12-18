@@ -658,10 +658,7 @@ fun MediaInboxScreen(
                 )
 
                 Text("Sort Order", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                CenteredScrollablePillRow(spacing = 8.dp) {
                     listOf("Newest", "Oldest").forEach { order ->
                         FilterChip(
                             selected = sortOrder == order,

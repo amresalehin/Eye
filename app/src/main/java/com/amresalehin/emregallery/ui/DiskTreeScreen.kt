@@ -1534,12 +1534,7 @@ private fun DiskTreeViewOptionsSheet(
                 Triple(DiskTreeSortField.NAME, "Name", Icons.Default.SortByAlpha)
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            CenteredScrollablePillRow(spacing = 8.dp) {
                 sortFields.forEach { (field, label, icon) ->
                     val isSelected = sortField == field
                     Surface(
@@ -1652,12 +1647,7 @@ private fun DiskTreeViewOptionsSheet(
                 Triple(DiskTreeGroupBy.SIZE, "Size", Icons.Default.Storage)
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            CenteredScrollablePillRow(spacing = 8.dp) {
                 groupOptions.forEach { (option, label, icon) ->
                     val isSelected = groupBy == option
                     Surface(

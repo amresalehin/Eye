@@ -964,12 +964,9 @@ private fun PersonalizeOcrCard(
                                 .sortedBy { it.title.lowercase(java.util.Locale.ROOT) }
                                 .map { it.code to it.title }
                         }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .testTag("welcome_mlkit_languages_row"),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        CenteredScrollablePillRow(
+                            rowModifier = Modifier.testTag("welcome_mlkit_languages_row"),
+                            spacing = 8.dp
                         ) {
                             mlKitOptions.forEach { (code, label) ->
                                 val isSelected = code in selectedMlKitLangs
@@ -1008,12 +1005,9 @@ private fun PersonalizeOcrCard(
                                 .sortedBy { it.key.lowercase(java.util.Locale.ROOT) }
                                 .map { it.value to it.key }
                         }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .testTag("welcome_tesseract_languages_row"),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        CenteredScrollablePillRow(
+                            rowModifier = Modifier.testTag("welcome_tesseract_languages_row"),
+                            spacing = 8.dp
                         ) {
                             tesseractOptions.forEach { (code, label) ->
                                 val isSelected = code in selectedOcrLangs
@@ -1051,12 +1045,9 @@ private fun PersonalizeOcrCard(
                             PpOcrV5ScriptPack.entries
                                 .sortedBy { it.title.lowercase(java.util.Locale.ROOT) }
                         }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .testTag("welcome_ppocr_languages_row"),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        CenteredScrollablePillRow(
+                            rowModifier = Modifier.testTag("welcome_ppocr_languages_row"),
+                            spacing = 8.dp
                         ) {
                             ppOcrOptions.forEach { pack ->
                                 val isSelected = pack.code in selectedPpOcrScriptPacks

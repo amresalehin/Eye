@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.ui
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -395,13 +396,11 @@ fun FileAdvancedSearchFilterBar(
         else -> "30d"
     }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(scroll)
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    CenteredScrollablePillRow(
+        modifier = modifier,
+        spacing = 8.dp,
+        contentPadding = PaddingValues(vertical = 2.dp),
+        scrollState = scroll
     ) {
         if (showScopePill) {
             FileSearchFilterPill(
@@ -584,12 +583,7 @@ fun FileSearchIdlePanel(
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                CenteredScrollablePillRow(spacing = 8.dp) {
                     for (recent in recentSearches) {
                         FileSearchFilterPill(
                             label = recent,
@@ -627,12 +621,7 @@ fun FileSearchIdlePanel(
                     onApplyQuickPreset("", baseFilter.copy(foldersOnly = true, category = null))
                 }
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            CenteredScrollablePillRow(spacing = 8.dp) {
                 for ((label, icon, action) in quickPresets) {
                     FileSearchFilterPill(
                         label = label,

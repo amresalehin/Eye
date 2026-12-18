@@ -186,13 +186,7 @@ fun BatchRenameDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                CenteredScrollablePillRow(spacing = 8.dp) {
                     FilterChip(
                         selected = useRegex,
                         onClick = { useRegex = !useRegex },

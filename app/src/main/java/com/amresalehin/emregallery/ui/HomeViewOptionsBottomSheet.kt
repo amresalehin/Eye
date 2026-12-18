@@ -251,12 +251,7 @@ fun HomeViewOptionsBottomSheet(
             )
 
             val isRandomSortSelected = tempSortField == "random"
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            CenteredScrollablePillRow(spacing = 8.dp) {
                 sortFields.forEach { (field, label, icon) ->
                     val isSelected = tempSortField == field
                     Surface(
@@ -445,12 +440,7 @@ fun HomeViewOptionsBottomSheet(
                     (hideDayMonthYearAndFolderGroupOptions && key in setOf("day", "month", "year", "folder"))
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            CenteredScrollablePillRow(spacing = 8.dp) {
                 groupOptions.forEach { (key, label, icon) ->
                     val isSelected = tempGroupBy == key
                     Surface(

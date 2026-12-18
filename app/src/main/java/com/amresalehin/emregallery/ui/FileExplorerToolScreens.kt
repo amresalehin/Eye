@@ -1,5 +1,7 @@
 package com.amresalehin.emregallery.ui
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.ScrollState
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -65,6 +67,29 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+@Composable
+internal fun CenteredScrollablePillRow(
+    modifier: Modifier = Modifier,
+    rowModifier: Modifier = Modifier,
+    spacing: Dp = 8.dp,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    scrollState: ScrollState = rememberScrollState(),
+    content: @Composable RowScope.() -> Unit
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val containerMinWidth = maxWidth
+        Row(
+            modifier = rowModifier
+                .horizontalScroll(scrollState)
+                .widthIn(min = containerMinWidth)
+                .padding(contentPadding),
+            horizontalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content
+        )
+    }
+}
 
 @Composable
 internal fun <T> FileToolScrollableChoicePillRow(

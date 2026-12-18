@@ -270,13 +270,11 @@ fun SearchFilterChipsRow(
     val selectedSurface = searchSelectedSurfaceColor(useDarkColors)
     val dividerCol = searchDividerColor(useDarkColors)
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(scrollState)
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    CenteredScrollablePillRow(
+        modifier = modifier,
+        spacing = 8.dp,
+        contentPadding = PaddingValues(vertical = 4.dp),
+        scrollState = scrollState
     ) {
         // 1. VIDEOS Pill (Icon only)
         val isVideosSelected = filterState.mediaType == MediaTypeFilter.VIDEOS

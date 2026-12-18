@@ -1131,13 +1131,9 @@ fun DuplicateFinderScreen(
                     else -> {
                         Column(modifier = Modifier.fillMaxSize()) {
                             // Single horizontal monochrome pill row for smart selection
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            CenteredScrollablePillRow(
+                                spacing = 8.dp,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                             ) {
                                 if (config.mode.isGrouped) {
                                     DuplicateSelectionRule.entries.forEach { rule ->

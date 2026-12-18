@@ -996,13 +996,9 @@ object RcloneEngine {
         for ((k, lines) in inc) {
             merged[k] = lines
         }
-        return merged.values.joinToString("
-
-") { lines ->
-            lines.dropLastWhile { it.isBlank() }.joinToString("
-")
-        }.trimEnd() + if (merged.isNotEmpty()) "
-" else ""
+        return merged.values.joinToString("\n\n") { lines ->
+            lines.dropLastWhile { it.isBlank() }.joinToString("\n")
+        }.trimEnd() + if (merged.isNotEmpty()) "\n" else ""
     }
 
     /**

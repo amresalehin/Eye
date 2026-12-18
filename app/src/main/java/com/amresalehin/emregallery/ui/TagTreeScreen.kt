@@ -785,12 +785,9 @@ private fun TagTreeControlPillsRow(
     onToggleExpandAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    CenteredScrollablePillRow(
+        modifier = modifier,
+        spacing = 8.dp
     ) {
         TagSourceFilter.entries.forEach { option ->
             val icon = when (option) {

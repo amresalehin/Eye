@@ -2638,7 +2638,11 @@ fun DownloaderSettingsBottomSheet(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = rememberGalleryFlingBehavior()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    flingBehavior = rememberGalleryFlingBehavior()
+                ) {
                     items(DownloaderVideoQuality.entries) { q ->
                         FilterChip(
                             selected = !audioOnly && videoQuality == q,
@@ -2761,7 +2765,11 @@ fun DownloaderSettingsBottomSheet(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = rememberGalleryFlingBehavior()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    flingBehavior = rememberGalleryFlingBehavior()
+                ) {
                     items(BrowserSearchEngine.entries) { engine ->
                         FilterChip(
                             selected = searchEngine == engine,

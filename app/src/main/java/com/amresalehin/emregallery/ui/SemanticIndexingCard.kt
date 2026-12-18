@@ -487,12 +487,9 @@ fun SemanticIndexingCard(
 
                     Spacer(Modifier.height(4.dp))
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("semantic_folders_horizontal_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    CenteredScrollablePillRow(
+                        rowModifier = Modifier.testTag("semantic_folders_horizontal_row"),
+                        spacing = 8.dp
                     ) {
                         availableFolders.forEach { folder ->
                             val selected = !semanticState.isAllFolders && folder.path in semanticState.selectedFolders

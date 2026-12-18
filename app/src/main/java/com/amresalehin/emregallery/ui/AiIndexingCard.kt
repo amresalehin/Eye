@@ -488,12 +488,9 @@ fun AiIndexingCard(
 
                     Spacer(Modifier.height(8.dp))
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("ai_folders_horizontal_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    CenteredScrollablePillRow(
+                        rowModifier = Modifier.testTag("ai_folders_horizontal_row"),
+                        spacing = 8.dp
                     ) {
                         availableFolders.forEach { folder ->
                             val selected = !aiState.isAllFolders && folder.path in aiState.selectedFolders

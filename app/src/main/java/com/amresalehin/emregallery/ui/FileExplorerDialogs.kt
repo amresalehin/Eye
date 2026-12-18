@@ -411,12 +411,7 @@ fun FileSortAndViewSheet(
                 Triple(FileSortField.TYPE, "Type", Icons.Default.Description)
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            CenteredScrollablePillRow(spacing = 8.dp) {
                 sortFields.forEach { (field, label, icon) ->
                     val isSelected = sortOrder.field == field
                     Surface(
@@ -528,12 +523,7 @@ fun FileSortAndViewSheet(
                 Triple(FileGroupBy.INITIAL, "Initial", Icons.Default.TextFields)
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            CenteredScrollablePillRow(spacing = 8.dp) {
                 groupOptions.forEach { (option, label, icon) ->
                     val isSelected = groupBy == option
                     Surface(

@@ -1199,14 +1199,10 @@ private fun EmbeddingClusterPillsRow(
     onSelectCluster: (Int?) -> Unit
 ) {
     val context = LocalContext.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .testTag("embedding_cluster_pills_row"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    CenteredScrollablePillRow(
+        rowModifier = Modifier.testTag("embedding_cluster_pills_row"),
+        spacing = 8.dp,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
     ) {
         val allSelected = selectedClusterId == null
         Surface(

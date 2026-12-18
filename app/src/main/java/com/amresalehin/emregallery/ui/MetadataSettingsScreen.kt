@@ -450,12 +450,7 @@ fun MetadataSettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
 
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
+                                CenteredScrollablePillRow(spacing = 8.dp) {
                                     MetadataWriteMode.entries.forEach { mode ->
                                         val selected = writeMode == mode
                                         val label = when (mode) {
@@ -509,12 +504,7 @@ fun MetadataSettingsScreen(
                                         fontWeight = FontWeight.Medium,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
+                                    CenteredScrollablePillRow(spacing = 8.dp) {
                                         SidecarSyncManager.SidecarNamingStyle.entries.forEach { style ->
                                             val selected = namingStyle == style
                                             val label = if (style == SidecarSyncManager.SidecarNamingStyle.BASE_XMP) {
@@ -923,38 +913,45 @@ private fun MetadataFloatingTabPillBar(
         tonalElevation = 6.dp,
         shadowElevation = 8.dp,
         border = cardBorder,
-        modifier = modifier.height(44.dp)
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            tabs.forEachIndexed { idx, label ->
-                val selected = selectedIndex == idx
-                Surface(
-                    onClick = { onSelect(idx) },
-                    shape = CircleShape,
-                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
-                    modifier = Modifier.fillMaxHeight()
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp)
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val containerMinWidth = maxWidth
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .horizontalScroll(rememberScrollState())
+                    .widthIn(min = containerMinWidth)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { idx, label ->
+                    val selected = selectedIndex == idx
+                    Surface(
+                        onClick = { onSelect(idx) },
+                        shape = CircleShape,
+                        color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                        modifier = Modifier.fillMaxHeight()
                     ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.inverseOnSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.inverseOnSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -1155,12 +1152,7 @@ private fun QuickDetailsEditorCard(
             }
 
             if (presets.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                CenteredScrollablePillRow(spacing = 6.dp) {
                     presets.forEach { preset ->
                         MetadataChoicePill(
                             label = preset.name,
@@ -1204,12 +1196,7 @@ private fun QuickDetailsEditorCard(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            CenteredScrollablePillRow(spacing = 6.dp) {
                 listOf("", "Red", "Yellow", "Green", "Blue", "Purple").forEach { lbl ->
                     MetadataChoicePill(lbl.ifBlank { "No label" }, label.equals(lbl, ignoreCase = true), { label = lbl })
                 }
@@ -1346,12 +1333,7 @@ private fun CameraAndExposureEditorCard(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("EXIF Orientation", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                CenteredScrollablePillRow(spacing = 6.dp) {
                     listOf(
                         1 to "1 · Normal",
                         3 to "3 · 180°",
@@ -1474,12 +1456,7 @@ private fun RawTagInspectorCard(
             )
 
             if (namespaces.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                CenteredScrollablePillRow(spacing = 6.dp) {
                     MetadataChoicePill("All (${allTags.size})", selectedNs == null, { selectedNs = null })
                     namespaces.forEach { ns ->
                         val count = allTags.count { it.namespace == ns }

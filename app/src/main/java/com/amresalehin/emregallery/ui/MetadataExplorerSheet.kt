@@ -336,12 +336,7 @@ fun MetadataExplorerBottomSheet(
             Spacer(Modifier.height(8.dp))
 
             // Namespace pills
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            CenteredScrollablePillRow(spacing = 6.dp) {
                 FilterChip(
                     selected = selectedNamespace == null,
                     onClick = { selectedNamespace = null },

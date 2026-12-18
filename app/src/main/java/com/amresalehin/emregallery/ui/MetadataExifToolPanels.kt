@@ -457,12 +457,7 @@ private fun ExifToolCommandRunnerCard(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            CenteredScrollablePillRow(spacing = 8.dp) {
                 ExifToolEngine.QUICK_RECIPES.forEach { recipe ->
                     MetadataChoicePill(
                         label = recipe.label,
@@ -623,12 +618,7 @@ private fun ExifToolDateBatchCard(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                CenteredScrollablePillRow(spacing = 8.dp) {
                     ExifToolEngine.IncrementalSortOrder.entries.forEach { order ->
                         MetadataChoicePill(
                             label = order.label,
@@ -790,12 +780,7 @@ private fun ExifToolCloneCard(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            CenteredScrollablePillRow(spacing = 8.dp) {
                 MetadataChoicePill("Camera & Exposure", copyCam, { copyCam = !copyCam })
                 MetadataChoicePill("GPS & Location", copyGps, { copyGps = !copyGps })
                 MetadataChoicePill("Editorial", copyEditorial, { copyEditorial = !copyEditorial })
@@ -868,12 +853,7 @@ private fun ExifToolStripScrubCard(
                 fontWeight = FontWeight.SemiBold
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            CenteredScrollablePillRow(spacing = 8.dp) {
                 MetadataChoicePill("Strip All (-all=)", stripAll, { stripAll = !stripAll })
                 MetadataChoicePill("GPS (-gps:all=)", stripGps || stripAll, { stripGps = !stripGps })
                 MetadataChoicePill("Camera & Serials", stripCamera || stripAll, { stripCamera = !stripCamera })
@@ -1131,12 +1111,7 @@ private fun ExifToolSidecarAndExportCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                CenteredScrollablePillRow(spacing = 8.dp) {
                     MetadataChoicePill("AI Tags", includeAi, { includeAi = !includeAi })
                     MetadataChoicePill("Notes", includeNotes, { includeNotes = !includeNotes })
                     MetadataChoicePill("Face Regions", includeFaces, { includeFaces = !includeFaces })
@@ -1461,12 +1436,7 @@ internal fun MetadataMediaPickerSheet(
             )
 
             Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            CenteredScrollablePillRow(spacing = 6.dp) {
                 val metaFilters = listOf(
                     null to "All",
                     "LATEST" to "Latest",
@@ -1487,12 +1457,7 @@ internal fun MetadataMediaPickerSheet(
 
             if (folders.size > 1) {
                 Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                CenteredScrollablePillRow(spacing = 6.dp) {
                     MetadataChoicePill("All (${allMedia.size})", selectedFolder == null, { selectedFolder = null })
                     folders.take(30).forEach { folder ->
                         val shortName = folder.substringAfterLast('/')

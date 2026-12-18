@@ -527,13 +527,9 @@ fun PhotoMapDetailsCard(
             }
 
             androidx.compose.animation.AnimatedVisibility(visible = isExpanded && totalLocatedBeforeFilter > 0) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                CenteredScrollablePillRow(
+                    spacing = 8.dp,
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 10.dp)
                 ) {
                     listOf("all" to "All", "photos" to "Photos", "videos" to "Videos").forEach { (key, label) ->
                         val selected = mediaTypeFilter == key

@@ -531,12 +531,9 @@ fun OcrIndexingCard(
 
                     Spacer(Modifier.height(8.dp))
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("ocr_folders_horizontal_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    CenteredScrollablePillRow(
+                        rowModifier = Modifier.testTag("ocr_folders_horizontal_row"),
+                        spacing = 8.dp
                     ) {
                         availableFolders.forEach { folder ->
                             val selected = !ocrState.isAllFolders && folder.path in ocrState.selectedFolders
@@ -710,12 +707,9 @@ fun OcrIndexingCard(
                         }
                     }
                 } else if (isPpOcr) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("ocr_languages_ppocr_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    CenteredScrollablePillRow(
+                        rowModifier = Modifier.testTag("ocr_languages_ppocr_row"),
+                        spacing = 8.dp
                     ) {
                         PpOcrV5ScriptPack.entries
                             .sortedBy { it.title.lowercase(java.util.Locale.ROOT) }
@@ -750,12 +744,9 @@ fun OcrIndexingCard(
                     val mlKitOptions = remember {
                         MlKitLanguage.entries.map { it.code to it.title }
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("ocr_languages_mlkit_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    CenteredScrollablePillRow(
+                        rowModifier = Modifier.testTag("ocr_languages_mlkit_row"),
+                        spacing = 8.dp
                     ) {
                         mlKitOptions.forEach { (code, label) ->
                             val isSelected = code in ocrState.mlKitLanguages
@@ -779,12 +770,9 @@ fun OcrIndexingCard(
                             .sortedBy { it.key.lowercase(java.util.Locale.ROOT) }
                             .map { it.value to it.key }
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("ocr_languages_tesseract_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    CenteredScrollablePillRow(
+                        rowModifier = Modifier.testTag("ocr_languages_tesseract_row"),
+                        spacing = 8.dp
                     ) {
                         tesseractOptions.forEach { (code, label) ->
                             val isSelected = code in ocrLanguages

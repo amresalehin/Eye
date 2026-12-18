@@ -656,12 +656,9 @@ fun FaceRecognitionCard(
 
                     // Horizontally scrollable row of real device folders
                     if (availableFolders.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .testTag("face_folders_horizontal_row"),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        CenteredScrollablePillRow(
+                            rowModifier = Modifier.testTag("face_folders_horizontal_row"),
+                            spacing = 8.dp
                         ) {
                             availableFolders.forEach { folder ->
                                 val isSelected = !currentFindingState.isAllFolders && folder.path in currentFindingState.selectedFolders

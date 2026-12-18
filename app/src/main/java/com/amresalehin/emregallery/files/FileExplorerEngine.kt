@@ -2180,7 +2180,7 @@ object FileExplorerEngine {
                     }
                     if (newlineIndex >= 0) {
                         readOffset = safeOffset - scanSize + newlineIndex + 1L
-
+                    }
                 }
             }
         }

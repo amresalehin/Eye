@@ -470,7 +470,7 @@ private fun FileViewerFastScrollRail(
             .fillMaxHeight()
             .pointerInput(Unit) {
                 detectTapGestures { tap ->
-                    val selected = progressAt(tap.y, size.height)
+                    val selected = progressAt(tap.y, size.height.toFloat())
                     dragProgress = selected
                     onSeek(selected)
                 }
@@ -479,7 +479,7 @@ private fun FileViewerFastScrollRail(
                 detectDragGestures(
                     onDragStart = { start ->
                         isDragging = true
-                        dragProgress = progressAt(start.y, size.height)
+                        dragProgress = progressAt(start.y, size.height.toFloat())
                     },
                     onDragEnd = {
                         isDragging = false
@@ -490,7 +490,7 @@ private fun FileViewerFastScrollRail(
                     },
                     onDrag = { change, _ ->
                         change.consume()
-                        dragProgress = progressAt(change.position.y, size.height)
+                        dragProgress = progressAt(change.position.y, size.height.toFloat())
                     }
                 )
             }
@@ -862,7 +862,8 @@ private fun PdfViewerContent(
                                 },
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
-                                    .padding(end = 4.dp, vertical = 16.dp)
+                                    .padding(end = 4.dp)
+                                    .padding(vertical = 16.dp)
                             )
                         }
                     }
@@ -1640,7 +1641,8 @@ private fun HexViewerContent(
                             },
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
-                                .padding(end = 4.dp, vertical = 16.dp)
+                                .padding(end = 4.dp)
+                                    .padding(vertical = 16.dp)
                         )
                     }
                 }
@@ -2097,7 +2099,8 @@ private fun TextEditorContent(
                                         },
                                         modifier = Modifier
                                             .align(Alignment.CenterEnd)
-                                            .padding(end = 4.dp, vertical = 16.dp)
+                                            .padding(end = 4.dp)
+                                    .padding(vertical = 16.dp)
                                     )
                                 }
                             }

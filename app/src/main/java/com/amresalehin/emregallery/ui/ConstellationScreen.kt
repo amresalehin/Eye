@@ -15,6 +15,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -71,7 +76,6 @@ import androidx.compose.material.icons.filled.FilterCenterFocus
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -100,6 +104,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -112,6 +119,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -823,6 +832,8 @@ fun ConstellationScreen(
                 query = uiState.searchQuery,
                 isSearching = uiState.isSearching,
                 gyroEnabled = gyroEnabled,
+                yawRad = yawRad,
+                pitchRad = pitchRad,
                 onToggleGyro = {
                     gyroEnabled = !gyroEnabled
                     if (gyroEnabled) cancelCameraAnimations()
@@ -1056,6 +1067,8 @@ private fun EmbeddingGraphTopBar(
     query: String,
     isSearching: Boolean,
     gyroEnabled: Boolean,
+    yawRad: Float,
+    pitchRad: Float,
     onToggleGyro: () -> Unit,
     onQueryChange: (String) -> Unit,
     onClearQuery: () -> Unit,
@@ -1158,17 +1171,21 @@ private fun EmbeddingGraphTopBar(
                         .size(38.dp)
                         .clip(CircleShape)
                         .background(
-                            if (gyroEnabled) MaterialTheme.colorScheme.primaryContainer
+                            if (gyroEnabled) MaterialTheme.colorScheme.inverseSurface
                             else Color.Transparent
                         )
+                        .semantics {
+                            contentDescription = if (gyroEnabled) "Disable 3D motion" else "Enable 3D motion"
+                        }
                         .testTag("embedding_graph_gyro_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.ScreenRotation,
-                        contentDescription = if (gyroEnabled) "Disable gyroscope" else "Enable gyroscope",
-                        modifier = Modifier.size(19.dp),
-                        tint = if (gyroEnabled) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    DynamicGyroOrbitalIcon(
+                        active = gyroEnabled,
+                        yawRad = yawRad,
+                        pitchRad = pitchRad,
+                        tint = if (gyroEnabled) MaterialTheme.colorScheme.inverseOnSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
                 IconButton(
@@ -1186,6 +1203,90 @@ private fun EmbeddingGraphTopBar(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DynamicGyroOrbitalIcon(
+    active: Boolean,
+    yawRad: Float,
+    pitchRad: Float,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    val orbitPhase by if (active) {
+        val transition = rememberInfiniteTransition(label = "constellation_gyro_orbit")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "constellation_gyro_phase"
+        )
+    } else {
+        remember { mutableStateOf(0f) }
+    }
+
+    Canvas(modifier = modifier) {
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val radius = size.minDimension * 0.42f
+        val strokePx = 1.45.dp.toPx()
+
+        // Outer sphere ring
+        drawCircle(
+            color = tint.copy(alpha = if (active) 0.95f else 0.78f),
+            radius = radius,
+            center = Offset(cx, cy),
+            style = Stroke(width = strokePx)
+        )
+
+        // Dynamic 3D-reactive gimbal tilt driven by live camera yaw/pitch
+        val yawDeg = ((yawRad * 180f) / PI.toFloat()) % 360f
+        val pitchFactor = (0.34f + 0.36f * abs(sin(pitchRad))).coerceIn(0.24f, 0.78f)
+        val meridianFactor = (0.34f + 0.36f * abs(cos(yawRad))).coerceIn(0.24f, 0.78f)
+
+        // Tilted equatorial orbit ellipse
+        val eqTiltDeg = if (active) -22f + sin(orbitPhase) * 10f + yawDeg * 0.15f else -24f
+        val eqRy = radius * pitchFactor
+        rotate(degrees = eqTiltDeg, pivot = Offset(cx, cy)) {
+            drawOval(
+                color = tint.copy(alpha = if (active) 0.88f else 0.58f),
+                topLeft = Offset(cx - radius, cy - eqRy),
+                size = Size(radius * 2f, eqRy * 2f),
+                style = Stroke(width = strokePx * 0.85f)
+            )
+            if (active) {
+                val satX = cx + radius * cos(orbitPhase)
+                val satY = cy + eqRy * sin(orbitPhase)
+                drawCircle(
+                    color = tint,
+                    radius = 2.0.dp.toPx(),
+                    center = Offset(satX, satY)
+                )
+            }
+        }
+
+        // Cross meridian ellipse
+        val merTiltDeg = if (active) 64f + cos(orbitPhase) * 8f - yawDeg * 0.15f else 66f
+        val merRx = radius * meridianFactor
+        rotate(degrees = merTiltDeg, pivot = Offset(cx, cy)) {
+            drawOval(
+                color = tint.copy(alpha = if (active) 0.52f else 0.34f),
+                topLeft = Offset(cx - merRx, cy - radius),
+                size = Size(merRx * 2f, radius * 2f),
+                style = Stroke(width = strokePx * 0.75f)
+            )
+        }
+
+        // Center focal dot
+        drawCircle(
+            color = tint,
+            radius = if (active) 2.1.dp.toPx() else 1.7.dp.toPx(),
+            center = Offset(cx, cy)
+        )
     }
 }
 

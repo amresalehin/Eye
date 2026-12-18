@@ -79,6 +79,8 @@ import com.amresalehin.emregallery.data.preferences.BraveCookieBlockingMode
 import com.amresalehin.emregallery.data.preferences.BraveShieldsBlockingMode
 import com.amresalehin.emregallery.data.preferences.BrowserSettingsSnapshot
 import com.amresalehin.emregallery.data.preferences.DownloaderPreferencesManager
+import com.amresalehin.emregallery.data.preferences.DownloaderSubfolderMode
+import com.amresalehin.emregallery.data.preferences.DownloaderVideoQuality
 import com.amresalehin.emregallery.data.BrowserMediaExtractor
 import com.amresalehin.emregallery.data.BrowserSite
 import com.amresalehin.emregallery.data.DownloaderSession
@@ -291,6 +293,31 @@ fun DirectBrowserView(
     val latestJavaScriptEnabled by rememberUpdatedState(browserJavaScriptEnabled)
     val latestDefaultSearchEngine by rememberUpdatedState(defaultSearchEngine)
     val shieldsStats by AdBlockEngine.stats.collectAsState()
+    val dlVideoQuality by downloaderPreferences.videoQualityCap.collectAsState(initial = DownloaderVideoQuality.BEST)
+    val dlAudioOnly by downloaderPreferences.audioOnlyMode.collectAsState(initial = false)
+    val dlSubfolderMode by downloaderPreferences.subfolderMode.collectAsState(initial = DownloaderSubfolderMode.FLAT)
+    val dlWifiOnly by downloaderPreferences.wifiOnlyDownloads.collectAsState(initial = false)
+    val dlMaxConcurrent by downloaderPreferences.maxConcurrentDownloads.collectAsState(initial = 3)
+    val downloadsSettingsSnapshot = remember(dlVideoQuality, dlAudioOnly, dlSubfolderMode, dlWifiOnly, dlMaxConcurrent) {
+        BraveDownloadsSettingsSnapshot(
+            videoQualityCap = dlVideoQuality,
+            audioOnlyMode = dlAudioOnly,
+            subfolderMode = dlSubfolderMode,
+            wifiOnlyDownloads = dlWifiOnly,
+            maxConcurrentDownloads = dlMaxConcurrent
+        )
+    }
+    fun buildBraveHeaders(s: BrowserSettingsSnapshot): Map<String, String> {
+        val headers = LinkedHashMap<String, String>()
+        if (s.sendDoNotTrack) {
+            headers["DNT"] = "1"
+            headers["Sec-GPC"] = "1"
+        }
+        if (s.preferredLanguage.isNotBlank() && !s.preferredLanguage.equals("system", ignoreCase = true)) {
+            headers["Accept-Language"] = s.preferredLanguage
+        }
+        return headers
+    }
     LaunchedEffect(browserSettings) {
         AdBlockEngine.updateConfig(browserSettings)
     }
@@ -630,7 +657,7 @@ fun DirectBrowserView(
     fun closeBrowserTab(tabId: Int) {
         val closingIndex = browserTabs.indexOfFirst { it.id == tabId }
         if (closingIndex < 0) return
-        if (latestBrowserSettings.forgetSiteDataOnClose) {
+        if (latestBrowserSettings.forgetSiteDataOnClose || latestBrowserSettings.privateBrowsingOnly) {
             CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
             WebStorage.getInstance().deleteAllData()
         }
@@ -701,7 +728,12 @@ fun DirectBrowserView(
     fun navigateToUrl(target: String) {
         val trimmed = target.trim()
         if (trimmed.isBlank()) return
-        val rawFormatted = rewriteUrlForDesktopMode(MediaClassifier.formatQueryOrUrl(trimmed, defaultSearchEngine), isDesktopMode)
+        val effectiveSearchEngine = if (latestBrowserSettings.privateBrowsingOnly) {
+            latestBrowserSettings.privateSearchEngine
+        } else {
+            defaultSearchEngine
+        }
+        val rawFormatted = rewriteUrlForDesktopMode(MediaClassifier.formatQueryOrUrl(trimmed, effectiveSearchEngine), isDesktopMode)
         val formatted = AdBlockEngine.cleanNavigationUrl(rawFormatted, latestBrowserSettings)
         if (formatted != currentUrl) {
             seenRawUrls.clear()
@@ -710,7 +742,7 @@ fun DirectBrowserView(
         addressInputState.value = formatted
         currentUrl = formatted
         notifyUrlIfChanged(formatted)
-        if (browserSaveHistory && formatted != lastRecordedHistoryUrl) {
+        if (browserSaveHistory && !latestBrowserSettings.privateBrowsingOnly && formatted != lastRecordedHistoryUrl) {
             lastRecordedHistoryUrl = formatted
             coroutineScope.launch {
                 historyManager.recordVisit(formatted)
@@ -718,8 +750,9 @@ fun DirectBrowserView(
         }
         val activeWebView = webViewInstance
         if (activeWebView != null) {
-            if (latestBrowserSettings.sendDoNotTrack) {
-                activeWebView.loadUrl(formatted, mapOf("DNT" to "1", "Sec-GPC" to "1"))
+            val headers = buildBraveHeaders(latestBrowserSettings)
+            if (headers.isNotEmpty()) {
+                activeWebView.loadUrl(formatted, headers)
             } else {
                 activeWebView.loadUrl(formatted)
             }
@@ -802,6 +835,10 @@ fun DirectBrowserView(
         browserSettings.blockYouTubeDistractions,
         browserSettings.forceEnableZoom,
         browserSettings.domStorageEnabled,
+        browserSettings.blockSwitchToAppNotices,
+        browserSettings.blockWebRtcLeaks,
+        browserSettings.muteSitesByDefault,
+        browserSettings.preferredLanguage,
         browserSettings.disabledShieldsHosts.sorted().joinToString(",")
     ).joinToString("|")
 
@@ -945,29 +982,33 @@ fun DirectBrowserView(
                             .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = {
-                                if (isBrowserHomePage) {
-                                    onOpenSidePanel?.invoke()
-                                } else {
-                                    navigateToBrowserHome()
-                                }
-                            },
-                            enabled = isBrowserHomePage || onOpenSidePanel != null || currentUrl.isNotBlank(),
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag(if (isBrowserHomePage) "browser_app_menu_btn" else "browser_home_btn")
-                        ) {
-                            Icon(
-                                imageVector = if (isBrowserHomePage) Icons.Default.Menu else Icons.Default.Home,
-                                contentDescription = if (isBrowserHomePage) {
-                                    "Open app navigation menu"
-                                } else {
-                                    "Go to browser home"
+                        if (isBrowserHomePage || browserSettings.showHomeButton) {
+                            IconButton(
+                                onClick = {
+                                    if (isBrowserHomePage) {
+                                        onOpenSidePanel?.invoke()
+                                    } else {
+                                        navigateToBrowserHome()
+                                    }
                                 },
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
+                                enabled = isBrowserHomePage || onOpenSidePanel != null || currentUrl.isNotBlank(),
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag(if (isBrowserHomePage) "browser_app_menu_btn" else "browser_home_btn")
+                            ) {
+                                Icon(
+                                    imageVector = if (isBrowserHomePage) Icons.Default.Menu else Icons.Default.Home,
+                                    contentDescription = if (isBrowserHomePage) {
+                                        "Open app navigation menu"
+                                    } else {
+                                        "Go to browser home"
+                                    },
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            Spacer(Modifier.width(10.dp))
                         }
 
                         // Show the site/security indicator only after navigating; keep the home field clean.
@@ -986,6 +1027,7 @@ fun DirectBrowserView(
                         BrowserAddressInputSection(
                             addressInputState = addressInputState,
                             isAddressBarFocused = isAddressBarFocused,
+                            alwaysShowFullUrls = browserSettings.alwaysShowFullUrls,
                             onFocusChanged = { focused ->
                                 isAddressBarFocused = focused
                                 onAddressBarFocusChanged?.invoke(focused)
@@ -1435,7 +1477,18 @@ fun DirectBrowserView(
                                     },
                                     onClick = {
                                         browserMenuExpanded = false
-                                        if (latestBrowserSettings.forgetSiteDataOnClose) {
+                                        if (latestBrowserSettings.forgetSiteDataOnClose ||
+                                            latestBrowserSettings.privateBrowsingOnly ||
+                                            latestBrowserSettings.clearDataOnExit
+                                        ) {
+                                            if (latestBrowserSettings.clearDataOnExit) {
+                                                coroutineScope.launch { historyManager.clearHistory() }
+                                                webViewInstance?.apply {
+                                                    clearHistory()
+                                                    clearCache(true)
+                                                    clearFormData()
+                                                }
+                                            }
                                             CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
                                             WebStorage.getInstance().deleteAllData()
                                         }
@@ -1722,8 +1775,18 @@ fun DirectBrowserView(
 
                                 override fun onPermissionRequest(request: PermissionRequest?) {
                                     if (request == null) return
-                                    if (latestBrowserSettings.cameraMicEnabled) {
-                                        request.grant(request.resources)
+                                    val allowed = request.resources.filter { res ->
+                                        when (res) {
+                                            PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID ->
+                                                latestBrowserSettings.protectedMediaDrmEnabled
+                                            PermissionRequest.RESOURCE_VIDEO_CAPTURE,
+                                            PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                                                latestBrowserSettings.cameraMicEnabled
+                                            else -> false
+                                        }
+                                    }.toTypedArray()
+                                    if (allowed.isNotEmpty()) {
+                                        request.grant(allowed)
                                     } else {
                                         request.deny()
                                     }
@@ -1748,8 +1811,9 @@ fun DirectBrowserView(
                                     if (lower.startsWith("http://") || lower.startsWith("https://")) {
                                         val cleaned = AdBlockEngine.cleanNavigationUrl(urlString, latestBrowserSettings)
                                         if (cleaned != urlString) {
-                                            if (latestBrowserSettings.sendDoNotTrack) {
-                                                view?.loadUrl(cleaned, mapOf("DNT" to "1", "Sec-GPC" to "1"))
+                                            val headers = buildBraveHeaders(latestBrowserSettings)
+                                            if (headers.isNotEmpty()) {
+                                                view?.loadUrl(cleaned, headers)
                                             } else {
                                                 view?.loadUrl(cleaned)
                                             }
@@ -1885,7 +1949,8 @@ fun DirectBrowserView(
                                     if (latestJavaScriptEnabled) {
                                         AdBlockEngine.getFingerprintingProtectionScript(
                                             latestBrowserSettings.fingerprintingMode,
-                                            latestBrowserSettings.sendDoNotTrack
+                                            latestBrowserSettings.sendDoNotTrack,
+                                            latestBrowserSettings.blockWebRtcLeaks
                                         )?.let { fpJs -> view?.evaluateJavascript(fpJs, null) }
                                     }
                                     if (latestDesktopMode && latestJavaScriptEnabled) {
@@ -1970,7 +2035,7 @@ fun DirectBrowserView(
                                             currentUrl = it
                                             addressInputState.value = it
                                             notifyUrlIfChanged(it)
-                                            if (latestSaveHistoryEnabled && it != lastRecordedHistoryUrl) {
+                                            if (latestSaveHistoryEnabled && !latestBrowserSettings.privateBrowsingOnly && it != lastRecordedHistoryUrl) {
                                                 lastRecordedHistoryUrl = it
                                                 val recordedTitle = view?.title
                                                 coroutineScope.launch {
@@ -1989,9 +2054,13 @@ fun DirectBrowserView(
                                             if (latestJavaScriptEnabled) {
                                                 AdBlockEngine.getFingerprintingProtectionScript(
                                                     latestBrowserSettings.fingerprintingMode,
-                                                    latestBrowserSettings.sendDoNotTrack
+                                                    latestBrowserSettings.sendDoNotTrack,
+                                                    latestBrowserSettings.blockWebRtcLeaks
                                                 )?.let { fpJs ->
                                                     view?.evaluateJavascript(fpJs, null)
+                                                }
+                                                if (latestBrowserSettings.muteSitesByDefault) {
+                                                    view?.evaluateJavascript(AdBlockEngine.getMuteMediaScript(), null)
                                                 }
                                                 if (latestAdBlockingEnabled) {
                                                     AdBlockEngine.getCosmeticHideScript(it)?.let { cosmeticJs ->
@@ -2316,6 +2385,8 @@ fun DirectBrowserView(
                         },
                         showShortcuts = browserShowShortcuts,
                         showRecentlyVisited = browserShowRecentlyVisited,
+                        showBraveStats = browserSettings.showBraveStatsOnNtp,
+                        braveBlockedCount = shieldsStats.totalBlocked,
                         modifier = Modifier
                             .fillMaxSize()
                             .background(MaterialTheme.colorScheme.surface)
@@ -2511,10 +2582,14 @@ fun DirectBrowserView(
         if (showBrowserSettings) {
             BraveBrowserSettingsScreen(
                 settings = browserSettings,
+                downloadsSettings = downloadsSettingsSnapshot,
                 stats = shieldsStats,
                 initialRoute = browserSettingsInitialRoute,
                 onSearchEngineChange = { engine ->
                     coroutineScope.launch { downloaderPreferences.setSearchEngine(engine) }
+                },
+                onPrivateSearchEngineChange = { engine ->
+                    coroutineScope.launch { downloaderPreferences.setBravePrivateSearchEngine(engine) }
                 },
                 onSearchSuggestionsChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBraveSearchSuggestionsEnabled(enabled) }
@@ -2540,17 +2615,29 @@ fun DirectBrowserView(
                 onBlockSocialTrackersChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBraveBlockSocialTrackers(enabled) }
                 },
+                onBlockSwitchToAppNoticesChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveBlockSwitchToAppNotices(enabled) }
+                },
                 onBlockTrackingParamsChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBraveBlockTrackingParams(enabled) }
                 },
                 onDeAmpChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBraveDeAmpEnabled(enabled) }
                 },
+                onBlockWebRtcLeaksChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveBlockWebRtcLeaks(enabled) }
+                },
+                onPrivateBrowsingOnlyChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBravePrivateBrowsingOnly(enabled) }
+                },
                 onSendDoNotTrackChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBraveSendDoNotTrack(enabled) }
                 },
                 onForgetSiteDataOnCloseChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBraveForgetSiteDataOnClose(enabled) }
+                },
+                onClearDataOnExitChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveClearDataOnExit(enabled) }
                 },
                 onSaveHistoryChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBrowserSaveHistory(enabled) }
@@ -2589,6 +2676,9 @@ fun DirectBrowserView(
                 onHomepageSave = { url ->
                     coroutineScope.launch { downloaderPreferences.setBrowserHomepageUrl(url) }
                 },
+                onShowBraveStatsOnNtpChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveShowStatsOnNtp(enabled) }
+                },
                 onShowShortcutsChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBrowserShowShortcuts(enabled) }
                 },
@@ -2610,8 +2700,17 @@ fun DirectBrowserView(
                 onBlockYouTubeDistractionsChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBraveBlockYouTubeDistractions(enabled) }
                 },
+                onProtectedMediaDrmChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveProtectedMediaDrmEnabled(enabled) }
+                },
                 onBottomToolbarChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBraveBottomToolbarEnabled(enabled) }
+                },
+                onShowHomeButtonChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveShowHomeButton(enabled) }
+                },
+                onAlwaysShowFullUrlsChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveAlwaysShowFullUrls(enabled) }
                 },
                 onDesktopSiteByDefaultChange = { enabled ->
                     isDesktopMode = enabled
@@ -2638,6 +2737,21 @@ fun DirectBrowserView(
                 onReaderModeAvailableChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBraveReaderModeAvailable(enabled) }
                 },
+                onVideoQualityCapChange = { quality ->
+                    coroutineScope.launch { downloaderPreferences.setVideoQualityCap(quality) }
+                },
+                onAudioOnlyModeChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setAudioOnlyMode(enabled) }
+                },
+                onSubfolderModeChange = { mode ->
+                    coroutineScope.launch { downloaderPreferences.setSubfolderMode(mode) }
+                },
+                onWifiOnlyDownloadsChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setWifiOnlyDownloads(enabled) }
+                },
+                onMaxConcurrentDownloadsChange = { count ->
+                    coroutineScope.launch { downloaderPreferences.setMaxConcurrentDownloads(count) }
+                },
                 onJavaScriptChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBrowserJavaScriptEnabled(enabled) }
                 },
@@ -2650,6 +2764,9 @@ fun DirectBrowserView(
                 onBlockMixedContentChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBrowserBlockMixedContent(enabled) }
                 },
+                onMuteSitesByDefaultChange = { enabled ->
+                    coroutineScope.launch { downloaderPreferences.setBraveMuteSitesByDefault(enabled) }
+                },
                 onBlockExternalAppsChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBraveBlockExternalApps(enabled) }
                 },
@@ -2661,6 +2778,9 @@ fun DirectBrowserView(
                 },
                 onDomStorageChange = { enabled ->
                     coroutineScope.launch { downloaderPreferences.setBraveDomStorageEnabled(enabled) }
+                },
+                onPreferredLanguageChange = { lang ->
+                    coroutineScope.launch { downloaderPreferences.setBravePreferredLanguage(lang) }
                 },
                 onClearBrowsingData = { selection ->
                     if (selection.clearHistory) {
@@ -2798,6 +2918,8 @@ fun BrowserEmptyHomePage(
     onRemoveSavedSite: (BrowserSite) -> Unit = {},
     showShortcuts: Boolean = true,
     showRecentlyVisited: Boolean = true,
+    showBraveStats: Boolean = true,
+    braveBlockedCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -2851,6 +2973,67 @@ fun BrowserEmptyHomePage(
         verticalArrangement = Arrangement.spacedBy(22.dp),
         horizontalAlignment = Alignment.Start
     ) {
+        if (showBraveStats) {
+            val estDataSavedKb = braveBlockedCount * 38
+            val dataSavedLabel = if (estDataSavedKb >= 1024) {
+                String.format(java.util.Locale.US, "%.1f MB", estDataSavedKb / 1024f)
+            } else {
+                "$estDataSavedKb KB"
+            }
+            val timeSavedSec = (braveBlockedCount * 50) / 1000
+            val timeSavedLabel = if (timeSavedSec >= 60) "${timeSavedSec / 60}m" else "${timeSavedSec}s"
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth().testTag("brave_ntp_stats_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Text(
+                            text = "$braveBlockedCount",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Trackers & ads",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = dataSavedLabel,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Est. data saved",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = timeSavedLabel,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Est. time saved",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
         if (shortcutSites.isNotEmpty()) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -3123,11 +3306,19 @@ fun BrowserEmptyHomePage(
 private fun BrowserAddressInputSection(
     addressInputState: MutableState<String>,
     isAddressBarFocused: Boolean,
+    alwaysShowFullUrls: Boolean = false,
     onFocusChanged: (Boolean) -> Unit,
     onNavigate: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val addressInput = addressInputState.value
+    val displayedAddress = remember(addressInput, isAddressBarFocused, alwaysShowFullUrls) {
+        if (isAddressBarFocused || alwaysShowFullUrls || addressInput.isBlank()) {
+            addressInput
+        } else {
+            AdBlockEngine.normalizeHost(addressInput).ifBlank { addressInput }
+        }
+    }
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
@@ -3148,7 +3339,7 @@ private fun BrowserAddressInputSection(
                 )
             }
             BasicTextField(
-                value = addressInput,
+                value = displayedAddress,
                 onValueChange = { addressInputState.value = it },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(

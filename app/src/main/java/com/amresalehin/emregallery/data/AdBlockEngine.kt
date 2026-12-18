@@ -810,6 +810,9 @@ object AdBlockEngine {
         if (cfg.blockCookieConsentNotices) {
             cssParts.add(COOKIE_CONSENT_COSMETIC_CSS)
         }
+        if (cfg.blockSwitchToAppNotices) {
+            cssParts.add(SWITCH_TO_APP_COSMETIC_CSS)
+        }
         if (cssParts.isEmpty()) return null
 
         val combinedCss = cssParts.joinToString("\n")
@@ -830,10 +833,17 @@ object AdBlockEngine {
      */
     fun getFingerprintingProtectionScript(
         mode: BraveFingerprintingMode,
-        sendDoNotTrack: Boolean
+        sendDoNotTrack: Boolean,
+        blockWebRtcLeaks: Boolean = false
     ): String? {
-        if (mode == BraveFingerprintingMode.DISABLED && !sendDoNotTrack) return null
+        if (mode == BraveFingerprintingMode.DISABLED && !sendDoNotTrack && !blockWebRtcLeaks) return null
         val sb = StringBuilder("(function(){try{")
+        if (blockWebRtcLeaks) {
+            sb.append(
+                "try{Object.defineProperty(window,'RTCPeerConnection',{get:function(){return undefined;},configurable:true});" +
+                "Object.defineProperty(window,'webkitRTCPeerConnection',{get:function(){return undefined;},configurable:true});}catch(e){}"
+            )
+        }
         if (sendDoNotTrack) {
             sb.append(
                 "Object.defineProperty(navigator,'doNotTrack',{get:function(){return '1';},configurable:true});" +
@@ -882,6 +892,17 @@ object AdBlockEngine {
     /**
      * Brave Accessibility "Force enable zoom" viewport override script.
      */
+    /**
+     * Brave Site Settings "Mute sites by default" script.
+     */
+    fun getMuteMediaScript(): String =
+        "(function(){try{" +
+            "var muteAll=function(){document.querySelectorAll('video,audio').forEach(function(el){el.muted=true;});};" +
+            "muteAll();" +
+            "if(!window.__emreBraveMuteObs){window.__emreBraveMuteObs=new MutationObserver(muteAll);" +
+            "window.__emreBraveMuteObs.observe(document.documentElement,{childList:true,subtree:true});}" +
+            "}catch(e){}})();"
+
     fun getForceZoomScript(): String =
         "(function(){try{var m=document.querySelector('meta[name=viewport]');" +
             "if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}" +
@@ -918,8 +939,13 @@ object AdBlockEngine {
      * Creates an empty HTTP 200 WebResourceResponse to cleanly neutralize blocked ad/tracker requests.
      */
     fun createEmptyResponse(): WebResourceResponse {
-        return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(EMPTY_BYTES))
+        return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(EMPTY_BYTES))
     }
+
+    private const val SWITCH_TO_APP_COSMETIC_CSS =
+        ".smartbanner,.smart-app-banner,[id*='app-banner'],[class*='app-banner']," +
+        "[data-testid='open-in-app-banner'],shreddit-experience-tree,xpromo-app-selector," +
+        ".OpenInAppButton,[class*='openInApp'],[class*='open-in-app']{display:none!important;}"
 
     private const val COOKIE_CONSENT_COSMETIC_CSS =
         "#onetrust-banner-sdk,#onetrust-consent-sdk,#CybotCookiebotDialog,.qc-cmp2-container," +

@@ -136,7 +136,18 @@ data class BrowserSettingsSnapshot(
     val blockExternalApps: Boolean = false,
     val geolocationEnabled: Boolean = false,
     val cameraMicEnabled: Boolean = false,
-    val domStorageEnabled: Boolean = true
+    val domStorageEnabled: Boolean = true,
+    val privateSearchEngine: BrowserSearchEngine = BrowserSearchEngine.BRAVE,
+    val privateBrowsingOnly: Boolean = false,
+    val blockSwitchToAppNotices: Boolean = true,
+    val blockWebRtcLeaks: Boolean = false,
+    val clearDataOnExit: Boolean = false,
+    val showHomeButton: Boolean = true,
+    val alwaysShowFullUrls: Boolean = false,
+    val showBraveStatsOnNtp: Boolean = true,
+    val protectedMediaDrmEnabled: Boolean = true,
+    val muteSitesByDefault: Boolean = false,
+    val preferredLanguage: String = "system"
 )
 
 data class DownloaderResultsSettingsSnapshot(
@@ -339,7 +350,23 @@ class DownloaderPreferencesManager(private val context: Context) {
             blockExternalApps = prefs[KEY_BRAVE_BLOCK_EXTERNAL_APPS] ?: syncPrefs.getBoolean(PREF_BRAVE_BLOCK_EXTERNAL_APPS, false),
             geolocationEnabled = prefs[KEY_BRAVE_GEOLOCATION] ?: syncPrefs.getBoolean(PREF_BRAVE_GEOLOCATION, false),
             cameraMicEnabled = prefs[KEY_BRAVE_CAMERA_MIC] ?: syncPrefs.getBoolean(PREF_BRAVE_CAMERA_MIC, false),
-            domStorageEnabled = prefs[KEY_BRAVE_DOM_STORAGE] ?: syncPrefs.getBoolean(PREF_BRAVE_DOM_STORAGE, true)
+            domStorageEnabled = prefs[KEY_BRAVE_DOM_STORAGE] ?: syncPrefs.getBoolean(PREF_BRAVE_DOM_STORAGE, true),
+            privateSearchEngine = BrowserSearchEngine.entries.firstOrNull {
+                it.name.equals(
+                    prefs[KEY_BRAVE_PRIVATE_SEARCH_ENGINE] ?: syncPrefs.getString(PREF_BRAVE_PRIVATE_SEARCH_ENGINE, BrowserSearchEngine.BRAVE.name),
+                    ignoreCase = true
+                )
+            } ?: BrowserSearchEngine.BRAVE,
+            privateBrowsingOnly = prefs[KEY_BRAVE_PRIVATE_ONLY] ?: syncPrefs.getBoolean(PREF_BRAVE_PRIVATE_ONLY, false),
+            blockSwitchToAppNotices = prefs[KEY_BRAVE_BLOCK_SWITCH_APP] ?: syncPrefs.getBoolean(PREF_BRAVE_BLOCK_SWITCH_APP, true),
+            blockWebRtcLeaks = prefs[KEY_BRAVE_BLOCK_WEBRTC] ?: syncPrefs.getBoolean(PREF_BRAVE_BLOCK_WEBRTC, false),
+            clearDataOnExit = prefs[KEY_BRAVE_CLEAR_ON_EXIT] ?: syncPrefs.getBoolean(PREF_BRAVE_CLEAR_ON_EXIT, false),
+            showHomeButton = prefs[KEY_BRAVE_SHOW_HOME_BTN] ?: syncPrefs.getBoolean(PREF_BRAVE_SHOW_HOME_BTN, true),
+            alwaysShowFullUrls = prefs[KEY_BRAVE_FULL_URLS] ?: syncPrefs.getBoolean(PREF_BRAVE_FULL_URLS, false),
+            showBraveStatsOnNtp = prefs[KEY_BRAVE_SHOW_NTP_STATS] ?: syncPrefs.getBoolean(PREF_BRAVE_SHOW_NTP_STATS, true),
+            protectedMediaDrmEnabled = prefs[KEY_BRAVE_PROTECTED_DRM] ?: syncPrefs.getBoolean(PREF_BRAVE_PROTECTED_DRM, true),
+            muteSitesByDefault = prefs[KEY_BRAVE_MUTE_BY_DEFAULT] ?: syncPrefs.getBoolean(PREF_BRAVE_MUTE_BY_DEFAULT, false),
+            preferredLanguage = prefs[KEY_BRAVE_PREFERRED_LANG] ?: syncPrefs.getString(PREF_BRAVE_PREFERRED_LANG, "system").orEmpty().ifBlank { "system" }
         )
     }.distinctUntilChanged()
 
@@ -692,6 +719,62 @@ class DownloaderPreferencesManager(private val context: Context) {
         appContext.galleryDataStore.edit { it[KEY_BRAVE_DOM_STORAGE] = enabled }
     }
 
+    suspend fun setBravePrivateSearchEngine(engine: BrowserSearchEngine) {
+        syncPrefs.edit().putString(PREF_BRAVE_PRIVATE_SEARCH_ENGINE, engine.name).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_PRIVATE_SEARCH_ENGINE] = engine.name }
+    }
+
+    suspend fun setBravePrivateBrowsingOnly(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_PRIVATE_ONLY, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_PRIVATE_ONLY] = enabled }
+    }
+
+    suspend fun setBraveBlockSwitchToAppNotices(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_BLOCK_SWITCH_APP, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_BLOCK_SWITCH_APP] = enabled }
+    }
+
+    suspend fun setBraveBlockWebRtcLeaks(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_BLOCK_WEBRTC, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_BLOCK_WEBRTC] = enabled }
+    }
+
+    suspend fun setBraveClearDataOnExit(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_CLEAR_ON_EXIT, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_CLEAR_ON_EXIT] = enabled }
+    }
+
+    suspend fun setBraveShowHomeButton(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_SHOW_HOME_BTN, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_SHOW_HOME_BTN] = enabled }
+    }
+
+    suspend fun setBraveAlwaysShowFullUrls(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_FULL_URLS, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_FULL_URLS] = enabled }
+    }
+
+    suspend fun setBraveShowStatsOnNtp(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_SHOW_NTP_STATS, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_SHOW_NTP_STATS] = enabled }
+    }
+
+    suspend fun setBraveProtectedMediaDrmEnabled(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_PROTECTED_DRM, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_PROTECTED_DRM] = enabled }
+    }
+
+    suspend fun setBraveMuteSitesByDefault(enabled: Boolean) {
+        syncPrefs.edit().putBoolean(PREF_BRAVE_MUTE_BY_DEFAULT, enabled).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_MUTE_BY_DEFAULT] = enabled }
+    }
+
+    suspend fun setBravePreferredLanguage(langTag: String) {
+        val clean = langTag.trim().ifBlank { "system" }
+        syncPrefs.edit().putString(PREF_BRAVE_PREFERRED_LANG, clean).apply()
+        appContext.galleryDataStore.edit { it[KEY_BRAVE_PREFERRED_LANG] = clean }
+    }
+
     suspend fun resetBrowserSettingsToDefaults() {
         syncPrefs.edit()
             .putString(PREF_SEARCH_ENGINE, BrowserSearchEngine.BRAVE.name)
@@ -739,6 +822,17 @@ class DownloaderPreferencesManager(private val context: Context) {
             .putBoolean(PREF_BRAVE_GEOLOCATION, false)
             .putBoolean(PREF_BRAVE_CAMERA_MIC, false)
             .putBoolean(PREF_BRAVE_DOM_STORAGE, true)
+            .putString(PREF_BRAVE_PRIVATE_SEARCH_ENGINE, BrowserSearchEngine.BRAVE.name)
+            .putBoolean(PREF_BRAVE_PRIVATE_ONLY, false)
+            .putBoolean(PREF_BRAVE_BLOCK_SWITCH_APP, true)
+            .putBoolean(PREF_BRAVE_BLOCK_WEBRTC, false)
+            .putBoolean(PREF_BRAVE_CLEAR_ON_EXIT, false)
+            .putBoolean(PREF_BRAVE_SHOW_HOME_BTN, true)
+            .putBoolean(PREF_BRAVE_FULL_URLS, false)
+            .putBoolean(PREF_BRAVE_SHOW_NTP_STATS, true)
+            .putBoolean(PREF_BRAVE_PROTECTED_DRM, true)
+            .putBoolean(PREF_BRAVE_MUTE_BY_DEFAULT, false)
+            .putString(PREF_BRAVE_PREFERRED_LANG, "system")
             .apply()
         appContext.galleryDataStore.edit {
             it[KEY_SEARCH_ENGINE] = BrowserSearchEngine.BRAVE.name
@@ -786,6 +880,17 @@ class DownloaderPreferencesManager(private val context: Context) {
             it[KEY_BRAVE_GEOLOCATION] = false
             it[KEY_BRAVE_CAMERA_MIC] = false
             it[KEY_BRAVE_DOM_STORAGE] = true
+            it[KEY_BRAVE_PRIVATE_SEARCH_ENGINE] = BrowserSearchEngine.BRAVE.name
+            it[KEY_BRAVE_PRIVATE_ONLY] = false
+            it[KEY_BRAVE_BLOCK_SWITCH_APP] = true
+            it[KEY_BRAVE_BLOCK_WEBRTC] = false
+            it[KEY_BRAVE_CLEAR_ON_EXIT] = false
+            it[KEY_BRAVE_SHOW_HOME_BTN] = true
+            it[KEY_BRAVE_FULL_URLS] = false
+            it[KEY_BRAVE_SHOW_NTP_STATS] = true
+            it[KEY_BRAVE_PROTECTED_DRM] = true
+            it[KEY_BRAVE_MUTE_BY_DEFAULT] = false
+            it[KEY_BRAVE_PREFERRED_LANG] = "system"
         }
     }
 
@@ -859,6 +964,17 @@ class DownloaderPreferencesManager(private val context: Context) {
         private const val PREF_BRAVE_GEOLOCATION = "brave_geolocation"
         private const val PREF_BRAVE_CAMERA_MIC = "brave_camera_mic"
         private const val PREF_BRAVE_DOM_STORAGE = "brave_dom_storage"
+        private const val PREF_BRAVE_PRIVATE_SEARCH_ENGINE = "brave_private_search_engine"
+        private const val PREF_BRAVE_PRIVATE_ONLY = "brave_private_only"
+        private const val PREF_BRAVE_BLOCK_SWITCH_APP = "brave_block_switch_app"
+        private const val PREF_BRAVE_BLOCK_WEBRTC = "brave_block_webrtc"
+        private const val PREF_BRAVE_CLEAR_ON_EXIT = "brave_clear_on_exit"
+        private const val PREF_BRAVE_SHOW_HOME_BTN = "brave_show_home_btn"
+        private const val PREF_BRAVE_FULL_URLS = "brave_full_urls"
+        private const val PREF_BRAVE_SHOW_NTP_STATS = "brave_show_ntp_stats"
+        private const val PREF_BRAVE_PROTECTED_DRM = "brave_protected_drm"
+        private const val PREF_BRAVE_MUTE_BY_DEFAULT = "brave_mute_by_default"
+        private const val PREF_BRAVE_PREFERRED_LANG = "brave_preferred_lang"
 
         private val KEY_VIDEO_QUALITY = stringPreferencesKey(PREF_VIDEO_QUALITY)
         private val KEY_AUDIO_ONLY = booleanPreferencesKey(PREF_AUDIO_ONLY)
@@ -917,6 +1033,17 @@ class DownloaderPreferencesManager(private val context: Context) {
         private val KEY_BRAVE_GEOLOCATION = booleanPreferencesKey(PREF_BRAVE_GEOLOCATION)
         private val KEY_BRAVE_CAMERA_MIC = booleanPreferencesKey(PREF_BRAVE_CAMERA_MIC)
         private val KEY_BRAVE_DOM_STORAGE = booleanPreferencesKey(PREF_BRAVE_DOM_STORAGE)
+        private val KEY_BRAVE_PRIVATE_SEARCH_ENGINE = stringPreferencesKey(PREF_BRAVE_PRIVATE_SEARCH_ENGINE)
+        private val KEY_BRAVE_PRIVATE_ONLY = booleanPreferencesKey(PREF_BRAVE_PRIVATE_ONLY)
+        private val KEY_BRAVE_BLOCK_SWITCH_APP = booleanPreferencesKey(PREF_BRAVE_BLOCK_SWITCH_APP)
+        private val KEY_BRAVE_BLOCK_WEBRTC = booleanPreferencesKey(PREF_BRAVE_BLOCK_WEBRTC)
+        private val KEY_BRAVE_CLEAR_ON_EXIT = booleanPreferencesKey(PREF_BRAVE_CLEAR_ON_EXIT)
+        private val KEY_BRAVE_SHOW_HOME_BTN = booleanPreferencesKey(PREF_BRAVE_SHOW_HOME_BTN)
+        private val KEY_BRAVE_FULL_URLS = booleanPreferencesKey(PREF_BRAVE_FULL_URLS)
+        private val KEY_BRAVE_SHOW_NTP_STATS = booleanPreferencesKey(PREF_BRAVE_SHOW_NTP_STATS)
+        private val KEY_BRAVE_PROTECTED_DRM = booleanPreferencesKey(PREF_BRAVE_PROTECTED_DRM)
+        private val KEY_BRAVE_MUTE_BY_DEFAULT = booleanPreferencesKey(PREF_BRAVE_MUTE_BY_DEFAULT)
+        private val KEY_BRAVE_PREFERRED_LANG = stringPreferencesKey(PREF_BRAVE_PREFERRED_LANG)
 
         fun isWifiOnlySync(context: Context): Boolean {
             return context.applicationContext

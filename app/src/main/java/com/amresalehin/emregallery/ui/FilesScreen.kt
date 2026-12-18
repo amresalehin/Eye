@@ -2456,17 +2456,23 @@ private fun FilesRootDashboard(
                     )
                 }
 
-                CollectionTile(
-                    title = "Rclone",
-                    count = "Cloud remotes",
-                    icon = Icons.Default.CloudDownload,
-                    iconTint = MaterialTheme.colorScheme.onSurface,
-                    iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    onClick = onOpenRclone,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("files_tool_rclone")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CollectionTile(
+                        title = "Rclone",
+                        count = "Cloud remotes",
+                        icon = Icons.Default.CloudDownload,
+                        iconTint = MaterialTheme.colorScheme.onSurface,
+                        iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        onClick = onOpenRclone,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("files_tool_rclone")
+                    )
+                    Spacer(Modifier.weight(1f))
+                }
             }
         }
 

@@ -143,10 +143,10 @@ fun MediaInboxScreen(
     var showDeleteConfirmationDialog by remember { mutableStateOf(false) }
 
     var currentViewMode by remember(initialViewMode) { mutableStateOf(initialViewMode) }
-    LaunchedEffect(currentViewMode, selectedStackForDetail) {
+    val isInboxHome = currentViewMode == DownloaderViewMode.SEARCH_PAGE &&
+        selectedStackForDetail == null
+    SideEffect {
         // The global bottom navigation belongs only to the Inbox home page.
-        val isInboxHome = currentViewMode == DownloaderViewMode.SEARCH_PAGE &&
-            selectedStackForDetail == null
         onGlobalNavigationVisibilityChanged(isInboxHome)
     }
     DisposableEffect(Unit) {

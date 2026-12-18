@@ -149,8 +149,12 @@ fun DiskTreeScreen(
     val scope = rememberCoroutineScope()
 
     var activeRootPath by remember(rootPath) { mutableStateOf(rootPath) }
-    var snapshot by remember { mutableStateOf<DiskTreeSnapshot?>(null) }
-    var isScanning by remember { mutableStateOf(true) }
+    var snapshot by remember(activeRootPath, showHidden) {
+        mutableStateOf(DiskTreeEngine.getCachedSnapshot(activeRootPath, showHidden))
+    }
+    var isScanning by remember(activeRootPath, showHidden) {
+        mutableStateOf(snapshot == null)
+    }
     var scanProgress by remember { mutableStateOf<DiskTreeScanProgress?>(null) }
     var scanNonce by remember { mutableIntStateOf(0) }
 

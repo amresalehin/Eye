@@ -54,7 +54,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.files.ElevatedStorageStatus
 import com.amresalehin.emregallery.files.FileExplorerToolsEngine
 import com.amresalehin.emregallery.files.InstalledAppItem
 import com.amresalehin.emregallery.files.SafMountedRoot
@@ -331,8 +330,18 @@ fun FilesRecycleBinScreen(
 
     var items by remember { mutableStateOf<List<TrashedFileItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var showLoadingSpinner by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var showEmptyConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(loading) {
+        if (loading) {
+            kotlinx.coroutines.delay(140L)
+            showLoadingSpinner = true
+        } else {
+            showLoadingSpinner = false
+        }
+    }
 
     LaunchedEffect(reloadKey) {
         loading = true
@@ -414,8 +423,10 @@ fun FilesRecycleBinScreen(
         ) {
             when {
                 loading -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                    if (showLoadingSpinner) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
                     }
                 }
                 items.isEmpty() -> {
@@ -554,14 +565,8 @@ fun StorageAccessScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var status by remember { mutableStateOf<ElevatedStorageStatus?>(null) }
-    var mountedRoots by remember { mutableStateOf<List<SafMountedRoot>>(emptyList()) }
+    var mountedRoots by remember(context) { mutableStateOf(SafStorageBridge.loadMountedRoots(context)) }
     val listState = rememberLazyListState()
-
-    LaunchedEffect(Unit) {
-        status = SafStorageBridge.inspectElevatedAccess(context)
-        mountedRoots = SafStorageBridge.loadMountedRoots(context)
-    }
 
     Scaffold(
         modifier = Modifier
@@ -593,41 +598,6 @@ fun StorageAccessScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                status?.let { s ->
-                    item(key = "saf_status_card") {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "All Files Access: ${if (s.hasAllFilesAccess) "Granted" else "Not granted"}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "Mounted SAF Volumes: ${s.mountedSafRootsCount}",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                                Text(
-                                    text = "Shizuku Service: ${if (s.shizukuInstalled) "Installed" else "Not installed"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "Root (su): ${if (s.rootBinaryDetected) "Detected" else "Not detected"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-
                 item(key = "saf_mount_button") {
                     Button(
                         onClick = onRequestMountSaf,

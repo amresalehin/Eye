@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -217,6 +218,46 @@ fun FilesScreen(
     val viewMode = currentFolderOverride?.viewMode ?: globalViewMode
     val gridColumns = currentFolderOverride?.gridColumns ?: globalGridColumns
     val showHidden = currentFolderOverride?.showHidden ?: globalShowHidden
+    val expectedContentKey = remember(
+        isOnLanding,
+        currentPath,
+        activeVolumeRoot,
+        activeCategory,
+        isSearchActive,
+        searchQuery,
+        searchFilter,
+        showHidden,
+        sortOrder
+    ) {
+        if (isOnLanding) "landing"
+        else "$currentPath|$activeVolumeRoot|${activeCategory?.name}|$isSearchActive|$searchQuery|${searchFilter.hashCode()}|$showHidden|$sortOrder"
+    }
+    var loadedContentKey by remember { mutableStateOf("landing") }
+    val isCurrentContentLoaded = loadedContentKey == expectedContentKey
+    val displayEntries = remember(
+        entries,
+        isCurrentContentLoaded,
+        isOnLanding,
+        isSearchActive,
+        activeCategory,
+        currentPath,
+        activeVolumeRoot,
+        showHidden,
+        sortOrder
+    ) {
+        when {
+            isOnLanding -> emptyList()
+            isCurrentContentLoaded -> entries
+            !isSearchActive && activeCategory != null -> {
+                val rootForCat = if (SafStorageBridge.isSafPath(activeVolumeRoot)) initialRoot else activeVolumeRoot
+                FileExplorerEngine.peekCachedCategory(rootForCat, activeCategory, showHidden, sortOrder) ?: emptyList()
+            }
+            !isSearchActive && activeCategory == null && !SafStorageBridge.isSafPath(currentPath) -> {
+                FileExplorerEngine.peekCachedDirectory(currentPath, showHidden, sortOrder) ?: emptyList()
+            }
+            else -> emptyList()
+        }
+    }
 
     var lastToolCacheResumeTick by remember { mutableIntStateOf(resumeTick) }
     // Keep persistent SQLite index & shared file-tool snapshot warm while on the Files landing screen.
@@ -348,7 +389,7 @@ fun FilesScreen(
         !isSelectionMode &&
         !isSearchActive
 
-    LaunchedEffect(isVisible, isOnMainLandingPage) {
+    SideEffect {
         if (isVisible) {
             onGlobalNavigationVisibilityChanged(isOnMainLandingPage)
         }
@@ -398,6 +439,7 @@ fun FilesScreen(
             isContentSearching = false
             selectedPaths = emptySet()
             isLoading = false
+            loadedContentKey = expectedContentKey
             if (SafStorageBridge.isSafPath(activeVolumeRoot)) {
                 isRefreshing = false
             }
@@ -412,6 +454,7 @@ fun FilesScreen(
             selectedPaths = emptySet()
             isLoading = false
             isRefreshing = false
+            loadedContentKey = expectedContentKey
             return@LaunchedEffect
         }
         val searchIsActive = searchHasInput
@@ -423,6 +466,7 @@ fun FilesScreen(
                 folderSizesMap = emptyMap()
                 selectedPaths = selectedPaths.intersect(hotCached.mapTo(HashSet()) { it.path })
                 isLoading = false
+                loadedContentKey = expectedContentKey
                 if (!wasManualRefresh) {
                     isRefreshing = false
                 }
@@ -451,6 +495,7 @@ fun FilesScreen(
                 folderSizesMap = emptyMap()
                 selectedPaths = selectedPaths.intersect(hotDir.mapTo(HashSet()) { it.path })
                 isLoading = false
+                loadedContentKey = expectedContentKey
                 if (!wasManualRefresh) {
                     isRefreshing = false
                 }
@@ -527,6 +572,7 @@ fun FilesScreen(
             selectedPaths = selectedPaths.intersect(phase1.mapTo(HashSet()) { it.path })
             isLoading = false
             isRefreshing = false
+            loadedContentKey = expectedContentKey
 
             // Phase 2: Progressive in-file content search (automatic for queries >= 2 chars, or deeper when Content pill/operator is active)
             val shouldScanContents = !SafStorageBridge.isSafPath(searchRoot) &&
@@ -589,6 +635,7 @@ fun FilesScreen(
         selectedPaths = selectedPaths.intersect(loaded.mapTo(HashSet()) { it.path })
         isLoading = false
         isRefreshing = false
+        loadedContentKey = expectedContentKey
 
         // After serving persisted SQLite rows immediately, check for MediaStore delta in the background.
         if (!searchIsActive && activeCategory != null) {
@@ -669,20 +716,24 @@ fun FilesScreen(
         }
     }
 
-    val flatGroupedEntries = remember(entries, groupBy) {
-        if (groupBy != FileGroupBy.NONE || entries.isEmpty()) emptyList()
-        else listOf(FileEntryGroup(key = "all", title = null, entries = entries))
+    val flatGroupedEntries = remember(displayEntries, groupBy) {
+        if (groupBy != FileGroupBy.NONE || displayEntries.isEmpty()) emptyList()
+        else listOf(FileEntryGroup(key = "all", title = null, entries = displayEntries))
     }
     val asyncGroupedEntries by produceState<List<FileEntryGroup>>(
-        initialValue = emptyList(),
-        key1 = entries,
+        initialValue = if (groupBy == FileGroupBy.NONE || displayEntries.isEmpty() || displayEntries.size > 500) {
+            emptyList()
+        } else {
+            FileExplorerEngine.groupEntries(displayEntries, groupBy)
+        },
+        key1 = displayEntries,
         key2 = groupBy
     ) {
-        value = if (groupBy == FileGroupBy.NONE || entries.isEmpty()) {
+        value = if (groupBy == FileGroupBy.NONE || displayEntries.isEmpty()) {
             emptyList()
         } else {
             withContext(Dispatchers.Default) {
-                FileExplorerEngine.groupEntries(entries, groupBy)
+                FileExplorerEngine.groupEntries(displayEntries, groupBy)
             }
         }
     }
@@ -1364,7 +1415,7 @@ fun FilesScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(if (isCompact) 3.dp else 6.dp)
                         ) {
-                            if (!isLoading && !isContentSearching && entries.isEmpty()) {
+                            if (isCurrentContentLoaded && !isLoading && !isContentSearching && displayEntries.isEmpty()) {
                                 item(key = "empty_state") {
                                     FilesEmptyState(title = emptyTitle, subtitle = emptySubtitle)
                                 }
@@ -1436,7 +1487,7 @@ fun FilesScreen(
                             horizontalArrangement = Arrangement.spacedBy(gridSpacing),
                             verticalArrangement = Arrangement.spacedBy(gridSpacing)
                         ) {
-                            if (!isLoading && !isContentSearching && entries.isEmpty()) {
+                            if (isCurrentContentLoaded && !isLoading && !isContentSearching && displayEntries.isEmpty()) {
                                 item(
                                     key = "empty_state_grid",
                                     span = { GridItemSpan(maxLineSpan) }
@@ -1609,6 +1660,13 @@ fun FilesScreen(
         }
 
         // Dedicated full-screen tool screens (Duplicate, Bin, SAF, App Manager)
+        if (activeToolScreen != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .zIndex(5f)
+            ) {
         when (activeToolScreen) {
             FileExplorerToolScreen.DUPLICATES,
             FileExplorerToolScreen.ALIKE,
@@ -1801,6 +1859,8 @@ fun FilesScreen(
                 )
             }
             null -> Unit
+        }
+            }
         }
 
     }

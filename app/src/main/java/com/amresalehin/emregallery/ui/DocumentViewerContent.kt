@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -482,44 +483,58 @@ internal fun DocumentViewerContent(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
             )
-            LazyColumn(
-                flingBehavior = rememberGalleryFlingBehavior(),
+            val outlineListState = rememberLazyListState()
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 420.dp)
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(bottom = 24.dp)
+                    .navigationBarsPadding()
             ) {
-                items(outlineItems, key = { it.index }) { item ->
-                    val indent = (item.depth.coerceIn(0, 5) * 16).dp
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = item.place > 0) {
-                                showContentsSheet = false
-                                controller.goToContentsEntry(item.index)
-                            }
-                            .padding(start = 20.dp + indent, end = 20.dp, top = 12.dp, bottom = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (item.place > 0) MaterialTheme.colorScheme.onSurface
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (!isBook && item.place > 0) {
-                            Spacer(Modifier.width(12.dp))
+                LazyColumn(
+                    state = outlineListState,
+                    flingBehavior = rememberGalleryFlingBehavior(),
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    items(outlineItems, key = { it.index }) { item ->
+                        val indent = (item.depth.coerceIn(0, 5) * 16).dp
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = item.place > 0) {
+                                    showContentsSheet = false
+                                    controller.goToContentsEntry(item.index)
+                                }
+                                .padding(start = 20.dp + indent, end = 20.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = item.place.toString(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = item.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (item.place > 0) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
+                            if (!isBook && item.place > 0) {
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = item.place.toString(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
+                }
+                Box(modifier = Modifier.matchParentSize()) {
+                    HomeFastScrollbar(
+                        listState = outlineListState,
+                        topContentPadding = 0.dp,
+                        bottomContentPadding = 24.dp,
+                        thumbColor = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }

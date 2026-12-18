@@ -942,6 +942,225 @@ internal fun HomeFastScrollbar(
     }
 }
 
+
+/**
+ * [androidx.compose.foundation.ScrollState] counterpart to [HomeFastScrollbar] for vertically
+ * scrollable [Column] and text containers. Reuses the exact same thumb width, fixed thumb height,
+ * idle fade timing, and draggable thumb hitbox.
+ */
+@Composable
+internal fun HomeFastScrollStateScrollbar(
+    scrollState: androidx.compose.foundation.ScrollState,
+    topContentPadding: Dp = 0.dp,
+    bottomContentPadding: Dp = 0.dp,
+    thumbColor: Color
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    var dragging by remember(scrollState) { mutableStateOf(false) }
+    var scrollbarVisible by remember(scrollState) { mutableStateOf(false) }
+    var viewportHeightPx by remember(scrollState) { mutableFloatStateOf(0f) }
+    val dragThumbTopState = remember(scrollState) { mutableFloatStateOf(Float.NaN) }
+
+    LaunchedEffect(dragging, scrollState) {
+        if (dragging) {
+            scrollbarVisible = true
+            return@LaunchedEffect
+        }
+        snapshotFlow { scrollState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collectLatest { scrolling ->
+                if (scrolling) {
+                    scrollbarVisible = true
+                } else {
+                    delay(650)
+                    if (!dragging && !scrollState.isScrollInProgress) {
+                        scrollbarVisible = false
+                    }
+                }
+            }
+    }
+
+    val scrollbarAlpha by animateFloatAsState(
+        targetValue = if (scrollbarVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = if (scrollbarVisible) 0 else 180),
+        label = "fast scrollstate scrollbar visibility"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = topContentPadding, bottom = bottomContentPadding)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { size -> viewportHeightPx = size.height.toFloat() }
+        ) {
+            val maxScroll = scrollState.maxValue
+            val canScroll = maxScroll > 0 && maxScroll < Int.MAX_VALUE && viewportHeightPx > 0f
+            val thumbHeightPx = if (canScroll) {
+                calculateFixedFastScrollbarThumbHeightPx(viewportHeightPx, density.density)
+                    .coerceAtMost(viewportHeightPx)
+            } else {
+                0f
+            }
+            val maxThumbTravel = (viewportHeightPx - thumbHeightPx).coerceAtLeast(1f)
+            val thumbCenterX = remember(density) { with(density) { 32.dp.toPx() } }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(36.dp)
+            ) {
+                Canvas(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = scrollbarAlpha }
+                ) {
+                    val liveMax = scrollState.maxValue
+                    if (liveMax <= 0 || liveMax == Int.MAX_VALUE || thumbHeightPx <= 0f) return@Canvas
+                    val thumbHeight = thumbHeightPx.coerceAtMost(size.height)
+                    val travel = (size.height - thumbHeight).coerceAtLeast(1f)
+                    val fraction = (scrollState.value.toFloat() / liveMax.toFloat()).coerceIn(0f, 1f)
+                    val liveDragTop = dragThumbTopState.floatValue
+                    val effectiveThumbTop = if (!liveDragTop.isNaN()) liveDragTop else (fraction * travel)
+                    val thumbTop = effectiveThumbTop.coerceIn(0f, size.height - thumbHeight)
+                    val thumbWidth = FAST_SCROLLBAR_THUMB_WIDTH_DP.dp.toPx()
+                    drawRoundRect(
+                        color = thumbColor.copy(alpha = if (dragging) 1f else 0.92f),
+                        topLeft = Offset(calculateFastScrollbarThumbLeftPx(thumbCenterX, thumbWidth), thumbTop),
+                        size = androidx.compose.ui.geometry.Size(thumbWidth, thumbHeight),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f)
+                    )
+                }
+
+                val thumbHeightDp = remember(thumbHeightPx, density) {
+                    with(density) { thumbHeightPx.coerceAtLeast(0f).toDp() }
+                }
+                val currentViewportHeightPx by rememberUpdatedState(viewportHeightPx)
+                val currentThumbHeightPx by rememberUpdatedState(thumbHeightPx)
+                val currentScrollbarVisible by rememberUpdatedState(scrollbarVisible)
+                val thumbCoordinatesRef = remember(scrollState) {
+                    java.util.concurrent.atomic.AtomicReference<LayoutCoordinates?>(null)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .graphicsLayer {
+                            val liveMax = scrollState.maxValue
+                            val liveDragTop = dragThumbTopState.floatValue
+                            translationY = if (!liveDragTop.isNaN()) {
+                                liveDragTop
+                            } else if (liveMax > 0 && liveMax < Int.MAX_VALUE) {
+                                ((scrollState.value.toFloat() / liveMax.toFloat()).coerceIn(0f, 1f)) * maxThumbTravel
+                            } else {
+                                0f
+                            }
+                        }
+                        .fillMaxWidth()
+                        .height(thumbHeightDp)
+                        .onGloballyPositioned { thumbCoordinatesRef.set(it) }
+                        .pointerInput(scrollState) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (!currentScrollbarVisible && !dragging) {
+                                    return@awaitEachGesture
+                                }
+                                val initialMax = scrollState.maxValue
+                                val trackHeight = currentViewportHeightPx
+                                val thumbHeight = currentThumbHeightPx.coerceAtMost(trackHeight)
+                                if (initialMax <= 0 || initialMax == Int.MAX_VALUE || thumbHeight <= 0f) {
+                                    return@awaitEachGesture
+                                }
+
+                                val grabOffsetPx = down.position.y
+                                val downWindowY = thumbCoordinatesRef.get()
+                                    ?.takeIf { it.isAttached }
+                                    ?.localToWindow(down.position)
+                                    ?.y
+                                val dragStart = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                                    change.consume()
+                                }
+
+                                if (dragStart != null) {
+                                    dragging = true
+                                    val initialTravel = (trackHeight - thumbHeight).coerceAtLeast(1f)
+                                    val dragStartThumbTop = (
+                                        (scrollState.value.toFloat() / initialMax.toFloat()).coerceIn(0f, 1f) * initialTravel
+                                    )
+                                    var currentThumbTop = dragStartThumbTop
+
+                                    val scrollTargets = Channel<Int>(Channel.CONFLATED)
+                                    val scrollJob = scope.launch {
+                                        var lastTarget = -1
+                                        for (target in scrollTargets) {
+                                            if (target != lastTarget) {
+                                                lastTarget = target
+                                                scrollState.scrollTo(target)
+                                            }
+                                        }
+                                    }
+
+                                    fun updateDragPosition(position: Offset) {
+                                        val liveMax = scrollState.maxValue
+                                        val liveTrackHeight = currentViewportHeightPx
+                                        if (liveMax <= 0 || liveMax == Int.MAX_VALUE || liveTrackHeight <= 0f) return
+                                        val liveThumbHeight = currentThumbHeightPx.coerceAtMost(liveTrackHeight).coerceAtLeast(1f)
+                                        val liveTravel = (liveTrackHeight - liveThumbHeight).coerceAtLeast(1f)
+
+                                        val currentWindowY = thumbCoordinatesRef.get()
+                                            ?.takeIf { it.isAttached }
+                                            ?.localToWindow(position)
+                                            ?.y
+                                        val desiredThumbTop = if (downWindowY != null && currentWindowY != null) {
+                                            (dragStartThumbTop + (currentWindowY - downWindowY))
+                                                .coerceIn(0f, liveTravel)
+                                        } else {
+                                            val pointerYInTrack = currentThumbTop + position.y
+                                            (pointerYInTrack - grabOffsetPx).coerceIn(0f, liveTravel)
+                                        }
+                                        currentThumbTop = desiredThumbTop
+                                        dragThumbTopState.floatValue = desiredThumbTop
+                                        val targetScrollPx = ((desiredThumbTop / liveTravel) * liveMax)
+                                            .roundToInt()
+                                            .coerceIn(0, liveMax)
+                                        scrollTargets.trySend(targetScrollPx)
+                                    }
+
+                                    var deferScrollCleanup = false
+                                    try {
+                                        updateDragPosition(dragStart.position)
+                                        verticalDrag(down.id) { change ->
+                                            change.consume()
+                                            updateDragPosition(change.position)
+                                        }
+                                        scrollTargets.close()
+                                        deferScrollCleanup = true
+                                        scope.launch {
+                                            scrollJob.join()
+                                            dragging = false
+                                            dragThumbTopState.floatValue = Float.NaN
+                                        }
+                                    } finally {
+                                        if (!deferScrollCleanup) {
+                                            scrollTargets.close()
+                                            scrollJob.cancel()
+                                            dragging = false
+                                            dragThumbTopState.floatValue = Float.NaN
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                )
+            }
+        }
+    }
+}
+
 /**
  * Grid counterpart to [HomeFastScrollbar]. It reuses the same thumb geometry and
  * idle visibility policy while accounting for multiple cells in each visible row.

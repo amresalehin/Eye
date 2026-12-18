@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -42,6 +41,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -186,7 +186,6 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 private enum class RcloneTab(val label: String, val icon: ImageVector) {
     REMOTES("Remotes", RcloneIcons.RcloneLogo),
@@ -1287,63 +1286,96 @@ internal fun RcloneScreen(
                                 }
                         }
 
-                        if (isGridView) {
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(2),
-                                state = gridState,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                itemsIndexed(filteredSorted, key = { index, it -> "${it.isDir}:${it.path}:$index" }) { _, entry ->
-                                    val selected = entry.path in selectedEntryPaths
-                                    RcloneEntryGridCard(
-                                        entry = entry,
-                                        serveInstance = currentRemoteServer,
-                                        selected = selected,
-                                        inSelectionMode = inSelectionMode,
-                                        onClick = {
-                                            if (inSelectionMode) {
-                                                toggleSelection(entry)
-                                            } else {
-                                                openRemoteFile(activeRemote, entry, orderedEntries = filteredSorted)
-                                            }
-                                        },
-                                        onLongClick = { toggleSelection(entry) },
-                                        onMore = { propertiesSheetEntry = entry }
-                                    )
+                        val remoteFastScrollSections = remember(filteredSorted, sortOrder) {
+                            if (sortOrder == RcloneSortOrder.NAME_ASC || sortOrder == RcloneSortOrder.NAME_DESC) {
+                                val result = ArrayList<FastScrollSection>()
+                                var lastLabel: String? = null
+                                filteredSorted.forEachIndexed { idx, entry ->
+                                    val label = fastScrollInitialLabel(entry.name)
+                                    if (label != lastLabel) {
+                                        result += FastScrollSection(itemIndex = idx, label = label)
+                                        lastLabel = label
+                                    }
                                 }
-                            }
-                        } else {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                            itemsIndexed(filteredSorted, key = { index, it -> "${it.isDir}:${it.path}:$index" }) { _, entry ->
-                                val selected = entry.path in selectedEntryPaths
-                                RcloneEntryRow(
-                                    entry = entry,
-                                    serveInstance = currentRemoteServer,
-                                    selected = selected,
-                                    inSelectionMode = inSelectionMode,
-                                    onClick = {
-                                        if (inSelectionMode) {
-                                            toggleSelection(entry)
-                                        } else {
-                                            openRemoteFile(activeRemote, entry, orderedEntries = filteredSorted)
-                                        }
-                                    },
-                                    onLongClick = { toggleSelection(entry) },
-                                    onStream = if (!inSelectionMode && entry.isStreamableMedia) {
-                                        { streamRemoteMedia(activeRemote, entry, orderedEntries = filteredSorted) }
-                                    } else null,
-                                    onMore = { propertiesSheetEntry = entry }
-                                )
+                                result
+                            } else {
+                                emptyList()
                             }
                         }
+
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            if (isGridView) {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(2),
+                                    state = gridState,
+                                    flingBehavior = rememberGalleryFlingBehavior(),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    itemsIndexed(filteredSorted, key = { index, it -> "${it.isDir}:${it.path}:$index" }) { _, entry ->
+                                        val selected = entry.path in selectedEntryPaths
+                                        RcloneEntryGridCard(
+                                            entry = entry,
+                                            serveInstance = currentRemoteServer,
+                                            selected = selected,
+                                            inSelectionMode = inSelectionMode,
+                                            onClick = {
+                                                if (inSelectionMode) {
+                                                    toggleSelection(entry)
+                                                } else {
+                                                    openRemoteFile(activeRemote, entry, orderedEntries = filteredSorted)
+                                                }
+                                            },
+                                            onLongClick = { toggleSelection(entry) },
+                                            onMore = { propertiesSheetEntry = entry }
+                                        )
+                                    }
+                                }
+                                HomeFastGridScrollbar(
+                                    gridState = gridState,
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    sections = remoteFastScrollSections
+                                )
+                            } else {
+                                LazyColumn(
+                                    state = listState,
+                                    flingBehavior = rememberGalleryFlingBehavior(),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    itemsIndexed(filteredSorted, key = { index, it -> "${it.isDir}:${it.path}:$index" }) { _, entry ->
+                                        val selected = entry.path in selectedEntryPaths
+                                        RcloneEntryRow(
+                                            entry = entry,
+                                            serveInstance = currentRemoteServer,
+                                            selected = selected,
+                                            inSelectionMode = inSelectionMode,
+                                            onClick = {
+                                                if (inSelectionMode) {
+                                                    toggleSelection(entry)
+                                                } else {
+                                                    openRemoteFile(activeRemote, entry, orderedEntries = filteredSorted)
+                                                }
+                                            },
+                                            onLongClick = { toggleSelection(entry) },
+                                            onStream = if (!inSelectionMode && entry.isStreamableMedia) {
+                                                { streamRemoteMedia(activeRemote, entry, orderedEntries = filteredSorted) }
+                                            } else null,
+                                            onMore = { propertiesSheetEntry = entry }
+                                        )
+                                    }
+                                }
+                                HomeFastScrollbar(
+                                    listState = listState,
+                                    topContentPadding = 8.dp,
+                                    bottomContentPadding = 92.dp,
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    sections = remoteFastScrollSections
+                                )
+                            }
                         }
                     }
                 }
@@ -1414,37 +1446,48 @@ internal fun RcloneScreen(
                             }
                         }
                     } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(filteredRemotes, key = { it.name }) { remote ->
-                                val isServing = activeServers.containsKey(remote.name)
-                                RcloneRemoteCard(
-                                    remote = remote,
-                                    isServing = isServing,
-                                    onOpen = { loadRemoteDirectory(remote, "") },
-                                    onDetails = { route = RcloneRoute.RemoteDetails(remote) },
-                                    onEdit = { openEditRemote(remote) },
-                                    onNewTask = {
-                                        route = RcloneRoute.EditTask(existing = null, prefillRemoteName = remote.name)
-                                    },
-                                    onToggleStream = {
-                                        scope.launch {
-                                            if (isServing) {
-                                                RcloneServeManager.stopRemoteServer(context, remote.name)
-                                                onMessage("Stopped local stream for ${remote.name}")
-                                            } else {
-                                                RcloneServeManager.ensureHttpServer(context, remote.name)
-                                                    .onSuccess { onMessage("Serving ${remote.name} at http://${it.addr}") }
-                                                    .onFailure { onMessage(it.message ?: "Failed to start stream") }
+                        val remotesListState = rememberLazyListState()
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = remotesListState,
+                                flingBehavior = rememberGalleryFlingBehavior(),
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(filteredRemotes, key = { it.name }) { remote ->
+                                    val isServing = activeServers.containsKey(remote.name)
+                                    RcloneRemoteCard(
+                                        remote = remote,
+                                        isServing = isServing,
+                                        onOpen = { loadRemoteDirectory(remote, "") },
+                                        onDetails = { route = RcloneRoute.RemoteDetails(remote) },
+                                        onEdit = { openEditRemote(remote) },
+                                        onNewTask = {
+                                            route = RcloneRoute.EditTask(existing = null, prefillRemoteName = remote.name)
+                                        },
+                                        onToggleStream = {
+                                            scope.launch {
+                                                if (isServing) {
+                                                    RcloneServeManager.stopRemoteServer(context, remote.name)
+                                                    onMessage("Stopped local stream for ${remote.name}")
+                                                } else {
+                                                    RcloneServeManager.ensureHttpServer(context, remote.name)
+                                                        .onSuccess { onMessage("Serving ${remote.name} at http://${it.addr}") }
+                                                        .onFailure { onMessage(it.message ?: "Failed to start stream") }
+                                                }
                                             }
-                                        }
-                                    },
-                                    onDelete = { pendingDeleteRemote = remote }
-                                )
+                                        },
+                                        onDelete = { pendingDeleteRemote = remote }
+                                    )
+                                }
                             }
+                            HomeFastScrollbar(
+                                listState = remotesListState,
+                                topContentPadding = 8.dp,
+                                bottomContentPadding = 92.dp,
+                                thumbColor = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }
@@ -1512,42 +1555,53 @@ internal fun RcloneScreen(
                             }
                         }
                     } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            transferState.lastStatusMessage?.let { status ->
-                                item(key = "last_transfer_status") {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainer,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = status,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(12.dp)
-                                        )
+                        val tasksListState = rememberLazyListState()
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = tasksListState,
+                                flingBehavior = rememberGalleryFlingBehavior(),
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                transferState.lastStatusMessage?.let { status ->
+                                    item(key = "last_transfer_status") {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = status,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(12.dp)
+                                            )
+                                        }
                                     }
                                 }
+                                items(savedTasks, key = { it.id }) { task ->
+                                    RcloneSavedTaskCard(
+                                        task = task,
+                                        isBusy = transferState.activeTransfer != null,
+                                        onRun = { runSavedTask(task) },
+                                        onEdit = { route = RcloneRoute.EditTask(existing = task) },
+                                        onDelete = {
+                                            val updated = savedTasks.filterNot { it.id == task.id }
+                                            savedTasks = updated
+                                            RcloneEngine.saveTasks(context, updated)
+                                            onMessage("Removed task ${task.title}")
+                                        }
+                                    )
+                                }
                             }
-                            items(savedTasks, key = { it.id }) { task ->
-                                RcloneSavedTaskCard(
-                                    task = task,
-                                    isBusy = transferState.activeTransfer != null,
-                                    onRun = { runSavedTask(task) },
-                                    onEdit = { route = RcloneRoute.EditTask(existing = task) },
-                                    onDelete = {
-                                        val updated = savedTasks.filterNot { it.id == task.id }
-                                        savedTasks = updated
-                                        RcloneEngine.saveTasks(context, updated)
-                                        onMessage("Removed task ${task.title}")
-                                    }
-                                )
-                            }
+                            HomeFastScrollbar(
+                                listState = tasksListState,
+                                topContentPadding = 8.dp,
+                                bottomContentPadding = 92.dp,
+                                thumbColor = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }
@@ -1867,14 +1921,23 @@ internal fun RcloneScreen(
                                 .fillMaxWidth()
                                 .weight(1f)
                         ) {
-                            Text(
-                                text = rpcOutput.ifBlank { "{}" },
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(12.dp)
-                            )
+                            val rpcOutputScrollState = rememberScrollState()
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                Text(
+                                    text = rpcOutput.ifBlank { "{}" },
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rpcOutputScrollState)
+                                        .padding(12.dp)
+                                )
+                                HomeFastScrollStateScrollbar(
+                                    scrollState = rpcOutputScrollState,
+                                    topContentPadding = 6.dp,
+                                    bottomContentPadding = 6.dp,
+                                    thumbColor = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }
@@ -3098,11 +3161,16 @@ private fun RcloneRemoteDetailsScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        val detailsScrollState = rememberScrollState()
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(detailsScrollState)
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -3242,6 +3310,13 @@ private fun RcloneRemoteDetailsScreen(
                     RcloneSheetActionRow("Delete remote", Icons.Default.Delete, onDelete)
                 }
             }
+        }
+        HomeFastScrollStateScrollbar(
+            scrollState = detailsScrollState,
+            topContentPadding = 10.dp,
+            bottomContentPadding = 16.dp,
+            thumbColor = MaterialTheme.colorScheme.primary
+        )
         }
     }
 }
@@ -3389,11 +3464,16 @@ private fun RcloneEditTaskScreen(
             }
         }
     ) { innerPadding ->
-        Column(
+        val editTaskScrollState = rememberScrollState()
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(editTaskScrollState)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -3467,6 +3547,13 @@ private fun RcloneEditTaskScreen(
                 }
             }
         }
+        HomeFastScrollStateScrollbar(
+            scrollState = editTaskScrollState,
+            topContentPadding = 10.dp,
+            bottomContentPadding = 16.dp,
+            thumbColor = MaterialTheme.colorScheme.primary
+        )
+        }
     }
 }
 
@@ -3532,7 +3619,11 @@ private fun RcloneAddProviderScreen(
                 )
             }
 
+            val providerListState = rememberLazyListState()
+            Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
+                state = providerListState,
+                flingBehavior = rememberGalleryFlingBehavior(),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -3641,6 +3732,13 @@ private fun RcloneAddProviderScreen(
                     }
                 }
             }
+            HomeFastScrollbar(
+                listState = providerListState,
+                topContentPadding = 6.dp,
+                bottomContentPadding = 32.dp,
+                thumbColor = MaterialTheme.colorScheme.primary
+            )
+            }
         }
     }
 }
@@ -3742,16 +3840,7 @@ private fun RcloneConfigureProviderScreen(
         }
     }
     var capturedAuthUrl by remember(preset, editingRemoteName) { mutableStateOf<String?>(null) }
-    var inAppBrowserUrl by remember(preset, editingRemoteName) { mutableStateOf<String?>(null) }
-    var browserNavRequestId by remember(preset, editingRemoteName) { mutableStateOf(0) }
-    var browserCallbackDetected by remember(preset, editingRemoteName) { mutableStateOf(false) }
-    val callbackObservedFlag = remember(preset, editingRemoteName) { AtomicBoolean(false) }
     var activeOAuthJob by remember(preset, editingRemoteName) { mutableStateOf<Job?>(null) }
-
-    fun openInAppBrowserUrl(url: String) {
-        inAppBrowserUrl = url
-        browserNavRequestId += 1
-    }
 
     fun openExternalBrowserUrl(url: String) {
         runCatching {
@@ -3780,16 +3869,9 @@ private fun RcloneConfigureProviderScreen(
         }
         isWorking = false
         capturedAuthUrl = null
-        inAppBrowserUrl = null
-        browserCallbackDetected = false
-        callbackObservedFlag.set(false)
     }
 
     fun handleBack() {
-        if (inAppBrowserUrl != null) {
-            inAppBrowserUrl = null
-            return
-        }
         stopActiveOAuth()
         if (wizardStep != null) wizardStep = null else onBack()
     }
@@ -3797,9 +3879,6 @@ private fun RcloneConfigureProviderScreen(
     fun handleStep(step: RcloneConfigStep) {
         isWorking = false
         capturedAuthUrl = null
-        inAppBrowserUrl = null
-        browserCallbackDetected = false
-        callbackObservedFlag.set(false)
         activeOAuthJob = null
         if (step.isComplete) {
             wizardStep = null
@@ -3825,7 +3904,6 @@ private fun RcloneConfigureProviderScreen(
 
     val activeStep = wizardStep
 
-    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -4024,30 +4102,17 @@ private fun RcloneConfigureProviderScreen(
                     activeStep.isOAuthLocalPrompt -> {
                         if (isWorking) {
                             OutlinedButton(
-                                enabled = !browserCallbackDetected,
                                 onClick = { stopActiveOAuth() },
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.fillMaxWidth().height(50.dp)
                             ) {
-                                if (browserCallbackDetected) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Finalizing Sign-In…")
-                                } else {
-                                    Text("Cancel Sign-In")
-                                }
+                                Text("Cancel Sign-In")
                             }
                         } else {
                             Button(
                                 onClick = {
                                     isWorking = true
                                     capturedAuthUrl = null
-                                    inAppBrowserUrl = null
-                                    browserCallbackDetected = false
-                                    callbackObservedFlag.set(false)
                                     activeOAuthJob = scope.launch {
                                         try {
                                             val existingToken = if (isEditMode) {
@@ -4059,27 +4124,20 @@ private fun RcloneConfigureProviderScreen(
                                                 state = activeStep.state,
                                                 onOpenAuthUrl = { authUrl ->
                                                     capturedAuthUrl = authUrl
-                                                    openInAppBrowserUrl(authUrl)
+                                                    openExternalBrowserUrl(authUrl)
                                                 },
-                                                hasCallbackCompleted = { callbackObservedFlag.get() },
                                                 previousToken = existingToken
                                             ).onSuccess { nextStep ->
                                                 handleStep(nextStep)
                                             }.onFailure { err ->
                                                 isWorking = false
                                                 capturedAuthUrl = null
-                                                inAppBrowserUrl = null
-                                                browserCallbackDetected = false
-                                                callbackObservedFlag.set(false)
                                                 activeOAuthJob = null
                                                 onMessage(err.message ?: "OAuth sign-in failed")
                                             }
                                         } catch (_: CancellationException) {
                                             isWorking = false
                                             capturedAuthUrl = null
-                                            inAppBrowserUrl = null
-                                            browserCallbackDetected = false
-                                            callbackObservedFlag.set(false)
                                             activeOAuthJob = null
                                         }
                                     }
@@ -4129,11 +4187,16 @@ private fun RcloneConfigureProviderScreen(
             }
         }
     ) { innerPadding ->
-        Column(
+        val configScrollState = rememberScrollState()
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(configScrollState)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -4358,41 +4421,39 @@ private fun RcloneConfigureProviderScreen(
                                 }
                             }
                             Text(
-                                text = when {
-                                    browserCallbackDetected -> "Completing ${preset.displayName} Sign-In…"
-                                    isWorking -> "Waiting for In-App Sign-In"
-                                    else -> "Authorize ${preset.displayName}"
+                                text = if (isWorking) {
+                                    "Waiting for Browser Sign-In"
+                                } else {
+                                    "Authorize ${preset.displayName}"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = when {
-                                    browserCallbackDetected -> "Authorization callback received. Saving credentials and finalizing setup…"
-                                    isWorking -> "Approve access in the in-app browser to finish automatically."
-                                    else -> "Tap below to open ${preset.displayName} sign-in in the in-app browser. Rclone will capture the token automatically over localhost."
+                                text = if (isWorking) {
+                                    "Complete sign-in in your browser, then return to this app to finish automatically."
+                                } else {
+                                    "Tap below to open ${preset.displayName} sign-in in your browser. Rclone will capture the token automatically over localhost."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             capturedAuthUrl?.let { url ->
-                                Column(
+                                Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     FilledTonalButton(
-                                        onClick = { openInAppBrowserUrl(url) },
-                                        modifier = Modifier.fillMaxWidth()
+                                        onClick = { openExternalBrowserUrl(url) },
+                                        modifier = Modifier.weight(1f)
                                     ) {
-                                        Text("Open In-App Browser")
+                                        Text("Open Browser")
                                     }
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(onClick = { openExternalBrowserUrl(url) }, modifier = Modifier.weight(1f)) {
-                                            Text("External Browser")
-                                        }
-                                        OutlinedButton(onClick = { copyUrlToClipboard(url) }, modifier = Modifier.weight(1f)) {
-                                            Text("Copy Link")
-                                        }
+                                    OutlinedButton(
+                                        onClick = { copyUrlToClipboard(url) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Copy Link")
                                     }
                                 }
                             }
@@ -4483,113 +4544,13 @@ private fun RcloneConfigureProviderScreen(
                 }
             }
         }
-    }
-
-    val activeBrowserUrl = inAppBrowserUrl
-    if (activeBrowserUrl != null) {
-        Surface(
-            color = MaterialTheme.colorScheme.background,
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("rclone_oauth_in_app_browser")
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = providerIconFor(preset.type),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Sign in to ${preset.displayName}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (browserCallbackDetected) {
-                                    "Authorization received, finishing…"
-                                } else {
-                                    "In-app browser"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (browserCallbackDetected) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            IconButton(onClick = { openExternalBrowserUrl(activeBrowserUrl) }) {
-                                Icon(
-                                    imageVector = Icons.Default.Language,
-                                    contentDescription = "Open in external browser",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        IconButton(onClick = { inAppBrowserUrl = null }) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Close browser",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                DirectBrowserView(
-                    initialUrl = activeBrowserUrl,
-                    navigationRequestId = browserNavRequestId,
-                    onClose = { inAppBrowserUrl = null },
-                    onUrlChange = { url ->
-                        val callbackErr = RcloneEngine.extractOAuthCallbackError(url, capturedAuthUrl)
-                        if (callbackErr != null) {
-                            stopActiveOAuth()
-                            onMessage("Sign-in cancelled ($callbackErr)")
-                        } else if (RcloneEngine.isOAuthLoopbackCallbackUrl(url, capturedAuthUrl)) {
-                            callbackObservedFlag.set(true)
-                            browserCallbackDetected = true
-                        }
-                    },
-                    onMediaExtracted = {},
-                    onBatchExtracted = { _, _, _ -> },
-                    onSwitchToMediaTab = {},
-                    isActive = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                )
-            }
+        HomeFastScrollStateScrollbar(
+            scrollState = configScrollState,
+            topContentPadding = 10.dp,
+            bottomContentPadding = 16.dp,
+            thumbColor = MaterialTheme.colorScheme.primary
+        )
         }
     }
-    }
+
 }

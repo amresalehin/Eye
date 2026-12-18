@@ -1163,17 +1163,21 @@ private fun ZipBrowserContent(
                 !loading && filteredEntries.isEmpty() -> FileViewerStatePlaceholder(
                     emptyMessage = if (entries.isEmpty()) "Archive is empty." else "No entries match \"$filterQuery\"."
                 )
-                else -> LazyColumn(
-                    flingBehavior = rememberGalleryFlingBehavior(),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 14.dp,
-                        end = 14.dp,
-                        top = 8.dp,
-                        bottom = contentPadding.calculateBottomPadding()
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                else -> {
+                    val zipListState = rememberLazyListState()
+                    Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = zipListState,
+                        flingBehavior = rememberGalleryFlingBehavior(),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = 8.dp,
+                            bottom = contentPadding.calculateBottomPadding()
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                     items(filteredEntries, key = { it.name }) { item ->
                         val triggerExtract = {
                             if (!extracting && !item.isDirectory) {
@@ -1231,6 +1235,14 @@ private fun ZipBrowserContent(
                             }
                         }
                     }
+                    }
+                    HomeFastScrollbar(
+                        listState = zipListState,
+                        topContentPadding = 8.dp,
+                        bottomContentPadding = contentPadding.calculateBottomPadding(),
+                        thumbColor = MaterialTheme.colorScheme.primary
+                    )
+                    }
                 }
             }
         }
@@ -1286,10 +1298,12 @@ private fun ApkInspectorContent(
             )
             else -> {
                 val info = apkInfo
+                val apkScrollState = rememberScrollState()
+                Box(modifier = Modifier.fillMaxSize()) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(apkScrollState)
                         .padding(contentPadding)
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1418,6 +1432,13 @@ private fun ApkInspectorContent(
                     }
                     }
                 }
+                HomeFastScrollStateScrollbar(
+                    scrollState = apkScrollState,
+                    topContentPadding = contentPadding.calculateTopPadding(),
+                    bottomContentPadding = contentPadding.calculateBottomPadding(),
+                    thumbColor = MaterialTheme.colorScheme.primary
+                )
+                }
             }
         }
     }
@@ -1497,31 +1518,41 @@ private fun HexViewerContent(
             chunk == null -> Unit
             else -> {
                 val hScroll = rememberScrollState()
-                LazyColumn(
-                    flingBehavior = rememberGalleryFlingBehavior(),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .horizontalScroll(hScroll),
-                    contentPadding = PaddingValues(
-                        start = 14.dp,
-                        end = 14.dp,
-                        top = contentPadding.calculateTopPadding() + 4.dp,
-                        bottom = contentPadding.calculateBottomPadding()
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    items(chunk!!.lines) { line ->
-                        Text(
-                            text = line,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            softWrap = false
-                        )
+                val hexListState = rememberLazyListState()
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = hexListState,
+                        flingBehavior = rememberGalleryFlingBehavior(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .horizontalScroll(hScroll),
+                        contentPadding = PaddingValues(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = contentPadding.calculateTopPadding() + 4.dp,
+                            bottom = contentPadding.calculateBottomPadding()
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(chunk!!.lines) { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                softWrap = false
+                            )
+                        }
                     }
+                    HomeFastScrollbar(
+                        listState = hexListState,
+                        topContentPadding = contentPadding.calculateTopPadding() + 4.dp,
+                        bottomContentPadding = contentPadding.calculateBottomPadding(),
+                        thumbColor = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
@@ -1867,47 +1898,57 @@ private fun TextEditorContent(
 
                     if (isCsv && showCsvTable && csvRows.isNotEmpty()) {
                         val hScroll = rememberScrollState()
-                        LazyColumn(
-                            flingBehavior = rememberGalleryFlingBehavior(),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .horizontalScroll(hScroll),
-                            contentPadding = PaddingValues(
-                                start = 14.dp,
-                                end = 14.dp,
-                                top = 8.dp,
-                                bottom = contentPadding.calculateBottomPadding()
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            itemsIndexed(csvRows) { rowIndex, cols ->
-                                val isHeader = rowIndex == 0
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = when {
-                                        isHeader -> MaterialTheme.colorScheme.secondaryContainer
-                                        rowIndex % 2 == 0 -> MaterialTheme.colorScheme.surfaceContainerLow
-                                        else -> MaterialTheme.colorScheme.surface
-                                    }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        val csvListState = rememberLazyListState()
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = csvListState,
+                                flingBehavior = rememberGalleryFlingBehavior(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .horizontalScroll(hScroll),
+                                contentPadding = PaddingValues(
+                                    start = 14.dp,
+                                    end = 14.dp,
+                                    top = 8.dp,
+                                    bottom = contentPadding.calculateBottomPadding()
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                itemsIndexed(csvRows) { rowIndex, cols ->
+                                    val isHeader = rowIndex == 0
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = when {
+                                            isHeader -> MaterialTheme.colorScheme.secondaryContainer
+                                            rowIndex % 2 == 0 -> MaterialTheme.colorScheme.surfaceContainerLow
+                                            else -> MaterialTheme.colorScheme.surface
+                                        }
                                     ) {
-                                        cols.forEach { cell ->
-                                            Text(
-                                                text = cell,
-                                                style = if (isHeader) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall,
-                                                fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
-                                                fontFamily = FontFamily.Monospace,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.width(140.dp)
-                                            )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            cols.forEach { cell ->
+                                                Text(
+                                                    text = cell,
+                                                    style = if (isHeader) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall,
+                                                    fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.width(140.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
+                            HomeFastScrollbar(
+                                listState = csvListState,
+                                topContentPadding = 8.dp,
+                                bottomContentPadding = contentPadding.calculateBottomPadding(),
+                                thumbColor = MaterialTheme.colorScheme.primary
+                            )
                         }
                     } else if (isLargePagedMode) {
                         Surface(
@@ -1923,38 +1964,46 @@ private fun TextEditorContent(
                                     bottom = contentPadding.calculateBottomPadding()
                                 )
                         ) {
-                            SelectionContainer {
-                                LazyColumn(
-                                    flingBehavior = rememberGalleryFlingBehavior(),
-                                    state = largeTextListState,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    itemsIndexed(largeTextLines) { _, line ->
-                                        val isMatch = searchQuery.isNotEmpty() && line.contains(searchQuery, ignoreCase = true)
-                                        Text(
-                                            text = if (line.isEmpty()) " " else line,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 13.sp,
-                                                lineHeight = 19.sp
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(
-                                                    color = if (isMatch) {
-                                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                                    } else {
-                                                        Color.Transparent
-                                                    },
-                                                    shape = RoundedCornerShape(4.dp)
-                                                )
-                                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                                        )
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                SelectionContainer {
+                                    LazyColumn(
+                                        flingBehavior = rememberGalleryFlingBehavior(),
+                                        state = largeTextListState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        itemsIndexed(largeTextLines) { _, line ->
+                                            val isMatch = searchQuery.isNotEmpty() && line.contains(searchQuery, ignoreCase = true)
+                                            Text(
+                                                text = if (line.isEmpty()) " " else line,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 13.sp,
+                                                    lineHeight = 19.sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(
+                                                        color = if (isMatch) {
+                                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                                        } else {
+                                                            Color.Transparent
+                                                        },
+                                                        shape = RoundedCornerShape(4.dp)
+                                                    )
+                                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
                                     }
                                 }
+                                HomeFastScrollbar(
+                                    listState = largeTextListState,
+                                    topContentPadding = 10.dp,
+                                    bottomContentPadding = 10.dp,
+                                    thumbColor = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     } else {

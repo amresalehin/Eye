@@ -6,7 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.amresalehin.emregallery.ui.theme.LocalEmreGalleryDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -147,23 +147,24 @@ fun ActivityPreviewCard(
         }
     }
 
+    val isDark = LocalEmreGalleryDarkTheme.current
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
+        color = if (isDark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
         tonalElevation = 2.dp,
         shadowElevation = 6.dp,
         border = BorderStroke(
             width = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant.copy(
-                alpha = if (isSystemInDarkTheme()) 0.65f else 0.75f
+                alpha = if (isDark) 0.65f else 0.75f
             )
         ),
         modifier = modifier
             .shadow(
                 elevation = 6.dp,
                 shape = RoundedCornerShape(24.dp),
-                ambientColor = if (isSystemInDarkTheme()) Color.Black.copy(alpha = 0.5f) else Color.Black.copy(alpha = 0.12f),
-                spotColor = if (isSystemInDarkTheme()) Color.Black.copy(alpha = 0.65f) else Color.Black.copy(alpha = 0.18f)
+                ambientColor = if (isDark) Color.Black.copy(alpha = 0.5f) else Color.Black.copy(alpha = 0.12f),
+                spotColor = if (isDark) Color.Black.copy(alpha = 0.65f) else Color.Black.copy(alpha = 0.18f)
             )
             .testTag("downloader_activity_preview_card")
     ) {
@@ -588,7 +589,8 @@ fun DownloaderActivityPage(
     if (showControlsSheet) {
         ModalBottomSheet(
             onDismissRequest = { showControlsSheet = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface
         ) {
             Column(
                 modifier = Modifier
@@ -909,7 +911,7 @@ private fun ActiveDownloadRow(
                 Text(
                     text = retryLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFFFB74D),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.sp
                 )
@@ -939,7 +941,7 @@ private fun ActiveDownloadRow(
                     .fillMaxWidth()
                     .height(4.dp)
                     .clip(RoundedCornerShape(2.dp)),
-                color = if (item.isRetrying) Color(0xFFFFB74D) else MaterialTheme.colorScheme.onSurface,
+                color = if (item.isRetrying) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
             )
         }
@@ -1068,7 +1070,7 @@ private fun FailedDownloadRow(
                 Text(
                     text = "Retrying in ${remainingSec}s",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFFFB74D),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.5.sp,
                     maxLines = 1,
@@ -1107,7 +1109,7 @@ private fun FailedDownloadRow(
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
-                    color = Color(0xFFFFB74D)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
                 Icon(
@@ -1208,11 +1210,11 @@ private fun FinishedDownloadRow(
             )
         }
 
-        // Green checkmark icon matching image_ae11436d.png
+        // Monochrome finished checkmark icon
         Icon(
             imageVector = Icons.Default.CheckCircle,
             contentDescription = "Finished",
-            tint = Color(0xFF2E7D32),
+            tint = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.size(24.dp)
         )
     }

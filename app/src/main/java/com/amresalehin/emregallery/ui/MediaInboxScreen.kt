@@ -8,7 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.amresalehin.emregallery.ui.theme.LocalEmreGalleryDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -643,7 +643,9 @@ fun MediaInboxScreen(
     if (showFilterSheet) {
         ModalBottomSheet(
             onDismissRequest = { showFilterSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface
         ) {
             Column(
                 modifier = Modifier
@@ -909,49 +911,8 @@ fun TrueMediaMosaicThumbnail(
 }
 
 /**
- * Stack layer color palettes (matching image_9a85efa6.png):
- * Each collection gets a distinct soft accent color (purple, warm amber, mint/green, rose/pink, cyan, etc.)
- */
-private val StackLayerPalettesLight = listOf(
-    // 1. Purple / Lavender (as in Taj Mahal card)
-    listOf(Color(0xFFEDE9FE), Color(0xFFDDD6FE)),
-    // 2. Warm Amber / Peach (as in Ancient India card)
-    listOf(Color(0xFFFEF3C7), Color(0xFFFFD1D8)),
-    // 3. Mint / Emerald (as in Mughal Art card)
-    listOf(Color(0xFFD1FAE5), Color(0xFFA7F3D0)),
-    // 4. Rose / Pink (as in Indian Architecture card)
-    listOf(Color(0xFFFCE7F3), Color(0xFFFBCFE8)),
-    // 5. Cyan / Sky Blue
-    listOf(Color(0xFFCFFAFE), Color(0xFFA5F3FC)),
-    // 6. Soft Indigo / Periwinkle
-    listOf(Color(0xFFE0E7FF), Color(0xFFC7D2FE))
-)
-
-private val StackLayerPalettesDark = listOf(
-    // 1. Purple / Lavender
-    listOf(Color(0xFF312E81).copy(alpha = 0.65f), Color(0xFF3730A3).copy(alpha = 0.45f)),
-    // 2. Warm Amber / Peach
-    listOf(Color(0xFF78350F).copy(alpha = 0.65f), Color(0xFF92400E).copy(alpha = 0.45f)),
-    // 3. Mint / Emerald
-    listOf(Color(0xFF064E3B).copy(alpha = 0.65f), Color(0xFF065F46).copy(alpha = 0.5f)),
-    // 4. Rose / Pink
-    listOf(Color(0xFF831843).copy(alpha = 0.65f), Color(0xFF9D174D).copy(alpha = 0.45f)),
-    // 5. Cyan / Sky Blue
-    listOf(Color(0xFF164E63).copy(alpha = 0.65f), Color(0xFF155E75).copy(alpha = 0.45f)),
-    // 6. Soft Indigo
-    listOf(Color(0xFF1E1B4B).copy(alpha = 0.65f), Color(0xFF312E81).copy(alpha = 0.45f))
-)
-
-/**
- * Image Stack Card displaying real downloaded media matching image_9a85efa6.png:
- * 1. Single hero thumbnail: One large cover image instead of 2x2 collage
- * 2. Portrait-like card composition: Cover occupies upper section
- * 3. Stacked card effect: Two offset layers behind card to create physical media-stack appearance
- * 4. Colored stack layers: Distinct soft accent colors
- * 5. Source favicon: Website favicon displayed beside collection title
- * 6. Information section: Title and date/item count beneath cover
- * 7. Clean cover: No playback overlays, no +13 badge, no media-count badge
- * 8. Theme-aware card background and text
+ * Image Stack Card displaying real downloaded media with monochrome stacked layers
+ * aligned to Emre Gallery's neutral Material 3 palette.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -966,11 +927,11 @@ fun ImageStackCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val isDark = isSystemInDarkTheme()
-    val layerColors = remember(accentIndex, isDark) {
-        val list = if (isDark) StackLayerPalettesDark else StackLayerPalettesLight
-        list[accentIndex % list.size]
-    }
+    val isDark = LocalEmreGalleryDarkTheme.current
+    val layer1Color = MaterialTheme.colorScheme.surfaceContainerHigh
+    val layer2Color = MaterialTheme.colorScheme.surfaceContainerHighest
+    val layer1Border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.65f)
+    val layer2Border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.45f else 0.55f)
 
     val dateStr = remember(stack.timestampMillis) {
         SimpleDateFormat("MMM dd, yyyy", Locale.US).format(Date(stack.timestampMillis))
@@ -1002,8 +963,8 @@ fun ImageStackCard(
             modifier = Modifier
                 .matchParentSize()
                 .offset(x = 8.dp, y = 8.dp)
-                .background(layerColors[1], shape = cardShape)
-                .border(1.dp, layerColors[1].copy(alpha = 0.85f), shape = cardShape)
+                .background(layer2Color, shape = cardShape)
+                .border(1.dp, layer2Border, shape = cardShape)
         )
 
         // Layer 1 (Middle stacked card - offset 4dp bottom-right)
@@ -1011,8 +972,8 @@ fun ImageStackCard(
             modifier = Modifier
                 .matchParentSize()
                 .offset(x = 4.dp, y = 4.dp)
-                .background(layerColors[0], shape = cardShape)
-                .border(1.dp, layerColors[0].copy(alpha = 0.9f), shape = cardShape)
+                .background(layer1Color, shape = cardShape)
+                .border(1.dp, layer1Border, shape = cardShape)
         )
 
         // Front Main Card
@@ -1029,7 +990,7 @@ fun ImageStackCard(
                     onLongClick = onLongClick
                 ),
             shape = cardShape,
-            color = MaterialTheme.colorScheme.surface,
+            color = if (isDark) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface,
             tonalElevation = 2.dp,
             shadowElevation = if (isDark) 1.dp else 3.dp,
             border = BorderStroke(
@@ -1874,7 +1835,7 @@ fun RealDeckMediaCard(
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         tonalElevation = 8.dp,
         shadowElevation = elevation,
-        border = BorderStroke(2.dp, Color.White.copy(alpha = 0.95f)),
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         modifier = modifier
             .fillMaxWidth(0.82f)
             .fillMaxHeight(0.94f)
@@ -2181,7 +2142,9 @@ fun FullScreenBrowserView(
             }
             ModalBottomSheet(
                 onDismissRequest = { showDiscoveredMediaSheet = false },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface
             ) {
                 DownloaderResultsContent(
                     items = discoveredItems,

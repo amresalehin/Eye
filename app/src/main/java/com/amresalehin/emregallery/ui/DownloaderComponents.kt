@@ -11,7 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.amresalehin.emregallery.ui.theme.LocalEmreGalleryDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -93,15 +93,15 @@ enum class DetectedPlatform(
     val description: String,
     val defaultUrl: String
 ) {
-    YOUTUBE("YouTube", Icons.Default.PlayCircle, Color(0xFFE53935), Color.White, "Videos, Shorts & Audio", "https://youtube.com"),
-    INSTAGRAM("Instagram", Icons.Default.CameraAlt, Color(0xFFE1306C), Color.White, "Reels, Posts & Stories", "https://instagram.com"),
-    TIKTOK("TikTok", Icons.Default.Audiotrack, Color(0xFF010101), Color.White, "No-watermark Clips", "https://tiktok.com"),
-    TWITTER("X / Twitter", Icons.Default.AlternateEmail, Color(0xFF1DA1F2), Color.White, "Videos, GIFs & Media", "https://x.com"),
-    REDDIT("Reddit", Icons.Default.Forum, Color(0xFFFF4500), Color.White, "Posts & Video Clips", "https://reddit.com"),
-    PINTEREST("Pinterest", Icons.Default.PushPin, Color(0xFFBD081C), Color.White, "Full-res Pins & Boards", "https://pinterest.com"),
-    FACEBOOK("Facebook", Icons.Default.VideoLibrary, Color(0xFF1877F2), Color.White, "Public Reels & Videos", "https://facebook.com"),
-    DIRECT_MEDIA("Direct Media", Icons.Default.Download, Color(0xFF2E7D32), Color.White, "Raw MP4, WEBM or JPG", ""),
-    GENERIC_WEB("Any Website", Icons.Default.Language, Color(0xFF455A64), Color.White, "Deep Scrape All Media", "")
+    YOUTUBE("YouTube", Icons.Default.PlayCircle, Color(0xFF202020), Color.White, "Videos, Shorts & Audio", "https://youtube.com"),
+    INSTAGRAM("Instagram", Icons.Default.CameraAlt, Color(0xFF2C2C2C), Color.White, "Reels, Posts & Stories", "https://instagram.com"),
+    TIKTOK("TikTok", Icons.Default.Audiotrack, Color(0xFF181818), Color.White, "No-watermark Clips", "https://tiktok.com"),
+    TWITTER("X / Twitter", Icons.Default.AlternateEmail, Color(0xFF242424), Color.White, "Videos, GIFs & Media", "https://x.com"),
+    REDDIT("Reddit", Icons.Default.Forum, Color(0xFF303030), Color.White, "Posts & Video Clips", "https://reddit.com"),
+    PINTEREST("Pinterest", Icons.Default.PushPin, Color(0xFF282828), Color.White, "Full-res Pins & Boards", "https://pinterest.com"),
+    FACEBOOK("Facebook", Icons.Default.VideoLibrary, Color(0xFF222222), Color.White, "Public Reels & Videos", "https://facebook.com"),
+    DIRECT_MEDIA("Direct Media", Icons.Default.Download, Color(0xFF383838), Color.White, "Raw MP4, WEBM or JPG", ""),
+    GENERIC_WEB("Any Website", Icons.Default.Language, Color(0xFF444444), Color.White, "Deep Scrape All Media", "")
 }
 
 fun detectPlatform(url: String): DetectedPlatform {
@@ -802,7 +802,7 @@ fun SavedPreviewSection(
     onSelectStack: (MediaInboxStack) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalEmreGalleryDarkTheme.current
     val listState = rememberLazyListState()
     val containerShape = RoundedCornerShape(24.dp)
 
@@ -855,12 +855,12 @@ fun SavedPreviewSection(
                 val placeholderColor = if (isDark) {
                     MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f)
                 } else {
-                    Color(0xFFE8E8EE)
+                    MaterialTheme.colorScheme.surfaceContainerHigh
                 }
                 val placeholderSubColor = if (isDark) {
                     MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.35f)
                 } else {
-                    Color(0xFFEEEEF4)
+                    MaterialTheme.colorScheme.surfaceContainer
                 }
 
                 Column(
@@ -953,27 +953,11 @@ fun SavedStackPreviewCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
-    val layerColors = remember(accentIndex, isDark) {
-        val palettes = listOf(
-            // Lavender / Indigo (as in Taj Mahal card)
-            if (isDark) listOf(Color(0xFF312E81).copy(alpha = 0.6f), Color(0xFF3730A3).copy(alpha = 0.45f))
-            else listOf(Color(0xFFEDE9FE), Color(0xFFDDD6FE)),
-            // Warm Amber / Peach (as in Ancient India card)
-            if (isDark) listOf(Color(0xFF78350F).copy(alpha = 0.6f), Color(0xFF92400E).copy(alpha = 0.45f))
-            else listOf(Color(0xFFFEF3C7), Color(0xFFFDE68A)),
-            // Rose / Pink (as in Indian Architecture card)
-            if (isDark) listOf(Color(0xFF831843).copy(alpha = 0.6f), Color(0xFF9D174D).copy(alpha = 0.45f))
-            else listOf(Color(0xFFFCE7F3), Color(0xFFFBCFE8)),
-            // Soft Teal / Cyan
-            if (isDark) listOf(Color(0xFF164E63).copy(alpha = 0.6f), Color(0xFF155E75).copy(alpha = 0.45f))
-            else listOf(Color(0xFFCFFAFE), Color(0xFFA5F3FC)),
-            // Soft Emerald
-            if (isDark) listOf(Color(0xFF064E3B).copy(alpha = 0.6f), Color(0xFF065F46).copy(alpha = 0.45f))
-            else listOf(Color(0xFFD1FAE5), Color(0xFFA7F3D0))
-        )
-        palettes[accentIndex % palettes.size]
-    }
+    val isDark = LocalEmreGalleryDarkTheme.current
+    val layer1Color = MaterialTheme.colorScheme.surfaceContainerHigh
+    val layer2Color = MaterialTheme.colorScheme.surfaceContainerHighest
+    val layer1Border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.65f)
+    val layer2Border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.45f else 0.55f)
 
     val cardWidth = 176.dp
     val cardHeight = 210.dp
@@ -992,8 +976,8 @@ fun SavedStackPreviewCard(
                 .offset(x = 10.dp, y = 10.dp)
                 .width(cardWidth)
                 .height(cardHeight)
-                .background(layerColors[1], shape = cardShape)
-                .border(1.dp, layerColors[1].copy(alpha = 0.85f), shape = cardShape)
+                .background(layer2Color, shape = cardShape)
+                .border(1.dp, layer2Border, shape = cardShape)
         )
 
         // Layer 1 (Middle stacked card)
@@ -1002,8 +986,8 @@ fun SavedStackPreviewCard(
                 .offset(x = 5.dp, y = 5.dp)
                 .width(cardWidth)
                 .height(cardHeight)
-                .background(layerColors[0], shape = cardShape)
-                .border(1.dp, layerColors[0].copy(alpha = 0.9f), shape = cardShape)
+                .background(layer1Color, shape = cardShape)
+                .border(1.dp, layer1Border, shape = cardShape)
         )
 
         // Front Main Card
@@ -1012,7 +996,7 @@ fun SavedStackPreviewCard(
                 .width(cardWidth)
                 .height(cardHeight),
             shape = cardShape,
-            color = MaterialTheme.colorScheme.surface,
+            color = if (isDark) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface,
             tonalElevation = 2.dp,
             shadowElevation = if (isDark) 1.dp else 4.dp,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
@@ -1088,7 +1072,7 @@ fun SavedStackPreviewCard(
                     // Count Badge in top-right (e.g. 16, 24, 8)
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Color(0xCC1A1A1A),
+                        color = Color.Black.copy(alpha = 0.72f),
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp)

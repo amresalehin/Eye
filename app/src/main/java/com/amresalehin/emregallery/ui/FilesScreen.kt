@@ -36,6 +36,8 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -222,27 +224,34 @@ fun FilesScreen(
         if (!isVisible || !isOnLanding || SafStorageBridge.isSafPath(activeVolumeRoot)) {
             return@LaunchedEffect
         }
-        val forceSync = forceSqliteSyncNonce > 0
-        if (lastToolCacheResumeTick != resumeTick) {
+        val wasManualRefresh = isRefreshing
+        val forceSync = forceSqliteSyncNonce > 0 || wasManualRefresh
+        if (lastToolCacheResumeTick != resumeTick || wasManualRefresh) {
             FileExplorerToolsEngine.invalidateToolScanCache()
-        DiskTreeEngine.invalidateCache()
+            DiskTreeEngine.invalidateCache()
             lastToolCacheResumeTick = resumeTick
         }
-        // Serve persisted SQLite category counts immediately before any background refresh.
-        val cachedCounts = withContext(Dispatchers.IO) {
-            FileExplorerEngine.queryCategoryCounts(context, toolScanRoot, showHidden)
-        }
-        if (cachedCounts.isNotEmpty()) {
-            categoryCounts = cachedCounts
-        }
-        withContext(Dispatchers.IO) {
-            FileExplorerEngine.syncRootIndex(context, toolScanRoot, force = forceSync)
-            FileContentSearchEngine.startBackgroundIndexing(context, toolScanRoot)
-            val updatedCounts = FileExplorerEngine.queryCategoryCounts(context, toolScanRoot, showHidden)
-            if (updatedCounts.isNotEmpty()) {
-                withContext(Dispatchers.Main) { categoryCounts = updatedCounts }
+        try {
+            // Serve persisted SQLite category counts immediately before any background refresh.
+            val cachedCounts = withContext(Dispatchers.IO) {
+                FileExplorerEngine.queryCategoryCounts(context, toolScanRoot, showHidden)
             }
-            FileExplorerToolsEngine.listInstalledApps(context, includeSystemApps = false)
+            if (cachedCounts.isNotEmpty()) {
+                categoryCounts = cachedCounts
+            }
+            withContext(Dispatchers.IO) {
+                FileExplorerEngine.syncRootIndex(context, toolScanRoot, force = forceSync)
+                FileContentSearchEngine.startBackgroundIndexing(context, toolScanRoot)
+                val updatedCounts = FileExplorerEngine.queryCategoryCounts(context, toolScanRoot, showHidden)
+                if (updatedCounts.isNotEmpty()) {
+                    withContext(Dispatchers.Main) { categoryCounts = updatedCounts }
+                }
+                FileExplorerToolsEngine.listInstalledApps(context, includeSystemApps = false)
+            }
+        } finally {
+            if (wasManualRefresh) {
+                isRefreshing = false
+            }
         }
     }
 
@@ -381,6 +390,7 @@ fun FilesScreen(
         resumeTick
     ) {
         if (!isVisible) return@LaunchedEffect
+        val wasManualRefresh = isRefreshing
         if (isOnLanding) {
             entries = emptyList()
             folderSizesMap = emptyMap()
@@ -388,7 +398,9 @@ fun FilesScreen(
             isContentSearching = false
             selectedPaths = emptySet()
             isLoading = false
-            isRefreshing = false
+            if (SafStorageBridge.isSafPath(activeVolumeRoot)) {
+                isRefreshing = false
+            }
             return@LaunchedEffect
         }
         val searchHasInput = isSearchActive && (searchQuery.isNotBlank() || searchFilter.hasActiveConstraints)
@@ -411,17 +423,22 @@ fun FilesScreen(
                 folderSizesMap = emptyMap()
                 selectedPaths = selectedPaths.intersect(hotCached.mapTo(HashSet()) { it.path })
                 isLoading = false
-                isRefreshing = false
-                // Silent background generation-gated delta check: updates only if files actually changed.
-                val changedCount = withContext(Dispatchers.IO) {
-                    FileExplorerEngine.syncRootIndex(context, rootForCat, force = false)
+                if (!wasManualRefresh) {
+                    isRefreshing = false
                 }
-                if (changedCount > 0) {
-                    val refreshed = withContext(Dispatchers.IO) {
-                        FileExplorerEngine.loadCategoryFilesFast(context, rootForCat, activeCategory, showHidden, sortOrder)
+                try {
+                    val changedCount = withContext(Dispatchers.IO) {
+                        FileExplorerEngine.syncRootIndex(context, rootForCat, force = wasManualRefresh)
                     }
-                    entries = refreshed
-                    selectedPaths = selectedPaths.intersect(refreshed.mapTo(HashSet()) { it.path })
+                    if (changedCount > 0 || wasManualRefresh) {
+                        val refreshed = withContext(Dispatchers.IO) {
+                            FileExplorerEngine.loadCategoryFilesFast(context, rootForCat, activeCategory, showHidden, sortOrder)
+                        }
+                        entries = refreshed
+                        selectedPaths = selectedPaths.intersect(refreshed.mapTo(HashSet()) { it.path })
+                    }
+                } finally {
+                    isRefreshing = false
                 }
                 return@LaunchedEffect
             }
@@ -434,21 +451,26 @@ fun FilesScreen(
                 folderSizesMap = emptyMap()
                 selectedPaths = selectedPaths.intersect(hotDir.mapTo(HashSet()) { it.path })
                 isLoading = false
-                isRefreshing = false
-                // Cheap mtime-gated check (<0.1 ms if unchanged); refreshes only when folder actually changed.
-                val updated = withContext(Dispatchers.IO) {
-                    FileExplorerEngine.refreshDirectoryIfChanged(
-                        context = context,
-                        rootPath = rootForDir,
-                        directoryPath = currentPath,
-                        showHidden = showHidden,
-                        sortOrder = sortOrder,
-                        force = isRefreshing
-                    )
+                if (!wasManualRefresh) {
+                    isRefreshing = false
                 }
-                if (updated != null && updated != entries) {
-                    entries = updated
-                    selectedPaths = selectedPaths.intersect(updated.mapTo(HashSet()) { it.path })
+                try {
+                    val updated = withContext(Dispatchers.IO) {
+                        FileExplorerEngine.refreshDirectoryIfChanged(
+                            context = context,
+                            rootPath = rootForDir,
+                            directoryPath = currentPath,
+                            showHidden = showHidden,
+                            sortOrder = sortOrder,
+                            force = wasManualRefresh
+                        )
+                    }
+                    if (updated != null && updated != entries) {
+                        entries = updated
+                        selectedPaths = selectedPaths.intersect(updated.mapTo(HashSet()) { it.path })
+                    }
+                } finally {
+                    isRefreshing = false
                 }
                 return@LaunchedEffect
             }
@@ -1183,11 +1205,20 @@ fun FilesScreen(
                 }
             }
 
+            val pullRefreshState = rememberPullToRefreshState()
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = {
                     isRefreshing = true
                     triggerRefresh(forceFullResync = true)
+                },
+                state = pullRefreshState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = pullRefreshState,
+                        isRefreshing = isRefreshing,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth()
             ) {

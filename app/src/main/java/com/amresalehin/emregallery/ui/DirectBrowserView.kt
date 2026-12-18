@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.webkit.*
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -43,10 +45,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -162,16 +166,19 @@ internal fun buildDesktopViewportScript(desktopMode: Boolean): String {
                 var head = document.head || document.getElementsByTagName('head')[0] || document.documentElement;
                 if (!head) return;
                 var metas = document.querySelectorAll('meta[name="viewport"], meta[name="VIEWPORT"]');
-                var meta = metas.length > 0 ? metas[0] : null;
-                for (var i = 1; i < metas.length; i++) {
+                for (var i = 0; i < metas.length; i++) {
                     if (metas[i].parentNode) metas[i].parentNode.removeChild(metas[i]);
                 }
-                if (!meta) {
-                    meta = document.createElement('meta');
-                    meta.setAttribute('name', 'viewport');
-                    head.appendChild(meta);
+                var meta = document.createElement('meta');
+                meta.setAttribute('name', 'viewport');
+                meta.setAttribute('content', 'width=1280, minimum-scale=0.1, maximum-scale=5.0, user-scalable=yes');
+                head.appendChild(meta);
+                if (document.documentElement) {
+                    document.documentElement.style.touchAction = 'auto';
                 }
-                meta.setAttribute('content', 'width=1280, user-scalable=yes');
+                if (document.body) {
+                    document.body.style.touchAction = 'auto';
+                }
             } catch (e) {}
         })();
     """.trimIndent()
@@ -314,6 +321,24 @@ fun DirectBrowserView(
     var pageZoomPercent by remember { mutableIntStateOf(100) }
     var isDesktopMode by remember(browserDesktopSiteByDefault) {
         mutableStateOf(browserDesktopSiteByDefault)
+    }
+    val latestDesktopMode by rememberUpdatedState(isDesktopMode)
+    val latestPinchZoomEnabled by rememberUpdatedState(browserPinchZoomEnabled)
+    var pullToRefreshOffsetPx by remember { mutableFloatStateOf(0f) }
+    var isPullRefreshing by remember { mutableStateOf(false) }
+    val latestCurrentUrl by rememberUpdatedState(currentUrl)
+    val latestIsPullRefreshing by rememberUpdatedState(isPullRefreshing)
+    val pullDensity = LocalDensity.current
+    val pullThresholdPx = remember(pullDensity) { with(pullDensity) { 72.dp.toPx() } }
+    val pullMaxPx = remember(pullDensity) { with(pullDensity) { 128.dp.toPx() } }
+    LaunchedEffect(isPullRefreshing, isLoading) {
+        if (isPullRefreshing && !isLoading) {
+            delay(350L)
+            if (!isLoading) {
+                isPullRefreshing = false
+                pullToRefreshOffsetPx = 0f
+            }
+        }
     }
     var isAddressBarFocused by remember { mutableStateOf(false) }
     var browserToolbarFirstFrameReady by remember { mutableStateOf(false) }
@@ -787,8 +812,12 @@ fun DirectBrowserView(
             } else {
                 OkHttpDownloader.DEFAULT_USER_AGENT
             }
+            activeWebView.settings.setSupportZoom(browserPinchZoomEnabled)
+            activeWebView.settings.builtInZoomControls = browserPinchZoomEnabled
+            activeWebView.settings.displayZoomControls = false
             activeWebView.settings.useWideViewPort = true
             activeWebView.settings.loadWithOverviewMode = true
+            activeWebView.setInitialScale(0)
             val activeUrl = activeWebView.url?.takeIf {
                 it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
             } ?: currentUrl
@@ -1410,6 +1439,80 @@ fun DirectBrowserView(
                                     OkHttpDownloader.DEFAULT_USER_AGENT
                                 }
                             }
+                            val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
+                            var pullStartX = 0f
+                            var pullStartY = 0f
+                            var isTrackingPull = false
+                            var isPullGestureActive = false
+                            setOnTouchListener { view, event ->
+                                if (event.pointerCount >= 2 && latestPinchZoomEnabled) {
+                                    if (isTrackingPull || isPullGestureActive) {
+                                        isTrackingPull = false
+                                        isPullGestureActive = false
+                                        if (!latestIsPullRefreshing) {
+                                            pullToRefreshOffsetPx = 0f
+                                        }
+                                    }
+                                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                                    return@setOnTouchListener false
+                                }
+                                when (event.actionMasked) {
+                                    MotionEvent.ACTION_DOWN -> {
+                                        if (view.scrollY == 0 && latestCurrentUrl.isNotBlank() && !latestIsPullRefreshing) {
+                                            pullStartX = event.rawX
+                                            pullStartY = event.rawY
+                                            isTrackingPull = true
+                                            isPullGestureActive = false
+                                        } else {
+                                            isTrackingPull = false
+                                            isPullGestureActive = false
+                                        }
+                                        false
+                                    }
+                                    MotionEvent.ACTION_MOVE -> {
+                                        if (!isTrackingPull) {
+                                            false
+                                        } else {
+                                            val dx = event.rawX - pullStartX
+                                            val dy = event.rawY - pullStartY
+                                            if (view.scrollY > 0 || dy < 0f || (!isPullGestureActive && kotlin.math.abs(dx) > touchSlop && kotlin.math.abs(dx) > dy)) {
+                                                isTrackingPull = false
+                                                isPullGestureActive = false
+                                                if (!latestIsPullRefreshing) {
+                                                    pullToRefreshOffsetPx = 0f
+                                                }
+                                                false
+                                            } else if (isPullGestureActive || (dy > touchSlop && dy > kotlin.math.abs(dx) * 1.25f)) {
+                                                isPullGestureActive = true
+                                                view.parent?.requestDisallowInterceptTouchEvent(true)
+                                                pullToRefreshOffsetPx = ((dy - touchSlop) * 0.45f).coerceIn(0f, pullMaxPx)
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                    }
+                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                        val wasPulling = isPullGestureActive
+                                        val shouldRefresh = wasPulling &&
+                                            event.actionMasked == MotionEvent.ACTION_UP &&
+                                            pullToRefreshOffsetPx >= pullThresholdPx &&
+                                            latestCurrentUrl.isNotBlank() &&
+                                            !latestIsPullRefreshing
+                                        isTrackingPull = false
+                                        isPullGestureActive = false
+                                        if (shouldRefresh) {
+                                            isPullRefreshing = true
+                                            pullToRefreshOffsetPx = pullThresholdPx * 0.85f
+                                            (view as? WebView)?.reload()
+                                        } else if (!latestIsPullRefreshing) {
+                                            pullToRefreshOffsetPx = 0f
+                                        }
+                                        wasPulling
+                                    }
+                                    else -> false
+                                }
+                            }
                             setOnScrollChangeListener { _, scrollX, scrollY, _, _ ->
                                 val pageUrl = url?.takeIf {
                                     it.startsWith("http://", ignoreCase = true) ||
@@ -1619,7 +1722,7 @@ fun DirectBrowserView(
                                 }
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(blobCaptureToken), null)
-                                    if (isDesktopMode && latestJavaScriptEnabled) {
+                                    if (latestDesktopMode && latestJavaScriptEnabled) {
                                         view?.evaluateJavascript(buildDesktopViewportScript(true), null)
                                     }
                                     if (!isLoading) isLoading = true
@@ -1711,7 +1814,7 @@ fun DirectBrowserView(
                                             // Install dynamic media hooks before the live observer and DOM scan.
                                             view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(blobCaptureToken), null)
                                             view?.evaluateJavascript(MediaCaptureEngine.getMutationObserverScript(), null)
-                                            if (isDesktopMode && latestJavaScriptEnabled) {
+                                            if (latestDesktopMode && latestJavaScriptEnabled) {
                                                 view?.evaluateJavascript(buildDesktopViewportScript(true), null)
                                             }
                                             if (pageZoomPercent != 100 && latestJavaScriptEnabled) {
@@ -1892,6 +1995,9 @@ fun DirectBrowserView(
                             }
                             wv.settings.setSupportZoom(browserPinchZoomEnabled)
                             wv.settings.builtInZoomControls = browserPinchZoomEnabled
+                            wv.settings.displayZoomControls = false
+                            wv.settings.useWideViewPort = true
+                            wv.settings.loadWithOverviewMode = true
                             wv.settings.userAgentString = if (isDesktopMode) {
                                 DESKTOP_USER_AGENT
                             } else {
@@ -1910,6 +2016,51 @@ fun DirectBrowserView(
                         .fillMaxSize()
                         .testTag("browser_webview_canvas")
                 )
+                }
+
+                if (pullToRefreshOffsetPx > 1f || isPullRefreshing) {
+                    val pullProgress = (pullToRefreshOffsetPx / pullThresholdPx).coerceIn(0f, 1f)
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .zIndex(5f)
+                            .graphicsLayer {
+                                translationY = (pullToRefreshOffsetPx - pullThresholdPx * 0.45f).coerceAtLeast(8f)
+                                alpha = if (isPullRefreshing) 1f else pullProgress.coerceIn(0.25f, 1f)
+                                val scale = if (isPullRefreshing) 1f else 0.78f + 0.22f * pullProgress
+                                scaleX = scale
+                                scaleY = scale
+                            },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 6.dp,
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(40.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isPullRefreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Pull to refresh",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .graphicsLayer {
+                                            rotationZ = pullProgress * 270f
+                                        }
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (rendererCrashAttempts > 1 && rendererRecoveryMessage != null) {

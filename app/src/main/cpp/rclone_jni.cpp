@@ -22,8 +22,18 @@ std::mutex g_auth_url_mutex;
 std::string g_captured_auth_url;
 
 void extractAuthUrlFromLine(const std::string& line) {
-    const std::string prefix = "http://127.0.0.1:";
-    size_t pos = line.find(prefix);
+    static const char* kPrefixes[] = {
+        "http://127.0.0.1:",
+        "http://localhost:",
+        "http://[::1]:"
+    };
+    size_t pos = std::string::npos;
+    for (const char* prefix : kPrefixes) {
+        size_t found = line.find(prefix);
+        if (found != std::string::npos && (pos == std::string::npos || found < pos)) {
+            pos = found;
+        }
+    }
     if (pos == std::string::npos) {
         return;
     }

@@ -1,7 +1,9 @@
 package com.amresalehin.emregallery.rclone
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -113,8 +115,35 @@ object RcloneEngine {
     }
 
     /**
+     * Queries Rclone v1.75+ `config/oauthstatus` to obtain the active local OAuth authorization URL
+     * without relying solely on stdout/stderr scraping.
+     */
+    suspend fun getOAuthStatus(context: Context): RcloneOAuthStatus? {
+        val res = RcloneNativeBridge.rpc(context, "config/oauthstatus", "{}")
+        if (!res.isSuccess) return null
+        return parseOAuthStatus(res.output)
+    }
+
+    internal fun parseOAuthStatus(json: String): RcloneOAuthStatus? = runCatching {
+        val obj = JSONObject(json)
+        val status = obj.optString("status").trim()
+        val running = status.equals("running", ignoreCase = true)
+        val authUrl = obj.optString("authUrl").trim().takeIf { it.isNotBlank() }
+        RcloneOAuthStatus(running = running, authUrl = authUrl)
+    }.getOrNull()
+
+    /**
+     * Stops any lingering OAuth loopback listener on port 53682 via `config/oauthstop`.
+     */
+    suspend fun stopOAuthServer(context: Context): Result<Unit> {
+        val res = RcloneNativeBridge.rpc(context, "config/oauthstop", "{}")
+        return if (res.isSuccess) Result.success(Unit)
+        else Result.failure(IllegalStateException(extractErrorMessage(res)))
+    }
+
+    /**
      * Starts Rclone's non-interactive config state machine (`config/create` with `nonInteractive=true`),
-     * used for OAuth providers (Google Drive, OneDrive, Dropbox, Google Photos, Box, pCloud).
+     * used for OAuth providers (Google Drive, OneDrive, Dropbox, Google Photos, Box, pCloud, Yandex).
      */
     suspend fun startInteractiveCreate(
         context: Context,
@@ -180,8 +209,9 @@ object RcloneEngine {
 
     /**
      * Executes Rclone's local loopback OAuth flow (`config_is_local = true`) asynchronously,
-     * captures the emitted `http://127.0.0.1:53682/auth?state=...` URL, invokes [onOpenAuthUrl]
-     * to open the browser, and waits for Rclone's OAuth callback to complete.
+     * stops any stale port-53682 listener first, obtains the auth URL via `config/oauthstatus`
+     * (with JNI stdio capture fallback), invokes [onOpenAuthUrl] to launch the browser,
+     * and waits for Rclone's OAuth callback to complete.
      */
     suspend fun authorizeOAuthInBrowser(
         context: Context,
@@ -191,7 +221,8 @@ object RcloneEngine {
         pollIntervalMs: Long = 150L,
         timeoutMs: Long = 180_000L
     ): Result<RcloneConfigStep> {
-        // Drain any stale captured URL before starting
+        // Ensure any previous cancelled OAuth listener on 127.0.0.1:53682 is stopped first
+        runCatching { stopOAuthServer(context) }
         RcloneNativeBridge.consumeCapturedAuthUrl()
 
         val payload = JSONObject().apply {
@@ -218,26 +249,38 @@ object RcloneEngine {
 
         var browserLaunched = false
         val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (!browserLaunched) {
-                val captured = RcloneNativeBridge.consumeCapturedAuthUrl()
-                if (!captured.isNullOrBlank()) {
-                    browserLaunched = true
-                    onOpenAuthUrl(captured)
+        try {
+            while (System.currentTimeMillis() < deadline) {
+                if (!browserLaunched) {
+                    val fromRc = getOAuthStatus(context)
+                        ?.takeIf { it.running }
+                        ?.authUrl
+                    val captured = fromRc ?: RcloneNativeBridge.consumeCapturedAuthUrl()
+                    if (!captured.isNullOrBlank()) {
+                        browserLaunched = true
+                        onOpenAuthUrl(captured)
+                    }
                 }
-            }
-            val statusRes = getJobStatus(context, jobId)
-            val status = statusRes.getOrNull()
-            if (status != null && status.finished) {
-                return if (status.success) {
-                    Result.success(parseConfigStep(status.outputJson ?: "{}"))
-                } else {
-                    Result.failure(IllegalStateException(status.error ?: "OAuth authorization failed"))
+                val statusRes = getJobStatus(context, jobId)
+                val status = statusRes.getOrNull()
+                if (status != null && status.finished) {
+                    return if (status.success) {
+                        Result.success(parseConfigStep(status.outputJson ?: "{}"))
+                    } else {
+                        Result.failure(IllegalStateException(status.error ?: "OAuth authorization failed"))
+                    }
                 }
+                delay(pollIntervalMs)
             }
-            delay(pollIntervalMs)
+        } catch (ce: CancellationException) {
+            withContext(NonCancellable) {
+                runCatching { stopOAuthServer(context) }
+                runCatching { stopJob(context, jobId) }
+            }
+            throw ce
         }
-        stopJob(context, jobId)
+        runCatching { stopOAuthServer(context) }
+        runCatching { stopJob(context, jobId) }
         return Result.failure(IllegalStateException("Timed out waiting for OAuth sign-in"))
     }
 
@@ -267,7 +310,10 @@ object RcloneEngine {
             defaultValue = opt?.optString("DefaultStr").orEmpty()
                 .ifBlank { opt?.opt("Default")?.toString().orEmpty() },
             examples = examples,
-            error = error
+            error = error,
+            exclusive = opt?.optBoolean("Exclusive", false) ?: false,
+            isPassword = opt?.optBoolean("IsPassword", false) ?: false,
+            required = opt?.optBoolean("Required", false) ?: false
         )
     }
 

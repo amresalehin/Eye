@@ -1,5 +1,8 @@
 package com.amresalehin.emregallery.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,6 +42,8 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
@@ -85,6 +91,8 @@ import com.amresalehin.emregallery.rclone.RcloneServeManager
 import com.amresalehin.emregallery.rclone.RcloneTransferManager
 import com.amresalehin.emregallery.rclone.RcloneTransferMode
 import com.amresalehin.emregallery.rclone.RcloneVersionInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
@@ -669,6 +677,10 @@ internal fun RcloneScreen(
     if (showAddRemoteDialog) {
         AddRcloneRemoteDialog(
             onDismiss = { showAddRemoteDialog = false },
+            onOpenConfigTab = {
+                showAddRemoteDialog = false
+                activeTab = RcloneTab.CONFIG
+            },
             onMessage = onMessage,
             onCompleted = { createdName ->
                 showAddRemoteDialog = false
@@ -1010,17 +1022,19 @@ private fun RcloneEntryRow(
 @Composable
 private fun AddRcloneRemoteDialog(
     onDismiss: () -> Unit,
+    onOpenConfigTab: () -> Unit,
     onMessage: (String) -> Unit,
     onCompleted: (remoteName: String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var selectedPreset by remember { mutableStateOf<RcloneProviderPreset>(RcloneProviderPresets.ALL.first()) }
+    var providerSearch by remember { mutableStateOf("") }
+    var selectedPreset by remember { mutableStateOf<RcloneProviderPreset?>(null) }
     var remoteName by remember { mutableStateOf("") }
     val fieldValues = remember(selectedPreset) {
         mutableStateMapOf<String, String>().apply {
-            selectedPreset.fields.forEach { put(it.key, it.defaultValue) }
+            selectedPreset?.fields?.forEach { put(it.key, it.defaultValue) }
         }
     }
 
@@ -1028,25 +1042,69 @@ private fun AddRcloneRemoteDialog(
     var wizardStep by remember { mutableStateOf<RcloneConfigStep?>(null) }
     var wizardAnswer by remember { mutableStateOf("") }
     var isWorking by remember { mutableStateOf(false) }
+    var capturedAuthUrl by remember { mutableStateOf<String?>(null) }
+    var activeOAuthJob by remember { mutableStateOf<Job?>(null) }
 
-    fun handleStep(step: RcloneConfigStep) {
-        if (step.isComplete) {
-            isWorking = false
-            wizardStep = null
-            onCompleted(remoteName.trim())
-        } else {
-            isWorking = false
-            wizardStep = step
-            wizardAnswer = step.defaultValue
+    fun openBrowserUrl(url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            onMessage("Open in browser: $url")
         }
     }
 
+    fun copyUrlToClipboard(url: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("Rclone OAuth URL", url))
+        onMessage("Copied sign-in link")
+    }
+
+    fun cancelAndDismiss() {
+        val runningJob = activeOAuthJob
+        activeOAuthJob = null
+        runningJob?.cancel()
+        if (isWorking) {
+            scope.launch { runCatching { RcloneEngine.stopOAuthServer(context) } }
+        }
+        isWorking = false
+        capturedAuthUrl = null
+        onDismiss()
+    }
+
+    fun handleStep(step: RcloneConfigStep) {
+        isWorking = false
+        capturedAuthUrl = null
+        activeOAuthJob = null
+        if (step.isComplete) {
+            wizardStep = null
+            onCompleted(remoteName.trim())
+        } else {
+            wizardStep = step
+            wizardAnswer = when {
+                step.defaultValue.isNotBlank() -> step.defaultValue
+                step.isBoolOption -> "false"
+                step.examples.isNotEmpty() -> step.examples.first().value
+                else -> ""
+            }
+        }
+    }
+
+    val preset = selectedPreset
+    val activeStep = wizardStep
+
     AlertDialog(
-        onDismissRequest = { if (!isWorking) onDismiss() },
+        onDismissRequest = { cancelAndDismiss() },
         title = {
             Text(
-                if (wizardStep == null) "Add Remote"
-                else "Configure ${remoteName.trim()}"
+                when {
+                    activeStep != null -> "Configure ${remoteName.trim()}"
+                    preset != null -> preset.displayName
+                    else -> "Add Service"
+                }
             )
         },
         text = {
@@ -1056,139 +1114,371 @@ private fun AddRcloneRemoteDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val activeStep = wizardStep
-                if (activeStep == null) {
-                    FileToolScrollableChoicePillRow(
-                        options = RcloneProviderPresets.ALL,
-                        selectedOption = selectedPreset,
-                        labelFor = { it.displayName },
-                        onSelect = { selectedPreset = it }
-                    )
-                    OutlinedTextField(
-                        value = remoteName,
-                        onValueChange = { remoteName = it },
-                        label = { Text("Remote name") },
-                        placeholder = { Text("my_cloud") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    selectedPreset.fields.forEach { spec ->
+                when {
+                    preset == null -> {
                         OutlinedTextField(
-                            value = fieldValues[spec.key].orEmpty(),
-                            onValueChange = { fieldValues[spec.key] = it },
-                            label = { Text(spec.label) },
-                            placeholder = if (spec.placeholder.isNotEmpty()) {
-                                { Text(spec.placeholder) }
-                            } else null,
-                            singleLine = true,
-                            visualTransformation = if (spec.isSecret) {
-                                PasswordVisualTransformation()
-                            } else {
-                                VisualTransformation.None
+                            value = providerSearch,
+                            onValueChange = { providerSearch = it },
+                            placeholder = { Text("Search services (OneDrive, Dropbox, Drive…)") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             },
+                            singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                    }
-                    if (isWorking) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text("Starting ${selectedPreset.displayName}…", style = MaterialTheme.typography.bodySmall)
+                        val filteredPresets = remember(providerSearch) {
+                            val q = providerSearch.trim().lowercase(Locale.ROOT)
+                            if (q.isEmpty()) RcloneProviderPresets.ALL
+                            else RcloneProviderPresets.ALL.filter {
+                                it.displayName.lowercase(Locale.ROOT).contains(q) ||
+                                    it.type.lowercase(Locale.ROOT).contains(q) ||
+                                    it.category.lowercase(Locale.ROOT).contains(q)
+                            }
                         }
-                    }
-                } else if (activeStep.isOAuthLocalPrompt) {
-                    Text(
-                        text = "Sign in with ${selectedPreset.displayName} in your browser. Once approved, you'll be redirected back automatically.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (isWorking) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 300.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text("Waiting for browser sign-in…", style = MaterialTheme.typography.bodySmall)
-                        }
-                    } else {
-                        FilledTonalButton(
-                            onClick = {
-                                isWorking = true
-                                scope.launch {
-                                    RcloneEngine.authorizeOAuthInBrowser(
-                                        context = context,
-                                        name = remoteName.trim(),
-                                        state = activeStep.state,
-                                        onOpenAuthUrl = { authUrl ->
-                                            runCatching {
-                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)).apply {
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                }
-                                                context.startActivity(intent)
-                                            }.onFailure {
-                                                onMessage("Open in browser: $authUrl")
-                                            }
+                            filteredPresets.forEach { item ->
+                                Surface(
+                                    onClick = {
+                                        selectedPreset = item
+                                        remoteName = item.defaultRemoteName
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.displayName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (item.requiresOAuth) "${item.category} · Browser Sign-In" else item.category,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
                                         }
-                                    ).onSuccess { nextStep ->
-                                        handleStep(nextStep)
-                                    }.onFailure { err ->
-                                        isWorking = false
-                                        onMessage(err.message ?: "OAuth sign-in failed")
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
-                            },
+                            }
+                            if (filteredPresets.isEmpty()) {
+                                Text(
+                                    text = "No matching services",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 12.dp)
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onOpenConfigTab,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Sign in in Browser")
+                            Text("Paste / Import rclone.conf")
                         }
                     }
-                } else {
-                    if (activeStep.error.isNotBlank()) {
+
+                    activeStep == null -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (preset.requiresOAuth) "Browser OAuth setup" else "${preset.category} (${preset.type})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                enabled = !isWorking,
+                                onClick = {
+                                    selectedPreset = null
+                                    remoteName = ""
+                                }
+                            ) {
+                                Text("Change")
+                            }
+                        }
+                        if (!preset.oauthHint.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = preset.oauthHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = remoteName,
+                            onValueChange = { remoteName = it },
+                            label = { Text("Remote name") },
+                            placeholder = { Text(preset.defaultRemoteName) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        preset.fields.forEach { spec ->
+                            OutlinedTextField(
+                                value = fieldValues[spec.key].orEmpty(),
+                                onValueChange = { fieldValues[spec.key] = it },
+                                label = { Text(spec.label) },
+                                placeholder = if (spec.placeholder.isNotEmpty()) {
+                                    { Text(spec.placeholder) }
+                                } else null,
+                                singleLine = true,
+                                visualTransformation = if (spec.isSecret) {
+                                    PasswordVisualTransformation()
+                                } else {
+                                    VisualTransformation.None
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (isWorking) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text("Starting ${preset.displayName}…", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+
+                    activeStep.isOAuthLocalPrompt -> {
                         Text(
-                            text = activeStep.error,
+                            text = "Sign in with ${preset.displayName} in your browser. Once approved, return here to finish setup.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (isWorking) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = if (capturedAuthUrl != null) "Waiting for browser approval…" else "Starting local auth listener…",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            capturedAuthUrl?.let { url ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = { openBrowserUrl(url) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Open Browser")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { copyUrlToClipboard(url) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Copy Link")
+                                    }
+                                }
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = {
+                                    isWorking = true
+                                    capturedAuthUrl = null
+                                    activeOAuthJob = scope.launch {
+                                        try {
+                                            RcloneEngine.authorizeOAuthInBrowser(
+                                                context = context,
+                                                name = remoteName.trim(),
+                                                state = activeStep.state,
+                                                onOpenAuthUrl = { authUrl ->
+                                                    capturedAuthUrl = authUrl
+                                                    openBrowserUrl(authUrl)
+                                                }
+                                            ).onSuccess { nextStep ->
+                                                handleStep(nextStep)
+                                            }.onFailure { err ->
+                                                isWorking = false
+                                                capturedAuthUrl = null
+                                                activeOAuthJob = null
+                                                onMessage(err.message ?: "OAuth sign-in failed")
+                                            }
+                                        } catch (_: CancellationException) {
+                                            isWorking = false
+                                            capturedAuthUrl = null
+                                            activeOAuthJob = null
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Sign in in Browser")
+                            }
+                        }
                     }
-                    Text(
-                        text = activeStep.optionHelp.ifBlank { activeStep.optionName },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (activeStep.examples.isNotEmpty()) {
-                        FileToolScrollableChoicePillRow(
-                            options = activeStep.examples,
-                            selectedOption = activeStep.examples.firstOrNull { it.value == wizardAnswer },
-                            labelFor = { it.help.ifBlank { it.value } },
-                            onSelect = { wizardAnswer = it.value }
+
+                    else -> {
+                        if (activeStep.error.isNotBlank()) {
+                            Text(
+                                text = activeStep.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        Text(
+                            text = activeStep.optionHelp.ifBlank { activeStep.optionName },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (activeStep.isBoolOption) {
+                            FileToolScrollableChoicePillRow(
+                                options = listOf("true", "false"),
+                                selectedOption = wizardAnswer.lowercase(Locale.ROOT).takeIf { it == "true" || it == "false" },
+                                labelFor = { if (it == "true") "Yes" else "No" },
+                                onSelect = { wizardAnswer = it }
+                            )
+                        } else {
+                            if (activeStep.examples.isNotEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 220.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    activeStep.examples.forEach { ex ->
+                                        val selected = wizardAnswer == ex.value
+                                        Surface(
+                                            onClick = { wizardAnswer = ex.value },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.inverseSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainer
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = ex.help.ifBlank { ex.value },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = if (selected) {
+                                                            MaterialTheme.colorScheme.inverseOnSurface
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        }
+                                                    )
+                                                    if (ex.help.isNotBlank() && ex.value.isNotBlank() && ex.help != ex.value) {
+                                                        Text(
+                                                            text = ex.value,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (selected) {
+                                                                MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.75f)
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                                            },
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                if (selected) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (!activeStep.exclusive || activeStep.examples.isEmpty()) {
+                                OutlinedTextField(
+                                    value = wizardAnswer,
+                                    onValueChange = { wizardAnswer = it },
+                                    label = { Text(activeStep.optionName.ifBlank { "Value" }) },
+                                    singleLine = true,
+                                    visualTransformation = if (activeStep.isPassword) {
+                                        PasswordVisualTransformation()
+                                    } else {
+                                        VisualTransformation.None
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                     }
-                    OutlinedTextField(
-                        value = wizardAnswer,
-                        onValueChange = { wizardAnswer = it },
-                        label = { Text(activeStep.optionName.ifBlank { "Value" }) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
         },
         confirmButton = {
-            val activeStep = wizardStep
             when {
+                preset == null -> Unit
                 activeStep == null -> {
                     TextButton(
                         enabled = !isWorking && RcloneEngine.isValidRemoteName(remoteName),
                         onClick = {
                             isWorking = true
                             scope.launch {
-                                if (selectedPreset.requiresOAuth) {
+                                if (preset.requiresOAuth) {
                                     RcloneEngine.startInteractiveCreate(
                                         context = context,
                                         name = remoteName.trim(),
-                                        type = selectedPreset.type,
+                                        type = preset.type,
                                         parameters = fieldValues.toMap()
                                     ).onSuccess { step ->
                                         handleStep(step)
@@ -1200,7 +1490,7 @@ private fun AddRcloneRemoteDialog(
                                     RcloneEngine.createRemote(
                                         context = context,
                                         name = remoteName.trim(),
-                                        type = selectedPreset.type,
+                                        type = preset.type,
                                         parameters = fieldValues.toMap()
                                     ).onSuccess {
                                         isWorking = false
@@ -1212,7 +1502,7 @@ private fun AddRcloneRemoteDialog(
                                 }
                             }
                         }
-                    ) { Text(if (selectedPreset.requiresOAuth) "Continue" else "Create") }
+                    ) { Text(if (preset.requiresOAuth) "Continue" else "Create") }
                 }
                 !activeStep.isOAuthLocalPrompt -> {
                     TextButton(
@@ -1239,8 +1529,7 @@ private fun AddRcloneRemoteDialog(
         },
         dismissButton = {
             TextButton(
-                enabled = !isWorking,
-                onClick = onDismiss
+                onClick = { cancelAndDismiss() }
             ) { Text("Cancel") }
         }
     )

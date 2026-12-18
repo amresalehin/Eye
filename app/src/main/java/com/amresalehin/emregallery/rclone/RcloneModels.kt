@@ -81,6 +81,12 @@ data class RcloneJobStatus(
 )
 
 @Immutable
+data class RcloneOAuthStatus(
+    val running: Boolean,
+    val authUrl: String? = null
+)
+
+@Immutable
 data class RcloneTransferStats(
     val bytes: Long,
     val totalBytes: Long,
@@ -113,11 +119,16 @@ data class RcloneConfigStep(
     val optionType: String = "string",
     val defaultValue: String = "",
     val examples: List<RcloneConfigExample> = emptyList(),
-    val error: String = ""
+    val error: String = "",
+    val exclusive: Boolean = false,
+    val isPassword: Boolean = false,
+    val required: Boolean = false
 ) {
     val isComplete: Boolean get() = state.isBlank()
     val isOAuthLocalPrompt: Boolean
         get() = state.startsWith("*oauth-islocal") || optionName == "config_is_local"
+    val isBoolOption: Boolean
+        get() = optionType.equals("bool", ignoreCase = true)
 }
 
 enum class RcloneTransferMode(val label: String) {
@@ -169,7 +180,10 @@ data class RcloneFieldSpec(
 data class RcloneProviderPreset(
     val type: String,
     val displayName: String,
+    val defaultRemoteName: String,
+    val category: String,
     val requiresOAuth: Boolean = false,
+    val oauthHint: String? = null,
     val fields: List<RcloneFieldSpec> = emptyList()
 )
 
@@ -178,39 +192,110 @@ object RcloneProviderPresets {
         RcloneProviderPreset(
             type = "drive",
             displayName = "Google Drive",
+            defaultRemoteName = "gdrive",
+            category = "Cloud",
             requiresOAuth = true,
+            oauthHint = "Google is retiring rclone's shared client_id in 2026 (which can trigger Error 403). Enter your own Google Cloud Desktop OAuth Client ID & Secret below, or import an existing rclone.conf.",
             fields = listOf(
-                RcloneFieldSpec("scope", "Scope", "drive, drive.readonly", defaultValue = "drive")
+                RcloneFieldSpec("scope", "Scope", "drive, drive.readonly, drive.file", defaultValue = "drive"),
+                RcloneFieldSpec("client_id", "Client ID (recommended)", "xxxx.apps.googleusercontent.com"),
+                RcloneFieldSpec("client_secret", "Client Secret (recommended)", isSecret = true)
             )
         ),
         RcloneProviderPreset(
             type = "onedrive",
             displayName = "OneDrive",
-            requiresOAuth = true
+            defaultRemoteName = "onedrive",
+            category = "Cloud",
+            requiresOAuth = true,
+            fields = listOf(
+                RcloneFieldSpec("client_id", "Client ID (optional)"),
+                RcloneFieldSpec("client_secret", "Client Secret (optional)", isSecret = true)
+            )
         ),
         RcloneProviderPreset(
             type = "dropbox",
             displayName = "Dropbox",
-            requiresOAuth = true
+            defaultRemoteName = "dropbox",
+            category = "Cloud",
+            requiresOAuth = true,
+            fields = listOf(
+                RcloneFieldSpec("client_id", "App Key / Client ID (optional)"),
+                RcloneFieldSpec("client_secret", "App Secret (optional)", isSecret = true)
+            )
         ),
         RcloneProviderPreset(
             type = "googlephotos",
             displayName = "Google Photos",
-            requiresOAuth = true
+            defaultRemoteName = "gphotos",
+            category = "Cloud",
+            requiresOAuth = true,
+            oauthHint = "Google removed legacy Photos read scopes in 2025 and is retiring rclone's shared client_id. Provide your own Google Cloud Client ID & Secret if sign-in shows Error 403.",
+            fields = listOf(
+                RcloneFieldSpec("client_id", "Client ID (recommended)", "xxxx.apps.googleusercontent.com"),
+                RcloneFieldSpec("client_secret", "Client Secret (recommended)", isSecret = true)
+            )
         ),
         RcloneProviderPreset(
             type = "box",
             displayName = "Box",
-            requiresOAuth = true
+            defaultRemoteName = "box",
+            category = "Cloud",
+            requiresOAuth = true,
+            fields = listOf(
+                RcloneFieldSpec("client_id", "Client ID (optional)"),
+                RcloneFieldSpec("client_secret", "Client Secret (optional)", isSecret = true)
+            )
         ),
         RcloneProviderPreset(
             type = "pcloud",
             displayName = "pCloud",
-            requiresOAuth = true
+            defaultRemoteName = "pcloud",
+            category = "Cloud",
+            requiresOAuth = true,
+            fields = listOf(
+                RcloneFieldSpec("hostname", "API Host", "api.pcloud.com or eapi.pcloud.com", defaultValue = "api.pcloud.com"),
+                RcloneFieldSpec("client_id", "Client ID (optional)"),
+                RcloneFieldSpec("client_secret", "Client Secret (optional)", isSecret = true)
+            )
+        ),
+        RcloneProviderPreset(
+            type = "yandex",
+            displayName = "Yandex Disk",
+            defaultRemoteName = "yandex",
+            category = "Cloud",
+            requiresOAuth = true,
+            fields = listOf(
+                RcloneFieldSpec("client_id", "Client ID (optional)"),
+                RcloneFieldSpec("client_secret", "Client Secret (optional)", isSecret = true)
+            )
+        ),
+        RcloneProviderPreset(
+            type = "mega",
+            displayName = "MEGA",
+            defaultRemoteName = "mega",
+            category = "Cloud",
+            fields = listOf(
+                RcloneFieldSpec("user", "Email", "you@example.com", required = true),
+                RcloneFieldSpec("pass", "Password", required = true, isSecret = true)
+            )
+        ),
+        RcloneProviderPreset(
+            type = "koofr",
+            displayName = "Koofr",
+            defaultRemoteName = "koofr",
+            category = "Cloud",
+            fields = listOf(
+                RcloneFieldSpec("provider", "Provider", "koofr, digistorage, other", defaultValue = "koofr"),
+                RcloneFieldSpec("user", "Username / Email", required = true),
+                RcloneFieldSpec("password", "App Password", required = true, isSecret = true)
+            )
         ),
         RcloneProviderPreset(
             type = "s3",
             displayName = "S3 / R2 / MinIO",
+            defaultRemoteName = "s3",
+            category = "Self-Hosted / NAS",
             fields = listOf(
                 RcloneFieldSpec("provider", "Provider", "AWS, Cloudflare, Minio, Other", defaultValue = "Other"),
                 RcloneFieldSpec("access_key_id", "Access Key ID", required = true),
@@ -220,8 +305,20 @@ object RcloneProviderPresets {
             )
         ),
         RcloneProviderPreset(
+            type = "b2",
+            displayName = "Backblaze B2",
+            defaultRemoteName = "b2",
+            category = "Self-Hosted / NAS",
+            fields = listOf(
+                RcloneFieldSpec("account", "Account / Key ID", required = true),
+                RcloneFieldSpec("key", "Application Key", required = true, isSecret = true)
+            )
+        ),
+        RcloneProviderPreset(
             type = "webdav",
             displayName = "WebDAV",
+            defaultRemoteName = "webdav",
+            category = "Self-Hosted / NAS",
             fields = listOf(
                 RcloneFieldSpec("url", "URL", "https://cloud.example.com/remote.php/dav/files/user/", required = true),
                 RcloneFieldSpec("vendor", "Vendor", "nextcloud, owncloud, other", defaultValue = "other"),
@@ -232,6 +329,8 @@ object RcloneProviderPresets {
         RcloneProviderPreset(
             type = "sftp",
             displayName = "SFTP / SSH",
+            defaultRemoteName = "sftp",
+            category = "Self-Hosted / NAS",
             fields = listOf(
                 RcloneFieldSpec("host", "Host", "192.168.1.10", required = true),
                 RcloneFieldSpec("port", "Port", "22", defaultValue = "22"),
@@ -242,6 +341,8 @@ object RcloneProviderPresets {
         RcloneProviderPreset(
             type = "ftp",
             displayName = "FTP",
+            defaultRemoteName = "ftp",
+            category = "Self-Hosted / NAS",
             fields = listOf(
                 RcloneFieldSpec("host", "Host", "ftp.example.com", required = true),
                 RcloneFieldSpec("port", "Port", "21", defaultValue = "21"),
@@ -252,6 +353,8 @@ object RcloneProviderPresets {
         RcloneProviderPreset(
             type = "smb",
             displayName = "SMB / NAS",
+            defaultRemoteName = "nas",
+            category = "Self-Hosted / NAS",
             fields = listOf(
                 RcloneFieldSpec("host", "Host", "192.168.1.20", required = true),
                 RcloneFieldSpec("user", "Username"),
@@ -260,21 +363,82 @@ object RcloneProviderPresets {
             )
         ),
         RcloneProviderPreset(
-            type = "b2",
-            displayName = "Backblaze B2",
+            type = "http",
+            displayName = "HTTP",
+            defaultRemoteName = "http_remote",
+            category = "Self-Hosted / NAS",
             fields = listOf(
-                RcloneFieldSpec("account", "Account / Key ID", required = true),
-                RcloneFieldSpec("key", "Application Key", required = true, isSecret = true)
+                RcloneFieldSpec("url", "Base URL", "https://files.example.com/", required = true)
             )
         ),
         RcloneProviderPreset(
             type = "crypt",
             displayName = "Crypt (Encrypted)",
+            defaultRemoteName = "crypt",
+            category = "Virtual",
             fields = listOf(
                 RcloneFieldSpec("remote", "Target Remote Path", "myremote:encrypted", required = true),
                 RcloneFieldSpec("password", "Password", required = true, isSecret = true),
                 RcloneFieldSpec("password2", "Salt Password (optional)", isSecret = true)
             )
+        ),
+        RcloneProviderPreset(
+            type = "alias",
+            displayName = "Alias",
+            defaultRemoteName = "alias_remote",
+            category = "Virtual",
+            fields = listOf(
+                RcloneFieldSpec("remote", "Target Remote Path", "myremote:subfolder", required = true)
+            )
+        ),
+        RcloneProviderPreset(
+            type = "union",
+            displayName = "Union",
+            defaultRemoteName = "union_remote",
+            category = "Virtual",
+            fields = listOf(
+                RcloneFieldSpec("upstreams", "Upstreams (space-separated)", "remote1: remote2:", required = true)
+            )
+        ),
+        RcloneProviderPreset(
+            type = "combine",
+            displayName = "Combine",
+            defaultRemoteName = "combine_remote",
+            category = "Virtual",
+            fields = listOf(
+                RcloneFieldSpec("upstreams", "Upstreams", "dir1=remote1: dir2=remote2:", required = true)
+            )
+        ),
+        RcloneProviderPreset(
+            type = "chunker",
+            displayName = "Chunker",
+            defaultRemoteName = "chunker_remote",
+            category = "Virtual",
+            fields = listOf(
+                RcloneFieldSpec("remote", "Target Remote Path", "myremote:chunked", required = true),
+                RcloneFieldSpec("chunk_size", "Chunk Size", "2G", defaultValue = "2G")
+            )
+        ),
+        RcloneProviderPreset(
+            type = "compress",
+            displayName = "Compress",
+            defaultRemoteName = "compress_remote",
+            category = "Virtual",
+            fields = listOf(
+                RcloneFieldSpec("remote", "Target Remote Path", "myremote:compressed", required = true)
+            )
+        ),
+        RcloneProviderPreset(
+            type = "local",
+            displayName = "Local Disk",
+            defaultRemoteName = "local_disk",
+            category = "Virtual"
+        ),
+        RcloneProviderPreset(
+            type = "memory",
+            displayName = "In-Memory",
+            defaultRemoteName = "memory_disk",
+            category = "Virtual"
         )
     )
 }

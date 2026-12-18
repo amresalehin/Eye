@@ -38,6 +38,28 @@ class RcloneEngineTest {
     }
 
     @Test
+    fun providerPresets_coverAllBundledServicesAndGoogleClientCredentials() {
+        val types = RcloneProviderPresets.ALL.map { it.type }.toSet()
+        val expectedCore = setOf(
+            "drive", "onedrive", "dropbox", "googlephotos", "box", "pcloud", "yandex",
+            "mega", "koofr", "s3", "b2", "webdav", "sftp", "ftp", "smb", "http",
+            "crypt", "alias", "union", "combine", "chunker", "compress", "local", "memory"
+        )
+        assertEquals(expectedCore, types)
+
+        val drive = RcloneProviderPresets.ALL.first { it.type == "drive" }
+        assertTrue(drive.requiresOAuth)
+        val driveFieldKeys = drive.fields.map { it.key }.toSet()
+        assertTrue("client_id" in driveFieldKeys)
+        assertTrue("client_secret" in driveFieldKeys)
+        assertTrue("scope" in driveFieldKeys)
+
+        val gphotos = RcloneProviderPresets.ALL.first { it.type == "googlephotos" }
+        assertTrue(gphotos.requiresOAuth)
+        assertTrue("client_id" in gphotos.fields.map { it.key })
+    }
+
+    @Test
     fun getVersion_parsesCoreVersionResponse() = runBlocking {
         val ctx = RuntimeEnvironment.getApplication()
         RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, _ ->
@@ -112,18 +134,10 @@ class RcloneEngineTest {
     }
 
     @Test
-    fun interactiveOAuthFlow_capturesBrowserUrlAndCompletes() = runBlocking {
+    fun interactiveOAuthFlow_stopsStaleServerAndReadsUrlFromOAuthStatus() = runBlocking {
         val ctx = RuntimeEnvironment.getApplication()
-        var statusPollCount = 0
-        var authUrlDelivered = false
+        var oauthStopCalls = 0
         var openedUrl: String? = null
-
-        RcloneNativeBridge.testAuthUrlProvider = {
-            if (!authUrlDelivered && statusPollCount >= 0) {
-                authUrlDelivered = true
-                "http://127.0.0.1:53682/auth?state=test-token-123"
-            } else null
-        }
 
         RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, input ->
             val req = JSONObject(input)
@@ -132,45 +146,113 @@ class RcloneEngineTest {
                     assertTrue(req.getJSONObject("opt").getBoolean("nonInteractive"))
                     RcloneRpcResult(
                         200,
-                        """{"State":"*oauth-islocal,teamdrive,,","Option":{"Name":"config_is_local","Type":"bool","Default":true}}"""
+                        """{"State":"*oauth-islocal,choose_type,,","Option":{"Name":"config_is_local","Type":"bool","Default":true}}"""
                     )
+                }
+                "config/oauthstop" -> {
+                    oauthStopCalls++
+                    RcloneRpcResult(200, "{}")
                 }
                 "config/update" -> {
-                    assertTrue(req.getBoolean("_async"))
-                    assertEquals("true", req.getJSONObject("opt").getString("result"))
-                    RcloneRpcResult(200, """{"jobid":77}""")
+                    if (req.optBoolean("_async", false)) {
+                        assertEquals("true", req.getJSONObject("opt").getString("result"))
+                        RcloneRpcResult(200, """{"jobid":77}""")
+                    } else {
+                        assertEquals("choose_type", req.getJSONObject("opt").getString("state"))
+                        assertEquals("onedrive", req.getJSONObject("opt").getString("result"))
+                        RcloneRpcResult(200, """{"State":""}""")
+                    }
                 }
-                "job/status" -> {
-                    statusPollCount++
-                    RcloneRpcResult(
-                        200,
-                        """{"id":77,"finished":true,"success":true,"output":{"State":""}}"""
-                    )
-                }
-                else -> RcloneRpcResult(404, """{"error":"unexpected"}""")
+                "config/oauthstatus" -> RcloneRpcResult(
+                    200,
+                    """{"status":"running","authUrl":"http://127.0.0.1:53682/auth?state=onedrive-xyz"}"""
+                )
+                "job/status" -> RcloneRpcResult(
+                    200,
+                    """
+                    {
+                      "id": 77,
+                      "finished": true,
+                      "success": true,
+                      "output": {
+                        "State": "choose_type",
+                        "Option": {
+                          "Name": "config_type",
+                          "Help": "Type of connection",
+                          "Type": "string",
+                          "Exclusive": true,
+                          "Examples": [
+                            {"Value": "onedrive", "Help": "OneDrive Personal or Business"},
+                            {"Value": "sharepoint", "Help": "Root Sharepoint site"}
+                          ]
+                        }
+                      }
+                    }
+                    """.trimIndent()
+                )
+                else -> RcloneRpcResult(404, """{"error":"unexpected: $method"}""")
             }
         }
 
-        val step1 = RcloneEngine.startInteractiveCreate(ctx, "my_gdrive", "drive").getOrThrow()
+        val step1 = RcloneEngine.startInteractiveCreate(ctx, "my_onedrive", "onedrive").getOrThrow()
         assertTrue(step1.isOAuthLocalPrompt)
 
-        // Drain happens first, so reset delivery flag after startInteractiveCreate
-        authUrlDelivered = false
-        var drainCount = 0
-        RcloneNativeBridge.testAuthUrlProvider = {
-            drainCount++
-            if (drainCount == 2) "http://127.0.0.1:53682/auth?state=test-token-123" else null
-        }
-
-        val finalStep = RcloneEngine.authorizeOAuthInBrowser(
+        val step2 = RcloneEngine.authorizeOAuthInBrowser(
             context = ctx,
-            name = "my_gdrive",
+            name = "my_onedrive",
             state = step1.state,
             onOpenAuthUrl = { openedUrl = it },
             pollIntervalMs = 10L
         ).getOrThrow()
 
-        assertEquals("http://127.0.0.1:53682/auth?state=test-token-123", openedUrl)
+        assertEquals(1, oauthStopCalls)
+        assertEquals("http://127.0.0.1:53682/auth?state=onedrive-xyz", openedUrl)
+        assertEquals("choose_type", step2.state)
+        assertTrue(step2.exclusive)
+        assertEquals(2, step2.examples.size)
+
+        val finalStep = RcloneEngine.continueInteractiveConfig(
+            context = ctx,
+            name = "my_onedrive",
+            state = step2.state,
+            resultValue = "onedrive"
+        ).getOrThrow()
+        assertTrue(finalStep.isComplete)
+    }
+
+    @Test
+    fun interactiveOAuthFlow_fallsBackToStdioCapturedUrlWhenOAuthStatusUnavailable() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        var openedUrl: String? = null
+        var drainCount = 0
+
+        RcloneNativeBridge.testAuthUrlProvider = {
+            drainCount++
+            if (drainCount == 2) "http://localhost:53682/auth?state=dropbox-fallback" else null
+        }
+
+        RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, _ ->
+            when (method) {
+                "config/oauthstop" -> RcloneRpcResult(200, "{}")
+                "config/update" -> RcloneRpcResult(200, """{"jobid":88}""")
+                "config/oauthstatus" -> RcloneRpcResult(200, """{"status":"stopped"}""")
+                "job/status" -> RcloneRpcResult(
+                    200,
+                    """{"id":88,"finished":true,"success":true,"output":{"State":""}}"""
+                )
+                else -> RcloneRpcResult(404, """{"error":"unexpected"}""")
+            }
+        }
+
+        val finalStep = RcloneEngine.authorizeOAuthInBrowser(
+            context = ctx,
+            name = "my_dropbox",
+            state = "*oauth-islocal,,",
+            onOpenAuthUrl = { openedUrl = it },
+            pollIntervalMs = 10L
+        ).getOrThrow()
+
+        assertEquals("http://localhost:53682/auth?state=dropbox-fallback", openedUrl)
         assertTrue(finalStep.isComplete)
     }
 

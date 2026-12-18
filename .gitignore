@@ -20,3 +20,4 @@ third_party/
 # Python bytecode
 __pycache__/
 *.pyc
+app/src/main/jniLibs/*/librclone.so

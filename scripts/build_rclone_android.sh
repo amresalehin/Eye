@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Cross-compiles rclone's librclone as a static C archive (librclone.a + librclone.h)
+# Cross-compiles rclone's librclone as a C shared library (librclone.so + librclone.h)
 # for Android ABIs using Go + Android NDK Clang.
+# Note: Go does not support -buildmode=c-archive on android/arm64; -buildmode=c-shared is required.
 #
 # Output layout:
-#   third_party/rclone-android/<abi>/lib/librclone.a
+#   third_party/rclone-android/<abi>/lib/librclone.so
 #   third_party/rclone-android/<abi>/include/librclone.h
+#   app/src/main/jniLibs/<abi>/librclone.so
 #
 # Usage: bash scripts/build_rclone_android.sh [arm64-v8a|x86_64|arm64-v8a,x86_64]
 
@@ -17,6 +19,7 @@ TARGET_ABIS="${1:-${TARGET_ABIS:-arm64-v8a}}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK_DIR="$ROOT_DIR/third_party/rclone-src"
 OUT_BASE="$ROOT_DIR/third_party/rclone-android"
+JNILIBS_BASE="$ROOT_DIR/app/src/main/jniLibs"
 
 if ! command -v go >/dev/null 2>&1; then
   echo "ERROR: Go toolchain (go) is required to build librclone for Android." >&2
@@ -60,20 +63,7 @@ mkdir -p "$WORK_DIR" "$OUT_BASE"
 RCLONE_TAR="rclone-${RCLONE_VERSION}.tar.gz"
 RCLONE_SRC="$WORK_DIR/rclone-${RCLONE_VERSION#v}"
 
-if [ ! -f "$WORK_DIR/$RCLONE_TAR" ]; then
-  echo "Downloading rclone ${RCLONE_VERSION}..."
-  curl -fsSL "https://github.com/rclone/rclone/archive/refs/tags/${RCLONE_VERSION}.tar.gz" \
-    -o "$WORK_DIR/$RCLONE_TAR"
-fi
-
-if [ ! -f "$RCLONE_SRC/go.mod" ]; then
-  rm -rf "$RCLONE_SRC"
-  mkdir -p "$RCLONE_SRC"
-  tar -xzf "$WORK_DIR/$RCLONE_TAR" -C "$RCLONE_SRC" --strip-components=1
-fi
-
 echo "Using Go: $(go version)"
-echo "Using rclone source: $RCLONE_SRC ($RCLONE_VERSION)"
 
 IFS=',' read -ra ABI_LIST <<< "$TARGET_ABIS"
 for ABI in "${ABI_LIST[@]}"; do
@@ -96,13 +86,30 @@ for ABI in "${ABI_LIST[@]}"; do
   esac
 
   ABI_OUT="$OUT_BASE/$ABI"
-  if [ -f "$ABI_OUT/lib/librclone.a" ] && [ -f "$ABI_OUT/include/librclone.h" ]; then
-    echo "librclone.a already built for $ABI at $ABI_OUT"
+  JNILIBS_OUT="$JNILIBS_BASE/$ABI"
+  mkdir -p "$JNILIBS_OUT"
+
+  if [ -f "$ABI_OUT/lib/librclone.so" ] && [ -f "$ABI_OUT/include/librclone.h" ]; then
+    echo "librclone.so already built for $ABI at $ABI_OUT"
+    cp -f "$ABI_OUT/lib/librclone.so" "$JNILIBS_OUT/librclone.so"
     continue
+  fi
+
+  if [ ! -f "$WORK_DIR/$RCLONE_TAR" ]; then
+    echo "Downloading rclone ${RCLONE_VERSION}..."
+    curl -fsSL "https://github.com/rclone/rclone/archive/refs/tags/${RCLONE_VERSION}.tar.gz" \
+      -o "$WORK_DIR/$RCLONE_TAR"
+  fi
+
+  if [ ! -f "$RCLONE_SRC/go.mod" ]; then
+    rm -rf "$RCLONE_SRC"
+    mkdir -p "$RCLONE_SRC"
+    tar -xzf "$WORK_DIR/$RCLONE_TAR" -C "$RCLONE_SRC" --strip-components=1
   fi
 
   CC_BIN="${TOOLCHAIN}/bin/${TARGET_TRIPLE}${ANDROID_API}-clang"
   CXX_BIN="${TOOLCHAIN}/bin/${TARGET_TRIPLE}${ANDROID_API}-clang++"
+  STRIP_BIN="${TOOLCHAIN}/bin/llvm-strip"
   if [ ! -x "$CC_BIN" ]; then
     echo "ERROR: NDK compiler not found: $CC_BIN" >&2
     exit 1
@@ -110,7 +117,9 @@ for ABI in "${ABI_LIST[@]}"; do
 
   mkdir -p "$ABI_OUT/lib" "$ABI_OUT/include"
 
-  echo "Building librclone.a ($RCLONE_VERSION) for $ABI (GOARCH=$GO_ARCH, API=$ANDROID_API)..."
+  EXT_LDFLAGS="-Wl,-soname,librclone.so -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"
+
+  echo "Building librclone.so ($RCLONE_VERSION) for $ABI (GOARCH=$GO_ARCH, API=$ANDROID_API)..."
   pushd "$RCLONE_SRC" >/dev/null
   CGO_ENABLED=1 \
   GOOS=android \
@@ -119,24 +128,30 @@ for ABI in "${ABI_LIST[@]}"; do
   CXX="$CXX_BIN" \
   AR="${TOOLCHAIN}/bin/llvm-ar" \
   CGO_CFLAGS="-O2 -fPIC" \
-  CGO_LDFLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
+  CGO_LDFLAGS="$EXT_LDFLAGS" \
   go build \
-    -buildmode=c-archive \
+    -buildmode=c-shared \
     -trimpath \
     -tags "noselfupdate" \
-    -ldflags="-s -w -X github.com/rclone/rclone/fs.Version=${RCLONE_VERSION}" \
-    -o "$ABI_OUT/lib/librclone.a" \
+    -ldflags="-s -w -X github.com/rclone/rclone/fs.Version=${RCLONE_VERSION} -extldflags='${EXT_LDFLAGS}'" \
+    -o "$ABI_OUT/lib/librclone.so" \
     ./librclone
   popd >/dev/null
+
+  if [ -x "$STRIP_BIN" ]; then
+    "$STRIP_BIN" --strip-debug "$ABI_OUT/lib/librclone.so"
+  fi
 
   if [ -f "$ABI_OUT/lib/librclone.h" ]; then
     mv -f "$ABI_OUT/lib/librclone.h" "$ABI_OUT/include/librclone.h"
   fi
 
-  if [ ! -f "$ABI_OUT/lib/librclone.a" ] || [ ! -f "$ABI_OUT/include/librclone.h" ]; then
+  if [ ! -f "$ABI_OUT/lib/librclone.so" ] || [ ! -f "$ABI_OUT/include/librclone.h" ]; then
     echo "ERROR: Expected outputs missing for $ABI in $ABI_OUT" >&2
     exit 1
   fi
 
-  echo "Built librclone.a for $ABI -> $ABI_OUT/lib/librclone.a ($(stat -c '%s' "$ABI_OUT/lib/librclone.a" 2>/dev/null || wc -c < "$ABI_OUT/lib/librclone.a") bytes)"
+  cp -f "$ABI_OUT/lib/librclone.so" "$JNILIBS_OUT/librclone.so"
+
+  echo "Built librclone.so for $ABI -> $ABI_OUT/lib/librclone.so ($(stat -c '%s' "$ABI_OUT/lib/librclone.so" 2>/dev/null || wc -c < "$ABI_OUT/lib/librclone.so") bytes)"
 done

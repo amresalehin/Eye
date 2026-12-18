@@ -57,6 +57,7 @@ object RcloneNativeBridge {
             synchronized(this) {
                 if (!nativeLoadAttempted) {
                     nativeLoaded = runCatching {
+                        System.loadLibrary("rclone")
                         System.loadLibrary("emre_rclone")
                         true
                     }.getOrDefault(false)

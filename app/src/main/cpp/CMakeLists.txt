@@ -128,10 +128,14 @@ else()
     message(STATUS "third_party/perl-android/${ANDROID_ABI} not found; skipping libperl_exiftool.so (Kotlin fallback active)")
 endif()
 
-# Optional bundled Rclone (embedded static Go c-archive librclone.a)
+# Optional bundled Rclone (Go c-shared librclone.so + JNI bridge libemre_rclone.so)
 get_filename_component(_RCLONE_ANDROID_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../../third_party/rclone-android/${ANDROID_ABI}" ABSOLUTE)
-if (EXISTS "${_RCLONE_ANDROID_DIR}/lib/librclone.a" AND EXISTS "${_RCLONE_ANDROID_DIR}/include/librclone.h")
-    message(STATUS "Building libemre_rclone.so with static librclone.a at ${_RCLONE_ANDROID_DIR}")
+if (EXISTS "${_RCLONE_ANDROID_DIR}/lib/librclone.so" AND EXISTS "${_RCLONE_ANDROID_DIR}/include/librclone.h")
+    message(STATUS "Building libemre_rclone.so linked against librclone.so at ${_RCLONE_ANDROID_DIR}")
+    add_library(rclone_go SHARED IMPORTED)
+    set_target_properties(rclone_go PROPERTIES
+        IMPORTED_LOCATION "${_RCLONE_ANDROID_DIR}/lib/librclone.so"
+    )
     add_library(emre_rclone SHARED
         rclone_jni.cpp
     )
@@ -148,7 +152,7 @@ if (EXISTS "${_RCLONE_ANDROID_DIR}/lib/librclone.a" AND EXISTS "${_RCLONE_ANDROI
         -Wl,-z,common-page-size=16384
     )
     target_link_libraries(emre_rclone PRIVATE
-        "${_RCLONE_ANDROID_DIR}/lib/librclone.a"
+        rclone_go
         m
         dl
         log

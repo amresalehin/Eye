@@ -23,6 +23,7 @@ class RcloneEngineTest {
         RcloneNativeBridge.testTransportOverride = null
         RcloneNativeBridge.testAuthUrlProvider = null
         RcloneServeManager.resetForTests()
+        RcloneEngine.clearDirectoryCacheForTests()
     }
 
     @Test
@@ -109,8 +110,10 @@ class RcloneEngineTest {
         var capturedMethod = ""
         var capturedPayload = ""
         RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, input ->
-            capturedMethod = method
-            capturedPayload = input
+            if (method == "config/create") {
+                capturedMethod = method
+                capturedPayload = input
+            }
             RcloneRpcResult(200, "{}")
         }
 
@@ -634,6 +637,9 @@ class RcloneEngineTest {
         var lastOpt: JSONObject? = null
 
         RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, input ->
+            if (method == "config/setpath" || method == "fscache/clear") {
+                return@RpcTransport RcloneRpcResult(200, "{}")
+            }
             assertEquals("config/update", method)
             val req = JSONObject(input)
             lastParams = req.getJSONObject("parameters")
@@ -660,5 +666,84 @@ class RcloneEngineTest {
         assertTrue(lastOpt?.optBoolean("all", false) == true)
         assertTrue(lastOpt?.optBoolean("nonInteractive", false) == true)
         assertTrue(step.isOAuthLocalPrompt)
+    }
+
+    @Test
+    fun listRemotes_reloadsConfigFromDiskWhenInitialRpcReturnsEmpty() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        RcloneNativeBridge.configFile(ctx).apply {
+            parentFile?.mkdirs()
+            writeText("[gdrive]\ntype = drive\n", Charsets.UTF_8)
+        }
+        var setPathCalled = false
+        var listCalls = 0
+        RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, input ->
+            when (method) {
+                "config/listremotes" -> {
+                    listCalls++
+                    if (setPathCalled) {
+                        RcloneRpcResult(200, """{"remotes":["gdrive"]}""")
+                    } else {
+                        RcloneRpcResult(200, """{"remotes":[]}""")
+                    }
+                }
+                "config/dump" -> {
+                    if (setPathCalled) {
+                        RcloneRpcResult(200, """{"gdrive":{"type":"drive"}}""")
+                    } else {
+                        RcloneRpcResult(200, "{}")
+                    }
+                }
+                "config/setpath" -> {
+                    assertTrue(JSONObject(input).getString("path").endsWith("rclone.conf"))
+                    setPathCalled = true
+                    RcloneRpcResult(200, "{}")
+                }
+                "fscache/clear" -> RcloneRpcResult(200, "{}")
+                else -> RcloneRpcResult(404, """{"error":"unexpected: $method"}""")
+            }
+        }
+
+        val remotes = RcloneEngine.listRemotes(ctx).getOrThrow()
+        assertTrue(setPathCalled)
+        assertEquals(2, listCalls)
+        assertEquals(1, remotes.size)
+        assertEquals("gdrive", remotes[0].name)
+        assertEquals("drive", remotes[0].type)
+    }
+
+    @Test
+    fun listEntries_cachesDirectoryListingsAndInvalidatesOnMutation() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        var listCalls = 0
+        RcloneNativeBridge.testTransportOverride = RcloneNativeBridge.RpcTransport { method, _ ->
+            when (method) {
+                "operations/list" -> {
+                    listCalls++
+                    RcloneRpcResult(
+                        200,
+                        """{"list":[{"Path":"a.jpg","Name":"a.jpg","Size":512,"MimeType":"image/jpeg","ModTime":"2026-12-01T10:00:00Z","IsDir":false}]}"""
+                    )
+                }
+                "operations/mkdir" -> RcloneRpcResult(200, "{}")
+                else -> RcloneRpcResult(404, """{"error":"unexpected: $method"}""")
+            }
+        }
+
+        val first = RcloneEngine.listEntries(ctx, "cloud", "").getOrThrow()
+        val second = RcloneEngine.listEntries(ctx, "cloud", "").getOrThrow()
+        assertEquals(1, listCalls)
+        assertEquals(first, second)
+        assertNotNull(RcloneEngine.getCachedEntries("cloud", ""))
+
+        // Force refresh bypasses cache
+        RcloneEngine.listEntries(ctx, "cloud", "", forceRefresh = true).getOrThrow()
+        assertEquals(2, listCalls)
+
+        // Mutation invalidates parent directory cache
+        RcloneEngine.mkdir(ctx, "cloud", "NewFolder").getOrThrow()
+        assertNull(RcloneEngine.getCachedEntries("cloud", ""))
+        RcloneEngine.listEntries(ctx, "cloud", "").getOrThrow()
+        assertEquals(3, listCalls)
     }
 }

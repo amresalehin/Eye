@@ -3,10 +3,15 @@ package com.amresalehin.emregallery.rclone
 import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -67,7 +72,110 @@ object RcloneEngine {
             .apply()
     }
 
-    fun isAvailable(): Boolean = RcloneNativeBridge.isAvailable()
+    private const val DIR_CACHE_FRESH_TTL_MS = 120_000L
+    private const val DIR_CACHE_STALE_TTL_MS = 600_000L
+    private const val MAX_CACHED_DIRS = 128
+
+    private data class DirCacheKey(
+        val remoteName: String,
+        val path: String
+    )
+
+    private data class CachedDirEntries(
+        val entries: List<RcloneEntry>,
+        val fetchedAtMs: Long
+    )
+
+    data class CachedDirectorySnapshot(
+        val entries: List<RcloneEntry>,
+        val isFresh: Boolean
+    )
+
+    private val directoryCache = ConcurrentHashMap<DirCacheKey, CachedDirEntries>()
+    private val inFlightListings = ConcurrentHashMap<DirCacheKey, CompletableDeferred<Result<List<RcloneEntry>>>>()
+
+    @JvmOverloads
+    fun isAvailable(context: Context? = null): Boolean = RcloneNativeBridge.isAvailable(context)
+
+    private fun cacheKey(remoteName: String, remotePath: String): DirCacheKey =
+        DirCacheKey(
+            remoteName = remoteName.trim().removeSuffix(":"),
+            path = normalizeSubPath(remotePath)
+        )
+
+    fun getCachedEntries(remoteName: String, remotePath: String = ""): CachedDirectorySnapshot? {
+        val key = cacheKey(remoteName, remotePath)
+        val cached = directoryCache[key] ?: return null
+        val ageMs = System.currentTimeMillis() - cached.fetchedAtMs
+        if (ageMs > DIR_CACHE_STALE_TTL_MS) {
+            directoryCache.remove(key, cached)
+            return null
+        }
+        return CachedDirectorySnapshot(
+            entries = cached.entries,
+            isFresh = ageMs <= DIR_CACHE_FRESH_TTL_MS
+        )
+    }
+
+    fun invalidateDirectoryCache(remoteName: String? = null, remotePath: String? = null) {
+        if (remoteName.isNullOrBlank()) {
+            directoryCache.clear()
+            return
+        }
+        val cleanRemote = remoteName.trim().removeSuffix(":")
+        if (remotePath == null) {
+            directoryCache.keys.removeAll { it.remoteName == cleanRemote }
+        } else {
+            directoryCache.remove(DirCacheKey(cleanRemote, normalizeSubPath(remotePath)))
+        }
+    }
+
+    internal fun clearDirectoryCacheForTests() {
+        directoryCache.clear()
+        inFlightListings.clear()
+    }
+
+    private fun putCachedEntries(key: DirCacheKey, entries: List<RcloneEntry>) {
+        if (directoryCache.size >= MAX_CACHED_DIRS && !directoryCache.containsKey(key)) {
+            val oldest = directoryCache.entries.minByOrNull { it.value.fetchedAtMs }?.key
+            if (oldest != null) {
+                directoryCache.remove(oldest)
+            }
+        }
+        directoryCache[key] = CachedDirEntries(
+            entries = entries,
+            fetchedAtMs = System.currentTimeMillis()
+        )
+    }
+
+    /**
+     * Quietly warms backend Fs instances, OAuth tokens, TLS connections, and root directory
+     * listings in the background right after remotes load so opening a cloud remote feels instant.
+     */
+    suspend fun prewarmRemotes(
+        context: Context,
+        remotes: List<RcloneRemote>,
+        maxRemotes: Int = 3
+    ) = withContext(Dispatchers.IO) {
+        if (remotes.isEmpty() || !isAvailable(context)) return@withContext
+        val targets = remotes.take(maxRemotes.coerceAtLeast(1))
+        coroutineScope {
+            targets.map { remote ->
+                async {
+                    val existing = getCachedEntries(remote.name, "")
+                    if (existing == null || !existing.isFresh) {
+                        try {
+                            listEntries(context, remote.name, "", forceRefresh = false)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            // Best-effort background warmup; ignore offline/auth errors silently
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+    }
 
     fun isValidRemoteName(name: String): Boolean {
         val trimmed = name.trim()
@@ -105,14 +213,29 @@ object RcloneEngine {
         )
     }.getOrNull()
 
-    suspend fun listRemotes(context: Context): Result<List<RcloneRemote>> {
-        val listRes = RcloneNativeBridge.rpc(context, "config/listremotes", "{}")
-        if (!listRes.isSuccess) {
-            return Result.failure(IllegalStateException(extractErrorMessage(listRes)))
+    suspend fun listRemotes(context: Context): Result<List<RcloneRemote>> = coroutineScope {
+        suspend fun fetchOnce(): Result<List<RcloneRemote>> = coroutineScope {
+            val listDeferred = async { RcloneNativeBridge.rpc(context, "config/listremotes", "{}") }
+            val dumpDeferred = async { RcloneNativeBridge.rpc(context, "config/dump", "{}") }
+            val listRes = listDeferred.await()
+            if (!listRes.isSuccess) {
+                return@coroutineScope Result.failure(IllegalStateException(extractErrorMessage(listRes)))
+            }
+            val dumpRes = dumpDeferred.await()
+            val dumpJson = if (dumpRes.isSuccess) dumpRes.output else "{}"
+            Result.success(parseRemotes(listRes.output, dumpJson))
         }
-        val dumpRes = RcloneNativeBridge.rpc(context, "config/dump", "{}")
-        val dumpJson = if (dumpRes.isSuccess) dumpRes.output else "{}"
-        return Result.success(parseRemotes(listRes.output, dumpJson))
+
+        val initial = fetchOnce()
+        val remotes = initial.getOrNull()
+        if (remotes != null && remotes.isEmpty()) {
+            val diskSections = parseConfigSectionNames(readConfigText(context))
+            if (diskSections.isNotEmpty()) {
+                reloadConfig(context)
+                return@coroutineScope fetchOnce()
+            }
+        }
+        initial
     }
 
     internal fun parseRemotes(listJson: String, dumpJson: String): List<RcloneRemote> {
@@ -596,8 +719,13 @@ object RcloneEngine {
             put("dstRemote", normalizeSubPath(dstRemote))
         }
         val res = RcloneNativeBridge.rpc(context, "operations/movefile", payload.toString())
-        return if (res.isSuccess) Result.success(Unit)
-        else Result.failure(IllegalStateException(extractErrorMessage(res)))
+        return if (res.isSuccess) {
+            invalidateDirectoryCache(srcFs, normalizeSubPath(srcRemote).substringBeforeLast('/', ""))
+            invalidateDirectoryCache(dstFs, normalizeSubPath(dstRemote).substringBeforeLast('/', ""))
+            Result.success(Unit)
+        } else {
+            Result.failure(IllegalStateException(extractErrorMessage(res)))
+        }
     }
 
     suspend fun publicLink(
@@ -679,6 +807,7 @@ object RcloneEngine {
         val payload = JSONObject().put("name", name.trim())
         val res = RcloneNativeBridge.rpc(context, "config/delete", payload.toString())
         return if (res.isSuccess) {
+            invalidateDirectoryCache(name)
             Result.success(Unit)
         } else {
             Result.failure(IllegalStateException(extractErrorMessage(res)))
@@ -688,17 +817,56 @@ object RcloneEngine {
     suspend fun listEntries(
         context: Context,
         remoteName: String,
-        remotePath: String = ""
+        remotePath: String = "",
+        forceRefresh: Boolean = false
     ): Result<List<RcloneEntry>> {
-        val payload = JSONObject().apply {
-            put("fs", normalizeRemoteFs(remoteName))
-            put("remote", normalizeSubPath(remotePath))
+        val key = cacheKey(remoteName, remotePath)
+        if (!forceRefresh) {
+            val cached = getCachedEntries(key.remoteName, key.path)
+            if (cached != null && cached.isFresh) {
+                return Result.success(cached.entries)
+            }
+            inFlightListings[key]?.let { existing ->
+                return existing.await()
+            }
         }
-        val res = RcloneNativeBridge.rpc(context, "operations/list", payload.toString())
-        if (!res.isSuccess) {
-            return Result.failure(IllegalStateException(extractErrorMessage(res)))
+
+        val deferred = CompletableDeferred<Result<List<RcloneEntry>>>()
+        if (!forceRefresh) {
+            val raced = inFlightListings.putIfAbsent(key, deferred)
+            if (raced != null) {
+                return raced.await()
+            }
         }
-        return Result.success(parseEntries(res.output))
+
+        val result = try {
+            val payload = JSONObject().apply {
+                put("fs", normalizeRemoteFs(key.remoteName))
+                put("remote", key.path)
+            }
+            val res = RcloneNativeBridge.rpc(context, "operations/list", payload.toString())
+            if (!res.isSuccess) {
+                Result.failure(IllegalStateException(extractErrorMessage(res)))
+            } else {
+                val parsed = withContext(Dispatchers.Default) { parseEntries(res.output) }
+                putCachedEntries(key, parsed)
+                Result.success(parsed)
+            }
+        } catch (ce: CancellationException) {
+            if (!forceRefresh) {
+                inFlightListings.remove(key, deferred)
+            }
+            deferred.cancel(ce)
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        } finally {
+            if (!forceRefresh) {
+                inFlightListings.remove(key, deferred)
+            }
+        }
+        deferred.complete(result)
+        return result
     }
 
     internal fun parseEntries(json: String): List<RcloneEntry> {
@@ -744,33 +912,48 @@ object RcloneEngine {
     }
 
     suspend fun mkdir(context: Context, remoteName: String, remotePath: String): Result<Unit> {
+        val cleanPath = normalizeSubPath(remotePath)
         val payload = JSONObject().apply {
             put("fs", normalizeRemoteFs(remoteName))
-            put("remote", normalizeSubPath(remotePath))
+            put("remote", cleanPath)
         }
         val res = RcloneNativeBridge.rpc(context, "operations/mkdir", payload.toString())
-        return if (res.isSuccess) Result.success(Unit)
-        else Result.failure(IllegalStateException(extractErrorMessage(res)))
+        return if (res.isSuccess) {
+            invalidateDirectoryCache(remoteName, cleanPath.substringBeforeLast('/', ""))
+            Result.success(Unit)
+        } else {
+            Result.failure(IllegalStateException(extractErrorMessage(res)))
+        }
     }
 
     suspend fun deleteFile(context: Context, remoteName: String, remotePath: String): Result<Unit> {
+        val cleanPath = normalizeSubPath(remotePath)
         val payload = JSONObject().apply {
             put("fs", normalizeRemoteFs(remoteName))
-            put("remote", normalizeSubPath(remotePath))
+            put("remote", cleanPath)
         }
         val res = RcloneNativeBridge.rpc(context, "operations/deletefile", payload.toString())
-        return if (res.isSuccess) Result.success(Unit)
-        else Result.failure(IllegalStateException(extractErrorMessage(res)))
+        return if (res.isSuccess) {
+            invalidateDirectoryCache(remoteName, cleanPath.substringBeforeLast('/', ""))
+            Result.success(Unit)
+        } else {
+            Result.failure(IllegalStateException(extractErrorMessage(res)))
+        }
     }
 
     suspend fun purgeDir(context: Context, remoteName: String, remotePath: String): Result<Unit> {
+        val cleanPath = normalizeSubPath(remotePath)
         val payload = JSONObject().apply {
             put("fs", normalizeRemoteFs(remoteName))
-            put("remote", normalizeSubPath(remotePath))
+            put("remote", cleanPath)
         }
         val res = RcloneNativeBridge.rpc(context, "operations/purge", payload.toString())
-        return if (res.isSuccess) Result.success(Unit)
-        else Result.failure(IllegalStateException(extractErrorMessage(res)))
+        return if (res.isSuccess) {
+            invalidateDirectoryCache(remoteName)
+            Result.success(Unit)
+        } else {
+            Result.failure(IllegalStateException(extractErrorMessage(res)))
+        }
     }
 
     suspend fun copyFile(
@@ -1027,8 +1210,9 @@ object RcloneEngine {
      * without restarting the app.
      */
     suspend fun reloadConfig(context: Context) {
+        invalidateDirectoryCache()
         val file = RcloneNativeBridge.configFile(context)
-        if (!isAvailable()) return
+        if (!isAvailable(context)) return
         runCatching {
             val payload = JSONObject().put("path", file.absolutePath).toString()
             RcloneNativeBridge.rpc(context, "config/setpath", payload)

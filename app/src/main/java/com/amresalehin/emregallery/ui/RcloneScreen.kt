@@ -150,8 +150,12 @@ import com.amresalehin.emregallery.rclone.RcloneTransferManager
 import com.amresalehin.emregallery.rclone.RcloneTransferMode
 import com.amresalehin.emregallery.rclone.RcloneVersionInfo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
@@ -205,11 +209,14 @@ internal fun RcloneScreen(
     var route by remember { mutableStateOf<RcloneRoute>(RcloneRoute.Root) }
     var activeTab by remember { mutableStateOf(RcloneTab.REMOTES) }
     var searchQuery by remember { mutableStateOf("") }
-    var isAvailable by remember { mutableStateOf(RcloneEngine.isAvailable()) }
+    var isAvailable by remember { mutableStateOf(true) }
     var versionInfo by remember { mutableStateOf<RcloneVersionInfo?>(null) }
     var remotes by remember { mutableStateOf<List<RcloneRemote>>(emptyList()) }
     var savedTasks by remember { mutableStateOf<List<RcloneSavedTask>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(true) }
+    var isRefreshingDirectory by remember { mutableStateOf(false) }
+    var directoryLoadJob by remember { mutableStateOf<Job?>(null) }
+    var prewarmJob by remember { mutableStateOf<Job?>(null) }
 
     // Remote browser state
     var entries by remember { mutableStateOf<List<RcloneEntry>>(emptyList()) }
@@ -241,34 +248,84 @@ internal fun RcloneScreen(
 
     fun loadRemotes() {
         scope.launch {
-            isLoading = true
-            isAvailable = RcloneEngine.isAvailable()
-            if (isAvailable) {
-                versionInfo = RcloneEngine.getVersion(context)
-                RcloneEngine.listRemotes(context)
-                    .onSuccess { remotes = it }
-                    .onFailure { onMessage(it.message ?: "Failed to load remotes") }
+            isLoading = remotes.isEmpty()
+            val available = withContext(Dispatchers.IO) {
+                RcloneEngine.isAvailable(context)
             }
-            savedTasks = RcloneEngine.loadSavedTasks(context)
-            val loadedConfig = RcloneEngine.readConfigText(context)
-            configText = loadedConfig
-            savedConfigText = loadedConfig
+            isAvailable = available
+            coroutineScope {
+                val tasksDeferred = async(Dispatchers.IO) { RcloneEngine.loadSavedTasks(context) }
+                val configDeferred = async(Dispatchers.IO) { RcloneEngine.readConfigText(context) }
+                val versionDeferred = if (available) async { RcloneEngine.getVersion(context) } else null
+                val remotesDeferred = if (available) async { RcloneEngine.listRemotes(context) } else null
+
+                if (remotesDeferred != null) {
+                    remotesDeferred.await()
+                        .onSuccess { loadedRemotes ->
+                            remotes = loadedRemotes
+                            prewarmJob?.cancel()
+                            prewarmJob = scope.launch(Dispatchers.IO) {
+                                RcloneEngine.prewarmRemotes(context, loadedRemotes)
+                            }
+                        }
+                        .onFailure { onMessage(it.message ?: "Failed to load remotes") }
+                }
+                if (versionDeferred != null) {
+                    versionInfo = versionDeferred.await()
+                }
+                savedTasks = tasksDeferred.await()
+                val loadedConfig = configDeferred.await()
+                configText = loadedConfig
+                savedConfigText = loadedConfig
+            }
             isLoading = false
         }
     }
 
-    fun loadRemoteDirectory(remote: RcloneRemote, path: String) {
+    fun loadRemoteDirectory(remote: RcloneRemote, path: String, forceRefresh: Boolean = false) {
         val cleanPath = RcloneEngine.normalizeSubPath(path)
+        val sameLocation = (route as? RcloneRoute.RemoteBrowser)?.let {
+            it.remote.name == remote.name && it.path == cleanPath
+        } == true
         route = RcloneRoute.RemoteBrowser(remote, cleanPath)
         searchQuery = ""
         selectedEntryPaths = emptySet()
         browserFabExpanded = false
-        scope.launch {
-            isLoading = true
-            RcloneEngine.listEntries(context, remote.name, cleanPath)
-                .onSuccess { entries = it }
-                .onFailure { onMessage(it.message ?: "Failed to list ${remote.name}:/$cleanPath") }
+
+        directoryLoadJob?.cancel()
+
+        val cached = if (!forceRefresh) RcloneEngine.getCachedEntries(remote.name, cleanPath) else null
+        if (cached != null) {
+            entries = cached.entries
             isLoading = false
+            if (cached.isFresh) {
+                isRefreshingDirectory = false
+                return
+            }
+            isRefreshingDirectory = true
+        } else if (forceRefresh && sameLocation && entries.isNotEmpty()) {
+            isLoading = false
+            isRefreshingDirectory = true
+        } else {
+            entries = emptyList()
+            isLoading = true
+            isRefreshingDirectory = false
+        }
+
+        directoryLoadJob = scope.launch {
+            try {
+                RcloneEngine.listEntries(
+                    context = context,
+                    remoteName = remote.name,
+                    remotePath = cleanPath,
+                    forceRefresh = forceRefresh || cached != null
+                )
+                    .onSuccess { entries = it }
+                    .onFailure { onMessage(it.message ?: "Failed to list ${remote.name}:/$cleanPath") }
+            } finally {
+                isLoading = false
+                isRefreshingDirectory = false
+            }
         }
     }
 
@@ -521,6 +578,9 @@ internal fun RcloneScreen(
         if (currentRemotePath.isNotEmpty()) {
             loadRemoteDirectory(remote, currentRemotePath.substringBeforeLast('/', ""))
         } else {
+            directoryLoadJob?.cancel()
+            isLoading = false
+            isRefreshingDirectory = false
             route = RcloneRoute.Root
             entries = emptyList()
             searchQuery = ""
@@ -566,6 +626,9 @@ internal fun RcloneScreen(
                         if (currentRemotePath.isNotEmpty()) {
                             loadRemoteDirectory(activeRemote, currentRemotePath.substringBeforeLast('/', ""))
                         } else {
+                            directoryLoadJob?.cancel()
+                            isLoading = false
+                            isRefreshingDirectory = false
                             route = RcloneRoute.Root
                             entries = emptyList()
                             searchQuery = ""
@@ -655,7 +718,7 @@ internal fun RcloneScreen(
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            IconButton(onClick = { loadRemoteDirectory(activeRemote, currentRemotePath) }) {
+                            IconButton(onClick = { loadRemoteDirectory(activeRemote, currentRemotePath, forceRefresh = true) }) {
                                 Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.onSurface)
                             }
                         }
@@ -834,6 +897,13 @@ internal fun RcloneScreen(
                         currentPath = currentRemotePath,
                         onNavigate = { targetPath -> loadRemoteDirectory(activeRemote, targetPath) }
                     )
+                    if (isRefreshingDirectory) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                        )
+                    }
 
                     val filteredSorted = remember(entries, searchQuery, sortOrder) {
                         val q = searchQuery.trim().lowercase(Locale.ROOT)
@@ -1602,7 +1672,7 @@ internal fun RcloneScreen(
                             RcloneEngine.mkdir(context, activeRemote.name, target)
                                 .onSuccess {
                                     onMessage("Created $folderName")
-                                    loadRemoteDirectory(activeRemote, currentRemotePath)
+                                    loadRemoteDirectory(activeRemote, currentRemotePath, forceRefresh = true)
                                 }
                                 .onFailure { onMessage(it.message ?: "Failed to create folder") }
                         }
@@ -1643,7 +1713,7 @@ internal fun RcloneScreen(
                                 RcloneEngine.moveFile(context, fs, entry.path, fs, dstPath)
                                     .onSuccess {
                                         onMessage("Renamed to ${newName.trim()}")
-                                        loadRemoteDirectory(remote, currentRemotePath)
+                                        loadRemoteDirectory(remote, currentRemotePath, forceRefresh = true)
                                     }
                                     .onFailure { onMessage(it.message ?: "Rename failed") }
                             }
@@ -1732,7 +1802,7 @@ internal fun RcloneScreen(
                             }
                             res.onSuccess {
                                 onMessage("Deleted ${entry.name}")
-                                loadRemoteDirectory(activeRemote, currentRemotePath)
+                                loadRemoteDirectory(activeRemote, currentRemotePath, forceRefresh = true)
                             }.onFailure { onMessage(it.message ?: "Delete failed") }
                         }
                     }
@@ -1765,7 +1835,7 @@ internal fun RcloneScreen(
                             if (res.isSuccess) deleted++
                         }
                         onMessage("Deleted $deleted of ${targets.size} items")
-                        loadRemoteDirectory(activeRemote, currentRemotePath)
+                        loadRemoteDirectory(activeRemote, currentRemotePath, forceRefresh = true)
                     }
                 }) { Text("Delete") }
             },

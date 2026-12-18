@@ -55,6 +55,7 @@ fun BoxScope.GalleryChromeAndOverlays(
     onSelectBottomNav: (Destination) -> Unit,
     onScrollHomeToTop: () -> Unit,
     onScrollAlbumsToTop: () -> Unit = {},
+    onScrollFilesToTop: () -> Unit = {},
     onNavigateFromDrawer: (Destination) -> Unit,
     onOpenBrowser: () -> Unit,
     onCloseBrowser: () -> Unit,
@@ -190,6 +191,7 @@ fun BoxScope.GalleryChromeAndOverlays(
                                 when (dest) {
                                     Destination.HOME -> onScrollHomeToTop()
                                     Destination.ALBUMS -> onScrollAlbumsToTop()
+                                    Destination.FILES -> onScrollFilesToTop()
                                     else -> Unit
                                 }
                             } else {

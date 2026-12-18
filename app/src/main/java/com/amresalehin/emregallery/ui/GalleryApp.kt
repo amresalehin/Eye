@@ -81,6 +81,7 @@ fun GalleryApp(
     val isWelcomeCompletedInit by viewModel.isWelcomeCompletedInit.collectAsStateWithLifecycle()
 
     val scrollStates = rememberGalleryScrollStateHolder(navState)
+    var filesScrollToTopNonce by remember { mutableIntStateOf(0) }
     val modalState = rememberGalleryModalState()
     val snackbarHostState = remember { SnackbarHostState() }
     val viewerTransitionProgress = remember { Animatable(0f) }
@@ -303,6 +304,7 @@ fun GalleryApp(
                         mediaState = mediaState,
                         visibleMediaState = visibleMediaState,
                         scrollStates = scrollStates,
+                        filesScrollToTopNonce = filesScrollToTopNonce,
                         activeCustomAlbum = activeCustomAlbum,
                         activeCollectionMediaType = activeCollectionMediaType,
                         activeAlbumTitle = activeAlbumTitle,
@@ -343,6 +345,7 @@ fun GalleryApp(
                 onSelectBottomNav = { viewModel.navigation.selectBottomNavDestination(it) },
                 onScrollHomeToTop = { scope.launch { scrollStates.homeListState.scrollToItem(0) } },
                 onScrollAlbumsToTop = { scope.launch { scrollStates.albumsListState.scrollToItem(0) } },
+                onScrollFilesToTop = { filesScrollToTopNonce++ },
                 onNavigateFromDrawer = { viewModel.navigation.navigateFromDrawer(it) },
                 onOpenBrowser = { viewModel.navigation.openBrowser() },
                 onCloseBrowser = { viewModel.navigation.closeBrowser() },

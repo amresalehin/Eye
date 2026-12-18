@@ -82,6 +82,7 @@ fun FilesScreen(
     isVisible: Boolean,
     isBackActive: Boolean = isVisible,
     externalRefreshNonce: Int = 0,
+    scrollToTopNonce: Int = 0,
     bottomContentPadding: Dp,
     onOpenMenu: () -> Unit,
     onGlobalNavigationVisibilityChanged: (Boolean) -> Unit,
@@ -1174,6 +1175,13 @@ fun FilesScreen(
             val landingListState = rememberLazyListState()
             val fileListState = rememberLazyListState()
             val fileGridState = rememberLazyGridState()
+            LaunchedEffect(scrollToTopNonce) {
+                if (scrollToTopNonce > 0) {
+                    landingListState.scrollToItem(0)
+                    fileListState.scrollToItem(0)
+                    fileGridState.scrollToItem(0)
+                }
+            }
             val nonLandingBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
             ObserveScrollBusy("files_scroll") {
@@ -1393,12 +1401,6 @@ fun FilesScreen(
                                 )
                             }
                         }
-                        HomeFastScrollbar(
-                            listState = landingListState,
-                            topContentPadding = 6.dp,
-                            bottomContentPadding = bottomContentPadding + 16.dp,
-                            thumbColor = MaterialTheme.colorScheme.primary
-                        )
                     }
                 } else if (viewMode == FileViewMode.LIST || viewMode == FileViewMode.COMPACT) {
                     val isCompact = viewMode == FileViewMode.COMPACT

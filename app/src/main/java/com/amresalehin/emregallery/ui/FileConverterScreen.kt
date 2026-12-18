@@ -36,7 +36,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
-import androidx.compose.material.icons.filled.DataObject
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -48,7 +48,6 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tune
@@ -135,7 +134,7 @@ private val ConverterCategories = listOf(
     ConverterCategoryMeta(ConvertCategory.PDF, "PDF converter", Icons.Default.PictureAsPdf),
     ConverterCategoryMeta(ConvertCategory.MEDIA, "Audio & Video converter", Icons.Default.Audiotrack),
     ConverterCategoryMeta(ConvertCategory.DOCUMENT, "Document converter", Icons.Default.Description),
-    ConverterCategoryMeta(ConvertCategory.DATA, "Data converter", Icons.Default.DataObject),
+    ConverterCategoryMeta(ConvertCategory.DATA, "Data converter", Icons.Default.Storage),
     ConverterCategoryMeta(ConvertCategory.ARCHIVE, "Archive converter", Icons.Default.Archive)
 )
 
@@ -234,7 +233,7 @@ fun FileConverterScreen(
         if (files.isNotEmpty()) {
             FileExplorerEngine.shareFiles(
                 context,
-                files.map { FileExplorerEngine.entryForFile(it) }
+                files.map { FileExplorerEngine.toFileEntry(it) }
             )
         }
     }
@@ -475,7 +474,7 @@ fun FileConverterScreen(
                         onFileClick = {},
                         actionContent = {
                             ConverterBarPillAction(
-                                icon = Icons.Default.Save,
+                                icon = Icons.Default.Check,
                                 label = "Save",
                                 enabled = true,
                                 onClick = {
@@ -967,7 +966,7 @@ fun FileConverterScreen(
                     cardBorder = cardBorder,
                     onOpenOutput = { outPath ->
                         val f = File(outPath)
-                        if (f.exists()) onOpenEntry(FileExplorerEngine.entryForFile(f))
+                        if (f.exists()) onOpenEntry(FileExplorerEngine.toFileEntry(f))
                     },
                     onJumpToOutputFolder = { outPath ->
                         File(outPath).parent?.let(onJumpToFolder)

@@ -61,7 +61,14 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Notes
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Slideshow
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
@@ -2635,10 +2642,36 @@ private fun entryIconFor(entry: RcloneEntry): ImageVector {
     if (entry.isVideo) return Icons.Default.Videocam
     if (entry.isImage) return Icons.Default.Image
     val ext = entry.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    val mime = entry.mimeType.lowercase(Locale.ROOT)
     return when {
-        entry.mimeType.startsWith("audio/", ignoreCase = true) || ext in setOf("mp3", "flac", "wav", "m4a", "ogg", "opus") ->
-            Icons.Default.Audiotrack
-        ext in setOf("zip", "rar", "7z", "tar", "gz", "xz") -> Icons.Default.Archive
+        entry.isAudio -> Icons.Default.Audiotrack
+        ext == "pdf" || mime == "application/pdf" -> Icons.Default.PictureAsPdf
+        ext in setOf("xls", "xlsx", "ods", "csv", "tsv") ||
+            mime.contains("spreadsheet") || mime.contains("excel") || mime == "text/csv" ->
+            Icons.Default.TableChart
+        ext in setOf("ppt", "pptx", "odp", "key") ||
+            mime.contains("presentation") || mime.contains("powerpoint") ->
+            Icons.Default.Slideshow
+        ext in setOf("epub", "mobi", "azw", "azw3", "fb2", "djvu", "cbz", "cbr") ||
+            mime == "application/epub+zip" ->
+            Icons.Default.MenuBook
+        ext in setOf("doc", "docx", "odt", "rtf", "pages", "md", "markdown") ||
+            mime.contains("wordprocessing") || mime.contains("msword") ||
+            mime.contains("google-apps.document") ->
+            Icons.Default.Description
+        ext in setOf(
+            "kt", "kts", "java", "py", "js", "jsx", "ts", "tsx", "c", "cpp", "h", "hpp",
+            "cs", "go", "rs", "swift", "dart", "rb", "php", "json", "xml", "yaml", "yml",
+            "toml", "html", "htm", "css", "scss", "sh", "bash", "ps1", "bat", "sql", "gradle", "tex"
+        ) -> Icons.Default.Code
+        ext in setOf("txt", "log", "ini", "cfg", "conf", "env", "properties", "srt", "vtt") ||
+            mime.startsWith("text/") ->
+            Icons.Default.Notes
+        ext in setOf("apk", "apks", "xapk", "aab") ||
+            mime == "application/vnd.android.package-archive" ->
+            Icons.Default.Apps
+        ext in setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tgz") ->
+            Icons.Default.Archive
         else -> Icons.Default.InsertDriveFile
     }
 }

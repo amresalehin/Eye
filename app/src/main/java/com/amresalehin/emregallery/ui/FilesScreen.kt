@@ -3347,13 +3347,36 @@ private fun resolveFileVisualStyle(entry: FileEntry): Triple<ImageVector, Color,
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
     }
+    val ext = entry.extension
+        .ifBlank { entry.name.substringAfterLast('.', "") }
+        .lowercase(Locale.ROOT)
+    val mime = entry.mimeType.lowercase(Locale.ROOT)
     val icon = when {
         entry.isDirectory -> Icons.Default.Folder
         entry.category == FileCategory.AUDIO -> Icons.Default.Audiotrack
-        entry.category == FileCategory.DOCUMENTS -> Icons.Default.Description
         entry.category == FileCategory.ARCHIVES -> Icons.Default.Archive
         entry.category == FileCategory.APKS -> Icons.Default.Apps
-        entry.isTextEditable -> Icons.Default.Notes
+        ext == "pdf" || mime == "application/pdf" -> Icons.Default.PictureAsPdf
+        ext in setOf("xls", "xlsx", "ods", "csv", "tsv") ||
+            mime.contains("spreadsheet") || mime.contains("excel") || mime == "text/csv" ->
+            Icons.Default.TableChart
+        ext in setOf("ppt", "pptx", "odp", "key") ||
+            mime.contains("presentation") || mime.contains("powerpoint") ->
+            Icons.Default.Slideshow
+        ext in setOf("epub", "mobi", "azw", "azw3", "fb2", "djvu", "cbz", "cbr") ||
+            mime == "application/epub+zip" ->
+            Icons.Default.MenuBook
+        ext in setOf(
+            "kt", "kts", "java", "py", "js", "jsx", "ts", "tsx", "c", "cpp", "h", "hpp",
+            "cs", "go", "rs", "swift", "dart", "rb", "php", "json", "xml", "yaml", "yml",
+            "toml", "html", "htm", "css", "scss", "sh", "bash", "ps1", "bat", "sql", "gradle", "tex"
+        ) -> Icons.Default.Code
+        ext in setOf("doc", "docx", "odt", "rtf", "pages", "md", "markdown") ||
+            mime.contains("wordprocessing") || mime.contains("msword") ||
+            entry.category == FileCategory.DOCUMENTS ->
+            Icons.Default.Description
+        entry.isTextEditable || ext in setOf("txt", "log", "ini", "cfg", "conf", "env", "properties", "srt", "vtt") ->
+            Icons.Default.Notes
         else -> Icons.Default.InsertDriveFile
     }
     return Triple(icon, iconTint, containerColor)

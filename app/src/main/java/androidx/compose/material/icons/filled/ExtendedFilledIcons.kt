@@ -4682,3 +4682,250 @@ public val Icons.Filled.VisibilityOff: ImageVector
     }
 
 private var _visibilityOff: ImageVector? = null
+
+public val Icons.Filled.Code: ImageVector
+    get() {
+        if (_code != null) {
+            return _code!!
+        }
+        _code = materialIcon(name = "Filled.Code") {
+            materialPath {
+                moveTo(9.4f, 16.6f)
+                lineTo(4.8f, 12.0f)
+                lineToRelative(4.6f, -4.6f)
+                lineTo(8.0f, 6.0f)
+                lineToRelative(-6.0f, 6.0f)
+                lineToRelative(6.0f, 6.0f)
+                lineToRelative(1.4f, -1.4f)
+                close()
+                moveTo(14.6f, 16.6f)
+                lineToRelative(4.6f, -4.6f)
+                lineToRelative(-4.6f, -4.6f)
+                lineTo(16.0f, 6.0f)
+                lineToRelative(6.0f, 6.0f)
+                lineToRelative(-6.0f, 6.0f)
+                lineToRelative(-1.4f, -1.4f)
+                close()
+            }
+        }
+        return _code!!
+    }
+
+private var _code: ImageVector? = null
+
+public val Icons.Filled.MenuBook: ImageVector
+    get() {
+        if (_menuBook != null) {
+            return _menuBook!!
+        }
+        _menuBook = materialIcon(name = "Filled.MenuBook") {
+            materialPath {
+                moveTo(21.0f, 5.0f)
+                curveToRelative(-1.11f, -0.35f, -2.33f, -0.5f, -3.5f, -0.5f)
+                curveToRelative(-1.95f, 0.0f, -4.05f, 0.4f, -5.5f, 1.5f)
+                curveToRelative(-1.45f, -1.1f, -3.55f, -1.5f, -5.5f, -1.5f)
+                reflectiveCurveTo(2.45f, 4.9f, 1.0f, 6.0f)
+                verticalLineToRelative(14.65f)
+                curveToRelative(0.0f, 0.25f, 0.25f, 0.5f, 0.5f, 0.5f)
+                curveToRelative(0.1f, 0.0f, 0.15f, -0.05f, 0.25f, -0.05f)
+                curveTo(3.1f, 20.45f, 5.05f, 20.0f, 6.5f, 20.0f)
+                curveToRelative(1.95f, 0.0f, 4.05f, 0.4f, 5.5f, 1.5f)
+                curveToRelative(1.35f, -0.85f, 3.8f, -1.5f, 5.5f, -1.5f)
+                curveToRelative(1.65f, 0.0f, 3.35f, 0.3f, 4.75f, 1.05f)
+                curveToRelative(0.1f, 0.05f, 0.15f, 0.05f, 0.25f, 0.05f)
+                curveToRelative(0.25f, 0.0f, 0.5f, -0.25f, 0.5f, -0.5f)
+                verticalLineTo(6.0f)
+                curveToRelative(-0.6f, -0.45f, -1.25f, -0.75f, -2.0f, -1.0f)
+                close()
+                moveTo(21.0f, 18.5f)
+                curveToRelative(-1.1f, -0.35f, -2.3f, -0.5f, -3.5f, -0.5f)
+                curveToRelative(-1.7f, 0.0f, -4.15f, 0.65f, -5.5f, 1.5f)
+                verticalLineTo(8.0f)
+                curveToRelative(1.35f, -0.85f, 3.8f, -1.5f, 5.5f, -1.5f)
+                curveToRelative(1.2f, 0.0f, 2.4f, 0.15f, 3.5f, 0.5f)
+                verticalLineToRelative(11.5f)
+                close()
+            }
+            materialPath {
+                moveTo(17.5f, 10.5f)
+                curveToRelative(0.88f, 0.0f, 1.73f, 0.09f, 2.5f, 0.26f)
+                verticalLineTo(9.24f)
+                curveTo(19.21f, 9.09f, 18.36f, 9.0f, 17.5f, 9.0f)
+                curveToRelative(-1.7f, 0.0f, -3.24f, 0.29f, -4.5f, 0.83f)
+                verticalLineToRelative(1.66f)
+                curveTo(14.13f, 10.85f, 15.7f, 10.5f, 17.5f, 10.5f)
+                close()
+                moveTo(13.0f, 12.49f)
+                verticalLineToRelative(1.66f)
+                curveToRelative(1.13f, -0.64f, 2.7f, -0.99f, 4.5f, -0.99f)
+                curveToRelative(0.88f, 0.0f, 1.73f, 0.09f, 2.5f, 0.26f)
+                verticalLineTo(11.9f)
+                curveToRelative(-0.79f, -0.15f, -1.64f, -0.24f, -2.5f, -0.24f)
+                curveTo(15.8f, 11.66f, 14.26f, 11.96f, 13.0f, 12.49f)
+                close()
+                moveTo(17.5f, 14.33f)
+                curveToRelative(-1.7f, 0.0f, -3.24f, 0.29f, -4.5f, 0.83f)
+                verticalLineToRelative(1.66f)
+                curveToRelative(1.13f, -0.64f, 2.7f, -0.99f, 4.5f, -0.99f)
+                curveToRelative(0.88f, 0.0f, 1.73f, 0.09f, 2.5f, 0.26f)
+                verticalLineToRelative(-1.52f)
+                curveTo(19.21f, 14.41f, 18.36f, 14.33f, 17.5f, 14.33f)
+                close()
+            }
+        }
+        return _menuBook!!
+    }
+
+private var _menuBook: ImageVector? = null
+
+public val Icons.Filled.PictureAsPdf: ImageVector
+    get() {
+        if (_pictureAsPdf != null) {
+            return _pictureAsPdf!!
+        }
+        _pictureAsPdf = materialIcon(name = "Filled.PictureAsPdf") {
+            materialPath {
+                moveTo(20.0f, 2.0f)
+                lineTo(8.0f, 2.0f)
+                curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                verticalLineToRelative(12.0f)
+                curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                horizontalLineToRelative(12.0f)
+                curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                lineTo(22.0f, 4.0f)
+                curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+                close()
+                moveTo(11.5f, 9.5f)
+                curveToRelative(0.0f, 0.83f, -0.67f, 1.5f, -1.5f, 1.5f)
+                lineTo(9.0f, 11.0f)
+                verticalLineToRelative(2.0f)
+                lineTo(7.5f, 13.0f)
+                lineTo(7.5f, 7.0f)
+                lineTo(10.0f, 7.0f)
+                curveToRelative(0.83f, 0.0f, 1.5f, 0.67f, 1.5f, 1.5f)
+                verticalLineToRelative(1.0f)
+                close()
+                moveTo(16.5f, 11.5f)
+                curveToRelative(0.0f, 0.83f, -0.67f, 1.5f, -1.5f, 1.5f)
+                horizontalLineToRelative(-2.5f)
+                lineTo(12.5f, 7.0f)
+                lineTo(15.0f, 7.0f)
+                curveToRelative(0.83f, 0.0f, 1.5f, 0.67f, 1.5f, 1.5f)
+                verticalLineToRelative(3.0f)
+                close()
+                moveTo(20.5f, 8.5f)
+                lineTo(19.0f, 8.5f)
+                verticalLineToRelative(1.0f)
+                horizontalLineToRelative(1.5f)
+                lineTo(20.5f, 11.0f)
+                lineTo(19.0f, 11.0f)
+                verticalLineToRelative(2.0f)
+                horizontalLineToRelative(-1.5f)
+                lineTo(17.5f, 7.0f)
+                horizontalLineToRelative(3.0f)
+                verticalLineToRelative(1.5f)
+                close()
+                moveTo(9.0f, 9.5f)
+                horizontalLineToRelative(1.0f)
+                verticalLineToRelative(-1.0f)
+                lineTo(9.0f, 8.5f)
+                verticalLineToRelative(1.0f)
+                close()
+                moveTo(4.0f, 6.0f)
+                lineTo(2.0f, 6.0f)
+                verticalLineToRelative(14.0f)
+                curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                horizontalLineToRelative(14.0f)
+                verticalLineToRelative(-2.0f)
+                lineTo(4.0f, 20.0f)
+                lineTo(4.0f, 6.0f)
+                close()
+                moveTo(14.0f, 11.5f)
+                horizontalLineToRelative(1.0f)
+                verticalLineToRelative(-3.0f)
+                horizontalLineToRelative(-1.0f)
+                verticalLineToRelative(3.0f)
+                close()
+            }
+        }
+        return _pictureAsPdf!!
+    }
+
+private var _pictureAsPdf: ImageVector? = null
+
+public val Icons.Filled.Slideshow: ImageVector
+    get() {
+        if (_slideshow != null) {
+            return _slideshow!!
+        }
+        _slideshow = materialIcon(name = "Filled.Slideshow") {
+            materialPath {
+                moveTo(10.0f, 8.0f)
+                verticalLineToRelative(8.0f)
+                lineToRelative(5.0f, -4.0f)
+                lineToRelative(-5.0f, -4.0f)
+                close()
+                moveTo(19.0f, 3.0f)
+                lineTo(5.0f, 3.0f)
+                curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                verticalLineToRelative(14.0f)
+                curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                horizontalLineToRelative(14.0f)
+                curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                lineTo(21.0f, 5.0f)
+                curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+                close()
+                moveTo(19.0f, 19.0f)
+                lineTo(5.0f, 19.0f)
+                lineTo(5.0f, 5.0f)
+                horizontalLineToRelative(14.0f)
+                verticalLineToRelative(14.0f)
+                close()
+            }
+        }
+        return _slideshow!!
+    }
+
+private var _slideshow: ImageVector? = null
+
+public val Icons.Filled.TableChart: ImageVector
+    get() {
+        if (_tableChart != null) {
+            return _tableChart!!
+        }
+        _tableChart = materialIcon(name = "Filled.TableChart") {
+            materialPath {
+                moveTo(10.0f, 10.02f)
+                horizontalLineToRelative(5.0f)
+                lineTo(15.0f, 21.0f)
+                horizontalLineToRelative(-5.0f)
+                lineTo(10.0f, 10.02f)
+                close()
+                moveTo(17.0f, 21.0f)
+                horizontalLineToRelative(3.0f)
+                curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                verticalLineToRelative(-9.0f)
+                horizontalLineToRelative(-5.0f)
+                verticalLineToRelative(11.0f)
+                close()
+                moveTo(20.0f, 3.0f)
+                lineTo(5.0f, 3.0f)
+                curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                verticalLineToRelative(3.0f)
+                horizontalLineToRelative(19.0f)
+                lineTo(22.0f, 5.0f)
+                curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+                close()
+                moveTo(3.0f, 19.0f)
+                curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                horizontalLineToRelative(3.0f)
+                lineTo(8.0f, 10.0f)
+                lineTo(3.0f, 10.0f)
+                verticalLineToRelative(9.0f)
+                close()
+            }
+        }
+        return _tableChart!!
+    }
+
+private var _tableChart: ImageVector? = null

@@ -1030,35 +1030,19 @@ private fun FolderCardItem(
     val folderTitle = folderKey.substringAfterLast('/').ifBlank { "Internal storage" }
     var menuOpen by remember { mutableStateOf(false) }
 
-    Surface(
-        shape = DefaultFolderTabShape,
-        color = palette.bgColor,
+    Box(
         modifier = modifier
             .width(160.dp)
             .height(220.dp)
-            .clickable(onClick = onClick)
             .testTag("folder_card_${folderTitle.replace(' ', '_')}")
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Count badge at top-right in recessed area beside folder tab
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = palette.badgeBg.copy(alpha = 0.92f),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 6.dp, end = 8.dp)
-            ) {
-                Text(
-                    text = itemCount.toString(),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    ),
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-
+        Surface(
+            shape = DefaultFolderTabShape,
+            color = palette.bgColor,
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(onClick = onClick)
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1144,6 +1128,27 @@ private fun FolderCardItem(
                     }
                 }
             }
+        }
+
+        // Count badge positioned in the top-right recess outside the folder-tab clip
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = palette.badgeBg.copy(alpha = 0.92f),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 2.dp, end = 8.dp)
+        ) {
+            Text(
+                text = itemCount.toString(),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                ),
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            )
         }
     }
 }

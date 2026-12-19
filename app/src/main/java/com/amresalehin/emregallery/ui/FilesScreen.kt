@@ -83,6 +83,9 @@ fun FilesScreen(
     isBackActive: Boolean = isVisible,
     externalRefreshNonce: Int = 0,
     scrollToTopNonce: Int = 0,
+    revealFilePath: String? = null,
+    revealFileNonce: Int = 0,
+    onConsumeRevealFile: () -> Unit = {},
     bottomContentPadding: Dp,
     onOpenMenu: () -> Unit,
     onGlobalNavigationVisibilityChanged: (Boolean) -> Unit,
@@ -194,6 +197,21 @@ fun FilesScreen(
         searchFilter = FileSearchFilter()
         contentSnippets = emptyMap()
         isContentSearching = false
+    }
+
+    var pendingScrollToFilePath by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(revealFileNonce, revealFilePath) {
+        if (revealFileNonce > 0 && !revealFilePath.isNullOrBlank()) {
+            val targetFile = File(revealFilePath)
+            val targetDir = targetFile.parentFile?.absolutePath ?: initialRoot
+            closeSearch()
+            if (targetFile.name.startsWith(".") && !globalShowHidden) {
+                globalShowHidden = true
+            }
+            pendingScrollToFilePath = targetFile.absolutePath
+            navigateToPath(targetDir)
+            onConsumeRevealFile()
+        }
     }
 
     var categoryCounts by remember {
@@ -1180,6 +1198,36 @@ fun FilesScreen(
                     landingListState.scrollToItem(0)
                     fileListState.scrollToItem(0)
                     fileGridState.scrollToItem(0)
+                }
+            }
+            LaunchedEffect(pendingScrollToFilePath, groupedEntries, currentPath, viewMode, isLoading) {
+                val target = pendingScrollToFilePath ?: return@LaunchedEffect
+                val targetParent = File(target).parentFile?.absolutePath
+                if (targetParent != null && !currentPath.equals(targetParent, ignoreCase = true)) {
+                    return@LaunchedEffect
+                }
+                var lazyIndex = 0
+                var matchedEntry: FileEntry? = null
+                for (group in groupedEntries) {
+                    if (group.title != null) lazyIndex++
+                    val pos = group.entries.indexOfFirst { it.path.equals(target, ignoreCase = true) }
+                    if (pos >= 0) {
+                        lazyIndex += pos
+                        matchedEntry = group.entries[pos]
+                        break
+                    }
+                    lazyIndex += group.entries.size
+                }
+                if (matchedEntry != null) {
+                    if (viewMode == FileViewMode.LIST || viewMode == FileViewMode.COMPACT) {
+                        fileListState.scrollToItem(lazyIndex)
+                    } else {
+                        fileGridState.scrollToItem(lazyIndex)
+                    }
+                    selectedPaths = setOf(matchedEntry.path)
+                    pendingScrollToFilePath = null
+                } else if (!isLoading && isCurrentContentLoaded) {
+                    pendingScrollToFilePath = null
                 }
             }
             val nonLandingBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

@@ -149,9 +149,9 @@ fun GalleryViewerHost(
                     )
                 }
             } else null,
-            onRevealInFiles = {
+            onRevealInFiles = { filePath ->
                 onBack()
-                viewModel.navigation.navigateTo(Destination.FILES)
+                viewModel.navigation.revealFileInExplorer(filePath)
             },
             onRefreshMedia = {
                 viewModel.refreshMedia(userInitiated = true)

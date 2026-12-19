@@ -51,6 +51,8 @@ data class GalleryNavigationState(
     val imageToolboxRequest: ImageToolboxRequest? = null,
     val videoEditorRequest: VideoEditorRequest? = null,
     val filesRefreshNonce: Int = 0,
+    val pendingRevealFilePath: String? = null,
+    val pendingRevealFileNonce: Int = 0,
     val inboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
     val inboxInitialStack: MediaInboxStack? = null,
     val showInboxGlobalNavigation: Boolean = true,

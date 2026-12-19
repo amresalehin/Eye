@@ -199,7 +199,7 @@ fun ViewerScreen(
     onOpenAlbum: (String) -> Unit = {},
     onKeepOnlyStackPhoto: ((List<MediaItem>) -> Unit)? = null,
     onConvertCompress: (() -> Unit)? = null,
-    onRevealInFiles: (() -> Unit)? = null,
+    onRevealInFiles: ((String) -> Unit)? = null,
     onRefreshMedia: (() -> Unit)? = null,
     onShowMessage: ((String) -> Unit)? = null,
     transitionProgress: Animatable<Float, AnimationVector1D> = remember { Animatable(0f) }
@@ -1630,7 +1630,16 @@ fun ViewerScreen(
             onRename = if (!isBin && !isRemoteStream) { { showRenameDialog = true } } else null,
             onMoveToFolder = if (!isBin && !isRemoteStream) { { folderTransferIsMove = true } } else null,
             onCopyToFolder = if (!isBin && !isRemoteStream) { { folderTransferIsMove = false } } else null,
-            onRevealInFiles = onRevealInFiles,
+            onRevealInFiles = if (onRevealInFiles != null && !isRemoteStream) {
+                {
+                    val path = resolveItemFilePath()
+                    if (!path.isNullOrBlank()) {
+                        onRevealInFiles(path)
+                    } else {
+                        notifyViewerMessage("File path unavailable")
+                    }
+                }
+            } else null,
             onConvertCompress = if (!item.isVideo && !isAudioItem && !isBin) onConvertCompress else null,
             onSetAsWallpaper = if (!item.isVideo && !isAudioItem) handleSetAsWallpaper else null,
             onPrint = if (!item.isVideo && !isAudioItem) handlePrintImage else null,

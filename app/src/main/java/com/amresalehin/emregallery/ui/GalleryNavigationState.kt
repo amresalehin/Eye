@@ -208,6 +208,24 @@ class GalleryNavigationController {
         _state.update { it.copy(filesRefreshNonce = it.filesRefreshNonce + 1) }
     }
 
+    fun revealFileInExplorer(filePath: String) {
+        if (filePath.isBlank()) {
+            navigateTo(Destination.FILES)
+            return
+        }
+        _state.update {
+            it.copy(
+                pendingRevealFilePath = filePath,
+                pendingRevealFileNonce = it.pendingRevealFileNonce + 1
+            )
+        }
+        navigateTo(Destination.FILES)
+    }
+
+    fun consumePendingRevealFile() {
+        _state.update { it.copy(pendingRevealFilePath = null) }
+    }
+
     fun performBackNavigation(onInvalidateDeviceFolderScan: () -> Unit = {}) {
         val s = _state.value
         if (s.homeSelectedUris.isNotEmpty()) {

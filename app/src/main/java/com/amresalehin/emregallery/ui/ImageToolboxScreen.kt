@@ -1211,8 +1211,6 @@ private fun BitmapPreviewCard(bitmap: Bitmap) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .pointerInput(bitmap) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     val next = (scale * zoom).coerceIn(1f, 6f)
@@ -1256,13 +1254,9 @@ private fun EmptyPickPlaceholder(
     label: String = "Select an image from your gallery",
     onPick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onPick)
     ) {
         Column(

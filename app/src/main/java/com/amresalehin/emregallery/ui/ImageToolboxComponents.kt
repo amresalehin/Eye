@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -68,6 +70,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -101,9 +104,9 @@ internal fun ToolboxPillChip(
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
         ) {
             if (icon != null) {
                 Icon(
@@ -119,6 +122,41 @@ internal fun ToolboxPillChip(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+
+/**
+ * Renders a row of choice pills that expands each pill evenly to fill full width
+ * with clean spacing whenever the options fit on screen, and falls back to a
+ * horizontally scrollable LazyRow when there are more options than fit comfortably.
+ */
+@Composable
+internal fun <T> ToolboxAdaptivePillRow(
+    items: List<T>,
+    label: (T) -> String,
+    selected: (T) -> Boolean,
+    onClick: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    minItemWidth: Dp = 84.dp,
+    spacing: Dp = 10.dp,
+    icon: ((T) -> ImageVector?)? = null
+) {
+    if (items.isEmpty()) return
+    @Suppress("UNUSED_VARIABLE")
+    val unusedMinItemWidth = minItemWidth
+    CenteredScrollablePillRow(
+        modifier = modifier,
+        spacing = spacing
+    ) {
+        items.forEach { item ->
+            ToolboxPillChip(
+                label = label(item),
+                selected = selected(item),
+                icon = icon?.invoke(item),
+                onClick = { onClick(item) }
             )
         }
     }

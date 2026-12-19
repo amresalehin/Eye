@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -90,6 +91,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -793,26 +795,23 @@ fun ImageToolboxScreen(
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold
                                     )
-                                    LazyRow(
-                                        flingBehavior = rememberGalleryFlingBehavior(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        items(PdfPageSizing.entries) { sizing ->
-                                            ToolboxPillChip(
-                                                label = sizing.label,
-                                                selected = pdfPageSizing == sizing,
-                                                onClick = { pdfPageSizing = sizing }
-                                            )
-                                        }
-                                    }
+                                    ToolboxAdaptivePillRow(
+                                        items = PdfPageSizing.entries,
+                                        label = { it.label },
+                                        selected = { pdfPageSizing == it },
+                                        onClick = { pdfPageSizing = it }
+                                    )
                                 }
                             }
 
                             activeTool == ImageToolboxTool.BASE64_UTILS -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
                                         ToolboxPillChip(
-                                            label = "Encode Selected",
+                                            label = "Encode",
                                             selected = true,
                                             icon = Icons.Default.Code,
                                             onClick = {
@@ -828,10 +827,11 @@ fun ImageToolboxScreen(
                                                         onShowMessage("Encoded ${base64Text.length} chars")
                                                     }
                                                 }
-                                            }
+                                            },
+                                            modifier = Modifier.weight(1f)
                                         )
                                         ToolboxPillChip(
-                                            label = "Decode Text",
+                                            label = "Decode",
                                             selected = false,
                                             icon = Icons.Default.Image,
                                             onClick = {
@@ -848,14 +848,16 @@ fun ImageToolboxScreen(
                                                         onShowMessage("Invalid Base64 image data")
                                                     }
                                                 }
-                                            }
+                                            },
+                                            modifier = Modifier.weight(1f)
                                         )
                                         if (base64Text.isNotBlank()) {
                                             ToolboxPillChip(
                                                 label = "Copy",
                                                 selected = false,
                                                 icon = Icons.Default.ContentCopy,
-                                                onClick = { copyToClipboard("Base64", base64Text) }
+                                                onClick = { copyToClipboard("Base64", base64Text) },
+                                                modifier = Modifier.weight(1f)
                                             )
                                         }
                                     }
@@ -1084,71 +1086,44 @@ fun ImageToolboxScreen(
             ) {
                 when (activeTool) {
                     null -> {
-                        // Hub mode: Category switcher in bottom navigation bar
-                        LazyRow(
-                            flingBehavior = rememberGalleryFlingBehavior(),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(ImageToolboxCategory.entries, key = { it.name }) { category ->
-                                ToolboxBottomNavItem(
-                                    label = category.label,
-                                    icon = iconForCategory(category),
-                                    selected = selectedCategory == category,
-                                    onClick = { selectedCategory = category }
-                                )
-                            }
-                        }
+                        ToolboxAdaptiveBottomNavRow(
+                            items = ImageToolboxCategory.entries,
+                            key = { it.name },
+                            label = { it.label },
+                            icon = ::iconForCategory,
+                            selected = { selectedCategory == it },
+                            onClick = { selectedCategory = it }
+                        )
                     }
 
                     ImageToolboxTool.SINGLE_EDIT -> {
-                        // Studio editor: Crop, Filters, Adjust, Draw, Watermark, Export options
-                        LazyRow(
-                            flingBehavior = rememberGalleryFlingBehavior(),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(StudioSubTab.entries, key = { it.name }) { tab ->
-                                ToolboxBottomNavItem(
-                                    label = tab.label,
-                                    icon = iconForStudioSubTab(tab),
-                                    selected = studioSubTab == tab,
-                                    onClick = { studioSubTab = tab },
-                                    modifier = Modifier.testTag("toolbox_editor_tab_${tab.name.lowercase()}")
-                                )
-                            }
-                        }
+                        ToolboxAdaptiveBottomNavRow(
+                            items = StudioSubTab.entries,
+                            key = { it.name },
+                            label = { it.label },
+                            icon = ::iconForStudioSubTab,
+                            selected = { studioSubTab == it },
+                            tag = { "toolbox_editor_tab_${it.name.lowercase()}" },
+                            onClick = { studioSubTab = it }
+                        )
                     }
 
                     else -> {
-                        // All other sub-screens: quick tool switcher dock across all editor tools
-                        LazyRow(
-                            flingBehavior = rememberGalleryFlingBehavior(),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(ImageToolboxTool.entries, key = { it.name }) { tool ->
-                                ToolboxBottomNavItem(
-                                    label = tool.shortTitle,
-                                    icon = iconForTool(tool),
-                                    selected = activeTool == tool,
-                                    onClick = {
-                                        activeTool = tool
-                                        if (selectedItems.isEmpty() && !tool.canRunWithoutImages) {
-                                            pickerAllowMultiple = tool.supportsBatch || tool.requiresMultipleImages
-                                            showPickerSheet = true
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("toolbox_bottom_tool_${tool.name.lowercase()}")
-                                )
+                        ToolboxAdaptiveBottomNavRow(
+                            items = ImageToolboxTool.entries,
+                            key = { it.name },
+                            label = { it.shortTitle },
+                            icon = ::iconForTool,
+                            selected = { activeTool == it },
+                            tag = { "toolbox_bottom_tool_${it.name.lowercase()}" },
+                            onClick = { tool ->
+                                activeTool = tool
+                                if (selectedItems.isEmpty() && !tool.canRunWithoutImages) {
+                                    pickerAllowMultiple = tool.supportsBatch || tool.requiresMultipleImages
+                                    showPickerSheet = true
+                                }
                             }
-                        }
+                        )
                     }
                 }
             }
@@ -1251,36 +1226,31 @@ private fun CropTransformControls(
 ) {
     val transform = snapshot.transform
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        LazyRow(
-            flingBehavior = rememberGalleryFlingBehavior(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(CropAspectRatio.entries) { ratio ->
-                ToolboxPillChip(
-                    label = ratio.label,
-                    selected = transform.aspectRatio == ratio,
-                    onClick = {
-                        val fitted = if (ratio == CropAspectRatio.FREE) {
-                            NormalizedCropRect.FULL
-                        } else {
-                            NormalizedCropRect.FULL.fitToAspect(ratio.ratio, imageWidth, imageHeight)
-                        }
-                        onUpdate(
-                            snapshot.copy(
-                                transform = transform.copy(
-                                    aspectRatio = ratio,
-                                    cropRect = fitted
-                                )
-                            )
+        ToolboxAdaptivePillRow(
+            items = CropAspectRatio.entries,
+            label = { it.label },
+            selected = { transform.aspectRatio == it },
+            minItemWidth = 68.dp,
+            onClick = { ratio ->
+                val fitted = if (ratio == CropAspectRatio.FREE) {
+                    NormalizedCropRect.FULL
+                } else {
+                    NormalizedCropRect.FULL.fitToAspect(ratio.ratio, imageWidth, imageHeight)
+                }
+                onUpdate(
+                    snapshot.copy(
+                        transform = transform.copy(
+                            aspectRatio = ratio,
+                            cropRect = fitted
                         )
-                    }
+                    )
                 )
             }
-        }
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             ToolboxPillChip(
                 label = "Rotate 90°",
@@ -1292,7 +1262,8 @@ private fun CropTransformControls(
                             transform = transform.copy(rotationDegrees = (transform.rotationDegrees + 90) % 360)
                         )
                     )
-                }
+                },
+                modifier = Modifier.weight(1f)
             )
             ToolboxPillChip(
                 label = "Flip H",
@@ -1300,7 +1271,8 @@ private fun CropTransformControls(
                 icon = Icons.Default.CompareArrows,
                 onClick = {
                     onUpdate(snapshot.copy(transform = transform.copy(flipHorizontal = !transform.flipHorizontal)))
-                }
+                },
+                modifier = Modifier.weight(1f)
             )
             ToolboxPillChip(
                 label = "Flip V",
@@ -1308,7 +1280,8 @@ private fun CropTransformControls(
                 icon = Icons.Default.SwapVert,
                 onClick = {
                     onUpdate(snapshot.copy(transform = transform.copy(flipVertical = !transform.flipVertical)))
-                }
+                },
+                modifier = Modifier.weight(1f)
             )
         }
 
@@ -1333,18 +1306,13 @@ private fun FiltersAndAdjustControls(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (showFiltersFirst) {
-            LazyRow(
-                flingBehavior = rememberGalleryFlingBehavior(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(ImageFilterPreset.entries) { preset ->
-                    ToolboxPillChip(
-                        label = preset.label,
-                        selected = adjustments.preset == preset,
-                        onClick = { onCommit(adjustments.copy(preset = preset)) }
-                    )
-                }
-            }
+            ToolboxAdaptivePillRow(
+                items = ImageFilterPreset.entries,
+                label = { it.label },
+                selected = { adjustments.preset == it },
+                minItemWidth = 80.dp,
+                onClick = { preset -> onCommit(adjustments.copy(preset = preset)) }
+            )
         }
 
         ToolboxSliderRow(
@@ -1425,22 +1393,18 @@ private fun DrawMarkupControls(
     onClearStrokes: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        LazyRow(
-            flingBehavior = rememberGalleryFlingBehavior(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(MarkupToolType.entries) { tool ->
-                ToolboxPillChip(
-                    label = tool.label,
-                    selected = activeTool == tool,
-                    onClick = { onSelectTool(tool) }
-                )
-            }
-        }
+        ToolboxAdaptivePillRow(
+            items = MarkupToolType.entries,
+            label = { it.label },
+            selected = { activeTool == it },
+            minItemWidth = 76.dp,
+            onClick = { onSelectTool(it) }
+        )
 
         if (activeTool != MarkupToolType.PIXELATE_BRUSH) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MARKUP_SWATCHES.forEach { swatch ->
@@ -1474,7 +1438,8 @@ private fun DrawMarkupControls(
                 label = "Clear Markup ($strokeCount)",
                 selected = false,
                 icon = Icons.Default.Delete,
-                onClick = onClearStrokes
+                onClick = onClearStrokes,
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
@@ -1516,37 +1481,35 @@ private fun WatermarkControls(
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             ToolboxPillChip(
                 label = "Tiled",
                 selected = watermark.tiled,
-                onClick = { onChange(watermark.copy(tiled = !watermark.tiled)) }
+                onClick = { onChange(watermark.copy(tiled = !watermark.tiled)) },
+                modifier = Modifier.weight(1f)
             )
             ToolboxPillChip(
                 label = if (watermark.darkInk) "Dark Ink" else "Light Ink",
                 selected = watermark.darkInk,
-                onClick = { onChange(watermark.copy(darkInk = !watermark.darkInk)) }
+                onClick = { onChange(watermark.copy(darkInk = !watermark.darkInk)) },
+                modifier = Modifier.weight(1f)
             )
             ToolboxPillChip(
                 label = "Pill",
                 selected = watermark.withPillBackdrop,
-                onClick = { onChange(watermark.copy(withPillBackdrop = !watermark.withPillBackdrop)) }
+                onClick = { onChange(watermark.copy(withPillBackdrop = !watermark.withPillBackdrop)) },
+                modifier = Modifier.weight(1f)
             )
         }
         if (!watermark.tiled) {
-            LazyRow(
-                flingBehavior = rememberGalleryFlingBehavior(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(WatermarkAnchor.entries) { anchor ->
-                    ToolboxPillChip(
-                        label = anchor.label,
-                        selected = watermark.anchor == anchor,
-                        onClick = { onChange(watermark.copy(anchor = anchor)) }
-                    )
-                }
-            }
+            ToolboxAdaptivePillRow(
+                items = WatermarkAnchor.entries,
+                label = { it.label },
+                selected = { watermark.anchor == it },
+                minItemWidth = 84.dp,
+                onClick = { anchor -> onChange(watermark.copy(anchor = anchor)) }
+            )
         }
     }
 }
@@ -1570,32 +1533,22 @@ private fun ResizeConvertControls(
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Output Format
-        LazyRow(
-            flingBehavior = rememberGalleryFlingBehavior(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(OutputImageFormat.entries) { fmt ->
-                ToolboxPillChip(
-                    label = fmt.label,
-                    selected = options.format == fmt,
-                    onClick = { onOptionsChange(options.copy(format = fmt)) }
-                )
-            }
-        }
+        ToolboxAdaptivePillRow(
+            items = OutputImageFormat.entries,
+            label = { it.label },
+            selected = { options.format == it },
+            minItemWidth = 76.dp,
+            onClick = { fmt -> onOptionsChange(options.copy(format = fmt)) }
+        )
 
         // Resize Mode
-        LazyRow(
-            flingBehavior = rememberGalleryFlingBehavior(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(ResizeMode.entries) { mode ->
-                ToolboxPillChip(
-                    label = mode.label,
-                    selected = options.mode == mode,
-                    onClick = { onOptionsChange(options.copy(mode = mode)) }
-                )
-            }
-        }
+        ToolboxAdaptivePillRow(
+            items = ResizeMode.entries,
+            label = { it.label },
+            selected = { options.mode == it },
+            minItemWidth = 86.dp,
+            onClick = { mode -> onOptionsChange(options.copy(mode = mode)) }
+        )
 
         when (options.mode) {
             ResizeMode.DIMENSIONS -> {
@@ -1653,20 +1606,13 @@ private fun ResizeConvertControls(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
-                LazyRow(
-                    flingBehavior = rememberGalleryFlingBehavior(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(listOf(100, 250, 500, 1024, 2048)) { presetKb ->
-                        ToolboxPillChip(
-                            label = if (presetKb >= 1024) "${presetKb / 1024} MB" else "$presetKb KB",
-                            selected = options.targetSizeKb == presetKb,
-                            onClick = {
-                                onTargetKbInputChange(presetKb.toString())
-                            }
-                        )
-                    }
-                }
+                ToolboxAdaptivePillRow(
+                    items = listOf(100, 250, 500, 1024, 2048),
+                    label = { presetKb -> if (presetKb >= 1024) "${presetKb / 1024} MB" else "$presetKb KB" },
+                    selected = { options.targetSizeKb == it },
+                    minItemWidth = 64.dp,
+                    onClick = { presetKb -> onTargetKbInputChange(presetKb.toString()) }
+                )
             }
 
             ResizeMode.KEEP_SIZE -> Unit
@@ -1702,18 +1648,13 @@ private fun CollageStitchControls(
     onChange: (StitchCollageOptions) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        LazyRow(
-            flingBehavior = rememberGalleryFlingBehavior(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(StitchCollageLayout.entries) { layout ->
-                ToolboxPillChip(
-                    label = layout.label,
-                    selected = options.layout == layout,
-                    onClick = { onChange(options.copy(layout = layout)) }
-                )
-            }
-        }
+        ToolboxAdaptivePillRow(
+            items = StitchCollageLayout.entries,
+            label = { it.label },
+            selected = { options.layout == it },
+            minItemWidth = 86.dp,
+            onClick = { layout -> onChange(options.copy(layout = layout)) }
+        )
         ToolboxSliderRow(
             label = "Spacing",
             value = options.spacingPx.toFloat(),
@@ -1728,16 +1669,21 @@ private fun CollageStitchControls(
             valueText = "${options.cornerRadiusPx}px",
             onValueChange = { onChange(options.copy(cornerRadiusPx = it.roundToInt())) }
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             ToolboxPillChip(
                 label = "Black BG",
                 selected = options.backgroundArgb == 0xFF121212.toInt(),
-                onClick = { onChange(options.copy(backgroundArgb = 0xFF121212.toInt())) }
+                onClick = { onChange(options.copy(backgroundArgb = 0xFF121212.toInt())) },
+                modifier = Modifier.weight(1f)
             )
             ToolboxPillChip(
                 label = "White BG",
                 selected = options.backgroundArgb == AndroidColor.WHITE,
-                onClick = { onChange(options.copy(backgroundArgb = AndroidColor.WHITE)) }
+                onClick = { onChange(options.copy(backgroundArgb = AndroidColor.WHITE)) },
+                modifier = Modifier.weight(1f)
             )
         }
     }
@@ -1756,6 +1702,40 @@ private fun iconForTool(tool: ImageToolboxTool): ImageVector = when (tool) {
     ImageToolboxTool.COLOR_PALETTE -> Icons.Default.Palette
     ImageToolboxTool.PDF_EXPORT -> Icons.Default.PictureAsPdf
     ImageToolboxTool.BASE64_UTILS -> Icons.Default.Code
+}
+
+@Composable
+private fun <T> ToolboxAdaptiveBottomNavRow(
+    items: List<T>,
+    key: (T) -> Any,
+    label: (T) -> String,
+    icon: (T) -> ImageVector,
+    selected: (T) -> Boolean,
+    onClick: (T) -> Unit,
+    tag: ((T) -> String)? = null,
+    minTabWidth: Dp = 64.dp
+) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedKey = key
+    @Suppress("UNUSED_VARIABLE")
+    val unusedMinTabWidth = minTabWidth
+    CenteredScrollablePillRow(
+        modifier = Modifier.fillMaxSize(),
+        rowModifier = Modifier.fillMaxHeight(),
+        spacing = 6.dp,
+        contentPadding = PaddingValues(horizontal = 10.dp)
+    ) {
+        items.forEach { item ->
+            val itemMod = if (tag != null) Modifier.testTag(tag(item)) else Modifier
+            ToolboxBottomNavItem(
+                label = label(item),
+                icon = icon(item),
+                selected = selected(item),
+                onClick = { onClick(item) },
+                modifier = itemMod
+            )
+        }
+    }
 }
 
 @Composable

@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -86,6 +87,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -219,6 +221,8 @@ fun ImageToolboxScreen(
     var collagePreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var batchProgress by remember { mutableStateOf<BatchEditProgress?>(null) }
+    var previewAreaFraction by remember(request) { mutableFloatStateOf(0.60f) }
+    var workspaceHeightPx by remember { mutableFloatStateOf(1f) }
 
     fun pushSnapshot(next: StudioEditSnapshot) {
         if (next == snapshot) return
@@ -513,6 +517,7 @@ fun ImageToolboxScreen(
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .padding(top = 72.dp, bottom = 88.dp)
+                    .onSizeChanged { workspaceHeightPx = it.height.toFloat().coerceAtLeast(1f) }
             ) {
                 // Fixed Preview Canvas Container (stays pinned while scrolling controls)
                 Surface(
@@ -521,7 +526,7 @@ fun ImageToolboxScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.60f)
+                        .weight(previewAreaFraction)
                         .padding(horizontal = 16.dp)
                         .testTag("image_toolbox_fixed_canvas")
                 ) {
@@ -680,7 +685,26 @@ fun ImageToolboxScreen(
 
                 }
 
-                Spacer(Modifier.height(10.dp))
+                // Drag handle to resize the preview and controls regions.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(24.dp)
+                        .pointerInput(workspaceHeightPx) {
+                            detectVerticalDragGestures { change, dragAmount ->
+                                change.consume()
+                                previewAreaFraction = (previewAreaFraction + dragAmount / workspaceHeightPx)
+                                    .coerceIn(0.30f, 0.80f)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        modifier = Modifier.size(width = 42.dp, height = 5.dp),
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                    ) {}
+                }
 
                 // Scrollable Tool Controls Panel underneath the fixed canvas
                 LazyColumn(
@@ -694,7 +718,7 @@ fun ImageToolboxScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.40f)
+                        .weight(1f - previewAreaFraction)
                 ) {
                     // Tool-specific Controls Panel
                     item(key = "controls_panel") {

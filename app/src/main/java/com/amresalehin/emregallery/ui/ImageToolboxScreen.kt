@@ -501,25 +501,32 @@ fun ImageToolboxScreen(
             }
         } else {
             // =============================================================
-            // ACTIVE TOOL WORKSPACE
+            // ACTIVE TOOL WORKSPACE (Fixed Canvas Container + Scrollable Controls)
             // =============================================================
-            LazyColumn(
-                flingBehavior = rememberGalleryFlingBehavior(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 76.dp,
-                    bottom = 104.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
+                    .padding(top = 72.dp, bottom = 88.dp)
             ) {
-
-                    // Live Preview Area
-                    item(key = "preview_area") {
+                // Fixed Preview Canvas Container (stays pinned while scrolling controls)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.46f)
+                        .padding(horizontal = 16.dp)
+                        .testTag("image_toolbox_fixed_canvas")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
                         when (activeTool) {
                             ImageToolboxTool.CROP_ROTATE -> {
                                 val bmp = primarySourceBitmap
@@ -616,7 +623,10 @@ fun ImageToolboxScreen(
                             else -> {
                                 val displayBmp = if (showOriginalCompare) primarySourceBitmap else (renderedPreviewBitmap ?: primarySourceBitmap)
                                 if (displayBmp != null) {
-                                    Box {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
                                         if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.CROP && primarySourceBitmap != null) {
                                             InteractiveCropPreview(
                                                 bitmap = primarySourceBitmap!!,
@@ -664,6 +674,24 @@ fun ImageToolboxScreen(
                         }
                     }
 
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Scrollable Tool Controls Panel underneath the fixed canvas
+                LazyColumn(
+                    flingBehavior = rememberGalleryFlingBehavior(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 4.dp,
+                        bottom = 16.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.54f)
+                ) {
                     // Tool-specific Controls Panel
                     item(key = "controls_panel") {
                         when {
@@ -883,6 +911,7 @@ fun ImageToolboxScreen(
                     }
                 }
             }
+        }
         // Default floating pill Top Bar: Back + Title + all editor action buttons
         Box(
             modifier = Modifier
@@ -1148,14 +1177,10 @@ fun ImageToolboxScreen(
 @Composable
 private fun BitmapPreviewCard(bitmap: Bitmap) {
     val img = remember(bitmap) { bitmap.asImageBitmap() }
-    val aspect = remember(bitmap) {
-        (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.45f, 2.4f)
-    }
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(aspect, matchHeightConstraintsFirst = false)
-            .clip(RoundedCornerShape(18.dp))
+            .fillMaxSize()
+            .clip(RoundedCornerShape(14.dp))
             .background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
@@ -1192,9 +1217,8 @@ private fun EmptyPickPlaceholder(
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier
-            .fillMaxWidth()
-            .height(210.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .fillMaxSize()
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onPick)
     ) {
         Column(

@@ -290,13 +290,21 @@ internal fun InteractiveCropPreview(
     var activeHandle by remember { mutableStateOf(CropDragHandle.NONE) }
     var currentCrop by remember(cropRect) { mutableStateOf(cropRect) }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(aspect, matchHeightConstraintsFirst = false)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.Black)
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
     ) {
+        val containerAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else aspect
+        val fitModifier = if (aspect >= containerAspect) {
+            Modifier.fillMaxWidth().aspectRatio(aspect, matchHeightConstraintsFirst = false)
+        } else {
+            Modifier.fillMaxHeight().aspectRatio(aspect, matchHeightConstraintsFirst = true)
+        }
+        Box(
+            modifier = fitModifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black)
+        ) {
         Image(
             bitmap = imageBitmap,
             contentDescription = "Crop preview",
@@ -395,6 +403,7 @@ internal fun InteractiveCropPreview(
                 drawCircle(Color.Black, radius = handleRadius * 0.45f, center = pt)
             }
         }
+        }
     }
 }
 
@@ -417,13 +426,21 @@ internal fun InteractiveMarkupCanvas(
     }
     val activePoints = remember { mutableStateListOf<NormalizedPoint>() }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(aspect, matchHeightConstraintsFirst = false)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.Black)
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
     ) {
+        val containerAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else aspect
+        val fitModifier = if (aspect >= containerAspect) {
+            Modifier.fillMaxWidth().aspectRatio(aspect, matchHeightConstraintsFirst = false)
+        } else {
+            Modifier.fillMaxHeight().aspectRatio(aspect, matchHeightConstraintsFirst = true)
+        }
+        Box(
+            modifier = fitModifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black)
+        ) {
         Image(
             bitmap = imageBitmap,
             contentDescription = "Markup canvas",
@@ -536,6 +553,7 @@ internal fun InteractiveMarkupCanvas(
                 }
             }
         }
+        }
     }
 }
 
@@ -556,12 +574,20 @@ internal fun SplitComparePreview(
     }
 
     BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(aspect, matchHeightConstraintsFirst = false)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.Black)
-            .pointerInput(Unit) {
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        val containerAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else aspect
+        val fitModifier = if (aspect >= containerAspect) {
+            Modifier.fillMaxWidth().aspectRatio(aspect, matchHeightConstraintsFirst = false)
+        } else {
+            Modifier.fillMaxHeight().aspectRatio(aspect, matchHeightConstraintsFirst = true)
+        }
+        BoxWithConstraints(
+            modifier = fitModifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black)
+                .pointerInput(Unit) {
                 detectDragGestures { change, _ ->
                     change.consume()
                     splitFraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
@@ -597,6 +623,7 @@ internal fun SplitComparePreview(
                 .width(2.dp)
                 .background(Color.White)
         )
+        }
     }
 }
 
@@ -614,13 +641,21 @@ internal fun EyedropperPreview(
     val aspect = remember(bitmap) {
         (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.4f, 2.5f)
     }
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(aspect, matchHeightConstraintsFirst = false)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.Black)
-            .pointerInput(Unit) {
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        val containerAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else aspect
+        val fitModifier = if (aspect >= containerAspect) {
+            Modifier.fillMaxWidth().aspectRatio(aspect, matchHeightConstraintsFirst = false)
+        } else {
+            Modifier.fillMaxHeight().aspectRatio(aspect, matchHeightConstraintsFirst = true)
+        }
+        Box(
+            modifier = fitModifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black)
+                .pointerInput(Unit) {
                 detectTapGestures { pos ->
                     onSample(
                         NormalizedPoint(
@@ -643,6 +678,7 @@ internal fun EyedropperPreview(
                 drawCircle(Color.White, radius = 14.dp.toPx(), center = center, style = Stroke(2.5.dp.toPx()))
                 drawCircle(Color.Black, radius = 11.dp.toPx(), center = center, style = Stroke(1.5.dp.toPx()))
             }
+        }
         }
     }
 }

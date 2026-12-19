@@ -42,7 +42,7 @@ val localLlamaCppDir = rootProject.file("third_party/llama.cpp")
 android {
     namespace = "com.amresalehin.emregallery"
     // LibVLC 3.7.8 requires Android SDK 36 at compile time.
-    compileSdk = 36
+    compileSdk = 37
     // AGP uses the NDK LLVM tools to compile libemre_llama_ocr.so and package/strip native libraries.
     ndkVersion = "27.2.12479018"
     defaultConfig {

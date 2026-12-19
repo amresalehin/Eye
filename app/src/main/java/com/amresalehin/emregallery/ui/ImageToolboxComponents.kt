@@ -303,7 +303,7 @@ internal fun InteractiveCropPreview(
         Box(
             modifier = fitModifier
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.Black)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
         Image(
             bitmap = imageBitmap,
@@ -439,7 +439,7 @@ internal fun InteractiveMarkupCanvas(
         Box(
             modifier = fitModifier
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.Black)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
         Image(
             bitmap = imageBitmap,
@@ -586,7 +586,7 @@ internal fun SplitComparePreview(
         BoxWithConstraints(
             modifier = fitModifier
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.Black)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .pointerInput(Unit) {
                 detectDragGestures { change, _ ->
                     change.consume()
@@ -654,7 +654,7 @@ internal fun EyedropperPreview(
         Box(
             modifier = fitModifier
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.Black)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .pointerInput(Unit) {
                 detectTapGestures { pos ->
                     onSample(

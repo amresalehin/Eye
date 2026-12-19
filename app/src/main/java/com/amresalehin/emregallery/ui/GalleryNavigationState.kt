@@ -5,6 +5,7 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.SearchFilterState
 import com.amresalehin.emregallery.data.StoryGroup
 import com.amresalehin.emregallery.files.FileEntry
+import com.amresalehin.emregallery.capcraft.VideoEditorRequest
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxRequest
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxTool
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,7 +36,8 @@ class GalleryNavigationController {
         newInboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
         newInboxInitialStack: MediaInboxStack? = null,
         newFileViewerRequest: FileViewerRequest? = if (dest == Destination.FILE_VIEWER) s.fileViewerRequest else null,
-        newImageToolboxRequest: ImageToolboxRequest? = if (dest == Destination.IMAGE_TOOLBOX) s.imageToolboxRequest else null
+        newImageToolboxRequest: ImageToolboxRequest? = if (dest == Destination.IMAGE_TOOLBOX) s.imageToolboxRequest else null,
+        newVideoEditorRequest: VideoEditorRequest? = if (dest == Destination.VIDEO_EDITOR) s.videoEditorRequest else null
     ): GalleryNavigationState {
         val updatedBackStack = if (rememberPrevious && s.destination != dest) {
             s.backStack + NavBackStackEntry(
@@ -52,7 +54,8 @@ class GalleryNavigationController {
                 inboxInitialStack = s.inboxInitialStack,
                 isDeviceFolderCollection = s.isDeviceFolderCollection,
                 fileViewerRequest = s.fileViewerRequest,
-                imageToolboxRequest = s.imageToolboxRequest
+                imageToolboxRequest = s.imageToolboxRequest,
+                videoEditorRequest = s.videoEditorRequest
             )
         } else {
             s.backStack
@@ -82,7 +85,8 @@ class GalleryNavigationController {
             inboxInitialViewMode = newInboxInitialViewMode,
             inboxInitialStack = newInboxInitialStack,
             fileViewerRequest = newFileViewerRequest,
-            imageToolboxRequest = newImageToolboxRequest
+            imageToolboxRequest = newImageToolboxRequest,
+            videoEditorRequest = newVideoEditorRequest
         )
     }
 
@@ -183,6 +187,17 @@ class GalleryNavigationController {
         }
     }
 
+    fun openVideoEditor(items: List<MediaItem> = emptyList()) {
+        _state.update { s ->
+            applyNavigation(
+                s = s,
+                dest = Destination.VIDEO_EDITOR,
+                rememberPrevious = true,
+                newVideoEditorRequest = VideoEditorRequest(items = items)
+            )
+        }
+    }
+
     fun notifyFilesChanged() {
         _state.update { it.copy(filesRefreshNonce = it.filesRefreshNonce + 1) }
     }
@@ -227,6 +242,7 @@ class GalleryNavigationController {
                     isDeviceFolderCollection = entry.isDeviceFolderCollection,
                     fileViewerRequest = entry.fileViewerRequest,
                     imageToolboxRequest = entry.imageToolboxRequest,
+                    videoEditorRequest = entry.videoEditorRequest,
                     previousDestination = remaining.lastOrNull()?.destination ?: Destination.HOME
                 )
             }
@@ -348,6 +364,7 @@ class GalleryNavigationController {
                 "Tag Tree" -> applyNavigation(s, Destination.TAG_TREE)
                 "Constellation" -> applyNavigation(s, Destination.CONSTELLATION)
                 "Image Toolbox" -> applyNavigation(s, Destination.IMAGE_TOOLBOX, newImageToolboxRequest = ImageToolboxRequest())
+                "Video Editor" -> applyNavigation(s, Destination.VIDEO_EDITOR, newVideoEditorRequest = VideoEditorRequest())
                 "Favourites" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.FAVOURITES)
                 "Bin" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.BIN)
                 "Videos" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.VIDEOS)
@@ -546,7 +563,8 @@ class GalleryNavigationController {
             Destination.PEOPLE,
             Destination.MAP,
             Destination.CONSTELLATION,
-            Destination.IMAGE_TOOLBOX
+            Destination.IMAGE_TOOLBOX,
+            Destination.VIDEO_EDITOR
         )
 
         val SETTINGS_SUB_DESTINATIONS = setOf(

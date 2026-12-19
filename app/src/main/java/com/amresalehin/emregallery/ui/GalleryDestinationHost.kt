@@ -28,7 +28,8 @@ import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.files.FileExplorerEngine
 import com.amresalehin.emregallery.files.FileExplorerToolsEngine
-import com.amresalehin.emregallery.capcraft.CapCraftLauncher
+import com.amresalehin.emregallery.capcraft.VideoEditorRequest
+import com.amresalehin.emregallery.capcraft.VideoEditorScreen
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxRequest
 
 /**
@@ -104,7 +105,6 @@ fun GalleryDestinationHost(
             topContentPadding = topContentPadding,
             bottomContentPadding = bottomContentPadding,
             viewModel = viewModel,
-            actions = actions,
             modalState = modalState,
             onOpenInViewer = onOpenInViewer
         )
@@ -472,6 +472,18 @@ fun GalleryDestinationHost(
             )
         }
 
+        Destination.VIDEO_EDITOR -> {
+            val videoRequest = navState.videoEditorRequest ?: VideoEditorRequest()
+            VideoEditorScreen(
+                request = videoRequest,
+                onBack = {
+                    viewModel.refreshMedia(userInitiated = false)
+                    viewModel.navigation.notifyFilesChanged()
+                    onBack()
+                }
+            )
+        }
+
         Destination.DEVICE_FOLDERS, Destination.HIDDEN_FOLDERS -> {
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
             val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
@@ -604,11 +616,9 @@ private fun PersistentAlbumsHost(
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     viewModel: GalleryViewModel,
-    actions: MediaActionsController,
     modalState: GalleryModalState,
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit
 ) {
-    val albumsContext = LocalContext.current
     val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
     val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
     Box(
@@ -632,18 +642,10 @@ private fun PersistentAlbumsHost(
             isRefreshing = isRefreshing,
             onRefresh = { viewModel.refreshMedia(userInitiated = true) },
             onFilter = { filter ->
-                when {
-                    filter == "Video Editor" -> {
-                        if (!CapCraftLauncher.openHub(albumsContext)) {
-                            actions.showMessage("Video Editor is not bundled in this build")
-                        }
-                    }
-                    filter in ALBUM_SHORTCUT_FILTERS -> {
-                        viewModel.navigation.openAlbumsFilterShortcut(filter)
-                    }
-                    else -> {
-                        viewModel.openCollection(filter, Destination.ALBUMS)
-                    }
+                if (filter in ALBUM_SHORTCUT_FILTERS) {
+                    viewModel.navigation.openAlbumsFilterShortcut(filter)
+                } else {
+                    viewModel.openCollection(filter, Destination.ALBUMS)
                 }
             },
             onOpenFolder = { folderPath -> viewModel.openDeviceFolder(folderPath, Destination.ALBUMS) },
@@ -971,6 +973,7 @@ private val ALBUM_SHORTCUT_FILTERS = setOf(
     "Tag Tree",
     "Constellation",
     "Image Toolbox",
+    "Video Editor",
     "Favourites",
     "Bin",
     "Videos",

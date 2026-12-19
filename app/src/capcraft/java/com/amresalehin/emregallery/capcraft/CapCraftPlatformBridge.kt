@@ -1,16 +1,14 @@
 package com.amresalehin.emregallery.capcraft
 
-import android.app.Activity
-import android.content.ClipData
-import android.content.Context
-import android.content.Intent
+import android.app.Application
 import android.net.Uri
+import androidx.compose.runtime.Composable
+import io.github.artcraftandroid.capcraft.CapCraftProjectInfo
 import io.github.artcraftandroid.capcraft.CapCraftRuntime
-import io.github.artcraftandroid.capcraft.MainActivity as CapCraftActivity
+import io.github.artcraftandroid.capcraft.CapCraftTimelineEditorScreen
 
 /**
- * Active platform bridge wired directly to the bundled upstream bearcraft-studios/capcraft-android
- * video editor activity and Rust/FFmpeg/sherpa-onnx runtime.
+ * Active platform bridge wired to the build-time bundled native video editing engine.
  */
 object CapCraftPlatformBridge {
     const val isBundled: Boolean = true
@@ -19,47 +17,54 @@ object CapCraftPlatformBridge {
         CapCraftRuntime.onTrimMemory(level)
     }
 
-    fun openHub(context: Context): Boolean {
-        val intent = Intent(context, CapCraftActivity::class.java).apply {
-            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        return runCatching {
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
+    suspend fun ensureReady(application: Application): Result<Unit> =
+        CapCraftRuntime.ensureReady(application)
+
+    suspend fun listProjects(): Result<List<VideoProjectSummary>> = runCatching {
+        CapCraftRuntime.listProjects().map { it.toSummary() }
     }
 
-    fun openMedia(context: Context, uris: List<Uri>, mimeType: String = "video/*"): Boolean {
-        if (uris.isEmpty()) return openHub(context)
-        val intent = if (uris.size == 1) {
-            val single = uris.first()
-            Intent(Intent.ACTION_SEND).apply {
-                setClass(context, CapCraftActivity::class.java)
-                type = mimeType
-                putExtra(Intent.EXTRA_STREAM, single)
-                clipData = ClipData.newUri(context.contentResolver, "media", single)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        } else {
-            val list = ArrayList(uris)
-            val clip = ClipData.newUri(context.contentResolver, "media", list.first()).apply {
-                for (i in 1 until list.size) {
-                    addItem(ClipData.Item(list[i]))
-                }
-            }
-            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                setClass(context, CapCraftActivity::class.java)
-                type = mimeType
-                putParcelableArrayListExtra(Intent.EXTRA_STREAM, list)
-                clipData = clip
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
-        return runCatching {
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
+    suspend fun createProject(name: String): Result<VideoProjectSummary> = runCatching {
+        CapCraftRuntime.createProject(name = name, width = 1080, height = 1920, fps = 30).toSummary()
     }
+
+    suspend fun renameProject(path: String, name: String): Result<VideoProjectSummary> = runCatching {
+        CapCraftRuntime.renameProject(path, name).toSummary()
+    }
+
+    suspend fun duplicateProject(path: String, name: String): Result<VideoProjectSummary> = runCatching {
+        CapCraftRuntime.duplicateProject(path, name).toSummary()
+    }
+
+    suspend fun trashProject(path: String): Result<Unit> = runCatching {
+        CapCraftRuntime.trashProject(path)
+    }
+
+    @Composable
+    fun EmbeddedTimelineEditor(
+        projectPath: String,
+        incomingUris: List<Uri>,
+        initialTool: String?,
+        darkTheme: Boolean,
+        onClose: () -> Unit,
+    ) {
+        CapCraftTimelineEditorScreen(
+            projectPath = projectPath,
+            incomingUris = incomingUris,
+            initialTool = initialTool,
+            darkTheme = darkTheme,
+            onClose = onClose,
+        )
+    }
+
+    private fun CapCraftProjectInfo.toSummary(): VideoProjectSummary = VideoProjectSummary(
+        path = path,
+        name = name,
+        width = width,
+        height = height,
+        durationUs = durationUs,
+        modifiedMs = modifiedMs,
+        sizeBytes = sizeBytes,
+        coverPath = coverPath,
+    )
 }

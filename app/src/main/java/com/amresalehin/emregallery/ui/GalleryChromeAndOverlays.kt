@@ -58,7 +58,6 @@ fun BoxScope.GalleryChromeAndOverlays(
     onScrollFilesToTop: () -> Unit = {},
     onNavigateFromDrawer: (Destination) -> Unit,
     onOpenBrowser: () -> Unit,
-    onOpenVideoEditor: () -> Unit = {},
     onCloseBrowser: () -> Unit,
     onBrowserDownloadComplete: (Int) -> Unit,
     onSelectionChange: (Set<String>) -> Unit,
@@ -287,7 +286,6 @@ fun BoxScope.GalleryChromeAndOverlays(
         albumFilter = navState.albumFilter,
         onNavigate = onNavigateFromDrawer,
         onOpenBrowser = onOpenBrowser,
-        onOpenVideoEditor = onOpenVideoEditor,
         onClose = onCloseSidePanel
     )
 

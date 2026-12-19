@@ -155,6 +155,8 @@
 -keep class io.github.artcraftandroid.capcraft.NativeContext { native <methods>; }
 -keep class io.github.artcraftandroid.capcraft.MainActivity { *; }
 -keep class io.github.artcraftandroid.capcraft.CapCraftRuntime { *; }
+-keep class io.github.artcraftandroid.capcraft.CapCraftRuntimeKt { *; }
+-keep class io.github.artcraftandroid.capcraft.CapCraftFileProvider { public <init>(); }
 -keep class io.github.artcraftandroid.capcraft.engine.ExportService { public <init>(); }
 -dontwarn java.awt.**
 -dontwarn io.github.artcraftandroid.capcraft.**

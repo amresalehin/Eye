@@ -66,9 +66,6 @@ fun GalleryApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permissionCheckVersion++
-                if (com.amresalehin.emregallery.capcraft.CapCraftLauncher.consumePendingRefresh()) {
-                    viewModel.refreshMedia(userInitiated = false)
-                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -351,11 +348,6 @@ fun GalleryApp(
                 onScrollFilesToTop = { filesScrollToTopNonce++ },
                 onNavigateFromDrawer = { viewModel.navigation.navigateFromDrawer(it) },
                 onOpenBrowser = { viewModel.navigation.openBrowser() },
-                onOpenVideoEditor = {
-                    if (!com.amresalehin.emregallery.capcraft.CapCraftLauncher.openHub(context)) {
-                        actions.showMessage("Video Editor is not bundled in this build")
-                    }
-                },
                 onCloseBrowser = { viewModel.navigation.closeBrowser() },
                 onBrowserDownloadComplete = { count ->
                     actions.showMessage("Downloaded $count media items to Inbox")
@@ -373,9 +365,7 @@ fun GalleryApp(
                     viewModel.navigation.openImageToolbox(items = selectedImages)
                 },
                 onOpenVideoEditorSelected = { selectedMedia ->
-                    if (!com.amresalehin.emregallery.capcraft.CapCraftLauncher.openMediaBatch(context, selectedMedia)) {
-                        actions.showMessage("Video Editor is not bundled in this build")
-                    }
+                    viewModel.navigation.openVideoEditor(items = selectedMedia)
                 },
                 onRemoveSelectedFromAlbum = if (activeCustomAlbum != null && activeCollectionMediaType == "album") {
                     { uris ->

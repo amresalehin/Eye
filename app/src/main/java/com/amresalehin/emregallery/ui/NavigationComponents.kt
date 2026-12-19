@@ -250,7 +250,6 @@ fun SideNavigationDrawer(
     albumFilter: String?,
     onNavigate: (Destination) -> Unit,
     onOpenBrowser: () -> Unit,
-    onOpenVideoEditor: () -> Unit = {},
     onClose: () -> Unit
 ) {
     AnimatedVisibility(
@@ -347,7 +346,7 @@ fun SideNavigationDrawer(
                             Triple(Destination.MAP, "Map & Places", Icons.Default.Map),
                             Triple(Destination.CONSTELLATION, "Constellation", Icons.Default.AutoAwesome),
                             Triple(Destination.IMAGE_TOOLBOX, "Image Toolbox", Icons.Default.Tune),
-                            Triple(null, "Video Editor", Icons.Default.VideoLibrary)
+                            Triple(Destination.VIDEO_EDITOR, "Video Editor", Icons.Default.VideoLibrary)
                         ),
                         listOf(
                             Triple(Destination.LOCKED_FOLDER, "Locked folder", Icons.Default.Lock),
@@ -376,22 +375,9 @@ fun SideNavigationDrawer(
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                                     .clickable {
-                                        when {
-                                            dest != null -> onNavigate(dest)
-                                            label == "Video Editor" -> {
-                                                onClose()
-                                                onOpenVideoEditor()
-                                            }
-                                            else -> onOpenBrowser()
-                                        }
+                                        if (dest == null) onOpenBrowser() else onNavigate(dest)
                                     }
-                                    .testTag(
-                                        when {
-                                            dest != null -> "side_panel_${dest.name.lowercase()}"
-                                            label == "Video Editor" -> "side_panel_video_editor"
-                                            else -> "side_panel_browser"
-                                        }
-                                    )
+                                    .testTag(if (dest == null) "side_panel_browser" else "side_panel_${dest.name.lowercase()}")
                                     .padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {

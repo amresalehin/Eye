@@ -18,9 +18,19 @@ package io.github.artcraftandroid.capcraft
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.net.Uri
 import android.system.Os
+import androidx.compose.foundation.layout.fillMaxSize
+import io.github.artcraftandroid.capcraft.core.ProjectSummary
+import io.github.artcraftandroid.capcraft.core.createProject as coreCreateProject
+import io.github.artcraftandroid.capcraft.core.deleteProject as coreDeleteProject
+import io.github.artcraftandroid.capcraft.core.duplicateProject as coreDuplicateProject
 import io.github.artcraftandroid.capcraft.core.init
+import io.github.artcraftandroid.capcraft.core.listProjects as coreListProjects
+import io.github.artcraftandroid.capcraft.core.renameProject as coreRenameProject
+import io.github.artcraftandroid.capcraft.core.trashProject as coreTrashProject
 import io.github.artcraftandroid.capcraft.core.trimMemory
+import io.github.artcraftandroid.capcraft.engine.Threads
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -28,9 +38,33 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Plain JVM projection of a native video editor project for the host app UI. */
+data class CapCraftProjectInfo(
+    val path: String,
+    val name: String,
+    val width: Int,
+    val height: Int,
+    val durationUs: Long,
+    val modifiedMs: Long,
+    val sizeBytes: Long,
+    val coverPath: String?,
+)
+
+private fun ProjectSummary.toInfo(): CapCraftProjectInfo = CapCraftProjectInfo(
+    path = path,
+    name = name,
+    width = width.toInt(),
+    height = height.toInt(),
+    durationUs = durationUs,
+    modifiedMs = modifiedMs,
+    sizeBytes = sizeBytes,
+    coverPath = cover,
+)
 
 /**
- * Embedded singleton runtime for CapCraft inside Emre Gallery's single Application process.
+ * Embedded singleton runtime for the video editing engine inside Emre Gallery's process.
  */
 object CapCraftRuntime {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -62,6 +96,39 @@ object CapCraftRuntime {
         }
     }
 
+    suspend fun ensureReady(application: Application): Result<Unit> = engine(application).await()
+
+    suspend fun listProjects(): List<CapCraftProjectInfo> = withContext(Threads.commands) {
+        coreListProjects().map { it.toInfo() }
+    }
+
+    suspend fun createProject(
+        name: String,
+        width: Int = 1080,
+        height: Int = 1920,
+        fps: Int = 30,
+    ): CapCraftProjectInfo = withContext(Threads.commands) {
+        coreCreateProject(name, width.toUInt(), height.toUInt(), fps.toUInt()).toInfo()
+    }
+
+    suspend fun renameProject(path: String, name: String): CapCraftProjectInfo =
+        withContext(Threads.commands) {
+            coreRenameProject(path, name).toInfo()
+        }
+
+    suspend fun duplicateProject(path: String, name: String): CapCraftProjectInfo =
+        withContext(Threads.commands) {
+            coreDuplicateProject(path, name).toInfo()
+        }
+
+    suspend fun trashProject(path: String) = withContext(Threads.commands) {
+        coreTrashProject(path)
+    }
+
+    suspend fun deleteProject(path: String) = withContext(Threads.commands) {
+        coreDeleteProject(path)
+    }
+
     fun onTrimMemory(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && engineLoaded) {
             scope.launch { runCatching { trimMemory() } }
@@ -71,6 +138,136 @@ object CapCraftRuntime {
 
 /** Dedicated FileProvider subclass so it merges cleanly alongside the host app's FileProvider. */
 class CapCraftFileProvider : androidx.core.content.FileProvider()
+
+/**
+ * Monochrome-themed timeline editor embedded directly inside Emre Gallery's Compose hierarchy.
+ * The host app provides its own native monochrome hub; this composable renders only the
+ * timeline editor and its media picker overlay.
+ */
+@androidx.compose.runtime.Composable
+fun CapCraftTimelineEditorScreen(
+    projectPath: String,
+    incomingUris: List<Uri> = emptyList(),
+    initialTool: String? = null,
+    darkTheme: Boolean = true,
+    onClose: () -> Unit,
+) {
+    io.github.artcraftandroid.capcraft.ui.CapCraftTheme(darkTheme = darkTheme) {
+        androidx.compose.foundation.layout.Box(
+            androidx.compose.ui.Modifier.fillMaxSize()
+        ) {
+            io.github.artcraftandroid.capcraft.ui.editor.EditorScreen(
+                path = projectPath,
+                incoming = incomingUris,
+                then = initialTool,
+                close = onClose,
+            )
+            io.github.artcraftandroid.capcraft.ui.common.MediaPickerHost()
+        }
+    }
+}
+"""
+
+
+CAPCRAFT_THEME_KT = """\
+package io.github.artcraftandroid.capcraft.ui
+
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+
+/** Syncs the embedded video editor with Emre Gallery's Light / Dark / System theme setting. */
+val LocalCapCraftDarkTheme = staticCompositionLocalOf { true }
+
+/**
+ * Strictly monochrome palette matching Emre Gallery's neutral design system
+ * (whites, grays, and near-blacks; zero cyan/blue decoration).
+ */
+object Palette {
+    val Black = Color(0xFF101010)
+    val Chrome = Color(0xFF141414)
+    val Panel = Color(0xFF171717)
+    val Card = Color(0xFF1E1E1E)
+    val CardPressed = Color(0xFF262626)
+    val Divider = Color(0xFF2F2F2F)
+    val Accent = Color(0xFFEEEEEE)
+    val OnAccent = Color(0xFF161616)
+    val EditorTop = Color(0xFF101010)
+    val Timeline = Color(0xFF171717)
+    val DockSelected = Color(0xFF262626)
+    val DockBack = Color(0xFF343434)
+    val DockText = Color(0xFFD4D4D4)
+    val Chip = Color(0xFF262626)
+    val HintRow = Color(0xFF1E1E1E)
+    val HintIcon = Color(0xFF808080)
+    val Text = Color(0xFFEDEDED)
+    val TextSecondary = Color(0xFFA8A8A8)
+    val TextTertiary = Color(0xFF707070)
+    val Disabled = Color(0xFF4D4D4D)
+    /** Timeline clip rows rendered in distinct monochrome luminance steps. */
+    val TextClip = Color(0xFF3D3D3D)
+    val CaptionClip = Color(0xFF4A4A4A)
+    val EffectClip = Color(0xFF353535)
+    val FilterClip = Color(0xFF444444)
+    val StickerClip = Color(0xFF525252)
+    val AudioClip = Color(0xFF2B2B2B)
+    val Beat = Color(0xFFEDEDED)
+    val AudioWave = Color(0xFFBDBDBD)
+    val OverlayClip = Color(0xFF303030)
+    val Danger = Color(0xFFD94A4A)
+}
+
+object Type {
+    val Title = TextStyle(color = Palette.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    val Body = TextStyle(color = Palette.Text, fontSize = 14.sp)
+    val BodyStrong = TextStyle(color = Palette.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    val Small = TextStyle(color = Palette.TextSecondary, fontSize = 12.sp)
+    val Tiny = TextStyle(color = Palette.TextSecondary, fontSize = 10.sp)
+    val DockLabel = TextStyle(color = Palette.Text, fontSize = 10.sp)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CapCraftTheme(
+    darkTheme: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val scheme = if (darkTheme) {
+        darkColorScheme(
+            primary = Palette.Accent,
+            onPrimary = Palette.OnAccent,
+            background = Palette.Black,
+            surface = Palette.Panel,
+            onSurface = Palette.Text,
+            onBackground = Palette.Text,
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFF202020),
+            onPrimary = Color(0xFFFFFFFF),
+            background = Color(0xFFFFFFFF),
+            surface = Color(0xFFF6F6F6),
+            onSurface = Color(0xFF141414),
+            onBackground = Color(0xFF141414),
+        )
+    }
+    MaterialTheme(colorScheme = scheme) {
+        CompositionLocalProvider(
+            LocalRippleConfiguration provides null,
+            LocalCapCraftDarkTheme provides darkTheme,
+            content = content,
+        )
+    }
+}
 """
 
 
@@ -83,15 +280,6 @@ LIBRARY_MANIFEST_XML = """\
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 
     <application>
-        <activity
-            android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:screenOrientation="portrait"
-            android:theme="@style/Theme.CapCraft"
-            android:windowSoftInputMode="adjustResize" />
-
         <provider
             android:name=".CapCraftFileProvider"
             android:authorities="${applicationId}.capcraft.files"
@@ -130,6 +318,7 @@ PROGUARD_RULES = """\
 -keep class io.github.artcraftandroid.capcraft.NativeContext { native <methods>; }
 -keep class io.github.artcraftandroid.capcraft.MainActivity { *; }
 -keep class io.github.artcraftandroid.capcraft.CapCraftRuntime { *; }
+-keep class io.github.artcraftandroid.capcraft.CapCraftRuntimeKt { *; }
 -keep class io.github.artcraftandroid.capcraft.CapCraftFileProvider { public <init>(); }
 -keep class io.github.artcraftandroid.capcraft.engine.ExportService { public <init>(); }
 -dontwarn java.awt.**
@@ -595,27 +784,28 @@ def patch_kotlin_sources(android_dir: Path) -> None:
     )
     home_kt.write_text(home_text, encoding="utf-8")
 
-    # 4. Patch ExportService.kt notification PendingIntent to return to CapCraft's MainActivity
-    export_svc = pkg_dir / "engine" / "ExportService.kt"
-    svc_text = export_svc.read_text(encoding="utf-8")
-    old_opening = (
-        "        private fun opening(context: Context): PendingIntent? {\n"
-        "            val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null\n"
-        "            launch.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED\n"
-        "            return PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)\n"
-        "        }"
+    # 4. Neutralize HomeScreen.kt enableEdgeToEdge overrides so host app's transparent system bars stay intact
+    home_text = home_kt.read_text(encoding="utf-8")
+    home_text = re.sub(
+        r"    DisposableEffect\(activity, overPicture, dark\) \{[\s\S]*?\n    \}\n",
+        "    // System bars are managed by the host Emre Gallery MainActivity.\n",
+        home_text,
+        count=1,
     )
-    new_opening = (
-        "        private fun opening(context: Context): PendingIntent? {\n"
-        "            val launch = Intent(context, io.github.artcraftandroid.capcraft.MainActivity::class.java).apply {\n"
-        "                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP\n"
-        "            }\n"
-        "            return PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)\n"
-        "        }"
-    )
-    if old_opening in svc_text:
-        svc_text = svc_text.replace(old_opening, new_opening)
-    export_svc.write_text(svc_text, encoding="utf-8")
+    home_kt.write_text(home_text, encoding="utf-8")
+
+    # 4b. Replace ui/Theme.kt with Emre Gallery's strictly monochrome palette & zero-ripple theme
+    (pkg_dir / "ui" / "Theme.kt").write_text(CAPCRAFT_THEME_KT, encoding="utf-8")
+
+    # 4c. Neutralize user-facing third-party branding strings in MediaPicker.kt
+    picker_kt = pkg_dir / "ui" / "common" / "MediaPicker.kt"
+    if picker_kt.is_file():
+        picker_text = picker_kt.read_text(encoding="utf-8")
+        picker_text = picker_text.replace(
+            "CapCraft can see only the photos and videos you chose",
+            "Video Editor can see only the photos and videos you chose",
+        )
+        picker_kt.write_text(picker_text, encoding="utf-8")
 
     # 5. Patch ExportScreen.kt: export under EmreGallery + API 26-28 compatibility fallback
     export_screen = pkg_dir / "ui" / "export" / "ExportScreen.kt"
@@ -623,6 +813,7 @@ def patch_kotlin_sources(android_dir: Path) -> None:
     exp_text = exp_text.replace('Environment.DIRECTORY_PICTURES + "/CapCraft"', 'Environment.DIRECTORY_PICTURES + "/EmreGallery"')
     exp_text = exp_text.replace('Environment.DIRECTORY_MOVIES + "/CapCraft"', 'Environment.DIRECTORY_MOVIES + "/EmreGallery"')
     exp_text = exp_text.replace('"CapCraft_"', '"EmreVideo_"')
+    exp_text = exp_text.replace("You can leave CapCraft while the video saves", "You can leave Emre Gallery while the video saves")
     if "Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q" not in exp_text:
         if "import android.os.Build" not in exp_text:
             exp_text = exp_text.replace(

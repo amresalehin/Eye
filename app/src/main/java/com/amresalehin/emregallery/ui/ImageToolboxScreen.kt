@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -62,6 +63,8 @@ import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,6 +88,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -124,6 +129,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import kotlin.math.max
 
 private enum class StudioSubTab(val label: String) {
     CROP("Crop"),
@@ -1177,19 +1183,78 @@ fun ImageToolboxScreen(
 @Composable
 private fun BitmapPreviewCard(bitmap: Bitmap) {
     val img = remember(bitmap) { bitmap.asImageBitmap() }
+    var showFullScreen by remember(bitmap) { mutableStateOf(false) }
+    var scale by remember(bitmap) { mutableFloatStateOf(1f) }
+    var offsetX by remember(bitmap) { mutableFloatStateOf(0f) }
+    var offsetY by remember(bitmap) { mutableFloatStateOf(0f) }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .pointerInput(bitmap) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    val next = (scale * zoom).coerceIn(1f, 6f)
+                    scale = next
+                    offsetX = if (next == 1f) 0f else offsetX + pan.x
+                    offsetY = if (next == 1f) 0f else offsetY + pan.y
+                }
+            }
+            .clickable { showFullScreen = true },
         contentAlignment = Alignment.Center
     ) {
         Image(
             bitmap = img,
-            contentDescription = "Preview",
+            contentDescription = "Preview. Pinch to zoom; tap to open full screen.",
             contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationX = offsetX
+                translationY = offsetY
+            }
         )
+        if (showFullScreen) {
+            Dialog(
+                onDismissRequest = { showFullScreen = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                var fullScale by remember(bitmap) { mutableFloatStateOf(1f) }
+                var fullX by remember(bitmap) { mutableFloatStateOf(0f) }
+                var fullY by remember(bitmap) { mutableFloatStateOf(0f) }
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black)
+                        .pointerInput(bitmap) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val next = (fullScale * zoom).coerceIn(1f, 8f)
+                                fullScale = next
+                                fullX = if (next == 1f) 0f else fullX + pan.x
+                                fullY = if (next == 1f) 0f else fullY + pan.y
+                            }
+                        }
+                        .clickable { showFullScreen = false },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        bitmap = img,
+                        contentDescription = "Full-screen image preview",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = fullScale
+                            scaleY = fullScale
+                            translationX = fullX
+                            translationY = fullY
+                        }
+                    )
+                    IconButton(
+                        onClick = { showFullScreen = false },
+                        modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Close full-screen preview", tint = Color.White)
+                    }
+                }
+            }
+        }
         Surface(
             shape = CircleShape,
             color = Color.Black.copy(alpha = 0.62f),

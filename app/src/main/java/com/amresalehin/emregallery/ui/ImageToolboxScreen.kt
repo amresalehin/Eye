@@ -142,6 +142,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.max
 
 private enum class StudioSubTab(val label: String) {
@@ -402,6 +405,7 @@ fun ImageToolboxScreen(
         val first = selectedItems.firstOrNull()
         val decodedFirst = first?.let { ImageToolboxEngine.decodeBitmap(context, it.uri, maxEdgePx = 1280) }
         val oldFirst = primarySourceBitmap
+        renderedPreviewTransform = TransformState()
         primarySourceBitmap = decodedFirst
         oldFirst?.recycle()
 
@@ -1419,12 +1423,18 @@ fun ImageToolboxScreen(
 }
 
 @Composable
-private fun BitmapPreviewCard(bitmap: Bitmap) {
+private fun BitmapPreviewCard(
+    bitmap: Bitmap,
+    rotationDegrees: Float = 0f,
+    flipHorizontal: Boolean = false,
+    flipVertical: Boolean = false
+) {
     val img = remember(bitmap) { bitmap.asImageBitmap() }
     var scale by remember(bitmap) { mutableFloatStateOf(1f) }
     var offsetX by remember(bitmap) { mutableFloatStateOf(0f) }
     var offsetY by remember(bitmap) { mutableFloatStateOf(0f) }
-    Box(
+    val aspect = bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(bitmap) {
@@ -1437,16 +1447,32 @@ private fun BitmapPreviewCard(bitmap: Bitmap) {
             },
         contentAlignment = Alignment.Center
     ) {
+        // Size the unrotated image so its rotated bounds remain inside the canvas.
+        // rotation/flip are graphics-layer properties and do not wait for bitmap rendering.
+        val radians = Math.toRadians(rotationDegrees.toDouble())
+        val cosAngle = abs(cos(radians)).toFloat()
+        val sinAngle = abs(sin(radians)).toFloat()
+        val fittedHeight = minOf(
+            maxHeight.value / (sinAngle * aspect + cosAngle).coerceAtLeast(0.001f),
+            maxWidth.value / (cosAngle * aspect + sinAngle).coerceAtLeast(0.001f)
+        ).coerceAtLeast(1f).dp
+        val fittedWidth = fittedHeight * aspect
+
         Image(
             bitmap = img,
             contentDescription = "Image preview. Pinch to zoom.",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offsetX
-                translationY = offsetY
-            }
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier
+                .width(fittedWidth)
+                .height(fittedHeight)
+                .graphicsLayer {
+                    rotationZ = rotationDegrees
+                    scaleX = scale * if (flipHorizontal) -1f else 1f
+                    scaleY = scale * if (flipVertical) -1f else 1f
+                    translationX = offsetX
+                    translationY = offsetY
+                    clip = false
+                }
         )
         Surface(
             shape = CircleShape,
@@ -1456,7 +1482,7 @@ private fun BitmapPreviewCard(bitmap: Bitmap) {
                 .padding(10.dp)
         ) {
             Text(
-                text = "${bitmap.width} × ${bitmap.height}",
+                text = if (abs(rotationDegrees % 180f) > 0.5f) "${bitmap.height} × ${bitmap.width}" else "${bitmap.width} × ${bitmap.height}",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)

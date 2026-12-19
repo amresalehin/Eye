@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TextFields
@@ -110,6 +111,7 @@ import com.amresalehin.emregallery.imagetoolbox.ImageAdjustments
 import com.amresalehin.emregallery.imagetoolbox.ImageFilterPreset
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxCategory
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxEngine
+import com.amresalehin.emregallery.imagetoolbox.ImageToolboxDraftStore
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxRequest
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxTool
 import com.amresalehin.emregallery.imagetoolbox.MarkupStroke
@@ -255,6 +257,53 @@ fun ImageToolboxScreen(
         redoStack.clear()
         snapshot = StudioEditSnapshot()
         showOriginalCompare = false
+    }
+
+    fun saveEditorDraft() {
+        val source = selectedItems.singleOrNull()
+        if (source == null || activeTool != ImageToolboxTool.SINGLE_EDIT) {
+            onShowMessage("Draft saving is available for a single-image Studio edit")
+            return
+        }
+        runCatching {
+            ImageToolboxDraftStore.save(
+                context,
+                ImageToolboxDraftStore.Draft(
+                    sourceUri = source.uri,
+                    sourceName = source.name,
+                    snapshot = snapshot,
+                    undo = undoStack.toList(),
+                    redo = redoStack.toList(),
+                    resize = resizeOptions,
+                    activeTool = (activeTool ?: ImageToolboxTool.SINGLE_EDIT).name,
+                    studioTab = studioSubTab.name,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }.onSuccess {
+            onShowMessage("Draft saved. You can reopen this image to continue editing.")
+        }.onFailure {
+            onShowMessage("Could not save draft: ${it.message ?: "storage error"}")
+        }
+    }
+
+    // Restore the most recent saved session for this source image when it is reopened.
+    LaunchedEffect(selectedItems.singleOrNull()?.uri) {
+        val source = selectedItems.singleOrNull() ?: return@LaunchedEffect
+        val draft = withContext(Dispatchers.IO) { ImageToolboxDraftStore.load(context, source.uri) }
+            ?: return@LaunchedEffect
+        snapshot = draft.snapshot
+        undoStack.clear()
+        undoStack.addAll(draft.undo.takeLast(25))
+        redoStack.clear()
+        redoStack.addAll(draft.redo.takeLast(25))
+        resizeOptions = draft.resize
+        activeTool = runCatching { ImageToolboxTool.valueOf(draft.activeTool) }
+            .getOrDefault(ImageToolboxTool.SINGLE_EDIT)
+        studioSubTab = runCatching { StudioSubTab.valueOf(draft.studioTab) }
+            .getOrDefault(StudioSubTab.FILTERS)
+        showOriginalCompare = false
+        onShowMessage("Restored saved editing draft")
     }
 
     // Recycle decoded bitmaps on dispose
@@ -1086,6 +1135,19 @@ fun ImageToolboxScreen(
                                         imageVector = Icons.Default.Delete,
                                         contentDescription = "Clear selected images",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                            if (activeTool == ImageToolboxTool.SINGLE_EDIT && selectedItems.size == 1) {
+                                IconButton(
+                                    onClick = ::saveEditorDraft,
+                                    modifier = Modifier.size(36.dp).testTag("image_toolbox_save_draft_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Save,
+                                        contentDescription = "Save editing draft",
+                                        tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }

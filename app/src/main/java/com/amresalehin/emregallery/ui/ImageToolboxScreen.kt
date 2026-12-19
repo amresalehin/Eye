@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
@@ -587,9 +588,9 @@ fun ImageToolboxScreen(
                                         bitmap = bmp,
                                         cropRect = snapshot.transform.cropRect,
                                         onCropChange = { newRect ->
-                                            snapshot = snapshot.copy(
+                                            pushSnapshot(snapshot.copy(
                                                 transform = snapshot.transform.copy(cropRect = newRect)
-                                            )
+                                            ))
                                         }
                                     )
                                 } else {
@@ -684,9 +685,9 @@ fun ImageToolboxScreen(
                                                 bitmap = primarySourceBitmap!!,
                                                 cropRect = snapshot.transform.cropRect,
                                                 onCropChange = { newRect ->
-                                                    snapshot = snapshot.copy(
+                                                    pushSnapshot(snapshot.copy(
                                                         transform = snapshot.transform.copy(cropRect = newRect)
-                                                    )
+                                                    ))
                                                 }
                                             )
                                         } else if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DRAW) {
@@ -781,7 +782,7 @@ fun ImageToolboxScreen(
                                 FiltersAndAdjustControls(
                                     adjustments = snapshot.adjustments,
                                     showFiltersFirst = activeTool == ImageToolboxTool.FILTERS_ADJUST || studioSubTab == StudioSubTab.FILTERS,
-                                    onChange = { nextAdj -> snapshot = snapshot.copy(adjustments = nextAdj) },
+                                    onChange = { nextAdj -> pushSnapshot(snapshot.copy(adjustments = nextAdj)) },
                                     onCommit = { nextAdj -> pushSnapshot(snapshot.copy(adjustments = nextAdj)) }
                                 )
                             }
@@ -804,7 +805,7 @@ fun ImageToolboxScreen(
                                 (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.WATERMARK) -> {
                                 WatermarkControls(
                                     watermark = snapshot.watermark,
-                                    onChange = { wm -> snapshot = snapshot.copy(watermark = wm) }
+                                    onChange = { wm -> pushSnapshot(snapshot.copy(watermark = wm)) }
                                 )
                             }
 
@@ -1102,7 +1103,7 @@ fun ImageToolboxScreen(
                                     )
                                 }
                             }
-                            if (undoStack.isNotEmpty() || snapshot.hasChanges) {
+                            if (undoStack.isNotEmpty() || redoStack.isNotEmpty() || snapshot.hasChanges) {
                                 IconButton(
                                     onClick = ::performUndo,
                                     enabled = undoStack.isNotEmpty(),
@@ -1112,6 +1113,18 @@ fun ImageToolboxScreen(
                                         imageVector = Icons.Default.RestartAlt,
                                         contentDescription = "Undo",
                                         tint = if (undoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = ::performRedo,
+                                    enabled = redoStack.isNotEmpty(),
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Redo,
+                                        contentDescription = "Redo",
+                                        tint = if (redoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }

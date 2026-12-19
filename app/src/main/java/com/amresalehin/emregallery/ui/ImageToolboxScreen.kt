@@ -53,6 +53,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterCenterFocus
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -142,7 +144,7 @@ private enum class StudioSubTab(val label: String) {
     ADJUST("Adjust"),
     DRAW("Draw"),
     WATERMARK("Watermark"),
-    EXPORT("Export")
+    HISTORY("History")
 }
 
 @Composable
@@ -356,7 +358,7 @@ fun ImageToolboxScreen(
 
         val isResizePreview = activeTool == ImageToolboxTool.RESIZE_COMPRESS ||
             activeTool == ImageToolboxTool.WEIGHT_RESIZE ||
-            (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.EXPORT)
+            false
 
         val rendered = withContext(Dispatchers.Default) {
             val edited = ImageToolboxEngine.renderStudioSnapshot(src, snapshot)
@@ -861,6 +863,28 @@ fun ImageToolboxScreen(
                                     watermark = snapshot.watermark,
                                     onChange = { wm -> pushSnapshot(snapshot.copy(watermark = wm)) }
                                 )
+                            }
+
+                            activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.HISTORY -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text("Edit History", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "${undoStack.size} previous ${if (undoStack.size == 1) "step" else "steps"} · ${redoStack.size} redo ${if (redoStack.size == 1) "step" else "steps"}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                        ToolboxPillChip(label = "Undo", selected = false, icon = Icons.AutoMirrored.Filled.Undo, onClick = ::performUndo, modifier = Modifier.weight(1f))
+                                        ToolboxPillChip(label = "Redo", selected = false, icon = Icons.AutoMirrored.Filled.Redo, onClick = ::performRedo, modifier = Modifier.weight(1f))
+                                    }
+                                    if (undoStack.isEmpty() && redoStack.isEmpty()) {
+                                        Text("Your editing actions will appear here. Make an edit to start the history.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    } else {
+                                        Text("Current version", fontWeight = FontWeight.SemiBold)
+                                        Text("The canvas shows this version. Undo and Redo move between saved editing states.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    ToolboxPillChip(label = "Reset all edits", selected = false, icon = Icons.Default.RestartAlt, onClick = ::resetEdits, modifier = Modifier.fillMaxWidth())
+                                }
                             }
 
                             activeTool == ImageToolboxTool.RESIZE_COMPRESS ||
@@ -1993,5 +2017,5 @@ private fun iconForStudioSubTab(tab: StudioSubTab): ImageVector = when (tab) {
     StudioSubTab.ADJUST -> Icons.Default.Tune
     StudioSubTab.DRAW -> Icons.Default.Edit
     StudioSubTab.WATERMARK -> Icons.Default.TextFields
-    StudioSubTab.EXPORT -> Icons.Default.Download
+    StudioSubTab.HISTORY -> Icons.Default.History
 }

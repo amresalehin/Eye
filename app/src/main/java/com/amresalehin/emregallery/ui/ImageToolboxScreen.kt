@@ -63,7 +63,6 @@ import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,7 +71,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -145,21 +143,6 @@ private enum class StudioSubTab(val label: String) {
 }
 
 @Composable
-private fun SaveEditSelectionRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
 private val MARKUP_SWATCHES = listOf(
     0xFFFFFFFF.toInt(),
     0xFF111111.toInt(),
@@ -240,12 +223,6 @@ fun ImageToolboxScreen(
     var renderedPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var collagePreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isSaving by remember { mutableStateOf(false) }
-    var showSaveReviewDialog by remember { mutableStateOf(false) }
-    var includeTransformEdit by remember { mutableStateOf(true) }
-    var includeToneEdit by remember { mutableStateOf(true) }
-    var includeMarkupEdit by remember { mutableStateOf(true) }
-    var includeWatermarkEdit by remember { mutableStateOf(true) }
-    var includeResizeEdit by remember { mutableStateOf(true) }
     var batchProgress by remember { mutableStateOf<BatchEditProgress?>(null) }
     var previewAreaFraction by remember(request) { mutableFloatStateOf(0.60f) }
     var workspaceHeightPx by remember { mutableFloatStateOf(1f) }
@@ -318,11 +295,7 @@ fun ImageToolboxScreen(
 
     // Keep the workspace preview synchronized with every edit and resize option.
     // Rendering is isolated from the UI thread and cancelled when newer state arrives.
-    LaunchedEffect(
-        primarySourceBitmap, snapshot, activeTool, studioSubTab, resizeOptions,
-        showSaveReviewDialog, includeTransformEdit, includeToneEdit,
-        includeMarkupEdit, includeWatermarkEdit, includeResizeEdit
-    ) {
+    LaunchedEffect(primarySourceBitmap, snapshot, activeTool, studioSubTab, resizeOptions) {
         val src = primarySourceBitmap
         if (src == null) {
             val old = renderedPreviewBitmap
@@ -331,17 +304,6 @@ fun ImageToolboxScreen(
             return@LaunchedEffect
         }
 
-        val previewSnapshot = if (showSaveReviewDialog) {
-            snapshot.copy(
-                transform = if (includeTransformEdit) snapshot.transform else StudioEditSnapshot().transform,
-                adjustments = if (includeToneEdit) snapshot.adjustments else StudioEditSnapshot().adjustments,
-                strokes = if (includeMarkupEdit) snapshot.strokes else emptyList(),
-                watermark = if (includeWatermarkEdit) snapshot.watermark else StudioEditSnapshot().watermark
-            )
-        } else snapshot
-        val previewResizeOptions = if (showSaveReviewDialog && !includeResizeEdit) {
-            resizeOptions.copy(mode = ResizeMode.KEEP_SIZE)
-        } else resizeOptions
         val isResizePreview = activeTool == ImageToolboxTool.RESIZE_COMPRESS ||
             activeTool == ImageToolboxTool.WEIGHT_RESIZE ||
             (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.EXPORT)
@@ -351,7 +313,7 @@ fun ImageToolboxScreen(
                 val (targetWidth, targetHeight) = ImageToolboxEngine.computeTargetDimensions(
                     src.width,
                     src.height,
-                    previewResizeOptions
+                    resizeOptions
                 )
                 // Preview resolution is capped to avoid allocating huge bitmaps for large exports.
                 val scale = minOf(1f, 1280f / maxOf(targetWidth, targetHeight).toFloat())
@@ -363,7 +325,7 @@ fun ImageToolboxScreen(
                     Bitmap.createScaledBitmap(src, previewWidth, previewHeight, true)
                 }
             } else {
-                ImageToolboxEngine.renderStudioSnapshot(src, previewSnapshot)
+                ImageToolboxEngine.renderStudioSnapshot(src, snapshot)
             }
         }
 
@@ -431,10 +393,7 @@ fun ImageToolboxScreen(
         onShowMessage("Copied $label")
     }
 
-    fun triggerSaveAction(
-        exportSnapshot: StudioEditSnapshot = snapshot,
-        exportResizeOptions: ResizeConvertOptions = resizeOptions
-    ) {
+    fun triggerSaveAction() {
         val tool = activeTool ?: return
         if (isSaving) return
         scope.launch {
@@ -497,8 +456,8 @@ fun ImageToolboxScreen(
                         ImageToolboxEngine.runBatchEdit(
                             context = context,
                             items = selectedItems,
-                            snapshot = exportSnapshot,
-                            resizeOptions = exportResizeOptions,
+                            snapshot = snapshot,
+                            resizeOptions = resizeOptions,
                             onProgress = { batchProgress = it }
                         )
                     }
@@ -1193,27 +1152,7 @@ fun ImageToolboxScreen(
                                     label = if (selectedItems.size > 1 && activeTool != ImageToolboxTool.COLLAGE_STITCH && activeTool != ImageToolboxTool.PDF_EXPORT) "Run (${selectedItems.size})" else "Save",
                                     selected = true,
                                     icon = Icons.Default.Check,
-                                    onClick = {
-                                        val reviewable = activeTool in setOf(
-                                            ImageToolboxTool.SINGLE_EDIT,
-                                            ImageToolboxTool.CROP_ROTATE,
-                                            ImageToolboxTool.FILTERS_ADJUST,
-                                            ImageToolboxTool.DRAW_MARKUP,
-                                            ImageToolboxTool.WATERMARK,
-                                            ImageToolboxTool.RESIZE_COMPRESS,
-                                            ImageToolboxTool.WEIGHT_RESIZE
-                                        )
-                                        if (reviewable) {
-                                            includeTransformEdit = !snapshot.transform.isIdentity
-                                            includeToneEdit = !snapshot.adjustments.isIdentity
-                                            includeMarkupEdit = snapshot.strokes.isNotEmpty()
-                                            includeWatermarkEdit = snapshot.watermark.isActive
-                                            includeResizeEdit = resizeOptions.mode != ResizeMode.KEEP_SIZE
-                                            showSaveReviewDialog = true
-                                        } else {
-                                            triggerSaveAction()
-                                        }
-                                    },
+                                    onClick = { triggerSaveAction() },
                                     modifier = Modifier.testTag("image_toolbox_save_button")
                                 )
                             }
@@ -1221,61 +1160,6 @@ fun ImageToolboxScreen(
                     }
                 }
             }
-        }
-
-        if (showSaveReviewDialog) {
-            val hasTransform = !snapshot.transform.isIdentity
-            val hasTone = !snapshot.adjustments.isIdentity
-            val hasMarkup = snapshot.strokes.isNotEmpty()
-            val hasWatermark = snapshot.watermark.isActive
-            val hasResize = resizeOptions.mode != ResizeMode.KEEP_SIZE
-
-            AlertDialog(
-                onDismissRequest = { if (!isSaving) showSaveReviewDialog = false },
-                title = { Text("Choose edits to save") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            "Select which changes should be included in the exported image.",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        if (hasTransform) SaveEditSelectionRow("Crop & transform", includeTransformEdit) { includeTransformEdit = it }
-                        if (hasTone) SaveEditSelectionRow("Filters & adjustments", includeToneEdit) { includeToneEdit = it }
-                        if (hasMarkup) SaveEditSelectionRow("Drawing & markup", includeMarkupEdit) { includeMarkupEdit = it }
-                        if (hasWatermark) SaveEditSelectionRow("Watermark", includeWatermarkEdit) { includeWatermarkEdit = it }
-                        if (hasResize) SaveEditSelectionRow("Resize dimensions", includeResizeEdit) { includeResizeEdit }
-                        if (!hasTransform && !hasTone && !hasMarkup && !hasWatermark && !hasResize) {
-                            Text("No optional edits are active. The image will be exported with the selected format and quality.")
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = !isSaving,
-                        onClick = {
-                            val selectedSnapshot = snapshot.copy(
-                                transform = if (includeTransformEdit) snapshot.transform else StudioEditSnapshot().transform,
-                                adjustments = if (includeToneEdit) snapshot.adjustments else StudioEditSnapshot().adjustments,
-                                strokes = if (includeMarkupEdit) snapshot.strokes else emptyList(),
-                                watermark = if (includeWatermarkEdit) snapshot.watermark else StudioEditSnapshot().watermark
-                            )
-                            val selectedResizeOptions = if (includeResizeEdit) {
-                                resizeOptions
-                            } else {
-                                resizeOptions.copy(mode = ResizeMode.KEEP_SIZE)
-                            }
-                            showSaveReviewDialog = false
-                            triggerSaveAction(selectedSnapshot, selectedResizeOptions)
-                        }
-                    ) { Text("Export") }
-                },
-                dismissButton = {
-                    TextButton(
-                        enabled = !isSaving,
-                        onClick = { showSaveReviewDialog = false }
-                    ) { Text("Cancel") }
-                }
-            )
         }
 
         // Standard editor-style Floating Bottom Navigation Bar (Adobe / Picsart tool & option dock)

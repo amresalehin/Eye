@@ -264,6 +264,7 @@ fun ImageToolboxScreen(
     val redoStack = remember { mutableStateListOf<StudioEditSnapshot>() }
     val historyEvents = remember { mutableStateListOf<StudioHistoryEvent>() }
     val historyId = remember { mutableLongStateOf(0L) }
+    var allowHistoryCoalescing by remember { mutableStateOf(false) }
     var studioSubTab by remember { mutableStateOf(StudioSubTab.FILTERS) }
     var showOriginalCompare by remember { mutableStateOf(false) }
 
@@ -314,7 +315,8 @@ fun ImageToolboxScreen(
         }
 
         val previousEvent = historyEvents.lastOrNull()
-        val coalesceWithPrevious = previousEvent != null &&
+        val coalesceWithPrevious = allowHistoryCoalescing &&
+            previousEvent != null &&
             previousEvent.label == actionLabel &&
             now - previousEvent.createdAt <= 650L
 
@@ -340,10 +342,12 @@ fun ImageToolboxScreen(
         }
         redoStack.clear()
         snapshot = next
+        allowHistoryCoalescing = true
     }
 
     fun performUndo() {
         if (undoStack.isNotEmpty()) {
+            allowHistoryCoalescing = false
             redoStack += snapshot
             snapshot = undoStack.removeAt(undoStack.lastIndex)
         }
@@ -351,6 +355,7 @@ fun ImageToolboxScreen(
 
     fun performRedo() {
         if (redoStack.isNotEmpty()) {
+            allowHistoryCoalescing = false
             undoStack += snapshot
             snapshot = redoStack.removeAt(redoStack.lastIndex)
         }
@@ -360,6 +365,7 @@ fun ImageToolboxScreen(
         undoStack.clear()
         redoStack.clear()
         historyEvents.clear()
+        allowHistoryCoalescing = false
         snapshot = StudioEditSnapshot()
         showOriginalCompare = false
     }
@@ -368,11 +374,13 @@ fun ImageToolboxScreen(
         undoStack.clear()
         redoStack.clear()
         historyEvents.clear()
+        allowHistoryCoalescing = false
     }
 
     fun undoHistoryEntry(eventIndex: Int) {
         val appliedCount = undoStack.size
         if (eventIndex !in 0 until appliedCount) return
+        allowHistoryCoalescing = false
         // State sequence = prior states, current state, then redo states in forward order.
         val states = undoStack.toList() + listOf(snapshot) + redoStack.asReversed()
         snapshot = states[eventIndex]
@@ -422,6 +430,7 @@ fun ImageToolboxScreen(
         redoStack.clear()
         redoStack.addAll(draft.redo.takeLast(25))
         historyEvents.clear()
+        allowHistoryCoalescing = false
         val historyStates = undoStack.toList() + listOf(snapshot) + redoStack.asReversed()
         for (index in 0 until (historyStates.size - 1).coerceAtLeast(0)) {
             val meta = draft.history.getOrNull(index)

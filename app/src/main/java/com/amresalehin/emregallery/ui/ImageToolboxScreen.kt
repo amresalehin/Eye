@@ -1,0 +1,1714 @@
+package com.amresalehin.emregallery.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoAwesomeMosaic
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FilterCenterFocus
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.imagetoolbox.BatchEditProgress
+import com.amresalehin.emregallery.imagetoolbox.CropAspectRatio
+import com.amresalehin.emregallery.imagetoolbox.ImageAdjustments
+import com.amresalehin.emregallery.imagetoolbox.ImageFilterPreset
+import com.amresalehin.emregallery.imagetoolbox.ImageToolboxCategory
+import com.amresalehin.emregallery.imagetoolbox.ImageToolboxEngine
+import com.amresalehin.emregallery.imagetoolbox.ImageToolboxRequest
+import com.amresalehin.emregallery.imagetoolbox.ImageToolboxTool
+import com.amresalehin.emregallery.imagetoolbox.MarkupStroke
+import com.amresalehin.emregallery.imagetoolbox.MarkupToolType
+import com.amresalehin.emregallery.imagetoolbox.NormalizedCropRect
+import com.amresalehin.emregallery.imagetoolbox.NormalizedPoint
+import com.amresalehin.emregallery.imagetoolbox.OutputImageFormat
+import com.amresalehin.emregallery.imagetoolbox.PaletteColorSwatch
+import com.amresalehin.emregallery.imagetoolbox.PdfPageSizing
+import com.amresalehin.emregallery.imagetoolbox.ResizeConvertOptions
+import com.amresalehin.emregallery.imagetoolbox.ResizeMode
+import com.amresalehin.emregallery.imagetoolbox.StitchCollageLayout
+import com.amresalehin.emregallery.imagetoolbox.StitchCollageOptions
+import com.amresalehin.emregallery.imagetoolbox.StudioEditSnapshot
+import com.amresalehin.emregallery.imagetoolbox.ToolboxSaveResult
+import com.amresalehin.emregallery.imagetoolbox.WatermarkAnchor
+import com.amresalehin.emregallery.imagetoolbox.WatermarkOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+private enum class StudioSubTab(val label: String) {
+    CROP("Crop"),
+    FILTERS("Filters"),
+    ADJUST("Adjust"),
+    DRAW("Draw"),
+    WATERMARK("Watermark"),
+    EXPORT("Export")
+}
+
+private val MARKUP_SWATCHES = listOf(
+    0xFFFFFFFF.toInt(),
+    0xFF111111.toInt(),
+    0xFFE53935.toInt(),
+    0xFFFB8C00.toInt(),
+    0xFFFDD835.toInt(),
+    0xFF43A047.toInt(),
+    0xFF1E88E5.toInt(),
+    0xFF8E24AA.toInt()
+)
+
+@Composable
+fun ImageToolboxScreen(
+    request: ImageToolboxRequest,
+    allGalleryMedia: List<MediaItem>,
+    onBack: () -> Unit,
+    onSaved: (result: ToolboxSaveResult, returnToViewer: Boolean) -> Unit,
+    onShowMessage: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val galleryImages = remember(allGalleryMedia) {
+        allGalleryMedia.filter { !it.isVideo && !it.isTrashed }
+    }
+
+    var selectedItems by remember(request) {
+        mutableStateOf(request.items.filter { !it.isVideo })
+    }
+    var activeTool by remember(request) {
+        mutableStateOf(
+            request.initialTool ?: when {
+                request.items.size == 1 -> ImageToolboxTool.SINGLE_EDIT
+                else -> null
+            }
+        )
+    }
+    var selectedCategory by remember { mutableStateOf(ImageToolboxCategory.ALL) }
+    var showPickerSheet by remember { mutableStateOf(false) }
+    var pickerAllowMultiple by remember { mutableStateOf(true) }
+
+    // Studio & transform state with Undo/Redo
+    var snapshot by remember { mutableStateOf(StudioEditSnapshot()) }
+    val undoStack = remember { mutableStateListOf<StudioEditSnapshot>() }
+    val redoStack = remember { mutableStateListOf<StudioEditSnapshot>() }
+    var studioSubTab by remember { mutableStateOf(StudioSubTab.FILTERS) }
+    var showOriginalCompare by remember { mutableStateOf(false) }
+
+    // Resize / Convert / Weight Resize options
+    var resizeOptions by remember { mutableStateOf(ResizeConvertOptions()) }
+    var widthInput by remember { mutableStateOf("1920") }
+    var heightInput by remember { mutableStateOf("1080") }
+    var targetKbInput by remember { mutableStateOf("500") }
+
+    // Markup brush controls
+    var markupTool by remember { mutableStateOf(MarkupToolType.PEN) }
+    var markupColorArgb by remember { mutableIntStateOf(0xFFFFFFFF.toInt()) }
+    var markupWidthFraction by remember { mutableFloatStateOf(0.012f) }
+
+    // Collage / Stitch options
+    var collageOptions by remember { mutableStateOf(StitchCollageOptions()) }
+
+    // PDF options
+    var pdfPageSizing by remember { mutableStateOf(PdfPageSizing.A4) }
+
+    // Palette / Eyedropper state
+    var paletteSwatches by remember { mutableStateOf<List<PaletteColorSwatch>>(emptyList()) }
+    var sampledSwatch by remember { mutableStateOf<PaletteColorSwatch?>(null) }
+    var sampledPoint by remember { mutableStateOf<NormalizedPoint?>(null) }
+
+    // Base64 state
+    var base64Text by remember { mutableStateOf("") }
+    var decodedBase64Bitmap by remember { mutableStateOf<Bitmap?>(null) }
+
+    // Decoded preview bitmaps
+    var primarySourceBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var secondarySourceBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var renderedPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var collagePreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+    var batchProgress by remember { mutableStateOf<BatchEditProgress?>(null) }
+
+    fun pushSnapshot(next: StudioEditSnapshot) {
+        if (next == snapshot) return
+        undoStack += snapshot
+        if (undoStack.size > 25) undoStack.removeAt(0)
+        redoStack.clear()
+        snapshot = next
+    }
+
+    fun performUndo() {
+        if (undoStack.isNotEmpty()) {
+            redoStack += snapshot
+            snapshot = undoStack.removeAt(undoStack.lastIndex)
+        }
+    }
+
+    fun performRedo() {
+        if (redoStack.isNotEmpty()) {
+            undoStack += snapshot
+            snapshot = redoStack.removeAt(redoStack.lastIndex)
+        }
+    }
+
+    fun resetEdits() {
+        undoStack.clear()
+        redoStack.clear()
+        snapshot = StudioEditSnapshot()
+        showOriginalCompare = false
+    }
+
+    // Recycle decoded bitmaps on dispose
+    DisposableEffect(Unit) {
+        onDispose {
+            primarySourceBitmap?.recycle()
+            secondarySourceBitmap?.recycle()
+            renderedPreviewBitmap?.recycle()
+            collagePreviewBitmap?.recycle()
+            decodedBase64Bitmap?.recycle()
+        }
+    }
+
+    // Load primary & secondary preview bitmaps whenever selectedItems changes
+    LaunchedEffect(selectedItems) {
+        val first = selectedItems.firstOrNull()
+        val decodedFirst = first?.let { ImageToolboxEngine.decodeBitmap(context, it.uri, maxEdgePx = 1280) }
+        val oldFirst = primarySourceBitmap
+        primarySourceBitmap = decodedFirst
+        oldFirst?.recycle()
+
+        if (decodedFirst != null) {
+            widthInput = decodedFirst.width.toString()
+            heightInput = decodedFirst.height.toString()
+            resizeOptions = resizeOptions.copy(widthPx = decodedFirst.width, heightPx = decodedFirst.height)
+            paletteSwatches = withContext(Dispatchers.Default) {
+                ImageToolboxEngine.extractDominantPalette(decodedFirst, maxColors = 8)
+            }
+        } else {
+            paletteSwatches = emptyList()
+        }
+
+        val second = selectedItems.getOrNull(1)
+        val decodedSecond = second?.let { ImageToolboxEngine.decodeBitmap(context, it.uri, maxEdgePx = 1080) }
+        val oldSecond = secondarySourceBitmap
+        secondarySourceBitmap = decodedSecond
+        oldSecond?.recycle()
+    }
+
+    // Render live Studio preview whenever source or snapshot changes
+    LaunchedEffect(primarySourceBitmap, snapshot, activeTool) {
+        val src = primarySourceBitmap
+        if (src == null) {
+            val old = renderedPreviewBitmap
+            renderedPreviewBitmap = null
+            old?.recycle()
+            return@LaunchedEffect
+        }
+        val rendered = withContext(Dispatchers.Default) {
+            ImageToolboxEngine.renderStudioSnapshot(src, snapshot)
+        }
+        val old = renderedPreviewBitmap
+        renderedPreviewBitmap = rendered
+        if (old != null && old !== rendered) old.recycle()
+    }
+
+    // Render live Collage/Stitch preview when active
+    LaunchedEffect(activeTool, selectedItems, collageOptions) {
+        if (activeTool != ImageToolboxTool.COLLAGE_STITCH || selectedItems.isEmpty()) {
+            val old = collagePreviewBitmap
+            collagePreviewBitmap = null
+            old?.recycle()
+            return@LaunchedEffect
+        }
+        val composed = withContext(Dispatchers.IO) {
+            val loaded = selectedItems.take(9).mapNotNull {
+                ImageToolboxEngine.decodeBitmap(context, it.uri, maxEdgePx = 960)
+            }
+            try {
+                ImageToolboxEngine.composeStitchOrCollage(
+                    loaded,
+                    collageOptions.copy(targetMaxEdgePx = 1080)
+                )
+            } finally {
+                loaded.forEach { it.recycle() }
+            }
+        }
+        val old = collagePreviewBitmap
+        collagePreviewBitmap = composed
+        if (old != null && old !== composed) old.recycle()
+    }
+
+    // Sync resize mode when opening WEIGHT_RESIZE
+    LaunchedEffect(activeTool) {
+        if (activeTool == ImageToolboxTool.WEIGHT_RESIZE) {
+            resizeOptions = resizeOptions.copy(mode = ResizeMode.TARGET_SIZE_KB)
+        }
+    }
+
+    BackHandler {
+        if (activeTool != null && request.initialTool == null) {
+            activeTool = null
+        } else {
+            onBack()
+        }
+    }
+
+    fun copyToClipboard(label: String, text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+        onShowMessage("Copied $label")
+    }
+
+    fun triggerSaveAction() {
+        val tool = activeTool ?: return
+        if (isSaving) return
+        scope.launch {
+            isSaving = true
+            batchProgress = null
+            try {
+                val result = when (tool) {
+                    ImageToolboxTool.COLLAGE_STITCH -> {
+                        if (selectedItems.isEmpty()) error("Select at least one image")
+                        val fullBitmaps = withContext(Dispatchers.IO) {
+                            selectedItems.take(9).mapNotNull {
+                                ImageToolboxEngine.decodeBitmap(context, it.uri, maxEdgePx = 2048)
+                            }
+                        }
+                        try {
+                            val composed = withContext(Dispatchers.Default) {
+                                ImageToolboxEngine.composeStitchOrCollage(fullBitmaps, collageOptions)
+                            } ?: error("Could not compose collage")
+                            try {
+                                ImageToolboxEngine.saveBitmapToGallery(
+                                    context = context,
+                                    bitmap = composed,
+                                    baseName = "collage",
+                                    format = resizeOptions.format,
+                                    quality = resizeOptions.quality,
+                                    preserveExif = false,
+                                    suffix = "collage"
+                                )
+                            } finally {
+                                composed.recycle()
+                            }
+                        } finally {
+                            fullBitmaps.forEach { it.recycle() }
+                        }
+                    }
+
+                    ImageToolboxTool.PDF_EXPORT -> {
+                        ImageToolboxEngine.exportImagesToPdf(
+                            context = context,
+                            items = selectedItems,
+                            pageSizing = pdfPageSizing,
+                            onProgress = { batchProgress = it }
+                        )
+                    }
+
+                    ImageToolboxTool.BASE64_UTILS -> {
+                        val bmp = decodedBase64Bitmap ?: error("Decode a valid Base64 image first")
+                        ImageToolboxEngine.saveBitmapToGallery(
+                            context = context,
+                            bitmap = bmp,
+                            baseName = "base64_decoded",
+                            format = OutputImageFormat.PNG,
+                            preserveExif = false,
+                            suffix = "decoded"
+                        )
+                    }
+
+                    else -> {
+                        if (selectedItems.isEmpty()) error("Select at least one image")
+                        ImageToolboxEngine.runBatchEdit(
+                            context = context,
+                            items = selectedItems,
+                            snapshot = snapshot,
+                            resizeOptions = resizeOptions,
+                            onProgress = { batchProgress = it }
+                        )
+                    }
+                }
+                onShowMessage(result.summary)
+                onSaved(result, request.returnToViewerOnSave && selectedItems.size == 1 && tool != ImageToolboxTool.PDF_EXPORT)
+            } catch (t: Throwable) {
+                onShowMessage(t.message ?: "Operation failed")
+            } finally {
+                isSaving = false
+                batchProgress = null
+            }
+        }
+    }
+
+    val canSaveCurrentTool = when (activeTool) {
+        null, ImageToolboxTool.COMPARE, ImageToolboxTool.COLOR_PALETTE -> false
+        ImageToolboxTool.BASE64_UTILS -> decodedBase64Bitmap != null
+        else -> selectedItems.isNotEmpty()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .testTag("image_toolbox_screen")
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (activeTool != null && request.initialTool == null) {
+                                activeTool = null
+                            } else {
+                                onBack()
+                            }
+                        },
+                        modifier = Modifier.testTag("image_toolbox_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = activeTool?.title ?: "Image Toolbox",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (selectedItems.size > 1) {
+                            Text(
+                                text = "${selectedItems.size} images · Batch mode",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (activeTool != null && (undoStack.isNotEmpty() || snapshot.hasChanges)) {
+                        IconButton(
+                            onClick = ::performUndo,
+                            enabled = undoStack.isNotEmpty()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.RestartAlt,
+                                contentDescription = "Undo",
+                                tint = if (undoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            )
+                        }
+                        IconButton(onClick = ::resetEdits) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Reset edits",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    if (canSaveCurrentTool) {
+                        ToolboxPillChip(
+                            label = if (isSaving) "Saving…" else if (selectedItems.size > 1 && activeTool != ImageToolboxTool.COLLAGE_STITCH && activeTool != ImageToolboxTool.PDF_EXPORT) "Run (${selectedItems.size})" else "Save",
+                            selected = true,
+                            icon = if (isSaving) null else Icons.Default.Check,
+                            onClick = { if (!isSaving) triggerSaveAction() },
+                            modifier = Modifier.testTag("image_toolbox_save_button")
+                        )
+                    }
+                }
+            }
+
+            if (activeTool == null) {
+                // =============================================================
+                // HUB MODE
+                // =============================================================
+                LazyRow(
+                    flingBehavior = rememberGalleryFlingBehavior(),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(ImageToolboxCategory.entries) { category ->
+                        ToolboxPillChip(
+                            label = category.label,
+                            selected = selectedCategory == category,
+                            onClick = { selectedCategory = category }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                // Selected images bar (quick pick / batch strip)
+                SelectedMediaStrip(
+                    selectedItems = selectedItems,
+                    onPickImages = {
+                        pickerAllowMultiple = true
+                        showPickerSheet = true
+                    },
+                    onRemoveItem = { uri -> selectedItems = selectedItems.filterNot { it.uri == uri } },
+                    onClearAll = { selectedItems = emptyList() }
+                )
+
+                val visibleTools = remember(selectedCategory) {
+                    if (selectedCategory == ImageToolboxCategory.ALL) {
+                        ImageToolboxTool.entries
+                    } else {
+                        ImageToolboxTool.entries.filter { it.category == selectedCategory }
+                    }
+                }
+
+                LazyColumn(
+                    flingBehavior = rememberGalleryFlingBehavior(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    val rows = visibleTools.chunked(2)
+                    items(rows.size) { rowIndex ->
+                        val pair = rows[rowIndex]
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { tool ->
+                                ToolboxToolCard(
+                                    title = tool.title,
+                                    badge = when {
+                                        tool.requiresMultipleImages -> "Multi-image"
+                                        tool.supportsBatch -> "Single & Batch"
+                                        else -> tool.category.label
+                                    },
+                                    icon = iconForTool(tool),
+                                    onClick = {
+                                        activeTool = tool
+                                        if (selectedItems.isEmpty() && !tool.canRunWithoutImages) {
+                                            pickerAllowMultiple = tool.supportsBatch || tool.requiresMultipleImages
+                                            showPickerSheet = true
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("toolbox_tool_${tool.name.lowercase()}")
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            } else {
+                // =============================================================
+                // ACTIVE TOOL WORKSPACE
+                // =============================================================
+                LazyColumn(
+                    flingBehavior = rememberGalleryFlingBehavior(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    // Compact image strip / picker trigger
+                    if (activeTool != ImageToolboxTool.BASE64_UTILS) {
+                        item(key = "active_strip") {
+                            SelectedMediaStrip(
+                                selectedItems = selectedItems,
+                                onPickImages = {
+                                    pickerAllowMultiple = activeTool!!.supportsBatch || activeTool!!.requiresMultipleImages
+                                    showPickerSheet = true
+                                },
+                                onRemoveItem = { uri -> selectedItems = selectedItems.filterNot { it.uri == uri } },
+                                onClearAll = { selectedItems = emptyList() }
+                            )
+                        }
+                    }
+
+                    // Live Preview Area
+                    item(key = "preview_area") {
+                        when (activeTool) {
+                            ImageToolboxTool.CROP_ROTATE -> {
+                                val bmp = primarySourceBitmap
+                                if (bmp != null) {
+                                    InteractiveCropPreview(
+                                        bitmap = bmp,
+                                        cropRect = snapshot.transform.cropRect,
+                                        onCropChange = { newRect ->
+                                            snapshot = snapshot.copy(
+                                                transform = snapshot.transform.copy(cropRect = newRect)
+                                            )
+                                        }
+                                    )
+                                } else {
+                                    EmptyPickPlaceholder {
+                                        pickerAllowMultiple = false
+                                        showPickerSheet = true
+                                    }
+                                }
+                            }
+
+                            ImageToolboxTool.DRAW_MARKUP -> {
+                                val bmp = renderedPreviewBitmap ?: primarySourceBitmap
+                                if (bmp != null) {
+                                    InteractiveMarkupCanvas(
+                                        bitmap = bmp,
+                                        tool = markupTool,
+                                        colorArgb = markupColorArgb,
+                                        widthFraction = markupWidthFraction,
+                                        existingStrokes = emptyList(),
+                                        onAddStroke = { stroke ->
+                                            pushSnapshot(snapshot.copy(strokes = snapshot.strokes + stroke))
+                                        }
+                                    )
+                                } else {
+                                    EmptyPickPlaceholder {
+                                        pickerAllowMultiple = false
+                                        showPickerSheet = true
+                                    }
+                                }
+                            }
+
+                            ImageToolboxTool.COLLAGE_STITCH -> {
+                                val bmp = collagePreviewBitmap
+                                if (bmp != null) {
+                                    BitmapPreviewCard(bitmap = bmp)
+                                } else {
+                                    EmptyPickPlaceholder(label = "Pick 2+ images to stitch or build a collage") {
+                                        pickerAllowMultiple = true
+                                        showPickerSheet = true
+                                    }
+                                }
+                            }
+
+                            ImageToolboxTool.COMPARE -> {
+                                val left = primarySourceBitmap
+                                val right = secondarySourceBitmap ?: renderedPreviewBitmap
+                                if (left != null && right != null) {
+                                    SplitComparePreview(leftBitmap = left, rightBitmap = right)
+                                } else {
+                                    EmptyPickPlaceholder(label = "Pick 2 images to compare side by side") {
+                                        pickerAllowMultiple = true
+                                        showPickerSheet = true
+                                    }
+                                }
+                            }
+
+                            ImageToolboxTool.COLOR_PALETTE -> {
+                                val bmp = primarySourceBitmap
+                                if (bmp != null) {
+                                    EyedropperPreview(
+                                        bitmap = bmp,
+                                        samplePoint = sampledPoint,
+                                        onSample = { pt ->
+                                            sampledPoint = pt
+                                            sampledSwatch = ImageToolboxEngine.samplePixelColor(bmp, pt.x, pt.y)
+                                        }
+                                    )
+                                } else {
+                                    EmptyPickPlaceholder {
+                                        pickerAllowMultiple = false
+                                        showPickerSheet = true
+                                    }
+                                }
+                            }
+
+                            ImageToolboxTool.BASE64_UTILS -> {
+                                val bmp = decodedBase64Bitmap ?: primarySourceBitmap
+                                if (bmp != null) {
+                                    BitmapPreviewCard(bitmap = bmp)
+                                }
+                            }
+
+                            else -> {
+                                val displayBmp = if (showOriginalCompare) primarySourceBitmap else (renderedPreviewBitmap ?: primarySourceBitmap)
+                                if (displayBmp != null) {
+                                    Box {
+                                        if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.CROP && primarySourceBitmap != null) {
+                                            InteractiveCropPreview(
+                                                bitmap = primarySourceBitmap!!,
+                                                cropRect = snapshot.transform.cropRect,
+                                                onCropChange = { newRect ->
+                                                    snapshot = snapshot.copy(
+                                                        transform = snapshot.transform.copy(cropRect = newRect)
+                                                    )
+                                                }
+                                            )
+                                        } else if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DRAW) {
+                                            InteractiveMarkupCanvas(
+                                                bitmap = displayBmp,
+                                                tool = markupTool,
+                                                colorArgb = markupColorArgb,
+                                                widthFraction = markupWidthFraction,
+                                                existingStrokes = emptyList(),
+                                                onAddStroke = { stroke ->
+                                                    pushSnapshot(snapshot.copy(strokes = snapshot.strokes + stroke))
+                                                }
+                                            )
+                                        } else {
+                                            BitmapPreviewCard(bitmap = displayBmp)
+                                        }
+
+                                        if (snapshot.hasChanges && !(activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab in setOf(StudioSubTab.CROP, StudioSubTab.DRAW))) {
+                                            ToolboxPillChip(
+                                                label = if (showOriginalCompare) "Original" else "Compare",
+                                                selected = showOriginalCompare,
+                                                icon = Icons.Default.Visibility,
+                                                onClick = { showOriginalCompare = !showOriginalCompare },
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(10.dp)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    EmptyPickPlaceholder {
+                                        pickerAllowMultiple = activeTool!!.supportsBatch
+                                        showPickerSheet = true
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Studio Sub-Tab Switcher
+                    if (activeTool == ImageToolboxTool.SINGLE_EDIT) {
+                        item(key = "studio_subtabs") {
+                            LazyRow(
+                                flingBehavior = rememberGalleryFlingBehavior(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(StudioSubTab.entries) { tab ->
+                                    ToolboxPillChip(
+                                        label = tab.label,
+                                        selected = studioSubTab == tab,
+                                        onClick = { studioSubTab = tab }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Tool-specific Controls Panel
+                    item(key = "controls_panel") {
+                        when {
+                            activeTool == ImageToolboxTool.CROP_ROTATE ||
+                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.CROP) -> {
+                                CropTransformControls(
+                                    snapshot = snapshot,
+                                    imageWidth = primarySourceBitmap?.width ?: 1000,
+                                    imageHeight = primarySourceBitmap?.height ?: 1000,
+                                    onUpdate = ::pushSnapshot
+                                )
+                            }
+
+                            activeTool == ImageToolboxTool.FILTERS_ADJUST ||
+                                (activeTool == ImageToolboxTool.SINGLE_EDIT && (studioSubTab == StudioSubTab.FILTERS || studioSubTab == StudioSubTab.ADJUST)) -> {
+                                FiltersAndAdjustControls(
+                                    adjustments = snapshot.adjustments,
+                                    showFiltersFirst = activeTool == ImageToolboxTool.FILTERS_ADJUST || studioSubTab == StudioSubTab.FILTERS,
+                                    onChange = { nextAdj -> snapshot = snapshot.copy(adjustments = nextAdj) },
+                                    onCommit = { nextAdj -> pushSnapshot(snapshot.copy(adjustments = nextAdj)) }
+                                )
+                            }
+
+                            activeTool == ImageToolboxTool.DRAW_MARKUP ||
+                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DRAW) -> {
+                                DrawMarkupControls(
+                                    activeTool = markupTool,
+                                    onSelectTool = { markupTool = it },
+                                    colorArgb = markupColorArgb,
+                                    onSelectColor = { markupColorArgb = it },
+                                    widthFraction = markupWidthFraction,
+                                    onWidthChange = { markupWidthFraction = it },
+                                    strokeCount = snapshot.strokes.size,
+                                    onClearStrokes = { pushSnapshot(snapshot.copy(strokes = emptyList())) }
+                                )
+                            }
+
+                            activeTool == ImageToolboxTool.WATERMARK ||
+                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.WATERMARK) -> {
+                                WatermarkControls(
+                                    watermark = snapshot.watermark,
+                                    onChange = { wm -> snapshot = snapshot.copy(watermark = wm) }
+                                )
+                            }
+
+                            activeTool == ImageToolboxTool.RESIZE_COMPRESS ||
+                                activeTool == ImageToolboxTool.WEIGHT_RESIZE ||
+                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.EXPORT) -> {
+                                ResizeConvertControls(
+                                    options = resizeOptions,
+                                    widthInput = widthInput,
+                                    heightInput = heightInput,
+                                    targetKbInput = targetKbInput,
+                                    sourceWidth = primarySourceBitmap?.width ?: 1920,
+                                    sourceHeight = primarySourceBitmap?.height ?: 1080,
+                                    onWidthInputChange = { txt ->
+                                        widthInput = txt
+                                        txt.toIntOrNull()?.let { w ->
+                                            val srcW = (primarySourceBitmap?.width ?: 1920).coerceAtLeast(1)
+                                            val srcH = (primarySourceBitmap?.height ?: 1080).coerceAtLeast(1)
+                                            val newH = if (resizeOptions.lockAspectRatio) {
+                                                ((w.toFloat() / srcW) * srcH).roundToInt().coerceAtLeast(1)
+                                            } else resizeOptions.heightPx
+                                            if (resizeOptions.lockAspectRatio) heightInput = newH.toString()
+                                            resizeOptions = resizeOptions.copy(widthPx = w, heightPx = newH)
+                                        }
+                                    },
+                                    onHeightInputChange = { txt ->
+                                        heightInput = txt
+                                        txt.toIntOrNull()?.let { h ->
+                                            val srcW = (primarySourceBitmap?.width ?: 1920).coerceAtLeast(1)
+                                            val srcH = (primarySourceBitmap?.height ?: 1080).coerceAtLeast(1)
+                                            val newW = if (resizeOptions.lockAspectRatio) {
+                                                ((h.toFloat() / srcH) * srcW).roundToInt().coerceAtLeast(1)
+                                            } else resizeOptions.widthPx
+                                            if (resizeOptions.lockAspectRatio) widthInput = newW.toString()
+                                            resizeOptions = resizeOptions.copy(widthPx = newW, heightPx = h)
+                                        }
+                                    },
+                                    onTargetKbInputChange = { txt ->
+                                        targetKbInput = txt
+                                        txt.toIntOrNull()?.let { kb ->
+                                            resizeOptions = resizeOptions.copy(targetSizeKb = kb.coerceAtLeast(8))
+                                        }
+                                    },
+                                    onOptionsChange = { resizeOptions = it }
+                                )
+                            }
+
+                            activeTool == ImageToolboxTool.COLLAGE_STITCH -> {
+                                CollageStitchControls(
+                                    options = collageOptions,
+                                    onChange = { collageOptions = it }
+                                )
+                            }
+
+                            activeTool == ImageToolboxTool.COLOR_PALETTE -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (sampledSwatch != null) {
+                                        Text(
+                                            text = "Sampled Pixel",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        PaletteSwatchRow(
+                                            swatch = sampledSwatch!!,
+                                            onCopyHex = { copyToClipboard("HEX", it) }
+                                        )
+                                    }
+                                    if (paletteSwatches.isNotEmpty()) {
+                                        Text(
+                                            text = "Dominant Palette",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        paletteSwatches.forEach { swatch ->
+                                            PaletteSwatchRow(
+                                                swatch = swatch,
+                                                onCopyHex = { copyToClipboard("HEX", it) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            activeTool == ImageToolboxTool.PDF_EXPORT -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(
+                                        text = "Page Size",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    LazyRow(
+                                        flingBehavior = rememberGalleryFlingBehavior(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        items(PdfPageSizing.entries) { sizing ->
+                                            ToolboxPillChip(
+                                                label = sizing.label,
+                                                selected = pdfPageSizing == sizing,
+                                                onClick = { pdfPageSizing = sizing }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            activeTool == ImageToolboxTool.BASE64_UTILS -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        ToolboxPillChip(
+                                            label = "Encode Selected",
+                                            selected = true,
+                                            icon = Icons.Default.Code,
+                                            onClick = {
+                                                val bmp = primarySourceBitmap
+                                                if (bmp == null) {
+                                                    pickerAllowMultiple = false
+                                                    showPickerSheet = true
+                                                } else {
+                                                    scope.launch {
+                                                        base64Text = withContext(Dispatchers.Default) {
+                                                            ImageToolboxEngine.encodeToBase64DataUri(bmp, resizeOptions.format, resizeOptions.quality)
+                                                        }
+                                                        onShowMessage("Encoded ${base64Text.length} chars")
+                                                    }
+                                                }
+                                            }
+                                        )
+                                        ToolboxPillChip(
+                                            label = "Decode Text",
+                                            selected = false,
+                                            icon = Icons.Default.Image,
+                                            onClick = {
+                                                scope.launch {
+                                                    val decoded = withContext(Dispatchers.Default) {
+                                                        ImageToolboxEngine.decodeFromBase64(base64Text)
+                                                    }
+                                                    if (decoded != null) {
+                                                        val old = decodedBase64Bitmap
+                                                        decodedBase64Bitmap = decoded
+                                                        old?.recycle()
+                                                        onShowMessage("Decoded ${decoded.width}×${decoded.height}")
+                                                    } else {
+                                                        onShowMessage("Invalid Base64 image data")
+                                                    }
+                                                }
+                                            }
+                                        )
+                                        if (base64Text.isNotBlank()) {
+                                            ToolboxPillChip(
+                                                label = "Copy",
+                                                selected = false,
+                                                icon = Icons.Default.ContentCopy,
+                                                onClick = { copyToClipboard("Base64", base64Text) }
+                                            )
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = base64Text,
+                                        onValueChange = { base64Text = it },
+                                        label = { Text("Base64 / Data URI") },
+                                        maxLines = 6,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+
+                            activeTool == ImageToolboxTool.COMPARE -> {
+                                Text(
+                                    text = "Drag horizontally across the preview to compare.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Dynamic Corner Box / Pill Batch Progress Overlay
+        if (isSaving) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.inverseSurface,
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 24.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    val progress = batchProgress
+                    Text(
+                        text = if (progress != null) "Processing ${progress.current}/${progress.total}" else "Saving…",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        if (showPickerSheet) {
+            ToolboxMediaPickerSheet(
+                allImages = galleryImages,
+                initialSelectedUris = selectedItems.map { it.uri }.toSet(),
+                allowMultiple = pickerAllowMultiple,
+                onConfirm = { picked ->
+                    selectedItems = picked
+                    showPickerSheet = false
+                },
+                onDismiss = { showPickerSheet = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun BitmapPreviewCard(bitmap: Bitmap) {
+    val img = remember(bitmap) { bitmap.asImageBitmap() }
+    val aspect = remember(bitmap) {
+        (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.45f, 2.4f)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(aspect, matchHeightConstraintsFirst = false)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            bitmap = img,
+            contentDescription = "Preview",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize()
+        )
+        Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.62f),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(10.dp)
+        ) {
+            Text(
+                text = "${bitmap.width} × ${bitmap.height}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyPickPlaceholder(
+    label: String = "Select an image from your gallery",
+    onPick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(210.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onPick)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = Icons.Default.PhotoLibrary,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(34.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectedMediaStrip(
+    selectedItems: List<MediaItem>,
+    onPickImages: () -> Unit,
+    onRemoveItem: (String) -> Unit,
+    onClearAll: () -> Unit
+) {
+    val context = LocalContext.current
+    LazyRow(
+        flingBehavior = rememberGalleryFlingBehavior(),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        item(key = "pick_button") {
+            ToolboxPillChip(
+                label = if (selectedItems.isEmpty()) "Pick Images" else "Add (${selectedItems.size})",
+                selected = selectedItems.isEmpty(),
+                icon = Icons.Default.Add,
+                onClick = onPickImages,
+                modifier = Modifier.testTag("toolbox_pick_images_button")
+            )
+        }
+        items(selectedItems, key = { it.uri }) { item ->
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            ) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context).data(item.uri).size(128).crossfade(false).build(),
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .clickable { onRemoveItem(item.uri) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Remove",
+                        tint = Color.White,
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
+            }
+        }
+        if (selectedItems.size > 1) {
+            item(key = "clear_all") {
+                ToolboxPillChip(
+                    label = "Clear",
+                    selected = false,
+                    icon = Icons.Default.Delete,
+                    onClick = onClearAll
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CropTransformControls(
+    snapshot: StudioEditSnapshot,
+    imageWidth: Int,
+    imageHeight: Int,
+    onUpdate: (StudioEditSnapshot) -> Unit
+) {
+    val transform = snapshot.transform
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(
+            flingBehavior = rememberGalleryFlingBehavior(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(CropAspectRatio.entries) { ratio ->
+                ToolboxPillChip(
+                    label = ratio.label,
+                    selected = transform.aspectRatio == ratio,
+                    onClick = {
+                        val fitted = if (ratio == CropAspectRatio.FREE) {
+                            NormalizedCropRect.FULL
+                        } else {
+                            NormalizedCropRect.FULL.fitToAspect(ratio.ratio, imageWidth, imageHeight)
+                        }
+                        onUpdate(
+                            snapshot.copy(
+                                transform = transform.copy(
+                                    aspectRatio = ratio,
+                                    cropRect = fitted
+                                )
+                            )
+                        )
+                    }
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ToolboxPillChip(
+                label = "Rotate 90°",
+                selected = false,
+                icon = Icons.Default.ScreenRotation,
+                onClick = {
+                    onUpdate(
+                        snapshot.copy(
+                            transform = transform.copy(rotationDegrees = (transform.rotationDegrees + 90) % 360)
+                        )
+                    )
+                }
+            )
+            ToolboxPillChip(
+                label = "Flip H",
+                selected = transform.flipHorizontal,
+                icon = Icons.Default.CompareArrows,
+                onClick = {
+                    onUpdate(snapshot.copy(transform = transform.copy(flipHorizontal = !transform.flipHorizontal)))
+                }
+            )
+            ToolboxPillChip(
+                label = "Flip V",
+                selected = transform.flipVertical,
+                icon = Icons.Default.SwapVert,
+                onClick = {
+                    onUpdate(snapshot.copy(transform = transform.copy(flipVertical = !transform.flipVertical)))
+                }
+            )
+        }
+
+        ToolboxSliderRow(
+            label = "Straighten",
+            value = transform.straightenDegrees,
+            valueRange = -45f..45f,
+            valueText = "${transform.straightenDegrees.roundToInt()}°",
+            onValueChange = { deg ->
+                onUpdate(snapshot.copy(transform = transform.copy(straightenDegrees = deg)))
+            }
+        )
+    }
+}
+
+@Composable
+private fun FiltersAndAdjustControls(
+    adjustments: ImageAdjustments,
+    showFiltersFirst: Boolean,
+    onChange: (ImageAdjustments) -> Unit,
+    onCommit: (ImageAdjustments) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (showFiltersFirst) {
+            LazyRow(
+                flingBehavior = rememberGalleryFlingBehavior(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(ImageFilterPreset.entries) { preset ->
+                    ToolboxPillChip(
+                        label = preset.label,
+                        selected = adjustments.preset == preset,
+                        onClick = { onCommit(adjustments.copy(preset = preset)) }
+                    )
+                }
+            }
+        }
+
+        ToolboxSliderRow(
+            label = "Brightness",
+            value = adjustments.brightness,
+            valueRange = -0.8f..0.8f,
+            valueText = "${(adjustments.brightness * 100f).roundToInt()}",
+            onValueChange = { onChange(adjustments.copy(brightness = it)) }
+        )
+        ToolboxSliderRow(
+            label = "Contrast",
+            value = adjustments.contrast,
+            valueRange = 0.3f..2.0f,
+            valueText = "${(adjustments.contrast * 100f).roundToInt()}%",
+            onValueChange = { onChange(adjustments.copy(contrast = it)) }
+        )
+        ToolboxSliderRow(
+            label = "Saturation",
+            value = adjustments.saturation,
+            valueRange = 0f..2.0f,
+            valueText = "${(adjustments.saturation * 100f).roundToInt()}%",
+            onValueChange = { onChange(adjustments.copy(saturation = it)) }
+        )
+        ToolboxSliderRow(
+            label = "Exposure",
+            value = adjustments.exposure,
+            valueRange = -1.5f..1.5f,
+            valueText = String.format(java.util.Locale.US, "%.1f EV", adjustments.exposure),
+            onValueChange = { onChange(adjustments.copy(exposure = it)) }
+        )
+        ToolboxSliderRow(
+            label = "Warmth",
+            value = adjustments.warmth,
+            valueRange = -1f..1f,
+            valueText = "${(adjustments.warmth * 100f).roundToInt()}",
+            onValueChange = { onChange(adjustments.copy(warmth = it)) }
+        )
+        ToolboxSliderRow(
+            label = "Vignette",
+            value = adjustments.vignette,
+            valueRange = 0f..1f,
+            valueText = "${(adjustments.vignette * 100f).roundToInt()}%",
+            onValueChange = { onChange(adjustments.copy(vignette = it)) }
+        )
+        ToolboxSliderRow(
+            label = "Blur",
+            value = adjustments.blurRadius.toFloat(),
+            valueRange = 0f..18f,
+            valueText = "${adjustments.blurRadius}px",
+            onValueChange = { onChange(adjustments.copy(blurRadius = it.roundToInt())) }
+        )
+        ToolboxSliderRow(
+            label = "Sharpen",
+            value = adjustments.sharpen,
+            valueRange = 0f..1f,
+            valueText = "${(adjustments.sharpen * 100f).roundToInt()}%",
+            onValueChange = { onChange(adjustments.copy(sharpen = it)) }
+        )
+        ToolboxSliderRow(
+            label = "Grain",
+            value = adjustments.grain,
+            valueRange = 0f..1f,
+            valueText = "${(adjustments.grain * 100f).roundToInt()}%",
+            onValueChange = { onChange(adjustments.copy(grain = it)) }
+        )
+    }
+}
+
+@Composable
+private fun DrawMarkupControls(
+    activeTool: MarkupToolType,
+    onSelectTool: (MarkupToolType) -> Unit,
+    colorArgb: Int,
+    onSelectColor: (Int) -> Unit,
+    widthFraction: Float,
+    onWidthChange: (Float) -> Unit,
+    strokeCount: Int,
+    onClearStrokes: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(
+            flingBehavior = rememberGalleryFlingBehavior(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(MarkupToolType.entries) { tool ->
+                ToolboxPillChip(
+                    label = tool.label,
+                    selected = activeTool == tool,
+                    onClick = { onSelectTool(tool) }
+                )
+            }
+        }
+
+        if (activeTool != MarkupToolType.PIXELATE_BRUSH) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MARKUP_SWATCHES.forEach { swatch ->
+                    val selected = swatch == colorArgb
+                    Box(
+                        modifier = Modifier
+                            .size(if (selected) 32.dp else 26.dp)
+                            .clip(CircleShape)
+                            .background(Color(swatch))
+                            .border(
+                                width = if (selected) 2.5.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+                                shape = CircleShape
+                            )
+                            .clickable { onSelectColor(swatch) }
+                    )
+                }
+            }
+        }
+
+        ToolboxSliderRow(
+            label = "Stroke Size",
+            value = widthFraction,
+            valueRange = 0.004f..0.04f,
+            valueText = "${(widthFraction * 1000f).roundToInt()}",
+            onValueChange = onWidthChange
+        )
+
+        if (strokeCount > 0) {
+            ToolboxPillChip(
+                label = "Clear Markup ($strokeCount)",
+                selected = false,
+                icon = Icons.Default.Delete,
+                onClick = onClearStrokes
+            )
+        }
+    }
+}
+
+@Composable
+private fun WatermarkControls(
+    watermark: WatermarkOptions,
+    onChange: (WatermarkOptions) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(
+            value = watermark.text,
+            onValueChange = { onChange(watermark.copy(text = it)) },
+            label = { Text("Watermark text") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        ToolboxSliderRow(
+            label = "Size",
+            value = watermark.fontSizeRatio,
+            valueRange = 0.02f..0.14f,
+            valueText = "${(watermark.fontSizeRatio * 100f).roundToInt()}%",
+            onValueChange = { onChange(watermark.copy(fontSizeRatio = it)) }
+        )
+        ToolboxSliderRow(
+            label = "Opacity",
+            value = watermark.opacity,
+            valueRange = 0.1f..1f,
+            valueText = "${(watermark.opacity * 100f).roundToInt()}%",
+            onValueChange = { onChange(watermark.copy(opacity = it)) }
+        )
+        ToolboxSliderRow(
+            label = "Rotation",
+            value = watermark.rotationDegrees,
+            valueRange = -90f..90f,
+            valueText = "${watermark.rotationDegrees.roundToInt()}°",
+            onValueChange = { onChange(watermark.copy(rotationDegrees = it)) }
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ToolboxPillChip(
+                label = "Tiled",
+                selected = watermark.tiled,
+                onClick = { onChange(watermark.copy(tiled = !watermark.tiled)) }
+            )
+            ToolboxPillChip(
+                label = if (watermark.darkInk) "Dark Ink" else "Light Ink",
+                selected = watermark.darkInk,
+                onClick = { onChange(watermark.copy(darkInk = !watermark.darkInk)) }
+            )
+            ToolboxPillChip(
+                label = "Pill",
+                selected = watermark.withPillBackdrop,
+                onClick = { onChange(watermark.copy(withPillBackdrop = !watermark.withPillBackdrop)) }
+            )
+        }
+        if (!watermark.tiled) {
+            LazyRow(
+                flingBehavior = rememberGalleryFlingBehavior(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(WatermarkAnchor.entries) { anchor ->
+                    ToolboxPillChip(
+                        label = anchor.label,
+                        selected = watermark.anchor == anchor,
+                        onClick = { onChange(watermark.copy(anchor = anchor)) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResizeConvertControls(
+    options: ResizeConvertOptions,
+    widthInput: String,
+    heightInput: String,
+    targetKbInput: String,
+    sourceWidth: Int,
+    sourceHeight: Int,
+    onWidthInputChange: (String) -> Unit,
+    onHeightInputChange: (String) -> Unit,
+    onTargetKbInputChange: (String) -> Unit,
+    onOptionsChange: (ResizeConvertOptions) -> Unit
+) {
+    val computedDims = remember(sourceWidth, sourceHeight, options) {
+        ImageToolboxEngine.computeTargetDimensions(sourceWidth, sourceHeight, options)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Output Format
+        LazyRow(
+            flingBehavior = rememberGalleryFlingBehavior(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(OutputImageFormat.entries) { fmt ->
+                ToolboxPillChip(
+                    label = fmt.label,
+                    selected = options.format == fmt,
+                    onClick = { onOptionsChange(options.copy(format = fmt)) }
+                )
+            }
+        }
+
+        // Resize Mode
+        LazyRow(
+            flingBehavior = rememberGalleryFlingBehavior(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(ResizeMode.entries) { mode ->
+                ToolboxPillChip(
+                    label = mode.label,
+                    selected = options.mode == mode,
+                    onClick = { onOptionsChange(options.copy(mode = mode)) }
+                )
+            }
+        }
+
+        when (options.mode) {
+            ResizeMode.DIMENSIONS -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = widthInput,
+                        onValueChange = onWidthInputChange,
+                        label = { Text("Width px") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = heightInput,
+                        onValueChange = onHeightInputChange,
+                        label = { Text("Height px") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Lock aspect ratio", style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = options.lockAspectRatio,
+                        onCheckedChange = { onOptionsChange(options.copy(lockAspectRatio = it)) }
+                    )
+                }
+            }
+
+            ResizeMode.PERCENTAGE -> {
+                ToolboxSliderRow(
+                    label = "Scale (${computedDims.first} × ${computedDims.second})",
+                    value = options.scalePercent.toFloat(),
+                    valueRange = 10f..200f,
+                    valueText = "${options.scalePercent}%",
+                    onValueChange = { onOptionsChange(options.copy(scalePercent = it.roundToInt())) }
+                )
+            }
+
+            ResizeMode.TARGET_SIZE_KB -> {
+                OutlinedTextField(
+                    value = targetKbInput,
+                    onValueChange = onTargetKbInputChange,
+                    label = { Text("Target max size (KB)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyRow(
+                    flingBehavior = rememberGalleryFlingBehavior(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(listOf(100, 250, 500, 1024, 2048)) { presetKb ->
+                        ToolboxPillChip(
+                            label = if (presetKb >= 1024) "${presetKb / 1024} MB" else "$presetKb KB",
+                            selected = options.targetSizeKb == presetKb,
+                            onClick = {
+                                onTargetKbInputChange(presetKb.toString())
+                            }
+                        )
+                    }
+                }
+            }
+
+            ResizeMode.KEEP_SIZE -> Unit
+        }
+
+        if (options.format.supportsQuality && options.mode != ResizeMode.TARGET_SIZE_KB) {
+            ToolboxSliderRow(
+                label = "Compression Quality",
+                value = options.quality.toFloat(),
+                valueRange = 10f..100f,
+                valueText = "${options.quality}%",
+                onValueChange = { onOptionsChange(options.copy(quality = it.roundToInt())) }
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Preserve EXIF metadata", style = MaterialTheme.typography.bodyMedium)
+            Switch(
+                checked = options.preserveExif,
+                onCheckedChange = { onOptionsChange(options.copy(preserveExif = it)) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CollageStitchControls(
+    options: StitchCollageOptions,
+    onChange: (StitchCollageOptions) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(
+            flingBehavior = rememberGalleryFlingBehavior(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(StitchCollageLayout.entries) { layout ->
+                ToolboxPillChip(
+                    label = layout.label,
+                    selected = options.layout == layout,
+                    onClick = { onChange(options.copy(layout = layout)) }
+                )
+            }
+        }
+        ToolboxSliderRow(
+            label = "Spacing",
+            value = options.spacingPx.toFloat(),
+            valueRange = 0f..48f,
+            valueText = "${options.spacingPx}px",
+            onValueChange = { onChange(options.copy(spacingPx = it.roundToInt())) }
+        )
+        ToolboxSliderRow(
+            label = "Corner Radius",
+            value = options.cornerRadiusPx.toFloat(),
+            valueRange = 0f..64f,
+            valueText = "${options.cornerRadiusPx}px",
+            onValueChange = { onChange(options.copy(cornerRadiusPx = it.roundToInt())) }
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ToolboxPillChip(
+                label = "Black BG",
+                selected = options.backgroundArgb == 0xFF121212.toInt(),
+                onClick = { onChange(options.copy(backgroundArgb = 0xFF121212.toInt())) }
+            )
+            ToolboxPillChip(
+                label = "White BG",
+                selected = options.backgroundArgb == AndroidColor.WHITE,
+                onClick = { onChange(options.copy(backgroundArgb = AndroidColor.WHITE)) }
+            )
+        }
+    }
+}
+
+private fun iconForTool(tool: ImageToolboxTool): ImageVector = when (tool) {
+    ImageToolboxTool.SINGLE_EDIT -> Icons.Default.Tune
+    ImageToolboxTool.CROP_ROTATE -> Icons.Default.FilterCenterFocus
+    ImageToolboxTool.FILTERS_ADJUST -> Icons.Default.AutoAwesome
+    ImageToolboxTool.RESIZE_COMPRESS -> Icons.Default.HighQuality
+    ImageToolboxTool.WEIGHT_RESIZE -> Icons.Default.Download
+    ImageToolboxTool.DRAW_MARKUP -> Icons.Default.Edit
+    ImageToolboxTool.WATERMARK -> Icons.Default.TextFields
+    ImageToolboxTool.COLLAGE_STITCH -> Icons.Default.AutoAwesomeMosaic
+    ImageToolboxTool.COMPARE -> Icons.Default.CompareArrows
+    ImageToolboxTool.COLOR_PALETTE -> Icons.Default.Palette
+    ImageToolboxTool.PDF_EXPORT -> Icons.Default.PictureAsPdf
+    ImageToolboxTool.BASE64_UTILS -> Icons.Default.Code
+}

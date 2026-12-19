@@ -5,6 +5,7 @@ import com.amresalehin.emregallery.data.MediaInboxStack
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.SearchFilterState
 import com.amresalehin.emregallery.data.StoryGroup
+import com.amresalehin.emregallery.imagetoolbox.ImageToolboxRequest
 
 data class NavBackStackEntry(
     val destination: Destination,
@@ -19,7 +20,8 @@ data class NavBackStackEntry(
     val inboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
     val inboxInitialStack: MediaInboxStack? = null,
     val isDeviceFolderCollection: Boolean = false,
-    val fileViewerRequest: FileViewerRequest? = null
+    val fileViewerRequest: FileViewerRequest? = null,
+    val imageToolboxRequest: ImageToolboxRequest? = null
 )
 
 @Immutable
@@ -44,6 +46,7 @@ data class GalleryNavigationState(
     val hasOpenedFilesScreen: Boolean = false,
     val showFilesGlobalNavigation: Boolean = true,
     val fileViewerRequest: FileViewerRequest? = null,
+    val imageToolboxRequest: ImageToolboxRequest? = null,
     val filesRefreshNonce: Int = 0,
     val inboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
     val inboxInitialStack: MediaInboxStack? = null,

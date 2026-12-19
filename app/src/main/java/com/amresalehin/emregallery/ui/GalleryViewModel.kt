@@ -751,6 +751,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             Destination.MAP,
             Destination.PEOPLE,
             Destination.CONSTELLATION,
+            Destination.IMAGE_TOOLBOX,
             Destination.DEVICE_FOLDERS,
             Destination.HIDDEN_FOLDERS,
             Destination.ALBUM_CATALOG,

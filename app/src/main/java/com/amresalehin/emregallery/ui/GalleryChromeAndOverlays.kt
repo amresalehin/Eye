@@ -65,6 +65,7 @@ fun BoxScope.GalleryChromeAndOverlays(
     onMoveSelectedToLocked: (Set<String>) -> Unit,
     onMoveSelectedToBin: (List<MediaItem>) -> Unit,
     onAddSelectedToAlbum: (List<MediaItem>) -> Unit,
+    onOpenImageToolboxSelected: (List<MediaItem>) -> Unit = {},
     onRemoveSelectedFromAlbum: ((Set<String>) -> Unit)? = null
 ) {
     val destination = navState.destination
@@ -218,6 +219,15 @@ fun BoxScope.GalleryChromeAndOverlays(
                             }
                             onSelectionChange(updated)
                         },
+                        onOpenImageToolbox = if (visibleMediaForCurrentFilter.any { it.uri in navState.homeSelectedUris && !it.isVideo }) {
+                            {
+                                val selectedImages = visibleMediaForCurrentFilter.filter { it.uri in navState.homeSelectedUris && !it.isVideo }
+                                if (selectedImages.isNotEmpty()) {
+                                    onSelectionChange(emptySet())
+                                    onOpenImageToolboxSelected(selectedImages)
+                                }
+                            }
+                        } else null,
                         onEditMetadata = {
                             val selected = visibleMediaForCurrentFilter.filter { it.uri in navState.homeSelectedUris }
                             if (selected.isNotEmpty()) {

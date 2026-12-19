@@ -161,6 +161,7 @@ fun ViewerScreen(
     onToggleArchive: () -> Unit,
     onDeletePermanently: (() -> Unit)? = null,
     onAddTo: () -> Unit,
+    onEdit: (() -> Unit)? = null,
     onOpenNeighbor: (MediaItem) -> Unit,
     onOpenMap: () -> Unit,
     onOpenPerson: ((personId: String, engineId: String) -> Unit)? = null,
@@ -1282,6 +1283,7 @@ fun ViewerScreen(
                             onToggleHide = onToggleHide,
                             onToggleArchive = onToggleArchive,
                             onMove = onAddTo,
+                            onEdit = if (!item.isVideo && !isBin) onEdit else null,
                             onDeletePermanently = if (isBin && onDeletePermanently != null) { { confirmPermanentDelete = true } } else null
                         )
                     }

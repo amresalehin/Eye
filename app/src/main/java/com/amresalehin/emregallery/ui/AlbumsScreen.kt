@@ -446,6 +446,23 @@ fun AlbumsScreen(
                     modifier = Modifier.weight(1f).testTag("albums_constellation_tile")
                 )
             }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CollectionTile(
+                    title = "Image Toolbox",
+                    count = "12 image tools",
+                    icon = Icons.Default.Tune,
+                    iconTint = MaterialTheme.colorScheme.onSurface,
+                    iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    onClick = { onFilter("Image Toolbox") },
+                    modifier = Modifier.weight(1f).testTag("albums_image_toolbox_tile")
+                )
+            }
         }
 
         // 1. People card: single row, very large clickable faces, header matching other cards, and 'See all >'

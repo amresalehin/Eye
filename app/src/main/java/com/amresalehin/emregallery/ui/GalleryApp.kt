@@ -361,6 +361,9 @@ fun GalleryApp(
                 },
                 onMoveSelectedToBin = { actions.moveToDeviceTrash(it) },
                 onAddSelectedToAlbum = { modalState.openAddToAlbum(it) },
+                onOpenImageToolboxSelected = { selectedImages ->
+                    viewModel.navigation.openImageToolbox(items = selectedImages)
+                },
                 onRemoveSelectedFromAlbum = if (activeCustomAlbum != null && activeCollectionMediaType == "album") {
                     { uris ->
                         viewModel.removeMediaBatchFromCustomAlbum(activeCustomAlbum.id, uris)

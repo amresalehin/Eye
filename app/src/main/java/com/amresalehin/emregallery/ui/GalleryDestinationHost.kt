@@ -28,6 +28,7 @@ import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.files.FileExplorerEngine
 import com.amresalehin.emregallery.files.FileExplorerToolsEngine
+import com.amresalehin.emregallery.imagetoolbox.ImageToolboxRequest
 
 /**
  * Routes and hosts all non-viewer app destinations, keeping persistent off-screen subtrees
@@ -430,6 +431,42 @@ fun GalleryDestinationHost(
                 media = constellationMedia,
                 onBack = onBack,
                 onOpenMedia = { item, list -> onOpenInViewer(item, list) }
+            )
+        }
+
+        Destination.IMAGE_TOOLBOX -> {
+            val toolboxRequest = navState.imageToolboxRequest ?: ImageToolboxRequest()
+            ImageToolboxScreen(
+                request = toolboxRequest,
+                allGalleryMedia = visibleMediaState.homeVisibleMedia,
+                onBack = onBack,
+                onShowMessage = { actions.showMessage(it) },
+                onSaved = { result, returnToViewer ->
+                    if (result.savedPaths.isNotEmpty()) {
+                        FileExplorerEngine.notifyMediaScanner(hostContext, result.savedPaths)
+                    }
+                    viewModel.refreshMedia(userInitiated = true)
+                    viewModel.navigation.notifyFilesChanged()
+                    if (returnToViewer && !result.primarySavedUri.isNullOrBlank()) {
+                        val savedUri = result.primarySavedUri
+                        val existingMatch = media.firstOrNull { it.uri == savedUri }
+                        val savedItem = existingMatch ?: MediaItem(
+                            id = System.currentTimeMillis(),
+                            uri = savedUri,
+                            name = result.savedPaths.firstOrNull()?.substringAfterLast('/') ?: "Edited Image",
+                            mimeType = "image/jpeg",
+                            dateAddedSeconds = System.currentTimeMillis() / 1000L,
+                            dateTakenMillis = System.currentTimeMillis(),
+                            sizeBytes = result.totalOutputBytes,
+                            width = 0,
+                            height = 0,
+                            relativePath = "Pictures/EmreGallery/ImageToolbox",
+                            isVideo = false
+                        )
+                        onBack()
+                        onOpenInViewer(savedItem, listOf(savedItem) + visibleMediaState.homeVisibleMedia)
+                    }
+                }
             )
         }
 
@@ -921,6 +958,7 @@ private val ALBUM_SHORTCUT_FILTERS = setOf(
     "Albums",
     "Tag Tree",
     "Constellation",
+    "Image Toolbox",
     "Favourites",
     "Bin",
     "Videos",

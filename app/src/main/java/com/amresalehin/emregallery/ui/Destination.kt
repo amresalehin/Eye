@@ -14,6 +14,7 @@ enum class Destination {
     MAP,
     PEOPLE,
     CONSTELLATION,
+    IMAGE_TOOLBOX,
     DEVICE_FOLDERS,
     HIDDEN_FOLDERS,
     ALBUM_CATALOG,

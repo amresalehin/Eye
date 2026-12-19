@@ -344,7 +344,8 @@ fun SideNavigationDrawer(
                         listOf(
                             Triple(Destination.PEOPLE, "People & pets", Icons.Default.Face),
                             Triple(Destination.MAP, "Map & Places", Icons.Default.Map),
-                            Triple(Destination.CONSTELLATION, "Constellation", Icons.Default.AutoAwesome)
+                            Triple(Destination.CONSTELLATION, "Constellation", Icons.Default.AutoAwesome),
+                            Triple(Destination.IMAGE_TOOLBOX, "Image Toolbox", Icons.Default.Tune)
                         ),
                         listOf(
                             Triple(Destination.LOCKED_FOLDER, "Locked folder", Icons.Default.Lock),
@@ -415,6 +416,7 @@ fun HomeSelectionToolbar(
     onAddToAlbum: () -> Unit,
     onRemoveFromAlbum: (() -> Unit)? = null,
     onEditMetadata: (() -> Unit)? = null,
+    onOpenImageToolbox: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -476,6 +478,19 @@ fun HomeSelectionToolbar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                if (onOpenImageToolbox != null) {
+                    IconButton(
+                        onClick = onOpenImageToolbox,
+                        modifier = Modifier.size(40.dp).testTag("selection_image_toolbox_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Edit in Image Toolbox",
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
                 if (onEditMetadata != null) {
                     IconButton(
                         onClick = onEditMetadata,

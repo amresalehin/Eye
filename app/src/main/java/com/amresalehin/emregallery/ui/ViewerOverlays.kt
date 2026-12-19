@@ -532,6 +532,7 @@ fun ViewerBottomActionBar(
     onToggleHide: () -> Unit = {},
     onToggleArchive: () -> Unit = {},
     onMove: () -> Unit = {},
+    onEdit: (() -> Unit)? = null,
     onDeletePermanently: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -559,6 +560,16 @@ fun ViewerBottomActionBar(
                 )
             }
         } else {
+            // Edit button (Image Toolbox) for images
+            if (onEdit != null) {
+                ViewerAction(
+                    icon = Icons.Default.Tune,
+                    label = "Edit",
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("viewer_edit_button")
+                )
+            }
+
             // Lock button
             ViewerAction(
                 icon = if (isHidden) Icons.Default.LockOpen else Icons.Default.Lock,

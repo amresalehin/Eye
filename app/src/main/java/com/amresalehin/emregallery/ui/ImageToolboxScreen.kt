@@ -318,7 +318,11 @@ fun ImageToolboxScreen(
 
     // Keep the workspace preview synchronized with every edit and resize option.
     // Rendering is isolated from the UI thread and cancelled when newer state arrives.
-    LaunchedEffect(primarySourceBitmap, snapshot, activeTool, studioSubTab, resizeOptions) {
+    LaunchedEffect(
+        primarySourceBitmap, snapshot, activeTool, studioSubTab, resizeOptions,
+        showSaveReviewDialog, includeTransformEdit, includeToneEdit,
+        includeMarkupEdit, includeWatermarkEdit, includeResizeEdit
+    ) {
         val src = primarySourceBitmap
         if (src == null) {
             val old = renderedPreviewBitmap
@@ -327,6 +331,17 @@ fun ImageToolboxScreen(
             return@LaunchedEffect
         }
 
+        val previewSnapshot = if (showSaveReviewDialog) {
+            snapshot.copy(
+                transform = if (includeTransformEdit) snapshot.transform else StudioEditSnapshot().transform,
+                adjustments = if (includeToneEdit) snapshot.adjustments else StudioEditSnapshot().adjustments,
+                strokes = if (includeMarkupEdit) snapshot.strokes else emptyList(),
+                watermark = if (includeWatermarkEdit) snapshot.watermark else StudioEditSnapshot().watermark
+            )
+        } else snapshot
+        val previewResizeOptions = if (showSaveReviewDialog && !includeResizeEdit) {
+            resizeOptions.copy(mode = ResizeMode.KEEP_SIZE)
+        } else resizeOptions
         val isResizePreview = activeTool == ImageToolboxTool.RESIZE_COMPRESS ||
             activeTool == ImageToolboxTool.WEIGHT_RESIZE ||
             (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.EXPORT)
@@ -336,7 +351,7 @@ fun ImageToolboxScreen(
                 val (targetWidth, targetHeight) = ImageToolboxEngine.computeTargetDimensions(
                     src.width,
                     src.height,
-                    resizeOptions
+                    previewResizeOptions
                 )
                 // Preview resolution is capped to avoid allocating huge bitmaps for large exports.
                 val scale = minOf(1f, 1280f / maxOf(targetWidth, targetHeight).toFloat())
@@ -348,7 +363,7 @@ fun ImageToolboxScreen(
                     Bitmap.createScaledBitmap(src, previewWidth, previewHeight, true)
                 }
             } else {
-                ImageToolboxEngine.renderStudioSnapshot(src, snapshot)
+                ImageToolboxEngine.renderStudioSnapshot(src, previewSnapshot)
             }
         }
 

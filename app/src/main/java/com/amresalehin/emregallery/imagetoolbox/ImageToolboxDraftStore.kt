@@ -9,6 +9,8 @@ object ImageToolboxDraftStore {
     private const val PREFS = "image_toolbox_drafts"
     private const val KEY = "drafts"
 
+    data class HistoryMeta(val label: String, val createdAt: Long)
+
     data class Draft(
         val sourceUri: String,
         val sourceName: String,
@@ -18,7 +20,8 @@ object ImageToolboxDraftStore {
         val resize: ResizeConvertOptions,
         val activeTool: String,
         val studioTab: String,
-        val updatedAt: Long
+        val updatedAt: Long,
+        val history: List<HistoryMeta> = emptyList()
     )
 
     fun save(context: Context, draft: Draft) {
@@ -48,6 +51,14 @@ object ImageToolboxDraftStore {
         put("snapshot", encodeSnapshot(d.snapshot))
         put("undo", JSONArray().apply { d.undo.forEach { put(encodeSnapshot(it)) } })
         put("redo", JSONArray().apply { d.redo.forEach { put(encodeSnapshot(it)) } })
+        put("history", JSONArray().apply {
+            d.history.forEach { entry ->
+                put(JSONObject().apply {
+                    put("label", entry.label)
+                    put("createdAt", entry.createdAt)
+                })
+            }
+        })
         put("resize", JSONObject().apply {
             put("mode", d.resize.mode.name); put("width", d.resize.widthPx); put("height", d.resize.heightPx)
             put("lock", d.resize.lockAspectRatio); put("percent", d.resize.scalePercent)
@@ -72,7 +83,19 @@ object ImageToolboxDraftStore {
                 quality = resize.optInt("quality", 90), preserveExif = resize.optBoolean("exif", true)
             ),
             activeTool = o.optString("activeTool", ImageToolboxTool.SINGLE_EDIT.name),
-            studioTab = o.optString("studioTab", "FILTERS"), updatedAt = o.optLong("updatedAt")
+            studioTab = o.optString("studioTab", "FILTERS"),
+            updatedAt = o.optLong("updatedAt"),
+            history = (o.optJSONArray("history") ?: JSONArray()).let { array ->
+                (0 until array.length()).mapNotNull { index ->
+                    runCatching {
+                        val item = array.getJSONObject(index)
+                        HistoryMeta(
+                            label = item.optString("label", "Edit"),
+                            createdAt = item.optLong("createdAt")
+                        )
+                    }.getOrNull()
+                }
+            }
         )
     }
 

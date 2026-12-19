@@ -313,25 +313,23 @@ fun ImageToolboxScreen(
             if (!isResizePreview) {
                 edited
             } else {
-                try {
-                    val (targetWidth, targetHeight) = ImageToolboxEngine.computeTargetDimensions(
-                        edited.width,
-                        edited.height,
-                        resizeOptions
-                    )
-                    // Preview resolution is capped; export still uses the full-resolution source.
-                    val scale = minOf(1f, 1280f / maxOf(targetWidth, targetHeight).toFloat())
-                    val previewWidth = (targetWidth * scale).roundToInt().coerceAtLeast(1)
-                    val previewHeight = (targetHeight * scale).roundToInt().coerceAtLeast(1)
-                    if (edited.width == previewWidth && edited.height == previewHeight) {
-                        edited
-                    } else {
-                        Bitmap.createScaledBitmap(edited, previewWidth, previewHeight, true)
+                val (targetWidth, targetHeight) = ImageToolboxEngine.computeTargetDimensions(
+                    edited.width,
+                    edited.height,
+                    resizeOptions
+                )
+                // Preview resolution is capped; export still uses the full-resolution source.
+                val scale = minOf(1f, 1280f / maxOf(targetWidth, targetHeight).toFloat())
+                val previewWidth = (targetWidth * scale).roundToInt().coerceAtLeast(1)
+                val previewHeight = (targetHeight * scale).roundToInt().coerceAtLeast(1)
+                val preview = if (edited.width == previewWidth && edited.height == previewHeight) {
+                    edited
+                } else {
+                    Bitmap.createScaledBitmap(edited, previewWidth, previewHeight, true).also {
+                        if (!edited.isRecycled) edited.recycle()
                     }
-                } finally {
-                    // The returned preview is a separate bitmap when scaling is required.
-                    // If no scaling was needed, it remains owned by the caller.
                 }
+                preview
             }
         }
 

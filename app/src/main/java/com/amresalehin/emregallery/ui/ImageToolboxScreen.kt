@@ -815,6 +815,16 @@ fun ImageToolboxScreen(
                                         modifier = Modifier.fillMaxSize(),
                                         contentAlignment = Alignment.Center
                                     ) {
+                                        val useImmediateTransform = activeTool == ImageToolboxTool.SINGLE_EDIT && !showOriginalCompare
+                                        val rotationDelta = if (useImmediateTransform) {
+                                            (snapshot.transform.rotationDegrees - renderedPreviewTransform.rotationDegrees) +
+                                                (snapshot.transform.straightenDegrees - renderedPreviewTransform.straightenDegrees)
+                                        } else 0f
+                                        val flipHorizontalDelta = useImmediateTransform &&
+                                            snapshot.transform.flipHorizontal != renderedPreviewTransform.flipHorizontal
+                                        val flipVerticalDelta = useImmediateTransform &&
+                                            snapshot.transform.flipVertical != renderedPreviewTransform.flipVertical
+
                                         if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.CROP && primarySourceBitmap != null) {
                                             InteractiveCropPreview(
                                                 bitmap = primarySourceBitmap!!,
@@ -835,18 +845,12 @@ fun ImageToolboxScreen(
                                                 existingStrokes = emptyList(),
                                                 onAddStroke = { stroke ->
                                                     pushSnapshot(snapshot.copy(strokes = snapshot.strokes + stroke))
-                                                }
+                                                },
+                                                rotationDegrees = rotationDelta,
+                                                flipHorizontal = flipHorizontalDelta,
+                                                flipVertical = flipVerticalDelta
                                             )
                                         } else {
-                                            val useImmediateTransform = activeTool == ImageToolboxTool.SINGLE_EDIT && !showOriginalCompare
-                                            val rotationDelta = if (useImmediateTransform) {
-                                                (snapshot.transform.rotationDegrees - renderedPreviewTransform.rotationDegrees) +
-                                                    (snapshot.transform.straightenDegrees - renderedPreviewTransform.straightenDegrees)
-                                            } else 0f
-                                            val flipHorizontalDelta = useImmediateTransform &&
-                                                snapshot.transform.flipHorizontal != renderedPreviewTransform.flipHorizontal
-                                            val flipVerticalDelta = useImmediateTransform &&
-                                                snapshot.transform.flipVertical != renderedPreviewTransform.flipVertical
                                             BitmapPreviewCard(
                                                 bitmap = displayBmp,
                                                 rotationDegrees = rotationDelta,

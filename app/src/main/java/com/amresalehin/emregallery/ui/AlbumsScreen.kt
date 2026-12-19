@@ -455,13 +455,14 @@ fun AlbumsScreen(
             ) {
                 CollectionTile(
                     title = "Image Toolbox",
-                    count = "All 70+ tools",
+                    count = "12 image tools",
                     icon = Icons.Default.Tune,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
                     onClick = { onFilter("Image Toolbox") },
                     modifier = Modifier.weight(1f).testTag("albums_image_toolbox_tile")
                 )
+                Spacer(Modifier.weight(1f))
             }
         }
 

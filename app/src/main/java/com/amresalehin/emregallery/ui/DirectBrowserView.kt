@@ -83,6 +83,7 @@ import com.amresalehin.emregallery.data.preferences.DownloaderSubfolderMode
 import com.amresalehin.emregallery.data.preferences.DownloaderVideoQuality
 import com.amresalehin.emregallery.data.BrowserMediaExtractor
 import com.amresalehin.emregallery.data.BrowserSite
+import com.amresalehin.emregallery.data.BrowserSiteLabelResolver
 import com.amresalehin.emregallery.data.DownloaderSession
 import com.amresalehin.emregallery.data.ExtractionSource
 import com.amresalehin.emregallery.data.MediaCaptureEngine
@@ -97,6 +98,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
@@ -1706,6 +1708,16 @@ fun DirectBrowserView(
                                         updateActiveBrowserTab(title = resolvedTitle)
                                         onPageTitleChanged?.invoke(resolvedTitle)
                                     }
+                                    if (latestSaveHistoryEnabled && !latestBrowserSettings.privateBrowsingOnly && resolvedTitle.isNotBlank()) {
+                                        val targetUrl = view?.url
+                                            ?.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+                                            ?: currentUrl
+                                        if (targetUrl.startsWith("http://", ignoreCase = true) || targetUrl.startsWith("https://", ignoreCase = true)) {
+                                            coroutineScope.launch {
+                                                historyManager.updateSiteMetadata(targetUrl, title = resolvedTitle)
+                                            }
+                                        }
+                                    }
                                 }
 
                                 override fun onGeolocationPermissionsShowPrompt(
@@ -1977,11 +1989,34 @@ fun DirectBrowserView(
                                             currentUrl = it
                                             addressInputState.value = it
                                             notifyUrlIfChanged(it)
-                                            if (latestSaveHistoryEnabled && !latestBrowserSettings.privateBrowsingOnly && it != lastRecordedHistoryUrl) {
-                                                lastRecordedHistoryUrl = it
+                                            if (latestSaveHistoryEnabled && !latestBrowserSettings.privateBrowsingOnly) {
                                                 val recordedTitle = view?.title
-                                                coroutineScope.launch {
-                                                    historyManager.recordVisit(it, recordedTitle)
+                                                if (it != lastRecordedHistoryUrl) {
+                                                    lastRecordedHistoryUrl = it
+                                                    coroutineScope.launch {
+                                                        historyManager.recordVisit(it, recordedTitle)
+                                                    }
+                                                } else if (!recordedTitle.isNullOrBlank()) {
+                                                    coroutineScope.launch {
+                                                        historyManager.updateSiteMetadata(it, title = recordedTitle)
+                                                    }
+                                                }
+                                                if (latestJavaScriptEnabled) {
+                                                    val finishedUrl = it
+                                                    view?.evaluateJavascript(
+                                                        """(function(){try{var q=function(s){var e=document.querySelector(s);return e&&e.content?e.content.trim():'';};var sn=q('meta[property="og:site_name"]')||q('meta[name="application-name"]')||q('meta[name="apple-mobile-web-app-title"]')||'';var t=(document.title||'').trim();return JSON.stringify({siteName:sn,title:t});}catch(e){return '';}})();"""
+                                                    ) { rawResult ->
+                                                        val parsed = parseBrowserPageMetadataJson(rawResult)
+                                                        if (parsed != null && (parsed.first.isNotBlank() || parsed.second.isNotBlank())) {
+                                                            coroutineScope.launch {
+                                                                historyManager.updateSiteMetadata(
+                                                                    rawUrl = finishedUrl,
+                                                                    title = parsed.first.ifBlank { null },
+                                                                    siteName = parsed.second.ifBlank { null }
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                             // Install dynamic media hooks before the live observer and DOM scan.
@@ -2324,6 +2359,9 @@ fun DirectBrowserView(
                         },
                         onRemoveSavedSite = { site ->
                             coroutineScope.launch { historyManager.removeSavedSite(site.url) }
+                        },
+                        onRemoveHistorySite = { site ->
+                            coroutineScope.launch { historyManager.removeHistorySite(site.url) }
                         },
                         showShortcuts = browserShowShortcuts,
                         showRecentlyVisited = browserShowRecentlyVisited,
@@ -2802,62 +2840,180 @@ fun browserFaviconUrl(domain: String): String {
 }
 
 /**
- * Shared browser-home favicon renderer. The site's initial stays visible while the
- * remote icon loads and remains as a fallback if the favicon request fails.
+ * Parses the JSON string returned by WebView.evaluateJavascript for page title and og:site_name.
+ * Returns Pair(pageTitle, siteName) or null if empty/invalid.
+ */
+private fun parseBrowserPageMetadataJson(rawJsResult: String?): Pair<String, String>? {
+    if (rawJsResult.isNullOrBlank() || rawJsResult == "null") return null
+    return runCatching {
+        val unquoted = if (rawJsResult.startsWith("\"") && rawJsResult.endsWith("\"")) {
+            org.json.JSONTokener(rawJsResult).nextValue() as? String ?: return null
+        } else {
+            rawJsResult
+        }
+        if (unquoted.isBlank()) return null
+        val obj = JSONObject(unquoted)
+        val title = obj.optString("title", "").trim()
+        val siteName = obj.optString("siteName", "").trim()
+        title to siteName
+    }.getOrNull()
+}
+
+private fun formatRelativeVisitTime(lastVisitedMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
+    if (lastVisitedMillis <= 0L) return ""
+    val diffMs = (nowMillis - lastVisitedMillis).coerceAtLeast(0L)
+    val minutes = diffMs / 60_000L
+    val hours = diffMs / 3_600_000L
+    val days = diffMs / 86_400_000L
+    return when {
+        minutes < 1L -> "Just now"
+        minutes < 60L -> "${minutes}m ago"
+        hours < 24L -> "${hours}h ago"
+        days == 1L -> "Yesterday"
+        days < 7L -> "${days}d ago"
+        else -> "${days / 7L}w ago"
+    }
+}
+
+/**
+ * Shared browser-home favicon renderer. The site's clean brand initial stays visible
+ * while the remote icon loads and remains as a fallback if the favicon request fails.
  */
 @Composable
 private fun BrowserHomeFavicon(
     site: BrowserSite,
     modifier: Modifier = Modifier,
-    iconPadding: Dp = 6.dp
+    iconPadding: Dp = 8.dp
 ) {
     val context = LocalContext.current
     val faviconUrl = remember(site.domain) { browserFaviconUrl(site.domain) }
-    var faviconFailed by remember(faviconUrl) {
-        mutableStateOf(faviconUrl.isBlank())
+    val brandLabel = remember(site.siteName, site.title, site.domain) {
+        BrowserSiteLabelResolver.resolveShortcutLabel(site)
     }
+    var faviconLoaded by remember(faviconUrl) { mutableStateOf(false) }
+    var faviconFailed by remember(faviconUrl) { mutableStateOf(faviconUrl.isBlank()) }
 
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
+        if (!faviconLoaded || faviconFailed) {
+            Text(
+                text = brandLabel.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "W",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
         if (!faviconFailed) {
             AsyncImage(
                 model = remember(faviconUrl, context) {
                     ImageRequest.Builder(context)
                         .data(faviconUrl)
                         .crossfade(true)
-                        .listener(onError = { _, _ -> faviconFailed = true })
+                        .listener(
+                            onSuccess = { _, _ -> faviconLoaded = true },
+                            onError = { _, _ ->
+                                faviconLoaded = false
+                                faviconFailed = true
+                            }
+                        )
                         .build()
                 },
-                contentDescription = "${site.title.ifBlank { site.domain }} favicon",
+                contentDescription = "$brandLabel favicon",
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(iconPadding),
                 contentScale = ContentScale.Fit
-            )
-        } else {
-            Text(
-                text = site.title.ifBlank { site.domain }
-                    .firstOrNull()?.uppercaseChar()?.toString() ?: "W",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1
             )
         }
     }
 }
 
 /**
+ * Standard 4-column responsive shortcut tile grid (matching Chrome/Brave/Safari Android NTP).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BrowserShortcutGrid(
+    sites: List<BrowserSite>,
+    tagPrefix: String,
+    longClickLabel: String,
+    onNavigate: (String) -> Unit,
+    onLongClick: (BrowserSite) -> Unit
+) {
+    val rows = remember(sites) { sites.chunked(4) }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        rows.forEach { rowSites ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowSites.forEach { site ->
+                    val shortLabel = remember(site.siteName, site.title, site.domain) {
+                        BrowserSiteLabelResolver.resolveShortcutLabel(site)
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .weight(1f)
+                            .combinedClickable(
+                                onClick = { onNavigate(site.url) },
+                                onLongClick = { onLongClick(site) },
+                                onLongClickLabel = longClickLabel
+                            )
+                            .padding(vertical = 2.dp)
+                            .testTag("${tagPrefix}${site.domain}")
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                            ),
+                            modifier = Modifier.size(52.dp)
+                        ) {
+                            BrowserHomeFavicon(
+                                site = site,
+                                modifier = Modifier.fillMaxSize(),
+                                iconPadding = 11.dp
+                            )
+                        }
+                        Spacer(Modifier.height(7.dp))
+                        Text(
+                            text = shortLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(lineHeight = 15.sp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                repeat(4 - rowSites.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/**
  * Browser home content. The fixed toolbar above this page is the single URL/search field.
- * Each site is assigned to one home section only: saved, then frequent, then recent.
+ * Each site is assigned to one home section only: saved, then frequent shortcuts, then recent.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BrowserEmptyHomePage(
     onNavigate: (String) -> Unit,
     onRemoveSavedSite: (BrowserSite) -> Unit = {},
+    onRemoveHistorySite: (BrowserSite) -> Unit = {},
     showShortcuts: Boolean = true,
     showRecentlyVisited: Boolean = true,
     showBraveStats: Boolean = true,
@@ -2868,36 +3024,38 @@ fun BrowserEmptyHomePage(
     val historyManager = remember { BrowserHistoryManager(context) }
     val allHistorySites by historyManager.allSites.collectAsState(initial = emptyList())
     val savedSites by historyManager.savedSites.collectAsState(initial = emptyList())
-    var sitePendingRemoval by remember { mutableStateOf<BrowserSite?>(null) }
+    var savedSitePendingRemoval by remember { mutableStateOf<BrowserSite?>(null) }
+    var historySitePendingRemoval by remember { mutableStateOf<BrowserSite?>(null) }
+    var showAllSaved by remember { mutableStateOf(false) }
 
     val savedDomains = remember(savedSites) {
-        savedSites.mapTo(HashSet()) { it.domain.lowercase().removePrefix("www.") }
+        savedSites.mapTo(HashSet()) { BrowserSiteLabelResolver.normalizeDomain(it.domain) }
     }
     val shortcutSites = remember(allHistorySites, savedDomains, showShortcuts) {
         if (showShortcuts) {
             allHistorySites
                 .asSequence()
-                .filterNot { it.domain.lowercase().removePrefix("www.") in savedDomains }
+                .filterNot { BrowserSiteLabelResolver.normalizeDomain(it.domain) in savedDomains }
                 .sortedWith(
                     compareByDescending<BrowserSite> { it.visitCount }
                         .thenByDescending { it.lastVisitedMillis }
                 )
-                .take(5)
+                .take(8)
                 .toList()
         } else {
             emptyList()
         }
     }
     val shortcutDomains = remember(shortcutSites) {
-        shortcutSites.mapTo(HashSet()) { it.domain.lowercase().removePrefix("www.") }
+        shortcutSites.mapTo(HashSet()) { BrowserSiteLabelResolver.normalizeDomain(it.domain) }
     }
     val recentSites = remember(allHistorySites, savedDomains, shortcutDomains, showShortcuts, showRecentlyVisited) {
         if (showRecentlyVisited) {
             allHistorySites
                 .asSequence()
-                .filterNot { it.domain.lowercase().removePrefix("www.") in savedDomains }
+                .filterNot { BrowserSiteLabelResolver.normalizeDomain(it.domain) in savedDomains }
                 .filterNot {
-                    showShortcuts && it.domain.lowercase().removePrefix("www.") in shortcutDomains
+                    showShortcuts && BrowserSiteLabelResolver.normalizeDomain(it.domain) in shortcutDomains
                 }
                 .sortedByDescending { it.lastVisitedMillis }
                 .take(8)
@@ -2912,7 +3070,7 @@ fun BrowserEmptyHomePage(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
         horizontalAlignment = Alignment.Start
     ) {
         if (showBraveStats) {
@@ -2976,59 +3134,44 @@ fun BrowserEmptyHomePage(
                 }
             }
         }
+
         if (shortcutSites.isNotEmpty()) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    "Shortcuts",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                androidx.compose.foundation.lazy.LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(18.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(shortcutSites, key = { it.domain }) { site ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .width(68.dp)
-                                .clickable { onNavigate(site.url) }
-                                .testTag("browser_shortcut_${site.domain}")
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                ),
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                BrowserHomeFavicon(
-                                    site = site,
-                                    modifier = Modifier.fillMaxSize(),
-                                    iconPadding = 8.dp
-                                )
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                site.title.ifBlank { site.domain },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
+                    Text(
+                        text = "Shortcuts",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = shortcutSites.size.toString(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
+
+                BrowserShortcutGrid(
+                    sites = shortcutSites,
+                    tagPrefix = "browser_shortcut_",
+                    longClickLabel = "Remove shortcut",
+                    onNavigate = onNavigate,
+                    onLongClick = { historySitePendingRemoval = it }
+                )
             }
         }
 
         if (savedSites.isNotEmpty()) {
+            val visibleSavedSites = remember(savedSites, showAllSaved) {
+                if (showAllSaved || savedSites.size <= 8) savedSites else savedSites.take(8)
+            }
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -3039,60 +3182,37 @@ fun BrowserEmptyHomePage(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        "Saved",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "Saved",
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Text(
-                        savedSites.size.toString(),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                androidx.compose.foundation.lazy.LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(18.dp)
-                ) {
-                    items(savedSites, key = { it.domain }) { site ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                    if (savedSites.size > 8) {
+                        Text(
+                            text = if (showAllSaved) "Show less" else "Show all (${savedSites.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
-                                .width(68.dp)
-                                .combinedClickable(
-                                    onClick = { onNavigate(site.url) },
-                                    onLongClick = { sitePendingRemoval = site },
-                                    onLongClickLabel = "Remove saved site"
-                                )
-                                .testTag("browser_saved_site_${site.domain}")
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                ),
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                BrowserHomeFavicon(
-                                    site = site,
-                                    modifier = Modifier.fillMaxSize(),
-                                    iconPadding = 8.dp
-                                )
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                site.title.ifBlank { site.domain },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                        }
+                                .clickable { showAllSaved = !showAllSaved }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    } else {
+                        Text(
+                            text = savedSites.size.toString(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
+
+                BrowserShortcutGrid(
+                    sites = visibleSavedSites,
+                    tagPrefix = "browser_saved_site_",
+                    longClickLabel = "Remove saved site",
+                    onNavigate = onNavigate,
+                    onLongClick = { savedSitePendingRemoval = it }
+                )
             }
         }
 
@@ -3107,71 +3227,108 @@ fun BrowserEmptyHomePage(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Recently visited",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "Recently visited",
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        recentSites.size.toString(),
+                        text = recentSites.size.toString(),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                recentSites.forEachIndexed { index, site ->
-                    Surface(
-                        onClick = { onNavigate(site.url) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 58.dp)
-                            .testTag("browser_recent_site_$index")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                modifier = Modifier.size(38.dp)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        recentSites.forEachIndexed { index, site ->
+                            val recentTitle = remember(site.title, site.siteName, site.domain) {
+                                BrowserSiteLabelResolver.resolveRecentTitle(site)
+                            }
+                            val hostLabel = remember(site.domain) {
+                                BrowserSiteLabelResolver.normalizeDomain(site.domain).ifBlank { site.domain }
+                            }
+                            val relativeTime = remember(site.lastVisitedMillis) {
+                                formatRelativeVisitTime(site.lastVisitedMillis)
+                            }
+                            val subtitle = if (relativeTime.isNotBlank()) {
+                                "$hostLabel · $relativeTime"
+                            } else {
+                                hostLabel
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 60.dp)
+                                    .combinedClickable(
+                                        onClick = { onNavigate(site.url) },
+                                        onLongClick = { historySitePendingRemoval = site },
+                                        onLongClickLabel = "Remove from history"
+                                    )
+                                    .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
+                                    .testTag("browser_recent_site_$index"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                BrowserHomeFavicon(
-                                    site = site,
-                                    modifier = Modifier.fillMaxSize(),
-                                    iconPadding = 8.dp
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    BrowserHomeFavicon(
+                                        site = site,
+                                        modifier = Modifier.fillMaxSize(),
+                                        iconPadding = 8.dp
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = recentTitle,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveHistorySite(site) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove from recently visited",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+
+                            if (index < recentSites.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 64.dp, end = 14.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    site.title.ifBlank { site.domain },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    site.domain,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Icon(
-                                Icons.Default.ArrowForward,
-                                contentDescription = "Open site",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
-                            )
                         }
                     }
                 }
@@ -3210,35 +3367,60 @@ fun BrowserEmptyHomePage(
         Spacer(Modifier.height(12.dp))
     }
 
-    sitePendingRemoval?.let { site ->
+    savedSitePendingRemoval?.let { site ->
+        val label = BrowserSiteLabelResolver.resolveShortcutLabel(site)
         AlertDialog(
-            onDismissRequest = { sitePendingRemoval = null },
+            onDismissRequest = { savedSitePendingRemoval = null },
             title = { Text("Remove saved site?") },
             text = {
                 Text(
-                    "Remove ${site.title.ifBlank { site.domain }} from Saved? " +
-                        "This will not delete its browsing history."
+                    "Remove $label from Saved? This will not delete its browsing history."
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         onRemoveSavedSite(site)
-                        sitePendingRemoval = null
+                        savedSitePendingRemoval = null
                     }
                 ) {
                     Text("Remove", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { sitePendingRemoval = null }) {
+                TextButton(onClick = { savedSitePendingRemoval = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    historySitePendingRemoval?.let { site ->
+        val label = BrowserSiteLabelResolver.resolveShortcutLabel(site)
+        AlertDialog(
+            onDismissRequest = { historySitePendingRemoval = null },
+            title = { Text("Remove shortcut?") },
+            text = {
+                Text("Remove $label from your browser home page history?")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onRemoveHistorySite(site)
+                        historySitePendingRemoval = null
+                    }
+                ) {
+                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { historySitePendingRemoval = null }) {
                     Text("Cancel")
                 }
             }
         )
     }
 }
-
 
 /**
  * Isolated recomposition scope for address-bar typing so each keystroke does not

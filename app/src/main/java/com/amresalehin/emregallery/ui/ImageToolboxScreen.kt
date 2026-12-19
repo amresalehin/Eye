@@ -433,197 +433,104 @@ fun ImageToolboxScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .testTag("image_toolbox_screen")
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    IconButton(
-                        onClick = {
-                            if (activeTool != null && request.initialTool == null) {
-                                activeTool = null
-                            } else {
-                                onBack()
-                            }
-                        },
-                        modifier = Modifier.testTag("image_toolbox_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = activeTool?.title ?: "Image Toolbox",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (selectedItems.size > 1) {
-                            Text(
-                                text = "${selectedItems.size} images · Batch mode",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (activeTool != null && (undoStack.isNotEmpty() || snapshot.hasChanges)) {
-                        IconButton(
-                            onClick = ::performUndo,
-                            enabled = undoStack.isNotEmpty()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.RestartAlt,
-                                contentDescription = "Undo",
-                                tint = if (undoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                            )
-                        }
-                        IconButton(onClick = ::resetEdits) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Reset edits",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                    if (canSaveCurrentTool) {
-                        ToolboxPillChip(
-                            label = if (isSaving) "Saving…" else if (selectedItems.size > 1 && activeTool != ImageToolboxTool.COLLAGE_STITCH && activeTool != ImageToolboxTool.PDF_EXPORT) "Run (${selectedItems.size})" else "Save",
-                            selected = true,
-                            icon = if (isSaving) null else Icons.Default.Check,
-                            onClick = { if (!isSaving) triggerSaveAction() },
-                            modifier = Modifier.testTag("image_toolbox_save_button")
-                        )
-                    }
+        if (activeTool == null) {
+            // =============================================================
+            // HUB MODE
+            // =============================================================
+            val visibleTools = remember(selectedCategory) {
+                if (selectedCategory == ImageToolboxCategory.ALL) {
+                    ImageToolboxTool.entries
+                } else {
+                    ImageToolboxTool.entries.filter { it.category == selectedCategory }
                 }
             }
 
-            if (activeTool == null) {
-                // =============================================================
-                // HUB MODE
-                // =============================================================
-                LazyRow(
-                    flingBehavior = rememberGalleryFlingBehavior(),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    items(ImageToolboxCategory.entries) { category ->
-                        ToolboxPillChip(
-                            label = category.label,
-                            selected = selectedCategory == category,
-                            onClick = { selectedCategory = category }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                // Selected images bar (quick pick / batch strip)
-                SelectedMediaStrip(
-                    selectedItems = selectedItems,
-                    onPickImages = {
-                        pickerAllowMultiple = true
-                        showPickerSheet = true
-                    },
-                    onRemoveItem = { uri -> selectedItems = selectedItems.filterNot { it.uri == uri } },
-                    onClearAll = { selectedItems = emptyList() }
-                )
-
-                val visibleTools = remember(selectedCategory) {
-                    if (selectedCategory == ImageToolboxCategory.ALL) {
-                        ImageToolboxTool.entries
-                    } else {
-                        ImageToolboxTool.entries.filter { it.category == selectedCategory }
-                    }
-                }
-
-                LazyColumn(
-                    flingBehavior = rememberGalleryFlingBehavior(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    val rows = visibleTools.chunked(2)
-                    items(rows.size) { rowIndex ->
-                        val pair = rows[rowIndex]
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            pair.forEach { tool ->
-                                ToolboxToolCard(
-                                    title = tool.title,
-                                    badge = when {
-                                        tool.requiresMultipleImages -> "Multi-image"
-                                        tool.supportsBatch -> "Single & Batch"
-                                        else -> tool.category.label
-                                    },
-                                    icon = iconForTool(tool),
-                                    onClick = {
-                                        activeTool = tool
-                                        if (selectedItems.isEmpty() && !tool.canRunWithoutImages) {
-                                            pickerAllowMultiple = tool.supportsBatch || tool.requiresMultipleImages
-                                            showPickerSheet = true
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("toolbox_tool_${tool.name.lowercase()}")
-                                )
-                            }
-                            if (pair.size == 1) {
-                                Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-            } else {
-                // =============================================================
-                // ACTIVE TOOL WORKSPACE
-                // =============================================================
-                LazyColumn(
-                    flingBehavior = rememberGalleryFlingBehavior(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    // Compact image strip / picker trigger
-                    if (activeTool != ImageToolboxTool.BASE64_UTILS) {
-                        item(key = "active_strip") {
-                            SelectedMediaStrip(
-                                selectedItems = selectedItems,
-                                onPickImages = {
-                                    pickerAllowMultiple = activeTool!!.supportsBatch || activeTool!!.requiresMultipleImages
-                                    showPickerSheet = true
-                                },
-                                onRemoveItem = { uri -> selectedItems = selectedItems.filterNot { it.uri == uri } },
-                                onClearAll = { selectedItems = emptyList() }
+            LazyColumn(
+                flingBehavior = rememberGalleryFlingBehavior(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 76.dp,
+                    bottom = 28.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                item(key = "toolbox_category_pills") {
+                    LazyRow(
+                        flingBehavior = rememberGalleryFlingBehavior(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp)
+                    ) {
+                        items(ImageToolboxCategory.entries) { category ->
+                            ToolboxPillChip(
+                                label = category.label,
+                                selected = selectedCategory == category,
+                                onClick = { selectedCategory = category }
                             )
                         }
                     }
+                }
+
+                val rows = visibleTools.chunked(2)
+                items(rows.size) { rowIndex ->
+                    val pair = rows[rowIndex]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        pair.forEach { tool ->
+                            ToolboxToolCard(
+                                title = tool.title,
+                                badge = when {
+                                    tool.requiresMultipleImages -> "Multi-image"
+                                    tool.supportsBatch -> "Single & Batch"
+                                    else -> tool.category.label
+                                },
+                                icon = iconForTool(tool),
+                                onClick = {
+                                    activeTool = tool
+                                    if (selectedItems.isEmpty() && !tool.canRunWithoutImages) {
+                                        pickerAllowMultiple = tool.supportsBatch || tool.requiresMultipleImages
+                                        showPickerSheet = true
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("toolbox_tool_${tool.name.lowercase()}")
+                            )
+                        }
+                        if (pair.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        } else {
+            // =============================================================
+            // ACTIVE TOOL WORKSPACE
+            // =============================================================
+            LazyColumn(
+                flingBehavior = rememberGalleryFlingBehavior(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 76.dp,
+                    bottom = 104.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
 
                     // Live Preview Area
                     item(key = "preview_area") {
@@ -1008,35 +915,222 @@ fun ImageToolboxScreen(
                     }
                 }
             }
-        }
-
-        // Dynamic Corner Box / Pill Batch Progress Overlay
-        if (isSaving) {
+        // Default floating pill Top Bar matching Emre Gallery sub-screens
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.inverseSurface,
-                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 4.dp,
                 shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 24.dp)
+                    .fillMaxWidth()
+                    .height(52.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 4.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    CircularProgressIndicator(
-                        color = MaterialTheme.colorScheme.inverseOnSurface,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    val progress = batchProgress
-                    Text(
-                        text = if (progress != null) "Processing ${progress.current}/${progress.total}" else "Saving…",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (activeTool != null && request.initialTool == null) {
+                                    activeTool = null
+                                } else {
+                                    onBack()
+                                }
+                            },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("image_toolbox_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeTool?.title ?: "Image Toolbox",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (activeTool != null && selectedItems.size > 1) {
+                                Text(
+                                    text = "${selectedItems.size} images · Batch mode",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    if (activeTool != null && (undoStack.isNotEmpty() || snapshot.hasChanges)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            IconButton(
+                                onClick = ::performUndo,
+                                enabled = undoStack.isNotEmpty(),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.RestartAlt,
+                                    contentDescription = "Undo",
+                                    tint = if (undoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                )
+                            }
+                            IconButton(
+                                onClick = ::resetEdits,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Reset edits",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Default floating pill Bottom Bar in Image Toolbox sub-screens matching FloatingNavigationBar
+        if (activeTool != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    tonalElevation = 6.dp,
+                    shadowElevation = 10.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                        .testTag("image_toolbox_bottom_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (activeTool != ImageToolboxTool.BASE64_UTILS) {
+                                IconButton(
+                                    onClick = {
+                                        pickerAllowMultiple = activeTool!!.supportsBatch || activeTool!!.requiresMultipleImages
+                                        showPickerSheet = true
+                                    },
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .testTag("toolbox_bottom_pick_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PhotoLibrary,
+                                        contentDescription = "Change images",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            if (selectedItems.size > 1 && activeTool != ImageToolboxTool.BASE64_UTILS) {
+                                IconButton(
+                                    onClick = { selectedItems = emptyList() },
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Clear selected images",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (activeTool == ImageToolboxTool.SINGLE_EDIT && primarySourceBitmap != null) {
+                                IconButton(
+                                    onClick = { showOriginalCompare = !showOriginalCompare },
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CompareArrows,
+                                        contentDescription = "Compare original",
+                                        tint = if (showOriginalCompare) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isSaving) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    val progress = batchProgress
+                                    Text(
+                                        text = if (progress != null) "Processing ${progress.current}/${progress.total}" else "Saving…",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        } else if (canSaveCurrentTool) {
+                            ToolboxPillChip(
+                                label = if (selectedItems.size > 1 && activeTool != ImageToolboxTool.COLLAGE_STITCH && activeTool != ImageToolboxTool.PDF_EXPORT) "Run (${selectedItems.size})" else "Save",
+                                selected = true,
+                                icon = Icons.Default.Check,
+                                onClick = { triggerSaveAction() },
+                                modifier = Modifier.testTag("image_toolbox_save_button")
+                            )
+                        } else {
+                            Text(
+                                text = if (selectedItems.isEmpty()) "Select an image" else "${selectedItems.size} selected",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(end = 8.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1125,74 +1219,6 @@ private fun EmptyPickPlaceholder(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        }
-    }
-}
-
-@Composable
-private fun SelectedMediaStrip(
-    selectedItems: List<MediaItem>,
-    onPickImages: () -> Unit,
-    onRemoveItem: (String) -> Unit,
-    onClearAll: () -> Unit
-) {
-    val context = LocalContext.current
-    LazyRow(
-        flingBehavior = rememberGalleryFlingBehavior(),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        item(key = "pick_button") {
-            ToolboxPillChip(
-                label = if (selectedItems.isEmpty()) "Pick Images" else "Add (${selectedItems.size})",
-                selected = selectedItems.isEmpty(),
-                icon = Icons.Default.Add,
-                onClick = onPickImages,
-                modifier = Modifier.testTag("toolbox_pick_images_button")
-            )
-        }
-        items(selectedItems, key = { it.uri }) { item ->
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-            ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context).data(item.uri).size(128).crossfade(false).build(),
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(18.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .clickable { onRemoveItem(item.uri) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Remove",
-                        tint = Color.White,
-                        modifier = Modifier.size(11.dp)
-                    )
-                }
-            }
-        }
-        if (selectedItems.size > 1) {
-            item(key = "clear_all") {
-                ToolboxPillChip(
-                    label = "Clear",
-                    selected = false,
-                    icon = Icons.Default.Delete,
-                    onClick = onClearAll
-                )
-            }
         }
     }
 }

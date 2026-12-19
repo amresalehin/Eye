@@ -29,7 +29,6 @@ env:
   LLAMA_CPP_COMMIT: db1165480c214ae0634bb6ad8a6ddc3783f6022b
   RCLONE_VERSION: v1.76.1
   BRAVE_ADBLOCK_VERSION: 0.13.7
-  IMAGETOOLBOX_TAG: 4.3.0-rc08
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
 
@@ -57,35 +56,40 @@ jobs:
           PYTHONPATH: app/src/main/python
         run: python -m unittest discover -s app/src/test/python -p 'test_*.py' -v
 
-      - name: Cache Android SDK Platform 37
+      - name: Cache Android SDK Platform 36
         uses: actions/cache@v4
         with:
-          path: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-37
-          key: android-sdk-platform-37-${{ runner.os }}
+          path: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-36
+          key: android-sdk-platform-36-${{ runner.os }}
 
-      - name: Ensure Android SDK Platform 37
+      - name: Ensure Android SDK Platform 36
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           if [ -z "$SDK_ROOT" ]; then
             echo "Android SDK root is not configured"
             exit 1
           fi
-          if [ ! -d "$SDK_ROOT/platforms/android-37" ]; then
+          if [ ! -d "$SDK_ROOT/platforms/android-36" ]; then
             SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -n 1)
             if [ -z "$SDKMANAGER" ]; then
               echo "Android sdkmanager was not found"
               exit 1
             fi
             set +o pipefail
-            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37"
+            yes 2>/dev/null | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
             set -o pipefail
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36"
+            if [ ! -d "$SDK_ROOT/platforms/android-36" ]; then
+              echo "Failed to install Android SDK Platform 36"
+              exit 1
+            fi
           fi
 
-      - name: Set up JDK 21
+      - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
 
       - name: Cache pip and Robolectric artifacts
         uses: actions/cache@v4
@@ -116,7 +120,6 @@ jobs:
           bash ./gradlew --console=plain --stacktrace \
             -PabiFilters="$TARGET_ABIS" \
             -PbuildLlamaNative=false \
-            -PenableImageToolbox=false \
             -PtestMaxParallelForks=2 \
             testDebugUnitTest
 
@@ -145,7 +148,7 @@ jobs:
   build-apk:
     name: Build and Verify Optimized APK
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
 
     steps:
       - name: Check out source
@@ -160,28 +163,33 @@ jobs:
           python-version: '3.10'
           architecture: x64
 
-      - name: Cache Android SDK Platform 37
+      - name: Cache Android SDK Platform 36
         uses: actions/cache@v4
         with:
-          path: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-37
-          key: android-sdk-platform-37-${{ runner.os }}
+          path: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-36
+          key: android-sdk-platform-36-${{ runner.os }}
 
-      - name: Ensure Android SDK Platform 37
+      - name: Ensure Android SDK Platform 36
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           if [ -z "$SDK_ROOT" ]; then
             echo "Android SDK root is not configured"
             exit 1
           fi
-          if [ ! -d "$SDK_ROOT/platforms/android-37" ]; then
+          if [ ! -d "$SDK_ROOT/platforms/android-36" ]; then
             SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -n 1)
             if [ -z "$SDKMANAGER" ]; then
               echo "Android sdkmanager was not found"
               exit 1
             fi
             set +o pipefail
-            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37"
+            yes 2>/dev/null | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
             set -o pipefail
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36"
+            if [ ! -d "$SDK_ROOT/platforms/android-36" ]; then
+              echo "Failed to install Android SDK Platform 36"
+              exit 1
+            fi
           fi
 
       - name: Cache Android NDK and CMake
@@ -231,18 +239,6 @@ jobs:
           echo "ANDROID_NDK_ROOT=$NDK_ROOT" >> "$GITHUB_ENV"
           echo "LLVM_READELF=$LLVM_READELF" >> "$GITHUB_ENV"
           "$LLVM_READELF" --version
-
-      - name: Cache T8RIN/ImageToolbox source
-        uses: actions/cache@v4
-        with:
-          path: third_party/ImageToolbox
-          key: imagetoolbox-src-${{ env.IMAGETOOLBOX_TAG }}-${{ hashFiles('scripts/prepare_imagetoolbox.sh', 'scripts/patch_imagetoolbox_library.py') }}
-
-      - name: Fetch and patch pinned T8RIN/ImageToolbox
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash scripts/prepare_imagetoolbox.sh
 
       - name: Cache llama.cpp source
         uses: actions/cache@v4
@@ -329,11 +325,11 @@ jobs:
           restore-keys: |
             llama-cxx-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.LLAMA_CPP_COMMIT }}-
 
-      - name: Set up JDK 21
+      - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
 
       - name: Cache Chaquopy pip wheels
         uses: actions/cache@v4
@@ -360,11 +356,10 @@ jobs:
           APP_VERSION_CODE=$(date +%s)
           echo "Using monotonic versionCode=$APP_VERSION_CODE"
           bash ./gradlew --no-configuration-cache \
-            -Dorg.gradle.jvmargs="-Xmx8192m -XX:+UseParallelGC -XX:MaxMetaspaceSize=2048m" \
+            -Dorg.gradle.jvmargs="-Xmx6144m -XX:+UseParallelGC -XX:MaxMetaspaceSize=1536m" \
             -PappVersionCode="$APP_VERSION_CODE" \
             -PabiFilters="$TARGET_ABIS" \
             -PbuildLlamaNative=true \
-            -PenableImageToolbox=true \
             -x lintVitalAnalyzeOptimized \
             -x lintVitalReportOptimized \
             -x lintVitalOptimized \
@@ -398,11 +393,11 @@ jobs:
             exit 1
           fi
 
-          MAX_APK_BYTES=$((360 * 1024 * 1024))
+          MAX_APK_BYTES=$((200 * 1024 * 1024))
           OPTIMIZED_BYTES=$(stat -c '%s' "$OPTIMIZED_APK")
           echo "Optimized APK: $OPTIMIZED_BYTES bytes"
           if [ "$OPTIMIZED_BYTES" -gt "$MAX_APK_BYTES" ]; then
-            echo "Optimized APK exceeds the 360 MiB regression budget"
+            echo "Optimized APK exceeds the 200 MiB regression budget"
             exit 1
           fi
 

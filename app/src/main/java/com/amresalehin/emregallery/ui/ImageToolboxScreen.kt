@@ -40,7 +40,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
@@ -64,7 +63,6 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TextFields
@@ -216,7 +214,6 @@ private fun studioEditActionLabel(
     return "Edit"
 }
 
-@Composable
 private val MARKUP_SWATCHES = listOf(
     0xFFFFFFFF.toInt(),
     0xFF111111.toInt(),
@@ -1308,7 +1305,7 @@ fun ImageToolboxScreen(
                                     modifier = Modifier.size(36.dp).testTag("image_toolbox_save_draft_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Save,
+                                        imageVector = Icons.Default.Check,
                                         contentDescription = "Save editing draft",
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(19.dp)
@@ -1347,7 +1344,7 @@ fun ImageToolboxScreen(
                                     modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Redo,
+                                        imageVector = Icons.Default.Refresh,
                                         contentDescription = "Redo",
                                         tint = if (redoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                                         modifier = Modifier.size(19.dp)

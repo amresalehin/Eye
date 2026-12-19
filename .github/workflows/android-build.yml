@@ -1,0 +1,572 @@
+name: Android Build
+
+on:
+  push:
+    branches:
+      - '**'
+
+  pull_request:
+
+  workflow_dispatch:
+    inputs:
+      include_debug_apk:
+        description: 'Also build, verify, and upload the unminified debug APK'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TARGET_ABIS: arm64-v8a
+  NDK_VERSION: 27.2.12479018
+  CMAKE_VERSION: 3.22.1
+  LLAMA_CPP_COMMIT: db1165480c214ae0634bb6ad8a6ddc3783f6022b
+  RCLONE_VERSION: v1.76.1
+  BRAVE_ADBLOCK_VERSION: 0.13.7
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  ANDROID_HOME: /usr/local/lib/android/sdk
+
+jobs:
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref }}
+          fetch-depth: 1
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.10'
+          architecture: x64
+
+      - name: Test signed HLS query propagation
+        env:
+          PYTHONPATH: app/src/main/python
+        run: python -m unittest discover -s app/src/test/python -p 'test_*.py' -v
+
+      - name: Cache Android SDK Platform 37.0
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-37.0
+          key: android-sdk-platform-37.0-${{ runner.os }}
+
+      - name: Ensure Android SDK Platform 37.0
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "Android SDK root is not configured"
+            exit 1
+          fi
+          if [ ! -d "$SDK_ROOT/platforms/android-37.0" ]; then
+            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -n 1)
+            if [ -z "$SDKMANAGER" ]; then
+              echo "Android sdkmanager was not found"
+              exit 1
+            fi
+            set +o pipefail
+            yes 2>/dev/null | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            set -o pipefail
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0"
+            if [ ! -d "$SDK_ROOT/platforms/android-37.0" ]; then
+              echo "Failed to install Android SDK Platform 37.0"
+              exit 1
+            fi
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache pip and Robolectric artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.m2/repository
+          key: pip-m2-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: |
+            pip-m2-${{ runner.os }}-${{ env.TARGET_ABIS }}-
+
+      - name: Restore Gradle configuration cache
+        uses: actions/cache@v4
+        with:
+          path: .gradle/configuration-cache
+          key: gradle-config-tests-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-config-tests-${{ runner.os }}-
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests
+        timeout-minutes: 25
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ./gradlew --console=plain --stacktrace \
+            -PabiFilters="$TARGET_ABIS" \
+            -PbuildLlamaNative=false \
+            -PtestMaxParallelForks=2 \
+            testDebugUnitTest
+
+      - name: Print unit test failure details
+        if: failure()
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          reports = sorted(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+          if not reports:
+              print("No JUnit XML reports were generated.")
+          for report in reports:
+              root = ET.parse(report).getroot()
+              for case in root.iter("testcase"):
+                  for failure in list(case.findall("failure")) + list(case.findall("error")):
+                      print(f"FAILED: {case.get('classname')}.{case.get('name')}")
+                      print(f"TYPE: {failure.get('type', '')}")
+                      print(f"MESSAGE: {failure.get('message', '')}")
+                      if failure.text:
+                          print(failure.text)
+          PY
+
+  build-apk:
+    name: Build and Verify Optimized APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref }}
+          fetch-depth: 1
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.10'
+          architecture: x64
+
+      - name: Cache Android SDK Platform 37.0
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-37.0
+          key: android-sdk-platform-37.0-${{ runner.os }}
+
+      - name: Ensure Android SDK Platform 37.0
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "Android SDK root is not configured"
+            exit 1
+          fi
+          if [ ! -d "$SDK_ROOT/platforms/android-37.0" ]; then
+            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -n 1)
+            if [ -z "$SDKMANAGER" ]; then
+              echo "Android sdkmanager was not found"
+              exit 1
+            fi
+            set +o pipefail
+            yes 2>/dev/null | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            set -o pipefail
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0"
+            if [ ! -d "$SDK_ROOT/platforms/android-37.0" ]; then
+              echo "Failed to install Android SDK Platform 37.0"
+              exit 1
+            fi
+          fi
+
+      - name: Cache Android NDK and CMake
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.NDK_VERSION }}
+            ${{ env.ANDROID_SDK_ROOT }}/cmake/${{ env.CMAKE_VERSION }}
+          key: android-ndk-cmake-${{ runner.os }}-${{ env.NDK_VERSION }}-${{ env.CMAKE_VERSION }}
+
+      - name: Ensure Android NDK, CMake, and LLVM tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "Android SDK root is not configured"
+            exit 1
+          fi
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Android sdkmanager was not found"
+            exit 1
+          fi
+
+          NDK_ROOT="$SDK_ROOT/ndk/$NDK_VERSION"
+          if [ ! -f "$NDK_ROOT/source.properties" ]; then
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;$NDK_VERSION"
+            set -o pipefail
+          fi
+
+          CMAKE_ROOT="$SDK_ROOT/cmake/$CMAKE_VERSION"
+          if [ ! -x "$CMAKE_ROOT/bin/cmake" ]; then
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "cmake;$CMAKE_VERSION"
+            set -o pipefail
+          fi
+
+          TOOLCHAIN_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LLVM_READELF="$TOOLCHAIN_BIN/llvm-readelf"
+          if [ ! -x "$LLVM_READELF" ]; then
+            echo "Required NDK tool is missing: $LLVM_READELF"
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_ROOT" >> "$GITHUB_ENV"
+          echo "LLVM_READELF=$LLVM_READELF" >> "$GITHUB_ENV"
+          "$LLVM_READELF" --version
+
+      - name: Cache llama.cpp source
+        uses: actions/cache@v4
+        with:
+          path: third_party/llama.cpp
+          key: llama-cpp-src-${{ env.LLAMA_CPP_COMMIT }}
+
+      - name: Fetch pinned llama.cpp source
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f third_party/llama.cpp/CMakeLists.txt ]; then
+            mkdir -p third_party/llama.cpp
+            git -C third_party/llama.cpp init
+            git -C third_party/llama.cpp remote add origin https://github.com/ggml-org/llama.cpp.git
+            git -C third_party/llama.cpp fetch --depth 1 origin "$LLAMA_CPP_COMMIT"
+            git -C third_party/llama.cpp checkout --detach FETCH_HEAD
+          fi
+          echo "llama.cpp ready at $(git -C third_party/llama.cpp rev-parse --short HEAD)"
+
+      - name: Cache Android libperl & ExifTool bundle
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/perl-android
+            app/src/main/assets/exiftool_bundle.zip
+          key: perl-exiftool-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-5.40.0-13.69-${{ hashFiles('scripts/build_perl_android.sh', 'scripts/bundle_exiftool_assets.sh') }}
+
+      - name: Build Android libperl & bundle Image-ExifTool
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build_perl_android.sh "$TARGET_ABIS"
+          bash scripts/bundle_exiftool_assets.sh "third_party/perl-android/arm64-v8a/perl-lib"
+
+      - name: Set up Go for librclone
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          cache: true
+
+      - name: Cache Android librclone
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/rclone-android
+          key: rclone-android-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.RCLONE_VERSION }}-${{ hashFiles('scripts/build_rclone_android.sh') }}
+
+      - name: Build Android librclone
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build_rclone_android.sh "$TARGET_ABIS"
+
+      - name: Set up Rust for Brave adblock-rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Cache Brave adblock-rust native library and filter lists
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/brave-adblock-android
+            app/src/main/assets/adblock/brave_default_lists.txt.gz
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: brave-adblock-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.BRAVE_ADBLOCK_VERSION }}-${{ hashFiles('native/brave-adblock-jni/**', 'scripts/build_brave_adblock_android.sh', 'scripts/bundle_brave_adblock_lists.sh') }}
+          restore-keys: |
+            brave-adblock-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.BRAVE_ADBLOCK_VERSION }}-
+
+      - name: Build Brave adblock-rust JNI and bundle filter lists
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build_brave_adblock_android.sh "$TARGET_ABIS"
+          bash scripts/bundle_brave_adblock_lists.sh
+
+      - name: Cache native CMake build
+        uses: actions/cache@v4
+        with:
+          path: app/.cxx
+          key: llama-cxx-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.LLAMA_CPP_COMMIT }}-${{ hashFiles('app/src/main/cpp/**') }}
+          restore-keys: |
+            llama-cxx-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.LLAMA_CPP_COMMIT }}-
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache Chaquopy pip wheels
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-apk-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: |
+            pip-apk-${{ runner.os }}-${{ env.TARGET_ABIS }}-
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Assemble Optimized APK
+        timeout-minutes: 35
+        shell: bash
+        env:
+          INCLUDE_DEBUG_APK: ${{ inputs.include_debug_apk == true }}
+        run: |
+          set -euo pipefail
+          APK_TASKS=(assembleOptimized)
+          if [ "$INCLUDE_DEBUG_APK" = "true" ]; then
+            APK_TASKS+=(assembleDebug)
+          fi
+          APP_VERSION_CODE=$(date +%s)
+          echo "Using monotonic versionCode=$APP_VERSION_CODE"
+          bash ./gradlew --no-configuration-cache \
+            -Dorg.gradle.jvmargs="-Xmx6144m -XX:+UseParallelGC -XX:MaxMetaspaceSize=1536m" \
+            -PappVersionCode="$APP_VERSION_CODE" \
+            -PabiFilters="$TARGET_ABIS" \
+            -PbuildLlamaNative=true \
+            -x lintVitalAnalyzeOptimized \
+            -x lintVitalReportOptimized \
+            -x lintVitalOptimized \
+            "${APK_TASKS[@]}"
+
+          OPTIMIZED_APK=$(find app/build/outputs/apk/optimized -maxdepth 1 -name '*.apk' -print -quit)
+          if [ -z "$OPTIMIZED_APK" ] || [ ! -s "$OPTIMIZED_APK" ]; then
+            echo "R8 optimized APK was not produced"
+            exit 1
+          fi
+          echo "Gradle produced $OPTIMIZED_APK ($(stat -c '%s' "$OPTIMIZED_APK") bytes)"
+          if [ "$INCLUDE_DEBUG_APK" = "true" ]; then
+            DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+            if [ -z "$DEBUG_APK" ] || [ ! -s "$DEBUG_APK" ]; then
+              echo "Debug APK was not produced"
+              exit 1
+            fi
+            echo "Gradle produced $DEBUG_APK ($(stat -c '%s' "$DEBUG_APK") bytes)"
+          fi
+
+      - name: Verify APK
+        shell: bash
+        env:
+          INCLUDE_DEBUG_APK: ${{ inputs.include_debug_apk == true }}
+        run: |
+          set -euo pipefail
+
+          OPTIMIZED_APK=$(find app/build/outputs/apk/optimized -maxdepth 1 -name '*.apk' -print -quit)
+          if [ -z "$OPTIMIZED_APK" ] || [ ! -s "$OPTIMIZED_APK" ]; then
+            echo "R8 optimized APK was not produced"
+            exit 1
+          fi
+
+          MAX_APK_BYTES=$((200 * 1024 * 1024))
+          OPTIMIZED_BYTES=$(stat -c '%s' "$OPTIMIZED_APK")
+          echo "Optimized APK: $OPTIMIZED_BYTES bytes"
+          if [ "$OPTIMIZED_BYTES" -gt "$MAX_APK_BYTES" ]; then
+            echo "Optimized APK exceeds the 200 MiB regression budget"
+            exit 1
+          fi
+
+          verify_apk() {
+            local APK_PATH="$1"
+            local APK_LABEL="$2"
+            local TMP_NATIVE_DIR
+            TMP_NATIVE_DIR=$(mktemp -d)
+            local NATIVE_COUNT=0
+            local HAS_DEEP_READ_SO=0
+            local HAS_EXIFTOOL_SO=0
+            local HAS_RCLONE_SO=0
+            local HAS_RCLONE_GO_SO=0
+            local HAS_BRAVE_ADBLOCK_SO=0
+            while IFS= read -r APK_ENTRY; do
+              [ -n "$APK_ENTRY" ] || continue
+              local DEST="$TMP_NATIVE_DIR/$APK_ENTRY"
+              mkdir -p "$(dirname "$DEST")"
+              unzip -p "$APK_PATH" "$APK_ENTRY" > "$DEST"
+              NATIVE_COUNT=$((NATIVE_COUNT + 1))
+              if [ "$APK_ENTRY" = "lib/arm64-v8a/libemre_llama_ocr.so" ]; then
+                HAS_DEEP_READ_SO=1
+              fi
+              if [ "$APK_ENTRY" = "lib/arm64-v8a/libperl_exiftool.so" ]; then
+                HAS_EXIFTOOL_SO=1
+              fi
+              if [ "$APK_ENTRY" = "lib/arm64-v8a/libemre_rclone.so" ]; then
+                HAS_RCLONE_SO=1
+              fi
+              if [ "$APK_ENTRY" = "lib/arm64-v8a/librclone.so" ]; then
+                HAS_RCLONE_GO_SO=1
+              fi
+              if [ "$APK_ENTRY" = "lib/arm64-v8a/libemre_adblock.so" ]; then
+                HAS_BRAVE_ADBLOCK_SO=1
+              fi
+              if "$LLVM_READELF" --sections --wide "$DEST" | grep -Eq '[.](z?debug)_[[:alnum:]_]+'; then
+                echo "$APK_LABEL contains native debug sections: $APK_ENTRY"
+                rm -rf "$TMP_NATIVE_DIR"
+                exit 1
+              fi
+            done < <(unzip -Z1 "$APK_PATH" | grep -E '^lib/[^/]+/[^/]+[.]so$')
+            rm -rf "$TMP_NATIVE_DIR"
+            if [ "$NATIVE_COUNT" -eq 0 ]; then
+              echo "$APK_LABEL contains no native libraries"
+              exit 1
+            fi
+            if [ "$HAS_DEEP_READ_SO" -ne 1 ]; then
+              echo "$APK_LABEL is missing lib/arm64-v8a/libemre_llama_ocr.so (Deep Read runtime)"
+              exit 1
+            fi
+            if [ "$HAS_EXIFTOOL_SO" -ne 1 ]; then
+              echo "$APK_LABEL is missing lib/arm64-v8a/libperl_exiftool.so (Phil Harvey ExifTool runtime)"
+              exit 1
+            fi
+            if [ "$HAS_RCLONE_SO" -ne 1 ] || [ "$HAS_RCLONE_GO_SO" -ne 1 ]; then
+              echo "$APK_LABEL is missing lib/arm64-v8a/librclone.so or libemre_rclone.so (bundled Rclone runtime)"
+              exit 1
+            fi
+            if [ "$HAS_BRAVE_ADBLOCK_SO" -ne 1 ]; then
+              echo "$APK_LABEL is missing lib/arm64-v8a/libemre_adblock.so (bundled Brave adblock-rust runtime)"
+              exit 1
+            fi
+            echo "$APK_LABEL: verified $NATIVE_COUNT native libraries (including libemre_llama_ocr.so, libperl_exiftool.so, libemre_rclone.so & libemre_adblock.so) with no debug sections."
+          }
+
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          ZIPALIGN="$BUILD_TOOLS/zipalign"
+          AAPT2="$BUILD_TOOLS/aapt2"
+          if [ ! -x "$APKSIGNER" ]; then
+            echo "Android apksigner was not found"
+            exit 1
+          fi
+
+          verify_apk "$OPTIMIZED_APK" "Optimized APK"
+          if [ -x "$ZIPALIGN" ]; then
+            "$ZIPALIGN" -c -v 4 "$OPTIMIZED_APK" >/dev/null
+            echo "Optimized APK zipalign check passed."
+          fi
+          if [ -x "$AAPT2" ]; then
+            "$AAPT2" dump badging "$OPTIMIZED_APK" | head -n 10
+            echo "Optimized APK manifest/package parsing check passed."
+          fi
+          "$APKSIGNER" verify --verbose "$OPTIMIZED_APK"
+          echo "Optimized APK signature is valid."
+
+          if [ "$INCLUDE_DEBUG_APK" = "true" ]; then
+            DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+            DEBUG_BYTES=$(stat -c '%s' "$DEBUG_APK")
+            echo "Debug APK: $DEBUG_BYTES bytes"
+            if [ "$DEBUG_BYTES" -gt "$MAX_APK_BYTES" ]; then
+              echo "Debug APK exceeds the 200 MiB regression budget"
+              exit 1
+            fi
+            if [ "$OPTIMIZED_BYTES" -ge "$DEBUG_BYTES" ]; then
+              echo "R8 optimized APK is not smaller than the debug APK"
+              exit 1
+            fi
+            echo "R8/resource shrinking reduced APK size by $((DEBUG_BYTES - OPTIMIZED_BYTES)) bytes"
+            verify_apk "$DEBUG_APK" "Debug APK"
+            "$APKSIGNER" verify --print-certs "$DEBUG_APK"
+            echo "Debug APK signature is valid."
+          fi
+
+      - name: Upload Optimized APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: emre-gallery-apks-${{ github.sha }}
+          path: app/build/outputs/apk/optimized/*.apk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload Debug APK artifact
+        if: inputs.include_debug_apk == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: emre-gallery-debug-apk-${{ github.sha }}
+          path: app/build/outputs/apk/debug/*.apk
+          compression-level: 0
+          if-no-files-found: warn
+          retention-days: 90
+
+  publish-release:
+    name: Publish Permanent APK Release
+    needs: [unit-tests, build-apk]
+    if: success() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download verified Optimized APK
+        uses: actions/download-artifact@v4
+        with:
+          name: emre-gallery-apks-${{ github.sha }}
+          path: release-apks
+
+      - name: Publish permanent APK release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          OPTIMIZED_APK=$(find release-apks -type f -name '*.apk' -print -quit)
+          if [ -z "$OPTIMIZED_APK" ] || [ ! -f "$OPTIMIZED_APK" ]; then
+            echo "No R8 optimized APK found"
+            exit 1
+          fi
+
+          SHORT_SHA="${GITHUB_SHA:0:12}"
+          SAFE_BRANCH=$(echo "$GITHUB_REF_NAME" | tr '/ ' '--')
+          TAG="build-${SAFE_BRANCH}-${SHORT_SHA}"
+          RELEASE_TITLE="Emre Gallery - ${GITHUB_REF_NAME} - ${SHORT_SHA}"
+          RELEASE_NOTES="Automated Android build with unit tests and a verified R8-optimized APK.
+
+          Branch: ${GITHUB_REF_NAME}
+          Commit: ${GITHUB_SHA}
+          Workflow: Android Build"
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; replacing the R8-optimized APK asset."
+            gh release upload "$TAG" "$OPTIMIZED_APK" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "$OPTIMIZED_APK" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$RELEASE_TITLE" \
+              --notes "$RELEASE_NOTES"
+          fi
+
+          echo "Published verified R8-optimized APK: $TAG"

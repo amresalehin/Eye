@@ -1467,8 +1467,8 @@ private fun BitmapPreviewCard(
                 .height(fittedHeight)
                 .graphicsLayer {
                     rotationZ = rotationDegrees
-                    scaleX = scale * if (flipHorizontal) -1f else 1f
-                    scaleY = scale * if (flipVertical) -1f else 1f
+                    scaleX = scale * (if (flipHorizontal) -1f else 1f)
+                    scaleY = scale * (if (flipVertical) -1f else 1f)
                     translationX = offsetX
                     translationY = offsetY
                     clip = false

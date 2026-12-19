@@ -68,6 +68,9 @@ object CapCraftRuntime {
         }
     }
 }
+
+/** Dedicated FileProvider subclass so it merges cleanly alongside the host app's FileProvider. */
+class CapCraftFileProvider : androidx.core.content.FileProvider()
 """
 
 
@@ -90,7 +93,7 @@ LIBRARY_MANIFEST_XML = """\
             android:windowSoftInputMode="adjustResize" />
 
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name=".CapCraftFileProvider"
             android:authorities="${applicationId}.capcraft.files"
             android:exported="false"
             android:grantUriPermissions="true">
@@ -127,6 +130,7 @@ PROGUARD_RULES = """\
 -keep class io.github.artcraftandroid.capcraft.NativeContext { native <methods>; }
 -keep class io.github.artcraftandroid.capcraft.MainActivity { *; }
 -keep class io.github.artcraftandroid.capcraft.CapCraftRuntime { *; }
+-keep class io.github.artcraftandroid.capcraft.CapCraftFileProvider { public <init>(); }
 -keep class io.github.artcraftandroid.capcraft.engine.ExportService { public <init>(); }
 -dontwarn java.awt.**
 """

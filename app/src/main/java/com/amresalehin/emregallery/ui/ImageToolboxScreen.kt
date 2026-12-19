@@ -521,7 +521,7 @@ fun ImageToolboxScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.46f)
+                        .weight(0.60f)
                         .padding(horizontal = 16.dp)
                         .testTag("image_toolbox_fixed_canvas")
                 ) {
@@ -694,7 +694,7 @@ fun ImageToolboxScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.54f)
+                        .weight(0.40f)
                 ) {
                     // Tool-specific Controls Panel
                     item(key = "controls_panel") {

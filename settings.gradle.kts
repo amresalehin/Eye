@@ -42,3 +42,16 @@ if (enableImageToolbox && imageToolboxDir.resolve("settings.gradle.kts").isFile)
         }
     }
 }
+
+val enableCapCraft = providers.gradleProperty("enableCapCraft")
+    .map { it.trim().toBooleanStrictOrNull() }
+    .orNull
+    ?: true
+val capCraftAndroidDir = file("third_party/capcraft-android/src/crates/capcraft-android/android")
+if (enableCapCraft && capCraftAndroidDir.resolve("settings.gradle.kts").isFile) {
+    includeBuild(capCraftAndroidDir) {
+        dependencySubstitution {
+            substitute(module("io.github.artcraftandroid.capcraft:app")).using(project(":app"))
+        }
+    }
+}

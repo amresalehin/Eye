@@ -39,6 +39,13 @@ if (enableChaquopy) {
 
 val localLlamaCppDir = rootProject.file("third_party/llama.cpp")
 
+val enableCapCraft = providers.gradleProperty("enableCapCraft")
+    .map { it.trim().toBooleanStrictOrNull() }
+    .orNull
+    ?: true
+val hasBundledCapCraft = enableCapCraft &&
+    rootProject.file("third_party/capcraft-android/src/crates/capcraft-android/android/settings.gradle.kts").isFile
+
 android {
     namespace = "com.amresalehin.emregallery"
     // LibVLC 3.7.8 requires Android SDK 36 at compile time.
@@ -141,6 +148,7 @@ android {
             // Use modern APK native-library packaging; avoid a second compressed/extracted copy.
             useLegacyPackaging = false
             pickFirsts += "**/libc++_shared.so"
+            pickFirsts += "**/libonnxruntime.so"
         }
         resources {
             excludes += listOf(
@@ -164,6 +172,7 @@ android {
     sourceSets {
         getByName("main") {
             kotlin.directories.add(if (enableChaquopy) "src/chaquopy/java" else "src/noChaquopy/java")
+            kotlin.directories.add(if (hasBundledCapCraft) "src/capcraft/java" else "src/noCapCraft/java")
         }
     }
 
@@ -204,6 +213,9 @@ dependencies {
     implementation(composeBom)
     androidTestImplementation(composeBom)
     implementation(project(":gander"))
+    if (hasBundledCapCraft) {
+        implementation("io.github.artcraftandroid.capcraft:app")
+    }
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.activity:activity-compose:1.9.3")

@@ -168,6 +168,7 @@ class GalleryApplication : Application() {
      */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        runCatching { com.amresalehin.emregallery.capcraft.CapCraftPlatformBridge.onTrimMemory(level) }
         runCatching {
             val coilCache = Coil.imageLoader(this).memoryCache
             when {

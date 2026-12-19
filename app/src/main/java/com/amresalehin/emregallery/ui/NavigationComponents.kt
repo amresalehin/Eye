@@ -250,6 +250,7 @@ fun SideNavigationDrawer(
     albumFilter: String?,
     onNavigate: (Destination) -> Unit,
     onOpenBrowser: () -> Unit,
+    onOpenVideoEditor: () -> Unit = {},
     onClose: () -> Unit
 ) {
     AnimatedVisibility(
@@ -345,7 +346,8 @@ fun SideNavigationDrawer(
                             Triple(Destination.PEOPLE, "People & pets", Icons.Default.Face),
                             Triple(Destination.MAP, "Map & Places", Icons.Default.Map),
                             Triple(Destination.CONSTELLATION, "Constellation", Icons.Default.AutoAwesome),
-                            Triple(Destination.IMAGE_TOOLBOX, "Image Toolbox", Icons.Default.Tune)
+                            Triple(Destination.IMAGE_TOOLBOX, "Image Toolbox", Icons.Default.Tune),
+                            Triple(null, "Video Editor", Icons.Default.VideoLibrary)
                         ),
                         listOf(
                             Triple(Destination.LOCKED_FOLDER, "Locked folder", Icons.Default.Lock),
@@ -374,9 +376,22 @@ fun SideNavigationDrawer(
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                                     .clickable {
-                                        if (dest == null) onOpenBrowser() else onNavigate(dest)
+                                        when {
+                                            dest != null -> onNavigate(dest)
+                                            label == "Video Editor" -> {
+                                                onClose()
+                                                onOpenVideoEditor()
+                                            }
+                                            else -> onOpenBrowser()
+                                        }
                                     }
-                                    .testTag(if (dest == null) "side_panel_browser" else "side_panel_${dest.name.lowercase()}")
+                                    .testTag(
+                                        when {
+                                            dest != null -> "side_panel_${dest.name.lowercase()}"
+                                            label == "Video Editor" -> "side_panel_video_editor"
+                                            else -> "side_panel_browser"
+                                        }
+                                    )
                                     .padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -417,6 +432,7 @@ fun HomeSelectionToolbar(
     onRemoveFromAlbum: (() -> Unit)? = null,
     onEditMetadata: (() -> Unit)? = null,
     onOpenImageToolbox: (() -> Unit)? = null,
+    onOpenVideoEditor: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -486,6 +502,19 @@ fun HomeSelectionToolbar(
                         Icon(
                             imageVector = Icons.Default.Tune,
                             contentDescription = "Edit in Image Toolbox",
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                if (onOpenVideoEditor != null) {
+                    IconButton(
+                        onClick = onOpenVideoEditor,
+                        modifier = Modifier.size(40.dp).testTag("selection_video_editor_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VideoLibrary,
+                            contentDescription = "Edit in Video Editor",
                             modifier = Modifier.size(20.dp),
                             tint = MaterialTheme.colorScheme.onSurface
                         )

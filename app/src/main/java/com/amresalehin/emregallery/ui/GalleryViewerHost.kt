@@ -11,6 +11,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.face.FaceEngineRegistry
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
+import com.amresalehin.emregallery.capcraft.CapCraftLauncher
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxTool
 
 /**
@@ -111,13 +112,19 @@ fun GalleryViewerHost(
                 onBack()
             },
             onAddTo = { modalState.openAddToAlbum(activeViewerMedia) },
-            onEdit = if (!activeViewerMedia.isVideo && !isItemBinned) {
+            onEdit = if (!isItemBinned) {
                 {
-                    viewModel.navigation.openImageToolbox(
-                        items = listOf(activeViewerMedia),
-                        initialTool = ImageToolboxTool.SINGLE_EDIT,
-                        returnToViewerOnSave = true
-                    )
+                    if (activeViewerMedia.isVideo) {
+                        if (!CapCraftLauncher.openSingleVideo(context, activeViewerMedia)) {
+                            actions.showMessage("Video Editor is not bundled in this build")
+                        }
+                    } else {
+                        viewModel.navigation.openImageToolbox(
+                            items = listOf(activeViewerMedia),
+                            initialTool = ImageToolboxTool.SINGLE_EDIT,
+                            returnToViewerOnSave = true
+                        )
+                    }
                 }
             } else null,
             onOpenNeighbor = { neighbor -> viewModel.navigation.updateSelectedViewerNeighbor(neighbor) },

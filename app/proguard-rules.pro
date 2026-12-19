@@ -147,3 +147,14 @@
 -keep class com.t8rin.imagetoolbox.app.presentation.components.ImageToolboxEmbeddedHost { *; }
 -keep interface com.t8rin.imagetoolbox.app.presentation.components.ImageToolboxEmbeddedEntryPoint { *; }
 -dontwarn com.t8rin.imagetoolbox.**
+
+# Bundled CapCraft video editor (UniFFI/JNA + Rust JNI NativeContext + ExportService)
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-keep class io.github.artcraftandroid.capcraft.core.** { *; }
+-keep class io.github.artcraftandroid.capcraft.NativeContext { native <methods>; }
+-keep class io.github.artcraftandroid.capcraft.MainActivity { *; }
+-keep class io.github.artcraftandroid.capcraft.CapCraftRuntime { *; }
+-keep class io.github.artcraftandroid.capcraft.engine.ExportService { public <init>(); }
+-dontwarn java.awt.**
+-dontwarn io.github.artcraftandroid.capcraft.**

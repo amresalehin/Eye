@@ -462,7 +462,15 @@ fun AlbumsScreen(
                     onClick = { onFilter("Image Toolbox") },
                     modifier = Modifier.weight(1f).testTag("albums_image_toolbox_tile")
                 )
-                Spacer(Modifier.weight(1f))
+                CollectionTile(
+                    title = "Video Editor",
+                    count = "Timeline & effects",
+                    icon = Icons.Default.VideoLibrary,
+                    iconTint = MaterialTheme.colorScheme.onSurface,
+                    iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    onClick = { onFilter("Video Editor") },
+                    modifier = Modifier.weight(1f).testTag("albums_video_editor_tile")
+                )
             }
         }
 

@@ -29,6 +29,7 @@ env:
   LLAMA_CPP_COMMIT: db1165480c214ae0634bb6ad8a6ddc3783f6022b
   RCLONE_VERSION: v1.76.1
   BRAVE_ADBLOCK_VERSION: 0.13.7
+  CAPCRAFT_TAG: v0.0.4-beta
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
 
@@ -120,6 +121,7 @@ jobs:
           bash ./gradlew --console=plain --stacktrace \
             -PabiFilters="$TARGET_ABIS" \
             -PbuildLlamaNative=false \
+            -PenableCapCraft=false \
             -PtestMaxParallelForks=2 \
             testDebugUnitTest
 
@@ -148,7 +150,7 @@ jobs:
   build-apk:
     name: Build and Verify Optimized APK
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
 
     steps:
       - name: Check out source
@@ -317,6 +319,35 @@ jobs:
           bash scripts/build_brave_adblock_android.sh "$TARGET_ABIS"
           bash scripts/bundle_brave_adblock_lists.sh
 
+      - name: Install libclang and cargo-ndk for CapCraft
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y libclang-dev
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            cargo install cargo-ndk --version 4.1.2 --locked
+          fi
+
+      - name: Cache CapCraft FFmpeg, sherpa-onnx, and Rust build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/capcraft-android/src/vendor/ffmpeg
+            third_party/capcraft-android/src/vendor/sherpa-onnx
+            third_party/capcraft-android/src/target
+            ~/.cargo/bin/cargo-ndk
+          key: capcraft-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.CAPCRAFT_TAG }}-${{ hashFiles('scripts/prepare_capcraft.sh', 'scripts/patch_capcraft_library.py') }}
+          restore-keys: |
+            capcraft-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.CAPCRAFT_TAG }}-
+
+      - name: Prepare CapCraft Android library and native dependencies
+        shell: bash
+        env:
+          GGML_NATIVE: "OFF"
+        run: |
+          set -euo pipefail
+          bash scripts/prepare_capcraft.sh "$TARGET_ABIS" 
+
       - name: Cache native CMake build
         uses: actions/cache@v4
         with:
@@ -360,6 +391,9 @@ jobs:
             -PappVersionCode="$APP_VERSION_CODE" \
             -PabiFilters="$TARGET_ABIS" \
             -PbuildLlamaNative=true \
+            -PenableCapCraft=true \
+            -Pcapcraft.abis="$TARGET_ABIS" \
+            -Pcapcraft.ndkVersion="$NDK_VERSION" \
             -x lintVitalAnalyzeOptimized \
             -x lintVitalReportOptimized \
             -x lintVitalOptimized \
@@ -393,11 +427,11 @@ jobs:
             exit 1
           fi
 
-          MAX_APK_BYTES=$((200 * 1024 * 1024))
+          MAX_APK_BYTES=$((400 * 1024 * 1024))
           OPTIMIZED_BYTES=$(stat -c '%s' "$OPTIMIZED_APK")
           echo "Optimized APK: $OPTIMIZED_BYTES bytes"
           if [ "$OPTIMIZED_BYTES" -gt "$MAX_APK_BYTES" ]; then
-            echo "Optimized APK exceeds the 200 MiB regression budget"
+            echo "Optimized APK exceeds the 400 MiB regression budget"
             exit 1
           fi
 
@@ -412,6 +446,8 @@ jobs:
             local HAS_RCLONE_SO=0
             local HAS_RCLONE_GO_SO=0
             local HAS_BRAVE_ADBLOCK_SO=0
+            local HAS_CAPCRAFT_SO=0
+            local HAS_SHERPA_SO=0
             while IFS= read -r APK_ENTRY; do
               [ -n "$APK_ENTRY" ] || continue
               local DEST="$TMP_NATIVE_DIR/$APK_ENTRY"
@@ -432,6 +468,12 @@ jobs:
               fi
               if [ "$APK_ENTRY" = "lib/arm64-v8a/libemre_adblock.so" ]; then
                 HAS_BRAVE_ADBLOCK_SO=1
+              fi
+              if [ "$APK_ENTRY" = "lib/arm64-v8a/libcapcraft_android.so" ]; then
+                HAS_CAPCRAFT_SO=1
+              fi
+              if [ "$APK_ENTRY" = "lib/arm64-v8a/libsherpa-onnx-c-api.so" ]; then
+                HAS_SHERPA_SO=1
               fi
               if "$LLVM_READELF" --sections --wide "$DEST" | grep -Eq '[.](z?debug)_[[:alnum:]_]+'; then
                 echo "$APK_LABEL contains native debug sections: $APK_ENTRY"
@@ -460,7 +502,11 @@ jobs:
               echo "$APK_LABEL is missing lib/arm64-v8a/libemre_adblock.so (bundled Brave adblock-rust runtime)"
               exit 1
             fi
-            echo "$APK_LABEL: verified $NATIVE_COUNT native libraries (including libemre_llama_ocr.so, libperl_exiftool.so, libemre_rclone.so & libemre_adblock.so) with no debug sections."
+            if [ "$HAS_CAPCRAFT_SO" -ne 1 ] || [ "$HAS_SHERPA_SO" -ne 1 ]; then
+              echo "$APK_LABEL is missing lib/arm64-v8a/libcapcraft_android.so or libsherpa-onnx-c-api.so (bundled CapCraft video editor runtime)"
+              exit 1
+            fi
+            echo "$APK_LABEL: verified $NATIVE_COUNT native libraries (including libemre_llama_ocr.so, libperl_exiftool.so, libemre_rclone.so, libemre_adblock.so & libcapcraft_android.so) with no debug sections."
           }
 
           BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
@@ -489,7 +535,7 @@ jobs:
             DEBUG_BYTES=$(stat -c '%s' "$DEBUG_APK")
             echo "Debug APK: $DEBUG_BYTES bytes"
             if [ "$DEBUG_BYTES" -gt "$MAX_APK_BYTES" ]; then
-              echo "Debug APK exceeds the 200 MiB regression budget"
+              echo "Debug APK exceeds the 400 MiB regression budget"
               exit 1
             fi
             if [ "$OPTIMIZED_BYTES" -ge "$DEBUG_BYTES" ]; then

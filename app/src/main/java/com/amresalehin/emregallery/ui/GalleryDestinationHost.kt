@@ -28,6 +28,7 @@ import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.files.FileExplorerEngine
 import com.amresalehin.emregallery.files.FileExplorerToolsEngine
+import com.amresalehin.emregallery.capcraft.CapCraftLauncher
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxRequest
 
 /**
@@ -628,10 +629,18 @@ private fun PersistentAlbumsHost(
             isRefreshing = isRefreshing,
             onRefresh = { viewModel.refreshMedia(userInitiated = true) },
             onFilter = { filter ->
-                if (filter in ALBUM_SHORTCUT_FILTERS) {
-                    viewModel.navigation.openAlbumsFilterShortcut(filter)
-                } else {
-                    viewModel.openCollection(filter, Destination.ALBUMS)
+                when {
+                    filter == "Video Editor" -> {
+                        if (!CapCraftLauncher.openHub(hostContext)) {
+                            actions.showMessage("Video Editor is not bundled in this build")
+                        }
+                    }
+                    filter in ALBUM_SHORTCUT_FILTERS -> {
+                        viewModel.navigation.openAlbumsFilterShortcut(filter)
+                    }
+                    else -> {
+                        viewModel.openCollection(filter, Destination.ALBUMS)
+                    }
                 }
             },
             onOpenFolder = { folderPath -> viewModel.openDeviceFolder(folderPath, Destination.ALBUMS) },

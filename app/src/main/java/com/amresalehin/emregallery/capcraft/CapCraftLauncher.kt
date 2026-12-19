@@ -29,7 +29,7 @@ object CapCraftLauncher {
         val launched = CapCraftPlatformBridge.openMedia(
             context = context,
             uris = listOf(uri),
-            mimeType = item.mimeType.takeIf { it.isNotBlank() } ?: "video/*"
+            mimeType = item.mimeType?.takeIf { it.isNotBlank() } ?: "video/*"
         )
         if (launched) pendingRefresh.set(true)
         return launched

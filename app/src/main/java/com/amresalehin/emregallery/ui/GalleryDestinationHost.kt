@@ -104,6 +104,7 @@ fun GalleryDestinationHost(
             topContentPadding = topContentPadding,
             bottomContentPadding = bottomContentPadding,
             viewModel = viewModel,
+            actions = actions,
             modalState = modalState,
             onOpenInViewer = onOpenInViewer
         )
@@ -603,9 +604,11 @@ private fun PersistentAlbumsHost(
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     viewModel: GalleryViewModel,
+    actions: MediaActionsController,
     modalState: GalleryModalState,
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit
 ) {
+    val albumsContext = LocalContext.current
     val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
     val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
     Box(
@@ -631,7 +634,7 @@ private fun PersistentAlbumsHost(
             onFilter = { filter ->
                 when {
                     filter == "Video Editor" -> {
-                        if (!CapCraftLauncher.openHub(hostContext)) {
+                        if (!CapCraftLauncher.openHub(albumsContext)) {
                             actions.showMessage("Video Editor is not bundled in this build")
                         }
                     }

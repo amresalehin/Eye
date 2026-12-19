@@ -144,6 +144,22 @@ private enum class StudioSubTab(val label: String) {
     EXPORT("Export")
 }
 
+@Composable
+private fun SaveEditSelectionRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
 private val MARKUP_SWATCHES = listOf(
     0xFFFFFFFF.toInt(),
     0xFF111111.toInt(),
@@ -1208,22 +1224,11 @@ fun ImageToolboxScreen(
                             "Select which changes should be included in the exported image.",
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        @androidx.compose.runtime.Composable
-                        fun EditSelectionRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(label, style = MaterialTheme.typography.bodyLarge)
-                                Switch(checked = checked, onCheckedChange = onCheckedChange)
-                            }
-                        }
-                        if (hasTransform) EditSelectionRow("Crop & transform", includeTransformEdit) { includeTransformEdit = it }
-                        if (hasTone) EditSelectionRow("Filters & adjustments", includeToneEdit) { includeToneEdit = it }
-                        if (hasMarkup) EditSelectionRow("Drawing & markup", includeMarkupEdit) { includeMarkupEdit = it }
-                        if (hasWatermark) EditSelectionRow("Watermark", includeWatermarkEdit) { includeWatermarkEdit = it }
-                        if (hasResize) EditSelectionRow("Resize dimensions", includeResizeEdit) { includeResizeEdit }
+                        if (hasTransform) SaveEditSelectionRow("Crop & transform", includeTransformEdit) { includeTransformEdit = it }
+                        if (hasTone) SaveEditSelectionRow("Filters & adjustments", includeToneEdit) { includeToneEdit = it }
+                        if (hasMarkup) SaveEditSelectionRow("Drawing & markup", includeMarkupEdit) { includeMarkupEdit = it }
+                        if (hasWatermark) SaveEditSelectionRow("Watermark", includeWatermarkEdit) { includeWatermarkEdit = it }
+                        if (hasResize) SaveEditSelectionRow("Resize dimensions", includeResizeEdit) { includeResizeEdit }
                         if (!hasTransform && !hasTone && !hasMarkup && !hasWatermark && !hasResize) {
                             Text("No optional edits are active. The image will be exported with the selected format and quality.")
                         }

@@ -556,11 +556,11 @@ jobs:
             exit 1
           fi
           BADGING=$("$AAPT2" dump badging "$OPTIMIZED_APK")
-          printf '%s\\n' "$BADGING" | sed -n '1,12p'
-          PACKAGE_NAME=$(printf '%s\\n' "$BADGING" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)
-          VERSION_CODE=$(printf '%s\\n' "$BADGING" | sed -n "s/^package:.*versionCode='\\([^']*\\)'.*/\\1/p" | head -n 1)
-          MIN_SDK=$(printf '%s\\n' "$BADGING" | sed -n "s/^sdkVersion:'\\([^']*\\)'.*/\\1/p" | head -n 1)
-          TARGET_SDK=$(printf '%s\\n' "$BADGING" | sed -n "s/^targetSdkVersion:'\\([^']*\\)'.*/\\1/p" | head -n 1)
+          printf '%s\n' "$BADGING" | sed -n '1,12p'
+          PACKAGE_NAME=$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)
+          VERSION_CODE=$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionCode='\\([^']*\\)'.*/\\1/p" | head -n 1)
+          MIN_SDK=$(printf '%s\n' "$BADGING" | sed -n "s/^sdkVersion:'\\([^']*\\)'.*/\\1/p" | head -n 1)
+          TARGET_SDK=$(printf '%s\n' "$BADGING" | sed -n "s/^targetSdkVersion:'\\([^']*\\)'.*/\\1/p" | head -n 1)
           if [ "$PACKAGE_NAME" != "com.amresalehin.emregallery" ]; then
             echo "Unexpected APK application ID: '$PACKAGE_NAME'"
             exit 1
@@ -578,8 +578,8 @@ jobs:
           # Verify the exact signing key used by existing CI APKs. A valid but different
           # certificate causes Android to reject in-place upgrades as incompatible.
           SIGNATURE_REPORT=$("$APKSIGNER" verify --verbose --print-certs --min-sdk-version 26 "$OPTIMIZED_APK")
-          printf '%s\\n' "$SIGNATURE_REPORT"
-          ACTUAL_CERT_SHA256=$(printf '%s\\n' "$SIGNATURE_REPORT" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ { print tolower($2); exit }' | tr -d ':')
+          printf '%s\n' "$SIGNATURE_REPORT"
+          ACTUAL_CERT_SHA256=$(printf '%s\n' "$SIGNATURE_REPORT" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ { print tolower($2); exit }' | tr -d ':')
           EXPECTED_CERT_SHA256=$(printf '%s' "$EXPECTED_APK_CERT_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':')
           if [ -z "$ACTUAL_CERT_SHA256" ] || [ "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
             echo "APK signing certificate mismatch. Expected $EXPECTED_CERT_SHA256, got '$ACTUAL_CERT_SHA256'."
@@ -607,7 +607,7 @@ jobs:
             verify_apk "$DEBUG_APK" "Debug APK"
             "$ZIPALIGN" -c -P 16 -v 4 "$DEBUG_APK" >/dev/null
             DEBUG_SIGNATURE_REPORT=$("$APKSIGNER" verify --verbose --print-certs --min-sdk-version 26 "$DEBUG_APK")
-            DEBUG_CERT_SHA256=$(printf '%s\\n' "$DEBUG_SIGNATURE_REPORT" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ { print tolower($2); exit }' | tr -d ':')
+            DEBUG_CERT_SHA256=$(printf '%s\n' "$DEBUG_SIGNATURE_REPORT" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ { print tolower($2); exit }' | tr -d ':')
             if [ "$DEBUG_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ] || ! grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" <<< "$DEBUG_SIGNATURE_REPORT"; then
               echo "Debug APK signature or signing identity is invalid."
               exit 1

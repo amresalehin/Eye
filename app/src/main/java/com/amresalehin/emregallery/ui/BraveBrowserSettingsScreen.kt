@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
@@ -847,81 +848,116 @@ fun BraveBrowserSettingsScreen(
     }
 }
 
+private data class BrowserSettingsCategorySection(
+    val title: String,
+    val entries: List<BrowserSettingsGridEntry>
+)
+
 @Composable
 private fun BraveSettingsHubContent(
     onNavigate: (BraveSettingsRoute) -> Unit
 ) {
-    val tiles = remember {
+    val sections = remember {
         listOf(
-            BrowserSettingsGridEntry("Shields", Icons.Default.Shield, BraveSettingsRoute.SHIELDS_AND_PRIVACY),
-            BrowserSettingsGridEntry("Search", Icons.Default.Search, BraveSettingsRoute.SEARCH_ENGINES),
-            BrowserSettingsGridEntry("Filters", Icons.Default.FilterList, BraveSettingsRoute.CONTENT_FILTERING),
-            BrowserSettingsGridEntry("Media", Icons.Default.PlayCircle, BraveSettingsRoute.MEDIA),
-            BrowserSettingsGridEntry("Appearance", Icons.Default.Palette, BraveSettingsRoute.APPEARANCE),
-            BrowserSettingsGridEntry("Homepage", Icons.Default.Home, BraveSettingsRoute.HOMEPAGE),
-            BrowserSettingsGridEntry("Tabs", Icons.Default.Layers, BraveSettingsRoute.TABS),
-            BrowserSettingsGridEntry("Accessibility", Icons.Default.Tune, BraveSettingsRoute.ACCESSIBILITY),
-            BrowserSettingsGridEntry("Downloads", Icons.Default.Download, BraveSettingsRoute.DOWNLOADS),
-            BrowserSettingsGridEntry("Site settings", Icons.Default.Language, BraveSettingsRoute.SITE_SETTINGS),
-            BrowserSettingsGridEntry("Languages", Icons.Default.Language, BraveSettingsRoute.LANGUAGES),
-            BrowserSettingsGridEntry("Clear data", Icons.Default.DeleteSweep, BraveSettingsRoute.CLEAR_BROWSING_DATA),
-            BrowserSettingsGridEntry("Engine", Icons.Default.Info, BraveSettingsRoute.ABOUT_ENGINE)
+            BrowserSettingsCategorySection(
+                title = "General",
+                entries = listOf(
+                    BrowserSettingsGridEntry("Search", Icons.Default.Search, BraveSettingsRoute.SEARCH_ENGINES),
+                    BrowserSettingsGridEntry("Homepage", Icons.Default.Home, BraveSettingsRoute.HOMEPAGE),
+                    BrowserSettingsGridEntry("Tabs", Icons.Default.Layers, BraveSettingsRoute.TABS),
+                    BrowserSettingsGridEntry("Downloads", Icons.Default.Download, BraveSettingsRoute.DOWNLOADS)
+                )
+            ),
+            BrowserSettingsCategorySection(
+                title = "Privacy & Security",
+                entries = listOf(
+                    BrowserSettingsGridEntry("Shields", Icons.Default.Shield, BraveSettingsRoute.SHIELDS_AND_PRIVACY),
+                    BrowserSettingsGridEntry("Filters", Icons.Default.FilterList, BraveSettingsRoute.CONTENT_FILTERING),
+                    BrowserSettingsGridEntry("Site settings", Icons.Default.Settings, BraveSettingsRoute.SITE_SETTINGS),
+                    BrowserSettingsGridEntry("Clear data", Icons.Default.DeleteSweep, BraveSettingsRoute.CLEAR_BROWSING_DATA)
+                )
+            ),
+            BrowserSettingsCategorySection(
+                title = "Display & Media",
+                entries = listOf(
+                    BrowserSettingsGridEntry("Appearance", Icons.Default.Palette, BraveSettingsRoute.APPEARANCE),
+                    BrowserSettingsGridEntry("Media", Icons.Default.PlayCircle, BraveSettingsRoute.MEDIA),
+                    BrowserSettingsGridEntry("Accessibility", Icons.Default.Tune, BraveSettingsRoute.ACCESSIBILITY),
+                    BrowserSettingsGridEntry("Languages", Icons.Default.Language, BraveSettingsRoute.LANGUAGES)
+                )
+            ),
+            BrowserSettingsCategorySection(
+                title = "About",
+                entries = listOf(
+                    BrowserSettingsGridEntry("Engine", Icons.Default.Info, BraveSettingsRoute.ABOUT_ENGINE)
+                )
+            )
         )
     }
-    val rows = remember(tiles) { tiles.chunked(2) }
-    rows.forEach { row ->
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            row.forEach { entry ->
-                Surface(
-                    onClick = { onNavigate(entry.route) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(64.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 2.dp,
-                    shadowElevation = 3.5.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                ) {
-                    Row(
+
+    sections.forEachIndexed { sectionIndex, section ->
+        if (sectionIndex > 0) {
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+        Text(
+            text = section.title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+        )
+        val rows = remember(section.entries) { section.entries.chunked(2) }
+        rows.forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                row.forEach { entry ->
+                    Surface(
+                        onClick = { onNavigate(entry.route) },
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            .weight(1f)
+                            .height(64.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        tonalElevation = 2.dp,
+                        shadowElevation = 3.5.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                            contentAlignment = Alignment.Center
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = entry.icon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(22.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = entry.icon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Text(
+                                text = entry.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        Text(
-                            text = entry.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
                     }
                 }
-            }
-            if (row.size == 1) {
-                Spacer(modifier = Modifier.weight(1f))
             }
         }
     }

@@ -12,7 +12,7 @@ class CapCraftLauncherTest {
     fun extractUris_keepsVideosAndImagesAndSkipsNullUnsupported() {
         val video = MediaItem(
             id = 1L,
-            uri = Uri.EMPTY,
+            uri = "content://media/external/video/media/1",
             name = "clip.mp4",
             mimeType = "video/mp4",
             dateAddedSeconds = 0L,
@@ -25,7 +25,7 @@ class CapCraftLauncherTest {
         )
         val image = MediaItem(
             id = 2L,
-            uri = Uri.EMPTY,
+            uri = "content://media/external/images/media/2",
             name = "still.jpg",
             mimeType = "image/jpeg",
             dateAddedSeconds = 0L,
@@ -38,7 +38,7 @@ class CapCraftLauncherTest {
         )
         val unknown = MediaItem(
             id = 3L,
-            uri = Uri.EMPTY,
+            uri = "content://media/external/files/3",
             name = "doc.pdf",
             mimeType = null,
             dateAddedSeconds = 0L,
@@ -51,7 +51,7 @@ class CapCraftLauncherTest {
         )
 
         val result = CapCraftLauncher.extractUris(listOf(video, image, unknown))
-        assertEquals(2, result.size)
+        assertEquals(listOf(Uri.parse(video.uri), Uri.parse(image.uri)), result)
     }
 
     @Test

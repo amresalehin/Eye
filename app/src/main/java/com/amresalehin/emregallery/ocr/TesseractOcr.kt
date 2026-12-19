@@ -576,7 +576,7 @@ object TesseractOcr {
         code: String,
         model: TesseractModel,
         destination: File
-    ) = synchronized(trainedDataLock) {
+    ): Unit = synchronized(trainedDataLock) {
         if (destination.isFile && destination.length() >= 1024) return
         val parent = destination.parentFile ?: error("Invalid destination parent directory")
         if (!parent.exists() && !parent.mkdirs()) {

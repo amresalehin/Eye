@@ -43,7 +43,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.amresalehin.emregallery.AppNotifications
 import com.amresalehin.emregallery.BrowserTabOpenRequest
 import com.amresalehin.emregallery.LaunchState
-import com.amresalehin.emregallery.imagetoolbox.ImageToolboxLauncher
 import com.amresalehin.emregallery.NotificationTargetOpenRequest
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.CancellationException
@@ -67,10 +66,6 @@ fun GalleryApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permissionCheckVersion++
-                if (ImageToolboxLauncher.consumePendingRefresh()) {
-                    viewModel.refreshMedia(userInitiated = true)
-                    viewModel.navigation.notifyFilesChanged()
-                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -367,7 +362,7 @@ fun GalleryApp(
                 onMoveSelectedToBin = { actions.moveToDeviceTrash(it) },
                 onAddSelectedToAlbum = { modalState.openAddToAlbum(it) },
                 onOpenImageToolboxSelected = { selectedImages ->
-                    ImageToolboxLauncher.openBatchEdit(context, selectedImages)
+                    viewModel.navigation.openImageToolbox(items = selectedImages)
                 },
                 onRemoveSelectedFromAlbum = if (activeCustomAlbum != null && activeCollectionMediaType == "album") {
                     { uris ->

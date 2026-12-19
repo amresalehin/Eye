@@ -1,8 +1,6 @@
 package com.amresalehin.emregallery
 
-import com.amresalehin.emregallery.imagetoolbox.GalleryApplicationHostBase
-import com.amresalehin.emregallery.imagetoolbox.ImageToolboxPlatformBridge
-import dagger.hilt.android.HiltAndroidApp
+import android.app.Application
 import android.content.Context
 import coil.Coil
 import coil.ImageLoader
@@ -21,8 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
 
-@HiltAndroidApp
-class GalleryApplication : GalleryApplicationHostBase() {
+class GalleryApplication : Application() {
 
     /**
      * Resolve the saved in-app appearance before Android creates MainActivity's
@@ -60,8 +57,6 @@ class GalleryApplication : GalleryApplicationHostBase() {
         // Gander's isolated PDF renderer services spawn inside an isolatedProcess with no
         // data directory or storage access; skip all host app initialization there.
         if (com.arjun.gander.GanderRuntime.isIsolatedProcess()) return
-        // Initialize full bundled T8RIN/ImageToolbox runtime (OpenCV, neural tools, PDFBox, collages, etc.).
-        ImageToolboxPlatformBridge.initialize(this)
         // Warm the tiny SharedPreferences snapshot before DataStore and image work.
         LaunchState.warm(this)
         // Register notification channels upfront so Android Settings and workers share consistent channels.

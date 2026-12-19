@@ -517,6 +517,11 @@ fun ImageToolboxScreen(
                     }
                 }
                 onShowMessage(result.summary)
+                if (tool == ImageToolboxTool.SINGLE_EDIT) {
+                    selectedItems.singleOrNull()?.uri?.let { uri ->
+                        withContext(Dispatchers.IO) { ImageToolboxDraftStore.delete(context, uri) }
+                    }
+                }
                 onSaved(result, request.returnToViewerOnSave && selectedItems.size == 1 && tool != ImageToolboxTool.PDF_EXPORT)
             } catch (t: Throwable) {
                 onShowMessage(t.message ?: "Operation failed")

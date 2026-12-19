@@ -1196,8 +1196,7 @@ private fun BitmapPreviewCard(bitmap: Bitmap) {
                     offsetX = if (next == 1f) 0f else offsetX + pan.x
                     offsetY = if (next == 1f) 0f else offsetY + pan.y
                 }
-            }
-,
+            },
         contentAlignment = Alignment.Center
     ) {
         Image(

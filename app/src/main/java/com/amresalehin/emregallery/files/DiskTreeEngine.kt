@@ -112,7 +112,10 @@ data class TreemapRect(
     val top: Float,
     val right: Float,
     val bottom: Float,
-    val isGroupedOther: Boolean = false
+    val isGroupedOther: Boolean = false,
+    val depth: Int = 0,
+    val isSyntheticVolumeSlice: Boolean = false,
+    val hasNestedChildren: Boolean = false
 ) {
     val width: Float get() = (right - left).coerceAtLeast(0f)
     val height: Float get() = (bottom - top).coerceAtLeast(0f)
@@ -976,6 +979,91 @@ object DiskTreeEngine {
         }
 
         return result
+    }
+
+    /**
+     * Recursive WizTree-style nested squarified treemap that renders both top-level folders
+     * and their nested subfolders/files (plus optional full-storage System & Free Space slices).
+     */
+    fun computeNestedSquarifiedTreemap(
+        nodes: List<DiskTreeNode>,
+        width: Float,
+        height: Float,
+        maxDepth: Int = 3,
+        headerHeightPx: Float = 24f,
+        maxBlocksPerLevel: Int = 36,
+        minSubdivideWidthPx: Float = 64f,
+        minSubdivideHeightPx: Float = 52f,
+        syntheticPaths: Set<String> = emptySet()
+    ): List<TreemapRect> {
+        if (nodes.isEmpty() || width <= 1f || height <= 1f) return emptyList()
+        val out = ArrayList<TreemapRect>(96)
+
+        fun recurse(
+            levelNodes: List<DiskTreeNode>,
+            originX: Float,
+            originY: Float,
+            w: Float,
+            h: Float,
+            depth: Int
+        ) {
+            if (levelNodes.isEmpty() || w <= 2f || h <= 2f) return
+            val levelMax = when (depth) {
+                0 -> maxBlocksPerLevel
+                1 -> 20
+                else -> 12
+            }
+            val localRects = computeSquarifiedTreemap(levelNodes, w, h, maxBlocks = levelMax)
+            for (r in localRects) {
+                val absLeft = originX + r.left
+                val absTop = originY + r.top
+                val absRight = originX + r.right
+                val absBottom = originY + r.bottom
+                val isSynthetic = r.node.path in syntheticPaths
+                val canSubdivide = !r.isGroupedOther &&
+                    !isSynthetic &&
+                    r.node.isDirectory &&
+                    r.node.children.isNotEmpty() &&
+                    depth + 1 < maxDepth &&
+                    r.width >= minSubdivideWidthPx &&
+                    r.height >= minSubdivideHeightPx
+
+                out.add(
+                    TreemapRect(
+                        node = r.node,
+                        left = absLeft,
+                        top = absTop,
+                        right = absRight,
+                        bottom = absBottom,
+                        isGroupedOther = r.isGroupedOther,
+                        depth = depth,
+                        isSyntheticVolumeSlice = isSynthetic,
+                        hasNestedChildren = canSubdivide
+                    )
+                )
+
+                if (canSubdivide) {
+                    val pad = 3f
+                    val innerLeft = absLeft + pad
+                    val innerTop = absTop + headerHeightPx
+                    val innerW = (absRight - absLeft) - pad * 2f
+                    val innerH = (absBottom - absTop) - headerHeightPx - pad
+                    if (innerW >= 18f && innerH >= 16f) {
+                        recurse(
+                            levelNodes = r.node.children,
+                            originX = innerLeft,
+                            originY = innerTop,
+                            w = innerW,
+                            h = innerH,
+                            depth = depth + 1
+                        )
+                    }
+                }
+            }
+        }
+
+        recurse(nodes, 0f, 0f, width, height, 0)
+        return out
     }
 
     /**

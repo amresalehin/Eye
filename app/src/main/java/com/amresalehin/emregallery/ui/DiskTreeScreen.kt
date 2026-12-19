@@ -216,6 +216,11 @@ fun DiskTreeScreen(
     }
 
     val activeSnapshot = snapshot
+    val activeVolume = remember(volumes, activeRootPath) {
+        volumes.firstOrNull { !it.isSafVolume && it.rootPath == activeRootPath }
+            ?: volumes.firstOrNull { !it.isSafVolume }
+    }
+    var showFullStorageInMap by remember { mutableStateOf(true) }
     val currentNode = remember(activeSnapshot, currentDirPath) {
         activeSnapshot?.nodeByPath?.get(currentDirPath) ?: activeSnapshot?.rootNode
     }
@@ -575,9 +580,14 @@ fun DiskTreeScreen(
                     DiskTreeViewMode.TREEMAP -> {
                         TreeFullMapContent(
                             currentNode = currentNode ?: activeSnapshot.rootNode,
+                            rootPath = activeSnapshot.rootPath,
+                            activeVolume = activeVolume,
+                            showFullStorage = showFullStorageInMap,
+                            onToggleFullStorage = { showFullStorageInMap = it },
                             breadcrumbs = breadcrumbs,
                             onNavigateToDir = { currentDirPath = it },
-                            onInspectNode = { inspectedNode = it }
+                            onInspectNode = { inspectedNode = it },
+                            onSyntheticMessage = onMessage
                         )
                     }
                 }
@@ -983,14 +993,73 @@ private fun TreeExtensionsViewContent(
     }
 }
 
+private const val TREEMAP_SYSTEM_APPS_PATH = "__emre_system_apps__"
+private const val TREEMAP_FREE_SPACE_PATH = "__emre_free_space__"
+private val TREEMAP_SYNTHETIC_PATHS = setOf(TREEMAP_SYSTEM_APPS_PATH, TREEMAP_FREE_SPACE_PATH)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TreeFullMapContent(
     currentNode: DiskTreeNode,
+    rootPath: String,
+    activeVolume: StorageVolumeInfo?,
+    showFullStorage: Boolean,
+    onToggleFullStorage: (Boolean) -> Unit,
     breadcrumbs: List<DiskTreeNode>,
     onNavigateToDir: (String) -> Unit,
-    onInspectNode: (DiskTreeNode) -> Unit
+    onInspectNode: (DiskTreeNode) -> Unit,
+    onSyntheticMessage: (String) -> Unit
 ) {
+    val isAtVolumeRoot = currentNode.path == rootPath && activeVolume != null && activeVolume.totalBytes > 0L
+    val systemAndAppsBytes = remember(isAtVolumeRoot, activeVolume, currentNode.sizeBytes) {
+        if (isAtVolumeRoot && activeVolume != null) {
+            (activeVolume.usedBytes - currentNode.sizeBytes).coerceAtLeast(0L)
+        } else 0L
+    }
+    val freeSpaceBytes = if (isAtVolumeRoot && activeVolume != null) activeVolume.freeBytes.coerceAtLeast(0L) else 0L
+
+    val mapNodes = remember(currentNode.children, isAtVolumeRoot, showFullStorage, systemAndAppsBytes, freeSpaceBytes) {
+        if (!isAtVolumeRoot || !showFullStorage) {
+            currentNode.children
+        } else {
+            buildList {
+                addAll(currentNode.children)
+                if (systemAndAppsBytes > 0L) {
+                    add(
+                        DiskTreeNode(
+                            path = TREEMAP_SYSTEM_APPS_PATH,
+                            parentPath = rootPath,
+                            name = "System & Apps",
+                            isDirectory = false,
+                            extension = "",
+                            sizeBytes = systemAndAppsBytes,
+                            allocatedBytes = systemAndAppsBytes,
+                            fileCount = 0,
+                            folderCount = 0,
+                            lastModifiedMillis = 0L
+                        )
+                    )
+                }
+                if (freeSpaceBytes > 0L) {
+                    add(
+                        DiskTreeNode(
+                            path = TREEMAP_FREE_SPACE_PATH,
+                            parentPath = rootPath,
+                            name = "Free Space",
+                            isDirectory = false,
+                            extension = "",
+                            sizeBytes = freeSpaceBytes,
+                            allocatedBytes = freeSpaceBytes,
+                            fileCount = 0,
+                            folderCount = 0,
+                            lastModifiedMillis = 0L
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -998,42 +1067,92 @@ private fun TreeFullMapContent(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            breadcrumbs.forEachIndexed { idx, crumb ->
-                if (idx > 0) {
-                    Icon(
-                        imageVector = Icons.Default.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                breadcrumbs.forEachIndexed { idx, crumb ->
+                    if (idx > 0) {
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = if (idx == 0) "Root" else crumb.name,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (idx == breadcrumbs.lastIndex) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .combinedClickable(onClick = { onNavigateToDir(crumb.path) })
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
                     )
                 }
-                Text(
-                    text = if (idx == 0) "Root" else crumb.name,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (idx == breadcrumbs.lastIndex) FontWeight.SemiBold else FontWeight.Normal,
+            }
+            if (isAtVolumeRoot) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .combinedClickable(onClick = { onNavigateToDir(crumb.path) })
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
+                        .padding(start = 8.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .combinedClickable(onClick = { onToggleFullStorage(!showFullStorage) })
+                ) {
+                    Text(
+                        text = if (showFullStorage) "Full Storage" else "Files Only",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
             }
         }
 
+        if (isAtVolumeRoot && activeVolume != null) {
+            val summary = if (showFullStorage) {
+                "${formatBytes(currentNode.sizeBytes)} files · ${formatBytes(systemAndAppsBytes)} system & apps · ${formatBytes(freeSpaceBytes)} free of ${formatBytes(activeVolume.totalBytes)}"
+            } else {
+                "${formatBytes(currentNode.sizeBytes)} scanned files · ${currentNode.fileCount} files"
+            }
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
         SquarifiedTreemapCanvas(
-            nodes = currentNode.children,
+            nodes = mapNodes,
+            nested = true,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .padding(bottom = 16.dp),
             onTapNode = { tapped ->
-                if (tapped.isDirectory) onNavigateToDir(tapped.path) else onInspectNode(tapped)
+                when (tapped.path) {
+                    TREEMAP_SYSTEM_APPS_PATH -> onSyntheticMessage(
+                        "System, apps & protected Android data (${formatBytes(tapped.sizeBytes)})"
+                    )
+                    TREEMAP_FREE_SPACE_PATH -> onSyntheticMessage(
+                        "Available free space (${formatBytes(tapped.sizeBytes)})"
+                    )
+                    else -> if (tapped.isDirectory) onNavigateToDir(tapped.path) else onInspectNode(tapped)
+                }
             },
-            onLongPressNode = { onInspectNode(it) }
+            onLongPressNode = { tapped ->
+                if (tapped.path !in TREEMAP_SYNTHETIC_PATHS) onInspectNode(tapped)
+            }
         )
     }
 }
@@ -1169,6 +1288,7 @@ private fun DiskTreeRowItem(
 private fun SquarifiedTreemapCanvas(
     nodes: List<DiskTreeNode>,
     modifier: Modifier = Modifier,
+    nested: Boolean = false,
     onTapNode: (DiskTreeNode) -> Unit,
     onLongPressNode: (DiskTreeNode) -> Unit
 ) {
@@ -1181,9 +1301,22 @@ private fun SquarifiedTreemapCanvas(
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
+        val headerHeightPx = with(density) { 18.dp.toPx() }
 
-        val rects: List<TreemapRect> = remember(nodes, widthPx, heightPx) {
-            DiskTreeEngine.computeSquarifiedTreemap(nodes, widthPx, heightPx, maxBlocks = 48)
+        val rects: List<TreemapRect> = remember(nodes, widthPx, heightPx, nested) {
+            if (nested) {
+                DiskTreeEngine.computeNestedSquarifiedTreemap(
+                    nodes = nodes,
+                    width = widthPx,
+                    height = heightPx,
+                    maxDepth = 3,
+                    headerHeightPx = headerHeightPx,
+                    maxBlocksPerLevel = 36,
+                    syntheticPaths = TREEMAP_SYNTHETIC_PATHS
+                )
+            } else {
+                DiskTreeEngine.computeSquarifiedTreemap(nodes, widthPx, heightPx, maxBlocks = 48)
+            }
         }
 
         Canvas(
@@ -1192,7 +1325,7 @@ private fun SquarifiedTreemapCanvas(
                 .pointerInput(rects) {
                     detectTapGestures(
                         onTap = { offset ->
-                            val hit = rects.firstOrNull { r ->
+                            val hit = rects.lastOrNull { r ->
                                 offset.x >= r.left && offset.x <= r.right &&
                                     offset.y >= r.top && offset.y <= r.bottom
                             }
@@ -1201,7 +1334,7 @@ private fun SquarifiedTreemapCanvas(
                             }
                         },
                         onLongPress = { offset ->
-                            val hit = rects.firstOrNull { r ->
+                            val hit = rects.lastOrNull { r ->
                                 offset.x >= r.left && offset.x <= r.right &&
                                     offset.y >= r.top && offset.y <= r.bottom
                             }
@@ -1213,15 +1346,21 @@ private fun SquarifiedTreemapCanvas(
                 }
         ) {
             for (rect in rects) {
-                val fill = if (rect.isGroupedOther) {
-                    Color(0xFFECEEF0)
-                } else {
-                    extensionBlockColor(rect.node.extension, rect.node.isDirectory, rect.node.name)
+                val fill = when {
+                    rect.node.path == TREEMAP_SYSTEM_APPS_PATH -> Color(0xFFD6DBE2)
+                    rect.node.path == TREEMAP_FREE_SPACE_PATH -> Color(0xFFF2F4F7)
+                    rect.isGroupedOther -> Color(0xFFECEEF0)
+                    else -> extensionBlockColor(rect.node.extension, rect.node.isDirectory, rect.node.name)
                 }
                 val topLeft = Offset(rect.left, rect.top)
                 val size = Size(rect.width, rect.height)
                 drawRect(color = fill, topLeft = topLeft, size = size)
-                drawRect(color = borderColor, topLeft = topLeft, size = size, style = Stroke(width = 2f))
+                val strokeWidth = when (rect.depth) {
+                    0 -> 2.2f
+                    1 -> 1.4f
+                    else -> 1.0f
+                }
+                drawRect(color = borderColor, topLeft = topLeft, size = size, style = Stroke(width = strokeWidth))
             }
         }
 
@@ -1229,7 +1368,24 @@ private fun SquarifiedTreemapCanvas(
         for (rect in rects) {
             val wDp = with(density) { rect.width.toDp() }
             val hDp = with(density) { rect.height.toDp() }
-            if (wDp >= 64.dp && hDp >= 30.dp) {
+            if (rect.hasNestedChildren) {
+                if (wDp >= 54.dp) {
+                    val xDp = with(density) { rect.left.toDp() }
+                    val yDp = with(density) { rect.top.toDp() }
+                    Text(
+                        text = "${rect.node.name} · ${formatBytes(rect.node.sizeBytes)}",
+                        color = textColor,
+                        fontSize = 9.sp,
+                        lineHeight = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(start = xDp + 4.dp, top = yDp + 3.dp)
+                            .width((wDp - 8.dp).coerceAtLeast(1.dp))
+                    )
+                }
+            } else if (wDp >= 56.dp && hDp >= 26.dp) {
                 val xDp = with(density) { rect.left.toDp() }
                 val yDp = with(density) { rect.top.toDp() }
                 Box(
@@ -1242,18 +1398,18 @@ private fun SquarifiedTreemapCanvas(
                         Text(
                             text = rect.node.name,
                             color = textColor,
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
+                            fontSize = if (rect.depth == 0) 10.sp else 9.sp,
+                            lineHeight = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (hDp >= 44.dp) {
+                        if (hDp >= 40.dp) {
                             Text(
                                 text = formatBytes(rect.node.sizeBytes),
                                 color = textColor.copy(alpha = 0.72f),
-                                fontSize = 9.sp,
-                                lineHeight = 11.sp,
+                                fontSize = 8.5.sp,
+                                lineHeight = 10.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

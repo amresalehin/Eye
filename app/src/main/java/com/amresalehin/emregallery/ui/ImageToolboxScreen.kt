@@ -290,8 +290,9 @@ fun ImageToolboxScreen(
         oldSecond?.recycle()
     }
 
-    // Render live Studio preview whenever source or snapshot changes
-    LaunchedEffect(primarySourceBitmap, snapshot, activeTool) {
+    // Keep the workspace preview synchronized with every edit and resize option.
+    // Rendering is isolated from the UI thread and cancelled when newer state arrives.
+    LaunchedEffect(primarySourceBitmap, snapshot, activeTool, studioSubTab, resizeOptions) {
         val src = primarySourceBitmap
         if (src == null) {
             val old = renderedPreviewBitmap
@@ -299,12 +300,47 @@ fun ImageToolboxScreen(
             old?.recycle()
             return@LaunchedEffect
         }
+
+        val isResizePreview = activeTool == ImageToolboxTool.RESIZE_COMPRESS ||
+            activeTool == ImageToolboxTool.WEIGHT_RESIZE ||
+            (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.EXPORT)
+
         val rendered = withContext(Dispatchers.Default) {
-            ImageToolboxEngine.renderStudioSnapshot(src, snapshot)
+            if (isResizePreview) {
+                val (targetWidth, targetHeight) = ImageToolboxEngine.computeTargetDimensions(
+                    src.width,
+                    src.height,
+                    resizeOptions
+                )
+                // Preview resolution is capped to avoid allocating huge bitmaps for large exports.
+                val scale = minOf(1f, 1280f / maxOf(targetWidth, targetHeight).toFloat())
+                val previewWidth = (targetWidth * scale).roundToInt().coerceAtLeast(1)
+                val previewHeight = (targetHeight * scale).roundToInt().coerceAtLeast(1)
+                if (src.width == previewWidth && src.height == previewHeight) {
+                    src.copy(Bitmap.Config.ARGB_8888, false)
+                } else {
+                    Bitmap.createScaledBitmap(src, previewWidth, previewHeight, true)
+                }
+            } else {
+                ImageToolboxEngine.renderStudioSnapshot(src, snapshot)
+            }
         }
+
+        // A cancelled render must never replace a newer preview.
+        try {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            if (!rendered.isRecycled) rendered.recycle()
+            throw cancelled
+        }
+
         val old = renderedPreviewBitmap
         renderedPreviewBitmap = rendered
-        if (old != null && old !== rendered) old.recycle()
+        if (old != null && old !== rendered && !old.isRecycled) {
+            // Let Compose complete a frame with the replacement before releasing the old bitmap.
+            androidx.compose.runtime.withFrameNanos { }
+            if (!old.isRecycled) old.recycle()
+        }
     }
 
     // Render live Collage/Stitch preview when active

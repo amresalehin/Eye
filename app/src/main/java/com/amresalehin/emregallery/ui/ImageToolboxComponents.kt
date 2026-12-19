@@ -437,6 +437,9 @@ internal fun InteractiveMarkupCanvas(
     widthFraction: Float,
     existingStrokes: List<MarkupStroke>,
     onAddStroke: (MarkupStroke) -> Unit,
+    rotationDegrees: Float = 0f,
+    flipHorizontal: Boolean = false,
+    flipVertical: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
@@ -449,15 +452,25 @@ internal fun InteractiveMarkupCanvas(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-        val containerAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else aspect
-        val fitModifier = if (aspect >= containerAspect) {
-            Modifier.fillMaxWidth().aspectRatio(aspect, matchHeightConstraintsFirst = false)
-        } else {
-            Modifier.fillMaxHeight().aspectRatio(aspect, matchHeightConstraintsFirst = true)
-        }
+        val radians = Math.toRadians(rotationDegrees.toDouble())
+        val cosAngle = abs(cos(radians)).toFloat()
+        val sinAngle = abs(sin(radians)).toFloat()
+        val safeAspect = aspect.coerceAtLeast(0.01f)
+        val fittedHeight = minOf(
+            maxHeight.value / (sinAngle * safeAspect + cosAngle).coerceAtLeast(0.001f),
+            maxWidth.value / (cosAngle * safeAspect + sinAngle).coerceAtLeast(0.001f)
+        ).coerceAtLeast(1f).dp
+        val fittedWidth = fittedHeight * safeAspect
         Box(
-            modifier = fitModifier
-                
+            modifier = Modifier
+                .width(fittedWidth)
+                .height(fittedHeight)
+                .graphicsLayer {
+                    rotationZ = rotationDegrees
+                    scaleX = if (flipHorizontal) -1f else 1f
+                    scaleY = if (flipVertical) -1f else 1f
+                    clip = false
+                }
         ) {
         Image(
             bitmap = imageBitmap,

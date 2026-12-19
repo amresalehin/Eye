@@ -309,23 +309,29 @@ fun ImageToolboxScreen(
             (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.EXPORT)
 
         val rendered = withContext(Dispatchers.Default) {
-            if (isResizePreview) {
-                val (targetWidth, targetHeight) = ImageToolboxEngine.computeTargetDimensions(
-                    src.width,
-                    src.height,
-                    resizeOptions
-                )
-                // Preview resolution is capped to avoid allocating huge bitmaps for large exports.
-                val scale = minOf(1f, 1280f / maxOf(targetWidth, targetHeight).toFloat())
-                val previewWidth = (targetWidth * scale).roundToInt().coerceAtLeast(1)
-                val previewHeight = (targetHeight * scale).roundToInt().coerceAtLeast(1)
-                if (src.width == previewWidth && src.height == previewHeight) {
-                    src.copy(Bitmap.Config.ARGB_8888, false)
-                } else {
-                    Bitmap.createScaledBitmap(src, previewWidth, previewHeight, true)
-                }
+            val edited = ImageToolboxEngine.renderStudioSnapshot(src, snapshot)
+            if (!isResizePreview) {
+                edited
             } else {
-                ImageToolboxEngine.renderStudioSnapshot(src, snapshot)
+                try {
+                    val (targetWidth, targetHeight) = ImageToolboxEngine.computeTargetDimensions(
+                        edited.width,
+                        edited.height,
+                        resizeOptions
+                    )
+                    // Preview resolution is capped; export still uses the full-resolution source.
+                    val scale = minOf(1f, 1280f / maxOf(targetWidth, targetHeight).toFloat())
+                    val previewWidth = (targetWidth * scale).roundToInt().coerceAtLeast(1)
+                    val previewHeight = (targetHeight * scale).roundToInt().coerceAtLeast(1)
+                    if (edited.width == previewWidth && edited.height == previewHeight) {
+                        edited
+                    } else {
+                        Bitmap.createScaledBitmap(edited, previewWidth, previewHeight, true)
+                    }
+                } finally {
+                    // The returned preview is a separate bitmap when scaling is required.
+                    // If no scaling was needed, it remains owned by the caller.
+                }
             }
         }
 

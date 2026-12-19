@@ -55,6 +55,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -982,15 +984,12 @@ private fun VideoEditorStudio(
                     // Transparent floating transport scrubber + live Trim/Cut timeline indicator (matching ViewerVideoPlayer)
                     if (cutoutPreviewBitmap == null) {
                         val totalMs = (exoPlayer.duration.takeIf { it > 0L } ?: metadata.durationMs).coerceAtLeast(1L)
-                        val timeShadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.72f),
-                            offset = Offset(0f, 1.5f),
-                            blurRadius = 5f,
-                        )
+                        val controlContentColor = colors.onSurface
+                        val timeShadow = viewerTextShadow(controlContentColor)
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = Color.Transparent,
-                            contentColor = Color.White,
+                            contentColor = controlContentColor,
                             tonalElevation = 0.dp,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -1035,9 +1034,9 @@ private fun VideoEditorStudio(
                                         modifier = Modifier.size(34.dp),
                                     ) {
                                         ShadowedViewerIcon(
-                                            icon = if (isPlaying) Icons.Filled.Pause else Icons.Default.PlayArrow,
+                                            icon = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                                             contentDescription = if (isPlaying) "Pause" else "Play",
-                                            tint = Color.White,
+                                            tint = controlContentColor,
                                             modifier = Modifier.size(22.dp),
                                         )
                                     }
@@ -1048,7 +1047,7 @@ private fun VideoEditorStudio(
                                             fontWeight = FontWeight.SemiBold,
                                             shadow = timeShadow,
                                         ),
-                                        color = Color.White,
+                                        color = controlContentColor,
                                     )
                                     Slider(
                                         value = (currentPositionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f),
@@ -1059,9 +1058,9 @@ private fun VideoEditorStudio(
                                             currentPositionMs = target
                                         },
                                         colors = SliderDefaults.colors(
-                                            thumbColor = Color.White,
-                                            activeTrackColor = Color.White,
-                                            inactiveTrackColor = Color.White.copy(alpha = 0.38f),
+                                            thumbColor = controlContentColor,
+                                            activeTrackColor = controlContentColor,
+                                            inactiveTrackColor = controlContentColor.copy(alpha = 0.38f),
                                         ),
                                         modifier = Modifier.weight(1f),
                                     )
@@ -1072,7 +1071,7 @@ private fun VideoEditorStudio(
                                             fontWeight = FontWeight.SemiBold,
                                             shadow = timeShadow,
                                         ),
-                                        color = Color.White.copy(alpha = 0.88f),
+                                        color = controlContentColor.copy(alpha = 0.82f),
                                     )
                                 }
                             }

@@ -63,6 +63,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -918,7 +922,7 @@ fun ViewerScreen(
                 }
                 .drawBehind {
                     when {
-                        videoState.isFullscreen -> drawRect(Color.Black)
+                        videoState.isFullscreen -> drawRect(bgThemeColor)
                         else -> {
                             val p = transitionProgress.value
                             val currentDismissY = dismissOffsetY.value
@@ -1136,27 +1140,25 @@ fun ViewerScreen(
                 }
             }
 
-            // Floating fullscreen actions with drop shadows in the upper corners.
+            // Floating fullscreen actions with adaptive theme colors and drop shadows in the upper corners.
             if (videoState.isFullscreen && showControls) {
                 ViewerButton(
-                    icon = Icons.Default.ArrowBack,
+                    icon = Icons.Outlined.ArrowBack,
                     label = "Exit fullscreen",
                     onClick = { videoState.isFullscreen = false },
-                    tint = Color.White,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(12.dp)
                 )
 
                 ViewerButton(
-                    icon = Icons.Default.ScreenRotation,
+                    icon = Icons.Outlined.ScreenRotation,
                     label = if (isFullscreenPortrait) {
                         "Switch to landscape"
                     } else {
                         "Switch to portrait"
                     },
                     onClick = toggleFullscreenOrientation,
-                    tint = Color.White,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(12.dp)
@@ -1714,7 +1716,7 @@ fun ViewerScreen(
     if (confirmMoveToBin) {
         AlertDialog(
             onDismissRequest = { confirmMoveToBin = false },
-            icon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
+            icon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
             title = { Text("Move to Bin?") },
             text = { Text("Move \"${item.name}\" to the device Bin? You can restore it later from the Bin.") },
             confirmButton = {
@@ -1743,7 +1745,7 @@ fun ViewerScreen(
     if (confirmPermanentDelete) {
         AlertDialog(
             onDismissRequest = { confirmPermanentDelete = false },
-            icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
+            icon = { Icon(Icons.Outlined.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
             title = { Text("Delete permanently?") },
             text = { Text("Permanently delete \"${item.name}\" from this device? This action cannot be undone.") },
             confirmButton = {

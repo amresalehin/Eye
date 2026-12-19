@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -104,18 +105,33 @@ data class ViewerFaceUiState(
     val groupingFailure: Boolean = false
 )
 
+internal fun viewerOverlayShadowColor(contentColor: Color, alpha: Float): Color =
+    if (contentColor.luminance() > 0.5f) {
+        Color.Black.copy(alpha = alpha)
+    } else {
+        Color.White.copy(alpha = (alpha * 1.45f).coerceAtMost(0.88f))
+    }
+
+internal fun viewerTextShadow(contentColor: Color): Shadow =
+    Shadow(
+        color = viewerOverlayShadowColor(contentColor, 0.72f),
+        offset = Offset(0f, 1.5f),
+        blurRadius = 5f
+    )
+
 @Composable
 fun ShadowedViewerIcon(
     icon: ImageVector,
     contentDescription: String?,
-    tint: Color = Color.White,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
     modifier: Modifier = Modifier
 ) {
+    val shadowTint = viewerOverlayShadowColor(tint, 0.50f)
     Box(contentAlignment = Alignment.Center) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = Color.Black.copy(alpha = 0.48f),
+            tint = shadowTint,
             modifier = modifier
                 .offset(y = 1.5.dp)
                 .blur(2.5.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
@@ -137,7 +153,7 @@ fun ViewerButton(
     tint: Color? = null,
     modifier: Modifier = Modifier
 ) {
-    val iconTint = tint ?: Color.White
+    val iconTint = tint ?: MaterialTheme.colorScheme.onSurface
     IconButton(
         onClick = onClick,
         modifier = modifier.padding(horizontal = 2.dp)
@@ -158,12 +174,8 @@ fun ViewerAction(
     tint: Color? = null,
     modifier: Modifier = Modifier
 ) {
-    val actionColor = tint ?: Color.White
-    val labelShadow = Shadow(
-        color = Color.Black.copy(alpha = 0.72f),
-        offset = Offset(0f, 1.5f),
-        blurRadius = 5f
-    )
+    val actionColor = tint ?: MaterialTheme.colorScheme.onSurface
+    val labelShadow = viewerTextShadow(actionColor)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier

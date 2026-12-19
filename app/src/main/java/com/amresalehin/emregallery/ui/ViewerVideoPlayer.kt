@@ -37,12 +37,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.VolumeOff
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material3.*
@@ -2019,11 +2021,7 @@ fun VideoPlayerSurface(
     val vlcPlayer = videoState.libVlcPlayer
     val media3Player = videoState.player
     val resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-    val playerBackground = if (isFullscreen) {
-        android.graphics.Color.BLACK
-    } else {
-        android.graphics.Color.TRANSPARENT
-    }
+    val playerBackground = android.graphics.Color.TRANSPARENT
 
     val seekFeedbackVersion = videoState.seekFeedbackVersion
     LaunchedEffect(videoState.seekFeedback, seekFeedbackVersion) {
@@ -2199,7 +2197,7 @@ fun VideoPlayerControlsBar(
     val isPlaying = videoState.isPlaying
     val isMuted = videoState.isMuted
     val isFullscreen = videoState.isFullscreen
-    val controlContentColor = Color.White
+    val controlContentColor = MaterialTheme.colorScheme.onSurface
 
     Surface(
         modifier = modifier
@@ -2228,7 +2226,7 @@ fun VideoPlayerControlsBar(
                     modifier = Modifier.size(42.dp)
                 ) {
                     ShadowedViewerIcon(
-                        icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        icon = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                         contentDescription = if (isPlaying) "Pause media" else "Play media",
                         tint = controlContentColor,
                         modifier = Modifier.size(24.dp)
@@ -2252,7 +2250,7 @@ fun VideoPlayerControlsBar(
                         modifier = Modifier.size(40.dp)
                     ) {
                         ShadowedViewerIcon(
-                            icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            icon = if (isMuted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
                             contentDescription = if (isMuted) "Unmute media" else "Mute media",
                             tint = controlContentColor,
                             modifier = Modifier.size(20.dp)
@@ -2265,7 +2263,7 @@ fun VideoPlayerControlsBar(
                             modifier = Modifier.size(40.dp)
                         ) {
                             ShadowedViewerIcon(
-                                icon = Icons.Default.PictureInPictureAlt,
+                                icon = Icons.Outlined.PictureInPictureAlt,
                                 contentDescription = "Enter picture-in-picture",
                                 tint = controlContentColor,
                                 modifier = Modifier.size(20.dp)
@@ -2285,7 +2283,7 @@ fun VideoPlayerControlsBar(
                         modifier = Modifier.size(40.dp)
                     ) {
                         ShadowedViewerIcon(
-                            icon = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            icon = if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                             contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
                             tint = controlContentColor,
                             modifier = Modifier.size(20.dp)
@@ -2302,7 +2300,7 @@ fun VideoPlayerControlsBar(
                     modifier = Modifier.size(40.dp)
                 ) {
                     ShadowedViewerIcon(
-                        icon = Icons.Default.MoreVert,
+                        icon = Icons.Outlined.MoreVert,
                         contentDescription = "Playback options",
                         tint = controlContentColor
                     )
@@ -2444,11 +2442,7 @@ private fun VideoPlaybackSeekSection(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        val timeShadow = Shadow(
-            color = Color.Black.copy(alpha = 0.72f),
-            offset = Offset(0f, 1.5f),
-            blurRadius = 5f
-        )
+        val timeShadow = viewerTextShadow(controlContentColor)
         Text(
             text = formatTime(position),
             style = MaterialTheme.typography.labelSmall.copy(

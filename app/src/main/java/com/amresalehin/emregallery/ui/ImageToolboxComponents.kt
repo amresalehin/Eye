@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -78,9 +79,12 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.imagetoolbox.MarkupStroke
 import com.amresalehin.emregallery.imagetoolbox.MarkupToolType
 import com.amresalehin.emregallery.imagetoolbox.NormalizedCropRect
+import com.amresalehin.emregallery.imagetoolbox.TransformState
 import com.amresalehin.emregallery.imagetoolbox.NormalizedPoint
 import com.amresalehin.emregallery.imagetoolbox.PaletteColorSwatch
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.max
 import kotlin.math.min
 
@@ -280,6 +284,7 @@ private enum class CropDragHandle {
 internal fun InteractiveCropPreview(
     bitmap: Bitmap,
     cropRect: NormalizedCropRect,
+    transform: TransformState = TransformState(),
     onCropChange: (NormalizedCropRect) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -294,14 +299,30 @@ internal fun InteractiveCropPreview(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-        val containerAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else aspect
-        val fitModifier = if (aspect >= containerAspect) {
-            Modifier.fillMaxWidth().aspectRatio(aspect, matchHeightConstraintsFirst = false)
-        } else {
-            Modifier.fillMaxHeight().aspectRatio(aspect, matchHeightConstraintsFirst = true)
-        }
+        // Fit the rotated image's bounding box to the available canvas. The
+        // actual image and crop overlay are transformed together in a GPU layer,
+        // so rotate/flip buttons update on the very next Compose frame.
+        val rotation = transform.rotationDegrees.toFloat() + transform.straightenDegrees
+        val radians = Math.toRadians(rotation.toDouble())
+        val cosAngle = abs(cos(radians)).toFloat()
+        val sinAngle = abs(sin(radians)).toFloat()
+        val safeAspect = aspect.coerceAtLeast(0.01f)
+        val fittedHeight = minOf(
+            maxHeight.value / (sinAngle * safeAspect + cosAngle).coerceAtLeast(0.001f),
+            maxWidth.value / (cosAngle * safeAspect + sinAngle).coerceAtLeast(0.001f)
+        ).coerceAtLeast(1f).dp
+        val fittedWidth = fittedHeight * safeAspect
+
         Box(
-            modifier = fitModifier
+            modifier = Modifier
+                .width(fittedWidth)
+                .height(fittedHeight)
+                .graphicsLayer {
+                    rotationZ = rotation
+                    scaleX = if (transform.flipHorizontal) -1f else 1f
+                    scaleY = if (transform.flipVertical) -1f else 1f
+                    clip = false
+                }
         ) {
         Image(
             bitmap = imageBitmap,

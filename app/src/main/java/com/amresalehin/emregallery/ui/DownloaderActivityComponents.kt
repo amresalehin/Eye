@@ -439,7 +439,7 @@ fun DownloaderActivityPage(
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f)
                         },
-                        border = if (!isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)) else null,
+                        border = null,
                         modifier = Modifier.height(36.dp)
                     ) {
                         Box(

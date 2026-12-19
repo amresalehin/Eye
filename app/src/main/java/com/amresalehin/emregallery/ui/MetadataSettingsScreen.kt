@@ -921,7 +921,8 @@ private fun MetadataFloatingTabPillBar(
             modifier = Modifier.fillMaxSize(),
             rowModifier = Modifier.fillMaxHeight(),
             spacing = 4.dp,
-            contentPadding = PaddingValues(3.dp)
+            contentPadding = PaddingValues(3.dp),
+            outlinedRow = false
         ) {
             tabs.forEachIndexed { idx, label ->
                 val selected = selectedIndex == idx

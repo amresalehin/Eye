@@ -101,22 +101,24 @@ internal fun CenteredScrollablePillRow(
     spacing: Dp = 8.dp,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     scrollState: ScrollState = rememberScrollState(),
+    outlinedRow: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val density = LocalDensity.current
-        val layoutDirection = LocalLayoutDirection.current
-        val startPadPx = with(density) { contentPadding.calculateStartPadding(layoutDirection).roundToPx() }
-        val endPadPx = with(density) { contentPadding.calculateEndPadding(layoutDirection).roundToPx() }
-        val containerWidthPx = with(density) { maxWidth.roundToPx() }
-        val availableWidthPx = (containerWidthPx - startPadPx - endPadPx).coerceAtLeast(0)
+    val innerContent: @Composable (Modifier, PaddingValues) -> Unit = { boxModifier, innerPadding ->
+        BoxWithConstraints(modifier = boxModifier.fillMaxWidth()) {
+            val density = LocalDensity.current
+            val layoutDirection = LocalLayoutDirection.current
+            val startPadPx = with(density) { innerPadding.calculateStartPadding(layoutDirection).roundToPx() }
+            val endPadPx = with(density) { innerPadding.calculateEndPadding(layoutDirection).roundToPx() }
+            val containerWidthPx = with(density) { maxWidth.roundToPx() }
+            val availableWidthPx = (containerWidthPx - startPadPx - endPadPx).coerceAtLeast(0)
 
-        Layout(
-            content = content,
-            modifier = rowModifier
-                .horizontalScroll(scrollState)
-                .padding(contentPadding)
-        ) { measurables, constraints ->
+            Layout(
+                content = content,
+                modifier = rowModifier
+                    .horizontalScroll(scrollState)
+                    .padding(innerPadding)
+            ) { measurables, constraints ->
             if (measurables.isEmpty()) {
                 return@Layout layout(availableWidthPx, constraints.minHeight) {}
             }
@@ -179,6 +181,22 @@ internal fun CenteredScrollablePillRow(
             }
         }
     }
+    }
+
+    if (outlinedRow) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(contentPadding)
+        ) {
+            innerContent(Modifier, PaddingValues(4.dp))
+        }
+    } else {
+        innerContent(modifier, contentPadding)
+    }
 }
 
 @Composable
@@ -192,7 +210,7 @@ internal fun <T> FileToolScrollableChoicePillRow(
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
         modifier = modifier
             .fillMaxWidth()
             .height(40.dp)
@@ -201,7 +219,8 @@ internal fun <T> FileToolScrollableChoicePillRow(
             modifier = Modifier.fillMaxSize(),
             rowModifier = Modifier.fillMaxHeight(),
             spacing = 4.dp,
-            contentPadding = PaddingValues(3.dp)
+            contentPadding = PaddingValues(3.dp),
+            outlinedRow = false
         ) {
             options.forEach { option ->
                 val selected = option == selectedOption

@@ -1723,7 +1723,8 @@ private fun <T> ToolboxAdaptiveBottomNavRow(
         modifier = Modifier.fillMaxSize(),
         rowModifier = Modifier.fillMaxHeight(),
         spacing = 6.dp,
-        contentPadding = PaddingValues(horizontal = 10.dp)
+        contentPadding = PaddingValues(horizontal = 10.dp),
+        outlinedRow = false
     ) {
         items.forEach { item ->
             val itemMod = if (tag != null) Modifier.testTag(tag(item)) else Modifier
@@ -1751,6 +1752,7 @@ private fun ToolboxBottomNavItem(
         shape = RoundedCornerShape(20.dp),
         color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
         contentColor = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+
         modifier = modifier.height(48.dp)
     ) {
         Column(

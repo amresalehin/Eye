@@ -98,7 +98,7 @@ internal fun ToolboxPillChip(
         shape = CircleShape,
         color = bg,
         contentColor = fg,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        border = null,
         modifier = modifier
             .clip(CircleShape)
             .clickable(onClick = onClick)
@@ -149,7 +149,8 @@ internal fun <T> ToolboxAdaptivePillRow(
     val unusedMinItemWidth = minItemWidth
     CenteredScrollablePillRow(
         modifier = modifier,
-        spacing = spacing
+        spacing = spacing,
+        outlinedRow = true
     ) {
         items.forEach { item ->
             ToolboxPillChip(

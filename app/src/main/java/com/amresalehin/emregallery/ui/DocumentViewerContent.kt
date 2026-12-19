@@ -10,6 +10,18 @@ import android.net.Uri
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.alpha
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -400,6 +412,25 @@ internal fun DocumentViewerContent(
                 }
             }
 
+            // Right-edge interactive fast page scrollbar for multi-page documents
+            if (!isBook && totalPages > 1 && resolvedUri != null && renderError == null) {
+                DocumentPageFastScrollbar(
+                    currentPage = currentPage.coerceIn(1, totalPages),
+                    totalPages = totalPages,
+                    onJumpToPage = { page ->
+                        currentPage = page
+                        controller.goToPage(page)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .padding(
+                            top = (topBarClearanceDp + 12).dp,
+                            bottom = (footClearanceDp + 16).dp
+                        )
+                )
+            }
+
             // Floating search pill directly beneath Emre Gallery's floating top bar
             AnimatedVisibility(
                 visible = showSearchBar && renderError == null,
@@ -643,4 +674,153 @@ private fun formatDocumentBytes(bytes: Long): String {
     val mb = kb / 1024.0
     if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
     return String.format(Locale.US, "%.2f GB", mb / 1024.0)
+}
+
+@Composable
+private fun DocumentPageFastScrollbar(
+    currentPage: Int,
+    totalPages: Int,
+    onJumpToPage: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (totalPages <= 1) return
+    val density = LocalDensity.current
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var lastDispatchedPage by remember { mutableIntStateOf(-1) }
+    var isRecentlyActive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentPage, isDragging) {
+        isRecentlyActive = true
+        if (!isDragging) {
+            delay(2000L)
+            isRecentlyActive = false
+        }
+    }
+
+    val pageFraction = ((currentPage - 1).coerceAtLeast(0).toFloat() / (totalPages - 1).coerceAtLeast(1).toFloat())
+        .coerceIn(0f, 1f)
+    val effectiveFraction = if (isDragging) dragFraction else pageFraction
+    val displayedPage = (effectiveFraction * (totalPages - 1)).roundToInt().coerceIn(0, totalPages - 1) + 1
+    val thumbAlpha by animateFloatAsState(
+        targetValue = when {
+            isDragging -> 1f
+            isRecentlyActive -> 0.86f
+            else -> 0.42f
+        },
+        label = "doc_scrollbar_alpha"
+    )
+
+    BoxWithConstraints(
+        modifier = modifier
+            .width(34.dp)
+            .padding(end = 2.dp),
+        contentAlignment = Alignment.TopEnd
+    ) {
+        val trackHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val thumbHeightDp = 46.dp
+        val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
+        val usableTrackPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+        val thumbOffsetY = (effectiveFraction * usableTrackPx).roundToInt()
+
+        fun fractionFromY(yPx: Float): Float =
+            ((yPx - thumbHeightPx / 2f) / usableTrackPx).coerceIn(0f, 1f)
+
+        fun dispatchFraction(fraction: Float) {
+            val targetPage = (fraction * (totalPages - 1)).roundToInt().coerceIn(0, totalPages - 1) + 1
+            if (targetPage != lastDispatchedPage) {
+                lastDispatchedPage = targetPage
+                onJumpToPage(targetPage)
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(totalPages, usableTrackPx) {
+                    detectTapGestures { offset ->
+                        val f = fractionFromY(offset.y)
+                        lastDispatchedPage = -1
+                        dispatchFraction(f)
+                    }
+                }
+                .pointerInput(totalPages, usableTrackPx) {
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            lastDispatchedPage = currentPage
+                            val f = fractionFromY(offset.y)
+                            dragFraction = f
+                            dispatchFraction(f)
+                        },
+                        onVerticalDrag = { change, _ ->
+                            change.consume()
+                            val f = fractionFromY(change.position.y)
+                            dragFraction = f
+                            dispatchFraction(f)
+                        },
+                        onDragEnd = { isDragging = false },
+                        onDragCancel = { isDragging = false }
+                    )
+                }
+        ) {
+            // Subtle vertical track line while dragging
+            if (isDragging) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 5.dp)
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .background(
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+                            CircleShape
+                        )
+                )
+            }
+
+            // Draggable monochrome thumb pill
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset { IntOffset(x = 0, y = thumbOffsetY) }
+                    .padding(end = 3.dp)
+                    .width(if (isDragging) 8.dp else 5.dp)
+                    .height(thumbHeightDp)
+                    .alpha(thumbAlpha)
+                    .background(
+                        color = if (isDragging) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        shape = CircleShape
+                    )
+            )
+        }
+
+        // Floating page indicator bubble while dragging
+        if (isDragging) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.inverseSurface,
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset {
+                        val bubbleY = (thumbOffsetY + (thumbHeightPx / 2f).roundToInt() - with(density) { 16.dp.roundToPx() })
+                            .coerceIn(0, (trackHeightPx - with(density) { 32.dp.toPx() }).roundToInt().coerceAtLeast(0))
+                        IntOffset(x = -with(density) { 38.dp.roundToPx() }, y = bubbleY)
+                    }
+            ) {
+                Text(
+                    text = "$displayedPage / $totalPages",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
 }

@@ -32,6 +32,9 @@ env:
   CAPCRAFT_TAG: v0.0.4-beta
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
+  # Pin the CI signing identity so an accidental keystore replacement cannot publish an APK
+  # that silently breaks upgrades from previously installed CI builds.
+  EXPECTED_APK_CERT_SHA256: 3a930a36c4117e33ddcaef5f20b2944ce95a2b5c1750af99399281b09ec30dee
 
 jobs:
   unit-tests:
@@ -276,18 +279,20 @@ jobs:
           bash scripts/build_perl_android.sh "$TARGET_ABIS"
           bash scripts/bundle_exiftool_assets.sh "third_party/perl-android/arm64-v8a/perl-lib"
 
-      - name: Set up Go for librclone
-        uses: actions/setup-go@v5
-        with:
-          go-version: 'stable'
-          cache: true
-
       - name: Cache Android librclone
+        id: rclone-cache
         uses: actions/cache@v4
         with:
           path: |
             third_party/rclone-android
           key: rclone-android-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.RCLONE_VERSION }}-${{ hashFiles('scripts/build_rclone_android.sh') }}
+
+      - name: Set up Go for librclone
+        if: steps.rclone-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          cache: true
 
       - name: Build Android librclone
         shell: bash
@@ -298,7 +303,7 @@ jobs:
       - name: Set up Rust for Brave adblock-rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,x86_64-linux-android
+          targets: aarch64-linux-android
 
       - name: Cache Brave adblock-rust native library and filter lists
         uses: actions/cache@v4
@@ -319,26 +324,28 @@ jobs:
           bash scripts/build_brave_adblock_android.sh "$TARGET_ABIS"
           bash scripts/bundle_brave_adblock_lists.sh
 
+      - name: Cache CapCraft checkout, FFmpeg, sherpa-onnx, and Rust build artifacts
+        id: capcraft-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/capcraft-android
+            ~/.cargo/bin/cargo-ndk
+            ~/.rustup/toolchains
+          key: capcraft-v2-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.CAPCRAFT_TAG }}-${{ hashFiles('scripts/prepare_capcraft.sh', 'scripts/patch_capcraft_library.py') }}
+          restore-keys: |
+            capcraft-v2-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.CAPCRAFT_TAG }}-
+
       - name: Install libclang and cargo-ndk for CapCraft
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update && sudo apt-get install -y libclang-dev
+          if [ ! -f third_party/capcraft-android/src/target/aarch64-linux-android/release/libcapcraft_android.so ]; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends libclang-dev
+          fi
           if ! command -v cargo-ndk >/dev/null 2>&1; then
             cargo install cargo-ndk --version 4.1.2 --locked
           fi
-
-      - name: Cache CapCraft FFmpeg, sherpa-onnx, and Rust build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            third_party/capcraft-android/src/vendor/ffmpeg
-            third_party/capcraft-android/src/vendor/sherpa-onnx
-            third_party/capcraft-android/src/target
-            ~/.cargo/bin/cargo-ndk
-          key: capcraft-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.CAPCRAFT_TAG }}-${{ hashFiles('scripts/prepare_capcraft.sh', 'scripts/patch_capcraft_library.py') }}
-          restore-keys: |
-            capcraft-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.CAPCRAFT_TAG }}-
 
       - name: Prepare CapCraft Android library and native dependencies
         shell: bash
@@ -366,7 +373,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: pip-apk-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ hashFiles('app/build.gradle.kts') }}
+          key: pip-apk-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ hashFiles('app/chaquopy.gradle') }}
           restore-keys: |
             pip-apk-${{ runner.os }}-${{ env.TARGET_ABIS }}-
 
@@ -384,7 +391,7 @@ jobs:
           if [ "$INCLUDE_DEBUG_APK" = "true" ]; then
             APK_TASKS+=(assembleDebug)
           fi
-          APP_VERSION_CODE=$(date +%s)
+          APP_VERSION_CODE=$(git log -1 --format=%ct 2>/dev/null || date +%s)
           echo "Using monotonic versionCode=$APP_VERSION_CODE"
           bash ./gradlew --no-configuration-cache \
             -Dorg.gradle.jvmargs="-Xmx6144m -XX:+UseParallelGC -XX:MaxMetaspaceSize=1536m" \
@@ -480,6 +487,24 @@ jobs:
                 rm -rf "$TMP_NATIVE_DIR"
                 exit 1
               fi
+
+              # 16-KB Android devices require every ELF PT_LOAD segment to be aligned
+              # to at least 16 KB. Check all packaged native libraries, not just app-owned ones.
+              LOAD_ALIGNMENTS=$("$LLVM_READELF" --program-headers --wide "$DEST" | awk '$1 == "LOAD" { print $NF }')
+              if [ -z "$LOAD_ALIGNMENTS" ]; then
+                echo "$APK_LABEL has a native library with no PT_LOAD segments: $APK_ENTRY"
+                rm -rf "$TMP_NATIVE_DIR"
+                exit 1
+              fi
+              while IFS= read -r LOAD_ALIGN; do
+                [ -n "$LOAD_ALIGN" ] || continue
+                ALIGN_BYTES=$((LOAD_ALIGN))
+                if [ "$ALIGN_BYTES" -lt 16384 ] || [ $((ALIGN_BYTES % 16384)) -ne 0 ]; then
+                  echo "$APK_LABEL contains a non-16-KB-compatible ELF segment ($LOAD_ALIGN): $APK_ENTRY"
+                  rm -rf "$TMP_NATIVE_DIR"
+                  exit 1
+                fi
+              done <<< "$LOAD_ALIGNMENTS"
             done < <(unzip -Z1 "$APK_PATH" | grep -E '^lib/[^/]+/[^/]+[.]so$')
             rm -rf "$TMP_NATIVE_DIR"
             if [ "$NATIVE_COUNT" -eq 0 ]; then
@@ -519,16 +544,56 @@ jobs:
           fi
 
           verify_apk "$OPTIMIZED_APK" "Optimized APK"
-          if [ -x "$ZIPALIGN" ]; then
-            "$ZIPALIGN" -c -v 4 "$OPTIMIZED_APK" >/dev/null
-            echo "Optimized APK zipalign check passed."
+
+          # Uncompressed JNI libraries must be page-aligned in the APK as well as
+          # built with 16-KB-compatible ELF PT_LOAD segments.
+          if [ ! -x "$ZIPALIGN" ]; then
+            echo "Android zipalign was not found"
+            exit 1
           fi
-          if [ -x "$AAPT2" ]; then
-            "$AAPT2" dump badging "$OPTIMIZED_APK" | head -n 10
-            echo "Optimized APK manifest/package parsing check passed."
+          "$ZIPALIGN" -c -P 16 -v 4 "$OPTIMIZED_APK" >/dev/null
+          echo "Optimized APK 16-KB native-library ZIP alignment check passed."
+
+          # Reject a wrong application ID, SDK range, or out-of-range Android versionCode.
+          if [ ! -x "$AAPT2" ]; then
+            echo "Android aapt2 was not found"
+            exit 1
           fi
-          "$APKSIGNER" verify --verbose "$OPTIMIZED_APK"
-          echo "Optimized APK signature is valid."
+          BADGING=$("$AAPT2" dump badging "$OPTIMIZED_APK")
+          printf '%s\n' "$BADGING" | sed -n '1,12p'
+          PACKAGE_NAME=$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)
+          VERSION_CODE=$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionCode='\\([^']*\\)'.*/\\1/p" | head -n 1)
+          MIN_SDK=$(printf '%s\n' "$BADGING" | sed -n "s/^minSdkVersion:'\\([^']*\\)'.*/\\1/p" | head -n 1)
+          TARGET_SDK=$(printf '%s\n' "$BADGING" | sed -n "s/^targetSdkVersion:'\\([^']*\\)'.*/\\1/p" | head -n 1)
+          if [ "$PACKAGE_NAME" != "com.amresalehin.emregallery" ]; then
+            echo "Unexpected APK application ID: '$PACKAGE_NAME'"
+            exit 1
+          fi
+          if [ "$MIN_SDK" != "26" ] || [ "$TARGET_SDK" != "35" ]; then
+            echo "Unexpected APK SDK range: min=$MIN_SDK target=$TARGET_SDK"
+            exit 1
+          fi
+          if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] || [ "$VERSION_CODE" -le 0 ] || [ "$VERSION_CODE" -ge 2100000000 ]; then
+            echo "Invalid Android versionCode in APK: '$VERSION_CODE'"
+            exit 1
+          fi
+          echo "APK package metadata is valid: $PACKAGE_NAME (versionCode=$VERSION_CODE, minSdk=$MIN_SDK, targetSdk=$TARGET_SDK)."
+
+          # Verify the exact signing key used by existing CI APKs. A valid but different
+          # certificate causes Android to reject in-place upgrades as incompatible.
+          SIGNATURE_REPORT=$("$APKSIGNER" verify --verbose --print-certs --min-sdk-version 26 "$OPTIMIZED_APK")
+          printf '%s\n' "$SIGNATURE_REPORT"
+          ACTUAL_CERT_SHA256=$(printf '%s\n' "$SIGNATURE_REPORT" | awk -F': ' '!/SourceStamp/ && /certificate SHA-256 digest:/ { print tolower($NF); exit }' | tr -d ':')
+          EXPECTED_CERT_SHA256=$(printf '%s' "$EXPECTED_APK_CERT_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':')
+          if [ -z "$ACTUAL_CERT_SHA256" ] || [ "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "APK signing certificate mismatch. Expected $EXPECTED_CERT_SHA256, got '$ACTUAL_CERT_SHA256'."
+            exit 1
+          fi
+          if ! grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" <<< "$SIGNATURE_REPORT"; then
+            echo "APK is not validly signed with APK Signature Scheme v2 (required for minSdk 26)."
+            exit 1
+          fi
+          echo "Optimized APK signature and pinned CI signing identity are valid."
 
           if [ "$INCLUDE_DEBUG_APK" = "true" ]; then
             DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
@@ -544,8 +609,14 @@ jobs:
             fi
             echo "R8/resource shrinking reduced APK size by $((DEBUG_BYTES - OPTIMIZED_BYTES)) bytes"
             verify_apk "$DEBUG_APK" "Debug APK"
-            "$APKSIGNER" verify --print-certs "$DEBUG_APK"
-            echo "Debug APK signature is valid."
+            "$ZIPALIGN" -c -P 16 -v 4 "$DEBUG_APK" >/dev/null
+            DEBUG_SIGNATURE_REPORT=$("$APKSIGNER" verify --verbose --print-certs --min-sdk-version 26 "$DEBUG_APK")
+            DEBUG_CERT_SHA256=$(printf '%s\n' "$DEBUG_SIGNATURE_REPORT" | awk -F': ' '!/SourceStamp/ && /certificate SHA-256 digest:/ { print tolower($NF); exit }' | tr -d ':')
+            if [ "$DEBUG_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ] || ! grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" <<< "$DEBUG_SIGNATURE_REPORT"; then
+              echo "Debug APK signature or signing identity is invalid."
+              exit 1
+            fi
+            echo "Debug APK signature and 16-KB native alignment are valid."
           fi
 
       - name: Upload Optimized APK artifact

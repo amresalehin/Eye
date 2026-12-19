@@ -38,9 +38,13 @@ else
   echo "Using existing CapCraft checkout at $TARGET_DIR"
 fi
 
-echo "Patching CapCraft into an embeddable Android library module..."
-python3 "$ROOT_DIR/scripts/patch_capcraft_library.py" "$TARGET_DIR"
-touch "$MARKER_FILE"
+if [ ! -f "$MARKER_FILE" ]; then
+  echo "Patching CapCraft into an embeddable Android library module..."
+  python3 "$ROOT_DIR/scripts/patch_capcraft_library.py" "$TARGET_DIR"
+  touch "$MARKER_FILE"
+else
+  echo "CapCraft $CAPCRAFT_TAG already patched ($MARKER_FILE)"
+fi
 
 if [ "$PATCH_ONLY" = "true" ]; then
   echo "CapCraft $CAPCRAFT_TAG patched (native FFmpeg/sherpa-onnx skipped due to --patch-only)."
@@ -67,8 +71,12 @@ for ABI in "${ABI_LIST[@]}"; do
   esac
 
   if command -v rustup >/dev/null 2>&1; then
-    echo "Ensuring pinned Rust toolchain and target $RUST_TARGET for CapCraft..."
-    (cd "$SRC_DIR" && rustup toolchain install && rustup target add "$RUST_TARGET")
+    if ! (cd "$SRC_DIR" && rustup target list --installed 2>/dev/null | grep -Fxq "$RUST_TARGET"); then
+      echo "Ensuring pinned Rust toolchain and target $RUST_TARGET for CapCraft..."
+      (cd "$SRC_DIR" && rustup toolchain install && rustup target add "$RUST_TARGET")
+    else
+      echo "Pinned Rust toolchain and target $RUST_TARGET already installed for CapCraft."
+    fi
   fi
 
   FFMPEG_OUT="$SRC_DIR/vendor/ffmpeg/$RUST_TARGET"

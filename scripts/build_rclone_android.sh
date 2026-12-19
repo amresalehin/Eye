@@ -29,11 +29,6 @@ WORK_DIR="$ROOT_DIR/third_party/rclone-src"
 OUT_BASE="$ROOT_DIR/third_party/rclone-android"
 JNILIBS_BASE="$ROOT_DIR/app/src/main/jniLibs"
 
-if ! command -v go >/dev/null 2>&1; then
-  echo "ERROR: Go toolchain (go) is required to build librclone for Android." >&2
-  exit 1
-fi
-
 NDK_ROOT="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
 if [ -z "$NDK_ROOT" ]; then
   SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -71,8 +66,6 @@ mkdir -p "$WORK_DIR" "$OUT_BASE"
 RCLONE_TAR="rclone-${RCLONE_VERSION}.tar.gz"
 RCLONE_SRC="$WORK_DIR/rclone-${RCLONE_VERSION#v}"
 
-echo "Using Go: $(go version)"
-
 IFS=',' read -ra ABI_LIST <<< "$TARGET_ABIS"
 for ABI in "${ABI_LIST[@]}"; do
   ABI="$(echo "$ABI" | xargs)"
@@ -102,6 +95,12 @@ for ABI in "${ABI_LIST[@]}"; do
     cp -f "$ABI_OUT/lib/librclone.so" "$JNILIBS_OUT/librclone.so"
     continue
   fi
+
+  if ! command -v go >/dev/null 2>&1; then
+    echo "ERROR: Go toolchain (go) is required to build librclone for Android." >&2
+    exit 1
+  fi
+  echo "Using Go: $(go version)"
 
   if [ ! -f "$WORK_DIR/$RCLONE_TAR" ]; then
     echo "Downloading rclone ${RCLONE_VERSION}..."

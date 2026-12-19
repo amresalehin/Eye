@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterCenterFocus
@@ -67,20 +70,26 @@ import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,6 +123,7 @@ import com.amresalehin.emregallery.imagetoolbox.ImageFilterPreset
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxCategory
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxEngine
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxDraftStore
+import com.amresalehin.emregallery.imagetoolbox.ImageToolboxDraftStore.HistoryMeta
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxRequest
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxTool
 import com.amresalehin.emregallery.imagetoolbox.MarkupStroke
@@ -145,6 +155,65 @@ private enum class StudioSubTab(val label: String) {
     DRAW("Draw"),
     WATERMARK("Watermark"),
     HISTORY("History")
+}
+
+private enum class StudioHistoryFilter(val label: String) {
+    ALL("All"),
+    ACTIVE("Active"),
+    UNDONE("Undone")
+}
+
+private data class StudioHistoryEvent(
+    val id: Long,
+    val label: String,
+    val before: StudioEditSnapshot,
+    val after: StudioEditSnapshot,
+    val createdAt: Long
+)
+
+private fun studioEditActionLabel(
+    before: StudioEditSnapshot,
+    after: StudioEditSnapshot
+): String {
+    val oldTransform = before.transform
+    val newTransform = after.transform
+    if (oldTransform.cropRect != newTransform.cropRect || oldTransform.aspectRatio != newTransform.aspectRatio) return "Crop"
+    if (oldTransform.rotationDegrees != newTransform.rotationDegrees) return "Rotate"
+    if (oldTransform.straightenDegrees != newTransform.straightenDegrees) return "Straighten"
+    if (oldTransform.flipHorizontal != newTransform.flipHorizontal || oldTransform.flipVertical != newTransform.flipVertical) return "Flip"
+
+    val oldAdjustments = before.adjustments
+    val newAdjustments = after.adjustments
+    if (oldAdjustments.preset != newAdjustments.preset) return "${newAdjustments.preset.label} filter"
+    if (oldAdjustments.brightness != newAdjustments.brightness) return "Brightness"
+    if (oldAdjustments.contrast != newAdjustments.contrast) return "Contrast"
+    if (oldAdjustments.saturation != newAdjustments.saturation) return "Saturation"
+    if (oldAdjustments.exposure != newAdjustments.exposure) return "Exposure"
+    if (oldAdjustments.warmth != newAdjustments.warmth) return "Warmth"
+    if (oldAdjustments.tint != newAdjustments.tint) return "Tint"
+    if (oldAdjustments.vignette != newAdjustments.vignette) return "Vignette"
+    if (oldAdjustments.blurRadius != newAdjustments.blurRadius) return "Blur"
+    if (oldAdjustments.sharpen != newAdjustments.sharpen) return "Sharpen"
+    if (oldAdjustments.pixelateSize != newAdjustments.pixelateSize) return "Pixelate"
+    if (oldAdjustments.grain != newAdjustments.grain) return "Grain"
+
+    if (before.strokes != after.strokes) {
+        return if (after.strokes.size < before.strokes.size) "Clear markup" else "Draw markup"
+    }
+
+    val oldWatermark = before.watermark
+    val newWatermark = after.watermark
+    if (oldWatermark != newWatermark) {
+        return when {
+            oldWatermark.text != newWatermark.text -> "Watermark text"
+            oldWatermark.anchor != newWatermark.anchor -> "Watermark position"
+            oldWatermark.fontSizeRatio != newWatermark.fontSizeRatio -> "Watermark size"
+            oldWatermark.opacity != newWatermark.opacity -> "Watermark opacity"
+            oldWatermark.rotationDegrees != newWatermark.rotationDegrees -> "Watermark rotation"
+            else -> "Watermark"
+        }
+    }
+    return "Edit"
 }
 
 @Composable
@@ -193,6 +262,8 @@ fun ImageToolboxScreen(
     var snapshot by remember { mutableStateOf(StudioEditSnapshot()) }
     val undoStack = remember { mutableStateListOf<StudioEditSnapshot>() }
     val redoStack = remember { mutableStateListOf<StudioEditSnapshot>() }
+    val historyEvents = remember { mutableStateListOf<StudioHistoryEvent>() }
+    val historyId = remember { mutableLongStateOf(0L) }
     var studioSubTab by remember { mutableStateOf(StudioSubTab.FILTERS) }
     var showOriginalCompare by remember { mutableStateOf(false) }
 
@@ -234,8 +305,39 @@ fun ImageToolboxScreen(
 
     fun pushSnapshot(next: StudioEditSnapshot) {
         if (next == snapshot) return
-        undoStack += snapshot
-        if (undoStack.size > 25) undoStack.removeAt(0)
+        val now = System.currentTimeMillis()
+        val actionLabel = studioEditActionLabel(snapshot, next)
+
+        // A fresh edit after Undo branches from the current point and discards the redo tail.
+        while (historyEvents.size > undoStack.size) {
+            historyEvents.removeAt(historyEvents.lastIndex)
+        }
+
+        val previousEvent = historyEvents.lastOrNull()
+        val coalesceWithPrevious = previousEvent != null &&
+            previousEvent.label == actionLabel &&
+            now - previousEvent.createdAt <= 650L
+
+        if (coalesceWithPrevious) {
+            historyEvents[historyEvents.lastIndex] = previousEvent!!.copy(
+                after = next,
+                createdAt = now
+            )
+        } else {
+            undoStack += snapshot
+            historyEvents += StudioHistoryEvent(
+                id = ++historyId.longValue,
+                label = actionLabel,
+                before = snapshot,
+                after = next,
+                createdAt = now
+            )
+        }
+
+        if (undoStack.size > 25) {
+            undoStack.removeAt(0)
+            if (historyEvents.isNotEmpty()) historyEvents.removeAt(0)
+        }
         redoStack.clear()
         snapshot = next
     }
@@ -257,8 +359,27 @@ fun ImageToolboxScreen(
     fun resetEdits() {
         undoStack.clear()
         redoStack.clear()
+        historyEvents.clear()
         snapshot = StudioEditSnapshot()
         showOriginalCompare = false
+    }
+
+    fun clearEditHistory() {
+        undoStack.clear()
+        redoStack.clear()
+        historyEvents.clear()
+    }
+
+    fun undoHistoryEntry(eventIndex: Int) {
+        val appliedCount = undoStack.size
+        if (eventIndex !in 0 until appliedCount) return
+        // State sequence = prior states, current state, then redo states in forward order.
+        val states = undoStack.toList() + listOf(snapshot) + redoStack.asReversed()
+        snapshot = states[eventIndex]
+        undoStack.clear()
+        undoStack.addAll(states.take(eventIndex))
+        redoStack.clear()
+        redoStack.addAll(states.drop(eventIndex + 1).asReversed())
     }
 
     fun saveEditorDraft() {
@@ -279,7 +400,8 @@ fun ImageToolboxScreen(
                     resize = resizeOptions,
                     activeTool = (activeTool ?: ImageToolboxTool.SINGLE_EDIT).name,
                     studioTab = studioSubTab.name,
-                    updatedAt = System.currentTimeMillis()
+                    updatedAt = System.currentTimeMillis(),
+                    history = historyEvents.map { HistoryMeta(it.label, it.createdAt) }
                 )
             )
         }.onSuccess {
@@ -299,6 +421,20 @@ fun ImageToolboxScreen(
         undoStack.addAll(draft.undo.takeLast(25))
         redoStack.clear()
         redoStack.addAll(draft.redo.takeLast(25))
+        historyEvents.clear()
+        val historyStates = undoStack.toList() + listOf(snapshot) + redoStack.asReversed()
+        for (index in 0 until (historyStates.size - 1).coerceAtLeast(0)) {
+            val meta = draft.history.getOrNull(index)
+            val before = historyStates[index]
+            val after = historyStates[index + 1]
+            historyEvents += StudioHistoryEvent(
+                id = ++historyId.longValue,
+                label = meta?.label ?: studioEditActionLabel(before, after),
+                before = before,
+                after = after,
+                createdAt = meta?.createdAt?.takeIf { it > 0L } ?: draft.updatedAt
+            )
+        }
         resizeOptions = draft.resize
         activeTool = runCatching { ImageToolboxTool.valueOf(draft.activeTool) }
             .getOrDefault(ImageToolboxTool.SINGLE_EDIT)
@@ -357,8 +493,7 @@ fun ImageToolboxScreen(
         }
 
         val isResizePreview = activeTool == ImageToolboxTool.RESIZE_COMPRESS ||
-            activeTool == ImageToolboxTool.WEIGHT_RESIZE ||
-            false
+            activeTool == ImageToolboxTool.WEIGHT_RESIZE
 
         val rendered = withContext(Dispatchers.Default) {
             val edited = ImageToolboxEngine.renderStudioSnapshot(src, snapshot)
@@ -806,6 +941,18 @@ fun ImageToolboxScreen(
                     ) {}
                 }
 
+                // History is a dedicated scrollable view; all other tools retain the standard controls list.
+                if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.HISTORY) {
+                    StudioHistoryPanel(
+                        entries = historyEvents.toList(),
+                        activeCount = undoStack.size,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f - previewAreaFraction),
+                        onUndoEntry = ::undoHistoryEntry,
+                        onClearHistory = ::clearEditHistory
+                    )
+                } else {
                 // Scrollable Tool Controls Panel underneath the fixed canvas
                 LazyColumn(
                     flingBehavior = rememberGalleryFlingBehavior(),
@@ -865,31 +1012,8 @@ fun ImageToolboxScreen(
                                 )
                             }
 
-                            activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.HISTORY -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Text("Edit History", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        "${undoStack.size} previous ${if (undoStack.size == 1) "step" else "steps"} · ${redoStack.size} redo ${if (redoStack.size == 1) "step" else "steps"}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                        ToolboxPillChip(label = "Undo", selected = false, icon = Icons.AutoMirrored.Filled.Undo, onClick = ::performUndo, modifier = Modifier.weight(1f))
-                                        ToolboxPillChip(label = "Redo", selected = false, icon = Icons.AutoMirrored.Filled.Redo, onClick = ::performRedo, modifier = Modifier.weight(1f))
-                                    }
-                                    if (undoStack.isEmpty() && redoStack.isEmpty()) {
-                                        Text("Your editing actions will appear here. Make an edit to start the history.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    } else {
-                                        Text("Current version", fontWeight = FontWeight.SemiBold)
-                                        Text("The canvas shows this version. Undo and Redo move between saved editing states.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    ToolboxPillChip(label = "Reset all edits", selected = false, icon = Icons.Default.RestartAlt, onClick = ::resetEdits, modifier = Modifier.fillMaxWidth())
-                                }
-                            }
-
                             activeTool == ImageToolboxTool.RESIZE_COMPRESS ||
-                                activeTool == ImageToolboxTool.WEIGHT_RESIZE ||
-                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.EXPORT) -> {
+                                activeTool == ImageToolboxTool.WEIGHT_RESIZE -> {
                                 ResizeConvertControls(
                                     options = resizeOptions,
                                     widthInput = widthInput,
@@ -1059,6 +1183,7 @@ fun ImageToolboxScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1424,6 +1549,289 @@ private fun EmptyPickPlaceholder(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+}
+
+
+@Composable
+private fun StudioHistoryPanel(
+    entries: List<StudioHistoryEvent>,
+    activeCount: Int,
+    modifier: Modifier = Modifier,
+    onUndoEntry: (Int) -> Unit,
+    onClearHistory: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
+    bottomContentPadding: Dp = 16.dp
+) {
+    var activeFilter by remember { mutableStateOf(StudioHistoryFilter.ALL) }
+    var showClearDialog by remember { mutableStateOf(false) }
+
+    val safeActiveCount = activeCount.coerceIn(0, entries.size)
+    val undoneCount = entries.size - safeActiveCount
+    val showFilterRow = safeActiveCount > 0 && undoneCount > 0
+    val visibleEntries = remember(entries, activeFilter, safeActiveCount, showFilterRow) {
+        entries.mapIndexed { index, entry ->
+            Triple(index, entry, index >= safeActiveCount)
+        }.asReversed().filter { (_, _, isUndone) ->
+            !showFilterRow || when (activeFilter) {
+                StudioHistoryFilter.ALL -> true
+                StudioHistoryFilter.ACTIVE -> !isUndone
+                StudioHistoryFilter.UNDONE -> isUndone
+            }
+        }
+    }
+
+    val scope = rememberCoroutineScope()
+    val showBackToTop by remember(listState) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        }
+    }
+
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (safeActiveCount > 0) "History · $safeActiveCount" else "History",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (entries.isNotEmpty()) {
+                IconButton(
+                    onClick = { showClearDialog = true },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteSweep,
+                        contentDescription = "Clear history",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        if (showFilterRow) {
+            CenteredScrollablePillRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                spacing = 8.dp,
+                contentPadding = PaddingValues(horizontal = 16.dp)
+            ) {
+                StudioHistoryFilter.entries.forEach { filter ->
+                    val label = when (filter) {
+                        StudioHistoryFilter.ALL -> "All · ${entries.size}"
+                        StudioHistoryFilter.ACTIVE -> "Active · $safeActiveCount"
+                        StudioHistoryFilter.UNDONE -> "Undone · $undoneCount"
+                    }
+                    PeopleMinimalPill(
+                        label = label,
+                        selected = activeFilter == filter,
+                        onClick = { activeFilter = filter }
+                    )
+                }
+            }
+        }
+
+        if (visibleEntries.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(bottom = bottomContentPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.History,
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "No history yet",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                LazyColumn(
+                    state = listState,
+                    flingBehavior = rememberGalleryFlingBehavior(),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 6.dp,
+                        bottom = bottomContentPadding
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(visibleEntries, key = { it.second.id }) { (index, entry, isUndone) ->
+                        val timeText = formatHistoryRelativeTime(entry.createdAt)
+                        val metaLine = buildList {
+                            add(if (isUndone) "Undone" else entry.label)
+                            if (timeText.isNotBlank()) add(timeText)
+                        }.joinToString(" · ")
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isUndone) {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    } else {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = studioHistoryIcon(entry.label),
+                                            contentDescription = null,
+                                            tint = if (isUndone) {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            } else {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            },
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = entry.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (isUndone) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = metaLine,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                if (!isUndone) {
+                                    OutlinedButton(
+                                        onClick = { onUndoEntry(index) },
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        Text("Undo", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HomeFastScrollbar(
+                    listState = listState,
+                    topContentPadding = 6.dp,
+                    bottomContentPadding = bottomContentPadding,
+                    thumbColor = MaterialTheme.colorScheme.primary
+                )
+                CollectionBackToTopButton(
+                    visible = showBackToTop,
+                    onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                    bottomPadding = bottomContentPadding
+                )
+            }
+        }
+    }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            title = {
+                Text(
+                    text = "Clear history?",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Past edits will no longer be undoable. Your current canvas will stay unchanged.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                Button(
+                    shape = CircleShape,
+                    onClick = {
+                        showClearDialog = false
+                        onClearHistory()
+                    }
+                ) {
+                    Text("Clear")
+                }
+            }
+        )
+    }
+}
+
+private fun studioHistoryIcon(label: String): ImageVector {
+    val normalized = label.lowercase()
+    return when {
+        "crop" in normalized || "rotate" in normalized || "straighten" in normalized || "flip" in normalized ->
+            Icons.Default.FilterCenterFocus
+        "filter" in normalized -> Icons.Default.AutoAwesome
+        "draw" in normalized || "markup" in normalized -> Icons.Default.Edit
+        "watermark" in normalized -> Icons.Default.TextFields
+        else -> Icons.Default.Tune
     }
 }
 

@@ -82,6 +82,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -127,6 +128,7 @@ import com.amresalehin.emregallery.imagetoolbox.WatermarkAnchor
 import com.amresalehin.emregallery.imagetoolbox.WatermarkOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import kotlin.math.max
@@ -338,7 +340,7 @@ fun ImageToolboxScreen(
         renderedPreviewBitmap = rendered
         if (old != null && old !== rendered && !old.isRecycled) {
             // Let Compose complete a frame with the replacement before releasing the old bitmap.
-            androidx.compose.runtime.withFrameNanos { }
+            withFrameNanos { }
             if (!old.isRecycled) old.recycle()
         }
     }

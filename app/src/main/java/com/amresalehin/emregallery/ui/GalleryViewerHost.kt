@@ -11,7 +11,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.face.FaceEngineRegistry
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
-import com.amresalehin.emregallery.imagetoolbox.ImageToolboxTool
+import com.amresalehin.emregallery.imagetoolbox.ImageToolboxLauncher
 
 /**
  * Hosts the full-screen media viewer overlay with saveable state per media URI.
@@ -112,13 +112,7 @@ fun GalleryViewerHost(
             },
             onAddTo = { modalState.openAddToAlbum(activeViewerMedia) },
             onEdit = if (!activeViewerMedia.isVideo && !isItemBinned) {
-                {
-                    viewModel.navigation.openImageToolbox(
-                        items = listOf(activeViewerMedia),
-                        initialTool = ImageToolboxTool.SINGLE_EDIT,
-                        returnToViewerOnSave = true
-                    )
-                }
+                { ImageToolboxLauncher.openSingleEdit(context, activeViewerMedia) }
             } else null,
             onOpenNeighbor = { neighbor -> viewModel.navigation.updateSelectedViewerNeighbor(neighbor) },
             onOpenMap = { viewModel.navigation.openMapFromViewer(activeViewerMedia) },

@@ -141,3 +141,9 @@
     native <methods>;
     *;
 }
+
+# Bundled T8RIN/ImageToolbox full suite
+-keep class com.t8rin.imagetoolbox.app.presentation.AppActivity { *; }
+-keep class com.t8rin.imagetoolbox.app.presentation.components.ImageToolboxEmbeddedHost { *; }
+-keep interface com.t8rin.imagetoolbox.app.presentation.components.ImageToolboxEmbeddedEntryPoint { *; }
+-dontwarn com.t8rin.imagetoolbox.**

@@ -1,6 +1,8 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
+    id("com.google.dagger.hilt.android")
 }
 
 val requestedAbis = project.findProperty("abiFilters")
@@ -38,11 +40,16 @@ if (enableChaquopy) {
 }
 
 val localLlamaCppDir = rootProject.file("third_party/llama.cpp")
+val localImageToolboxDir = rootProject.file("third_party/ImageToolbox")
+val enableImageToolbox = (providers.gradleProperty("enableImageToolbox")
+    .map { it.trim().toBooleanStrictOrNull() }
+    .orNull
+    ?: true) && localImageToolboxDir.resolve("settings.gradle.kts").isFile
 
 android {
     namespace = "com.amresalehin.emregallery"
     // LibVLC 3.7.8 requires Android SDK 36 at compile time.
-    compileSdk = 36
+    compileSdk = 37
     // AGP uses the NDK LLVM tools to compile libemre_llama_ocr.so and package/strip native libraries.
     ndkVersion = "27.2.12479018"
     defaultConfig {
@@ -58,6 +65,7 @@ android {
             ?: (System.currentTimeMillis() / 1_000L).toInt()
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        missingDimensionStrategy("app", "foss")
         ndk {
             abiFilters += requestedAbis
         }
@@ -140,7 +148,14 @@ android {
         jniLibs {
             // Use modern APK native-library packaging; avoid a second compressed/extracted copy.
             useLegacyPackaging = false
-            pickFirsts += "**/libc++_shared.so"
+            pickFirsts += listOf(
+                "**/libc++_shared.so",
+                "**/libonnxruntime.so",
+                "**/libtesseract.so",
+                "**/libleptonica.so",
+                "**/libcoder.so",
+                "**/libdatastore_shared_counter.so"
+            )
         }
         resources {
             excludes += listOf(
@@ -156,14 +171,15 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
     buildFeatures { compose = true }
 
     sourceSets {
         getByName("main") {
             kotlin.directories.add(if (enableChaquopy) "src/chaquopy/java" else "src/noChaquopy/java")
+            kotlin.directories.add(if (enableImageToolbox) "src/imagetoolbox/java" else "src/noImageToolbox/java")
         }
     }
 
@@ -204,6 +220,11 @@ dependencies {
     implementation(composeBom)
     androidTestImplementation(composeBom)
     implementation(project(":gander"))
+    implementation("com.google.dagger:hilt-android:2.61")
+    ksp("com.google.dagger:hilt-compiler:2.61")
+    if (enableImageToolbox) {
+        implementation("com.t8rin.imagetoolbox:app")
+    }
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.activity:activity-compose:1.9.3")

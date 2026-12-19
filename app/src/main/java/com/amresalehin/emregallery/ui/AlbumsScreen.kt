@@ -455,7 +455,7 @@ fun AlbumsScreen(
             ) {
                 CollectionTile(
                     title = "Image Toolbox",
-                    count = "12 image tools",
+                    count = "All 70+ tools",
                     icon = Icons.Default.Tune,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,

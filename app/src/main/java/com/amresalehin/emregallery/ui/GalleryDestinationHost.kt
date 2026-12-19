@@ -28,7 +28,7 @@ import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.files.FileExplorerEngine
 import com.amresalehin.emregallery.files.FileExplorerToolsEngine
-import com.amresalehin.emregallery.imagetoolbox.ImageToolboxRequest
+import com.amresalehin.emregallery.imagetoolbox.ImageToolboxLauncher
 
 /**
  * Routes and hosts all non-viewer app destinations, keeping persistent off-screen subtrees
@@ -434,42 +434,6 @@ fun GalleryDestinationHost(
             )
         }
 
-        Destination.IMAGE_TOOLBOX -> {
-            val toolboxRequest = navState.imageToolboxRequest ?: ImageToolboxRequest()
-            ImageToolboxScreen(
-                request = toolboxRequest,
-                allGalleryMedia = visibleMediaState.homeVisibleMedia,
-                onBack = onBack,
-                onShowMessage = { actions.showMessage(it) },
-                onSaved = { result, returnToViewer ->
-                    if (result.savedPaths.isNotEmpty()) {
-                        FileExplorerEngine.notifyMediaScanner(hostContext, result.savedPaths)
-                    }
-                    viewModel.refreshMedia(userInitiated = true)
-                    viewModel.navigation.notifyFilesChanged()
-                    if (returnToViewer && !result.primarySavedUri.isNullOrBlank()) {
-                        val savedUri = result.primarySavedUri
-                        val existingMatch = media.firstOrNull { it.uri == savedUri }
-                        val savedItem = existingMatch ?: MediaItem(
-                            id = System.currentTimeMillis(),
-                            uri = savedUri,
-                            name = result.savedPaths.firstOrNull()?.substringAfterLast('/') ?: "Edited Image",
-                            mimeType = "image/jpeg",
-                            dateAddedSeconds = System.currentTimeMillis() / 1000L,
-                            dateTakenMillis = System.currentTimeMillis(),
-                            sizeBytes = result.totalOutputBytes,
-                            width = 0,
-                            height = 0,
-                            relativePath = "Pictures/EmreGallery/ImageToolbox",
-                            isVideo = false
-                        )
-                        onBack()
-                        onOpenInViewer(savedItem, listOf(savedItem) + visibleMediaState.homeVisibleMedia)
-                    }
-                }
-            )
-        }
-
         Destination.DEVICE_FOLDERS, Destination.HIDDEN_FOLDERS -> {
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
             val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
@@ -628,7 +592,9 @@ private fun PersistentAlbumsHost(
             isRefreshing = isRefreshing,
             onRefresh = { viewModel.refreshMedia(userInitiated = true) },
             onFilter = { filter ->
-                if (filter in ALBUM_SHORTCUT_FILTERS) {
+                if (filter == "Image Toolbox") {
+                    ImageToolboxLauncher.openHub(hostContext)
+                } else if (filter in ALBUM_SHORTCUT_FILTERS) {
                     viewModel.navigation.openAlbumsFilterShortcut(filter)
                 } else {
                     viewModel.openCollection(filter, Destination.ALBUMS)
@@ -958,7 +924,6 @@ private val ALBUM_SHORTCUT_FILTERS = setOf(
     "Albums",
     "Tag Tree",
     "Constellation",
-    "Image Toolbox",
     "Favourites",
     "Bin",
     "Videos",

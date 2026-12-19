@@ -560,7 +560,7 @@ fun ViewerBottomActionBar(
                 )
             }
         } else {
-            // Edit button (Image Toolbox) for images
+            // Edit button (launches full bundled ImageToolbox)
             if (onEdit != null) {
                 ViewerAction(
                     icon = Icons.Default.Tune,

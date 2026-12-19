@@ -344,8 +344,7 @@ fun SideNavigationDrawer(
                         listOf(
                             Triple(Destination.PEOPLE, "People & pets", Icons.Default.Face),
                             Triple(Destination.MAP, "Map & Places", Icons.Default.Map),
-                            Triple(Destination.CONSTELLATION, "Constellation", Icons.Default.AutoAwesome),
-                            Triple(Destination.IMAGE_TOOLBOX, "Image Toolbox", Icons.Default.Tune)
+                            Triple(Destination.CONSTELLATION, "Constellation", Icons.Default.AutoAwesome)
                         ),
                         listOf(
                             Triple(Destination.LOCKED_FOLDER, "Locked folder", Icons.Default.Lock),

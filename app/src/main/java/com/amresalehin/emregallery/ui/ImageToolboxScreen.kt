@@ -119,8 +119,6 @@ import com.amresalehin.emregallery.imagetoolbox.ImageAdjustments
 import com.amresalehin.emregallery.imagetoolbox.ImageFilterPreset
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxCategory
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxEngine
-import com.amresalehin.emregallery.imagetoolbox.ImageToolboxDraftStore
-import com.amresalehin.emregallery.imagetoolbox.ImageToolboxDraftStore.HistoryMeta
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxRequest
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxTool
 import com.amresalehin.emregallery.imagetoolbox.MarkupStroke
@@ -135,6 +133,7 @@ import com.amresalehin.emregallery.imagetoolbox.ResizeMode
 import com.amresalehin.emregallery.imagetoolbox.StitchCollageLayout
 import com.amresalehin.emregallery.imagetoolbox.StitchCollageOptions
 import com.amresalehin.emregallery.imagetoolbox.StudioEditSnapshot
+import com.amresalehin.emregallery.imagetoolbox.TransformState
 import com.amresalehin.emregallery.imagetoolbox.ToolboxSaveResult
 import com.amresalehin.emregallery.imagetoolbox.WatermarkAnchor
 import com.amresalehin.emregallery.imagetoolbox.WatermarkOptions
@@ -294,6 +293,7 @@ fun ImageToolboxScreen(
     var primarySourceBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var secondarySourceBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var renderedPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var renderedPreviewTransform by remember { mutableStateOf(TransformState()) }
     var collagePreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var batchProgress by remember { mutableStateOf<BatchEditProgress?>(null) }
@@ -386,69 +386,6 @@ fun ImageToolboxScreen(
         redoStack.addAll(states.drop(eventIndex + 1).asReversed())
     }
 
-    fun saveEditorDraft() {
-        val source = selectedItems.singleOrNull()
-        if (source == null || activeTool != ImageToolboxTool.SINGLE_EDIT) {
-            onShowMessage("Draft saving is available for a single-image Studio edit")
-            return
-        }
-        runCatching {
-            ImageToolboxDraftStore.save(
-                context,
-                ImageToolboxDraftStore.Draft(
-                    sourceUri = source.uri,
-                    sourceName = source.name,
-                    snapshot = snapshot,
-                    undo = undoStack.toList(),
-                    redo = redoStack.toList(),
-                    resize = resizeOptions,
-                    activeTool = (activeTool ?: ImageToolboxTool.SINGLE_EDIT).name,
-                    studioTab = studioSubTab.name,
-                    updatedAt = System.currentTimeMillis(),
-                    history = historyEvents.map { HistoryMeta(it.label, it.createdAt) }
-                )
-            )
-        }.onSuccess {
-            onShowMessage("Draft saved. You can reopen this image to continue editing.")
-        }.onFailure {
-            onShowMessage("Could not save draft: ${it.message ?: "storage error"}")
-        }
-    }
-
-    // Restore the most recent saved session for this source image when it is reopened.
-    LaunchedEffect(selectedItems.singleOrNull()?.uri) {
-        val source = selectedItems.singleOrNull() ?: return@LaunchedEffect
-        val draft = withContext(Dispatchers.IO) { ImageToolboxDraftStore.load(context, source.uri) }
-            ?: return@LaunchedEffect
-        snapshot = draft.snapshot
-        undoStack.clear()
-        undoStack.addAll(draft.undo.takeLast(25))
-        redoStack.clear()
-        redoStack.addAll(draft.redo.takeLast(25))
-        historyEvents.clear()
-        allowHistoryCoalescing = false
-        val historyStates = undoStack.toList() + listOf(snapshot) + redoStack.asReversed()
-        for (index in 0 until (historyStates.size - 1).coerceAtLeast(0)) {
-            val meta = draft.history.getOrNull(index)
-            val before = historyStates[index]
-            val after = historyStates[index + 1]
-            historyEvents += StudioHistoryEvent(
-                id = ++historyId.longValue,
-                label = meta?.label ?: studioEditActionLabel(before, after),
-                before = before,
-                after = after,
-                createdAt = meta?.createdAt?.takeIf { it > 0L } ?: draft.updatedAt
-            )
-        }
-        resizeOptions = draft.resize
-        activeTool = runCatching { ImageToolboxTool.valueOf(draft.activeTool) }
-            .getOrDefault(ImageToolboxTool.SINGLE_EDIT)
-        studioSubTab = runCatching { StudioSubTab.valueOf(draft.studioTab) }
-            .getOrDefault(StudioSubTab.FILTERS)
-        showOriginalCompare = false
-        onShowMessage("Restored saved editing draft")
-    }
-
     // Recycle decoded bitmaps on dispose
     DisposableEffect(Unit) {
         onDispose {
@@ -497,11 +434,12 @@ fun ImageToolboxScreen(
             return@LaunchedEffect
         }
 
+        val snapshotToRender = snapshot
         val isResizePreview = activeTool == ImageToolboxTool.RESIZE_COMPRESS ||
             activeTool == ImageToolboxTool.WEIGHT_RESIZE
 
         val rendered = withContext(Dispatchers.Default) {
-            val edited = ImageToolboxEngine.renderStudioSnapshot(src, snapshot)
+            val edited = ImageToolboxEngine.renderStudioSnapshot(src, snapshotToRender)
             if (!isResizePreview) {
                 edited
             } else {
@@ -535,6 +473,7 @@ fun ImageToolboxScreen(
 
         val old = renderedPreviewBitmap
         renderedPreviewBitmap = rendered
+        renderedPreviewTransform = snapshotToRender.transform
         if (old != null && old !== rendered && !old.isRecycled) {
             // Let Compose complete a frame with the replacement before releasing the old bitmap.
             withFrameNanos { }
@@ -659,11 +598,6 @@ fun ImageToolboxScreen(
                     }
                 }
                 onShowMessage(result.summary)
-                if (tool == ImageToolboxTool.SINGLE_EDIT) {
-                    selectedItems.singleOrNull()?.uri?.let { uri ->
-                        withContext(Dispatchers.IO) { ImageToolboxDraftStore.delete(context, uri) }
-                    }
-                }
                 onSaved(result, request.returnToViewerOnSave && selectedItems.size == 1 && tool != ImageToolboxTool.PDF_EXPORT)
             } catch (t: Throwable) {
                 onShowMessage(t.message ?: "Operation failed")
@@ -783,6 +717,7 @@ fun ImageToolboxScreen(
                                     InteractiveCropPreview(
                                         bitmap = bmp,
                                         cropRect = snapshot.transform.cropRect,
+                                        transform = snapshot.transform,
                                         onCropChange = { newRect ->
                                             pushSnapshot(snapshot.copy(
                                                 transform = snapshot.transform.copy(cropRect = newRect)
@@ -880,6 +815,7 @@ fun ImageToolboxScreen(
                                             InteractiveCropPreview(
                                                 bitmap = primarySourceBitmap!!,
                                                 cropRect = snapshot.transform.cropRect,
+                                                transform = snapshot.transform,
                                                 onCropChange = { newRect ->
                                                     pushSnapshot(snapshot.copy(
                                                         transform = snapshot.transform.copy(cropRect = newRect)
@@ -898,7 +834,21 @@ fun ImageToolboxScreen(
                                                 }
                                             )
                                         } else {
-                                            BitmapPreviewCard(bitmap = displayBmp)
+                                            val useImmediateTransform = activeTool == ImageToolboxTool.SINGLE_EDIT && !showOriginalCompare
+                                            val rotationDelta = if (useImmediateTransform) {
+                                                (snapshot.transform.rotationDegrees - renderedPreviewTransform.rotationDegrees) +
+                                                    (snapshot.transform.straightenDegrees - renderedPreviewTransform.straightenDegrees)
+                                            } else 0f
+                                            val flipHorizontalDelta = useImmediateTransform &&
+                                                snapshot.transform.flipHorizontal != renderedPreviewTransform.flipHorizontal
+                                            val flipVerticalDelta = useImmediateTransform &&
+                                                snapshot.transform.flipVertical != renderedPreviewTransform.flipVertical
+                                            BitmapPreviewCard(
+                                                bitmap = displayBmp,
+                                                rotationDegrees = rotationDelta,
+                                                flipHorizontal = flipHorizontalDelta,
+                                                flipVertical = flipVerticalDelta
+                                            )
                                         }
 
                                         if (snapshot.hasChanges && !(activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab in setOf(StudioSubTab.CROP, StudioSubTab.DRAW))) {
@@ -1241,14 +1191,16 @@ fun ImageToolboxScreen(
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = activeTool?.title ?: "Image Toolbox",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (activeTool != ImageToolboxTool.SINGLE_EDIT) {
+                                Text(
+                                    text = activeTool?.title ?: "Image Toolbox",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             if (activeTool != null && selectedItems.size > 1) {
                                 Text(
                                     text = "${selectedItems.size} images · Batch",
@@ -1294,19 +1246,6 @@ fun ImageToolboxScreen(
                                         imageVector = Icons.Default.Delete,
                                         contentDescription = "Clear selected images",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                            if (activeTool == ImageToolboxTool.SINGLE_EDIT && selectedItems.size == 1) {
-                                IconButton(
-                                    onClick = ::saveEditorDraft,
-                                    modifier = Modifier.size(36.dp).testTag("image_toolbox_save_draft_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = "Save editing draft",
-                                        tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }

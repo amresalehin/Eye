@@ -21,7 +21,7 @@ object CapCraftLauncher {
                 val mime = item.mimeType?.lowercase().orEmpty()
                 item.isVideo || mime.startsWith("video/") || mime.startsWith("image/")
             }
-            .map { it.uri }
+            .map { Uri.parse(it.uri) }
 
     fun nextProjectName(existingNames: Collection<String>, nowMillis: Long = System.currentTimeMillis()): String {
         val day = SimpleDateFormat("MMdd", Locale.US).format(Date(nowMillis))

@@ -302,7 +302,6 @@ internal fun InteractiveCropPreview(
         }
         Box(
             modifier = fitModifier
-                
         ) {
         Image(
             bitmap = imageBitmap,

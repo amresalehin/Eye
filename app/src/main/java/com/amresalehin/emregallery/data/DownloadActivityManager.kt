@@ -907,17 +907,28 @@ object DownloadActivityManager {
         deleteManagedThumbnailsAsync(removed)
     }
 
+    private fun managedThumbnailDirs(context: Context): List<File> {
+        val appCtx = context.applicationContext
+        return listOf(
+            File(appCtx.cacheDir, "media_thumbnails"),
+            File(appCtx.filesDir, "media_thumbnails")
+        )
+    }
+
     private fun deleteManagedThumbnailsAsync(removedItems: List<DownloadActivityItem>) {
         val ctx = appContext ?: return
         val paths = removedItems.mapNotNull { it.thumbnailUrl }.filter { it.isNotBlank() }
         if (paths.isEmpty()) return
         scope.launch {
-            val thumbDir = runCatching { File(ctx.filesDir, "media_thumbnails").canonicalPath }.getOrNull() ?: return@launch
+            val thumbDirs = managedThumbnailDirs(ctx).mapNotNull { dir ->
+                runCatching { dir.canonicalPath + File.separator }.getOrNull()
+            }
+            if (thumbDirs.isEmpty()) return@launch
             for (path in paths) {
                 runCatching {
                     val file = File(path)
                     val canonical = file.canonicalPath
-                    if (canonical.startsWith(thumbDir + File.separator) && file.isFile) {
+                    if (thumbDirs.any { prefix -> canonical.startsWith(prefix) } && file.isFile) {
                         file.delete()
                     }
                 }
@@ -926,8 +937,6 @@ object DownloadActivityManager {
     }
 
     internal fun measureOrphanedMediaThumbnails(context: Context): Pair<Long, Int> {
-        val thumbDir = File(context.applicationContext.filesDir, "media_thumbnails")
-        val files = thumbDir.listFiles() ?: return 0L to 0
         val referenced = _activities.value
             .mapNotNull { it.thumbnailUrl }
             .mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }
@@ -935,21 +944,23 @@ object DownloadActivityManager {
         val now = System.currentTimeMillis()
         var bytes = 0L
         var count = 0
-        for (file in files) {
-            if (!file.isFile) continue
-            if (file.name.endsWith(".tmp") && (now - file.lastModified()) < 60_000L) continue
-            val canonical = runCatching { file.canonicalPath }.getOrNull() ?: continue
-            if (canonical !in referenced) {
-                bytes += file.length().coerceAtLeast(0L)
-                count++
+        for (thumbDir in managedThumbnailDirs(context)) {
+            val files = thumbDir.listFiles() ?: continue
+            for (file in files) {
+                if (!file.isFile) continue
+                if (file.name.endsWith(".tmp") && (now - file.lastModified()) < 60_000L) continue
+                val canonical = runCatching { file.canonicalPath }.getOrNull() ?: continue
+                if (canonical !in referenced) {
+                    bytes += file.length().coerceAtLeast(0L)
+                    count++
+                }
             }
         }
         return bytes to count
     }
 
     internal fun pruneOrphanedMediaThumbnails(context: Context): StorageCleanupResult {
-        val thumbDir = File(context.applicationContext.filesDir, "media_thumbnails")
-        val files = thumbDir.listFiles() ?: return StorageCleanupResult(0L, 0)
+        val appCtx = context.applicationContext
         val referenced = _activities.value
             .mapNotNull { it.thumbnailUrl }
             .mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }
@@ -957,16 +968,22 @@ object DownloadActivityManager {
         val now = System.currentTimeMillis()
         var freed = 0L
         var removed = 0
-        for (file in files) {
-            if (!file.isFile) continue
-            if (file.name.endsWith(".tmp") && (now - file.lastModified()) < 60_000L) continue
-            val canonical = runCatching { file.canonicalPath }.getOrNull() ?: continue
-            if (canonical !in referenced) {
-                val size = file.length().coerceAtLeast(0L)
-                if (runCatching { file.delete() }.getOrDefault(false)) {
-                    freed += size
-                    removed++
+        for (thumbDir in managedThumbnailDirs(appCtx)) {
+            val files = thumbDir.listFiles() ?: continue
+            for (file in files) {
+                if (!file.isFile) continue
+                if (file.name.endsWith(".tmp") && (now - file.lastModified()) < 60_000L) continue
+                val canonical = runCatching { file.canonicalPath }.getOrNull() ?: continue
+                if (canonical !in referenced) {
+                    val size = file.length().coerceAtLeast(0L)
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        freed += size
+                        removed++
+                    }
                 }
+            }
+            if (thumbDir.parentFile == appCtx.filesDir && (thumbDir.listFiles()?.isEmpty() == true)) {
+                runCatching { thumbDir.delete() }
             }
         }
         return StorageCleanupResult(bytesFreed = freed, filesRemoved = removed)

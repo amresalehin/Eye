@@ -480,6 +480,7 @@ fun MetadataEditorBottomSheet(
                             ) {
                                 AndroidView(
                                     factory = { ctx ->
+                                        com.amresalehin.emregallery.data.AppStorageCleanupManager.configureBoundedMapTileCache(ctx)
                                         MapView(ctx).apply {
                                             setTileSource(TileSourceFactory.MAPNIK)
                                             setMultiTouchControls(true)

@@ -173,6 +173,9 @@ object AppStorageCleanupManager {
     private const val VAULT_PLAYBACK_TMP_DIR = "vault_playback_tmp"
     private const val BACKUP_STAGING_DIR = "emre_backup_staging"
     private const val BROWSER_BLOB_DIR = "browser_blob_captures"
+    private const val WEBVIEW_AUTO_PRUNE_THRESHOLD_BYTES = 32L * 1024L * 1024L
+    private const val OSMDROID_MAX_CACHE_BYTES = 64L * 1024L * 1024L
+    private const val OSMDROID_TRIM_CACHE_BYTES = 48L * 1024L * 1024L
     private const val RETIRED_FACE_THUMBNAIL_DIR_V3 = "face-thumbnails-v3"
     private const val RETIRED_FACE_THUMBNAIL_DIR_V4 = "face-thumbnails-v4"
     private const val BUFFALO_FACE_MODEL_DIR = "face-models/buffalo_l"
@@ -619,6 +622,7 @@ object AppStorageCleanupManager {
     private fun measureTempAndJunk(context: Context): Pair<Long, Int> {
         val targets = mutableListOf<File>()
         targets += File(context.cacheDir, VAULT_PLAYBACK_TMP_DIR)
+        targets += File(context.cacheDir, BROWSER_BLOB_DIR)
         targets += File(context.filesDir, BROWSER_BLOB_DIR)
         targets += File(context.filesDir, RETIRED_LOCAL_VLM_DIR)
         targets += File(context.filesDir, RETIRED_FACE_THUMBNAIL_DIR_V3)
@@ -737,6 +741,58 @@ object AppStorageCleanupManager {
         return dirs.toList()
     }
 
+    /**
+     * Points OSMDroid's tile cache to cacheDir (instead of filesDir / User data) with a bounded
+     * 64 MB cap, and removes any legacy filesDir/osmdroid tile cache directory.
+     */
+    fun configureBoundedMapTileCache(context: Context) {
+        val appContext = context.applicationContext
+        runCatching {
+            val baseDir = File(appContext.cacheDir, "osmdroid")
+            val tileDir = File(baseDir, "tiles")
+            val cfg = Configuration.getInstance()
+            cfg.osmdroidBasePath = baseDir
+            cfg.osmdroidTileCache = tileDir
+            cfg.tileFileSystemCacheMaxBytes = OSMDROID_MAX_CACHE_BYTES
+            cfg.tileFileSystemCacheTrimBytes = OSMDROID_TRIM_CACHE_BYTES
+        }
+        val legacyFilesOsmdroid = File(appContext.filesDir, "osmdroid")
+        if (legacyFilesOsmdroid.exists()) {
+            runCatching { legacyFilesOsmdroid.deleteRecursively() }
+        }
+    }
+
+    /**
+     * Automatically clears disposable Chromium WebView disk caches under app_webview/Default and
+     * cacheDir once they grow past [maxBytes], preserving cookies, logins, and LocalStorage.
+     * Call before WebView warm-up on startup so cache handles are not open during pruning.
+     */
+    fun pruneWebViewCachesIfOverBudget(
+        context: Context,
+        maxBytes: Long = WEBVIEW_AUTO_PRUNE_THRESHOLD_BYTES
+    ): StorageCleanupResult {
+        val appContext = context.applicationContext
+        val cacheDirs = resolveBrowserDiskCacheDirs(appContext)
+        val before = measurePaths(cacheDirs)
+        if (before.first <= maxBytes) {
+            return StorageCleanupResult(bytesFreed = 0L, filesRemoved = 0)
+        }
+        cacheDirs.forEach { dir ->
+            if (dir.isDirectory) {
+                dir.listFiles()?.forEach { child ->
+                    runCatching { child.deleteRecursively() }
+                }
+            } else if (dir.isFile) {
+                runCatching { dir.delete() }
+            }
+        }
+        val after = measurePaths(cacheDirs)
+        return StorageCleanupResult(
+            bytesFreed = (before.first - after.first).coerceAtLeast(0L),
+            filesRemoved = (before.second - after.second).coerceAtLeast(0)
+        )
+    }
+
     private fun resolveBrowserDiskCacheDirs(context: Context): List<File> {
         val dirs = LinkedHashSet<File>()
         dirs += File(context.cacheDir, "WebView")
@@ -747,6 +803,11 @@ object AppStorageCleanupManager {
             dirs += File(webViewDefault, "Cache")
             dirs += File(webViewDefault, "Code Cache")
             dirs += File(webViewDefault, "GPUCache")
+            dirs += File(webViewDefault, "GrShaderCache")
+            dirs += File(webViewDefault, "DawnCache")
+            dirs += File(webViewDefault, "GraphiteDawnCache")
+            dirs += File(webViewDefault, "Service Worker/CacheStorage")
+            dirs += File(webViewDefault, "Service Worker/ScriptCache")
         }
         return dirs.toList()
     }

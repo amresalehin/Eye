@@ -16,7 +16,7 @@ import java.util.Locale
  */
 @Keep
 class BrowserBlobCaptureStore(context: Context) {
-    private val captureDirectory = File(context.applicationContext.filesDir, "browser_blob_captures")
+    private val captureDirectory = File(context.applicationContext.cacheDir, "browser_blob_captures")
 
     private data class CaptureSession(
         val temporaryFile: File,
@@ -226,9 +226,17 @@ class BrowserBlobCaptureStore(context: Context) {
          */
         private val activeTempFilePaths = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+        fun permittedCaptureRoots(context: Context): List<File> {
+            val appCtx = context.applicationContext
+            return listOf(
+                File(appCtx.cacheDir, "browser_blob_captures"),
+                File(appCtx.filesDir, "browser_blob_captures")
+            )
+        }
+
         fun pruneUnusedCaptures(context: Context, minAgeMillis: Long = 0L) {
-            val dir = File(context.applicationContext.filesDir, "browser_blob_captures")
-            val files = dir.listFiles() ?: return
+            val appCtx = context.applicationContext
+            val dirs = permittedCaptureRoots(appCtx)
             val now = System.currentTimeMillis()
             val protectedPaths = runCatching {
                 DownloadActivityManager.activities.value
@@ -246,12 +254,18 @@ class BrowserBlobCaptureStore(context: Context) {
                     .toHashSet()
             }.getOrDefault(emptySet())
 
-            for (file in files) {
-                if (!file.isFile) continue
-                val canonical = runCatching { file.canonicalPath }.getOrNull() ?: file.absolutePath
-                if (canonical in protectedPaths || canonical in activeTempFilePaths) continue
-                if (minAgeMillis > 0L && (now - file.lastModified()) < minAgeMillis) continue
-                runCatching { file.delete() }
+            for (dir in dirs) {
+                val files = dir.listFiles() ?: continue
+                for (file in files) {
+                    if (!file.isFile) continue
+                    val canonical = runCatching { file.canonicalPath }.getOrNull() ?: file.absolutePath
+                    if (canonical in protectedPaths || canonical in activeTempFilePaths) continue
+                    if (minAgeMillis > 0L && (now - file.lastModified()) < minAgeMillis) continue
+                    runCatching { file.delete() }
+                }
+                if (dir.parentFile == appCtx.filesDir && (dir.listFiles()?.isEmpty() == true)) {
+                    runCatching { dir.delete() }
+                }
             }
         }
 

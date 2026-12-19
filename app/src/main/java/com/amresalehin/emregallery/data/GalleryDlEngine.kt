@@ -566,9 +566,12 @@ object GalleryDlEngine {
     ): GalleryDlDownloadResult {
         return try {
             val source = File(java.net.URI(mediaUrl)).canonicalFile
-            val captureRoot = File(context.applicationContext.filesDir, "browser_blob_captures").canonicalFile
-            val permittedPrefix = captureRoot.path + File.separator
-            if (!source.path.startsWith(permittedPrefix) || !source.isFile || source.length() <= 0L) {
+            val isInsidePermittedRoot = BrowserBlobCaptureStore.permittedCaptureRoots(context)
+                .any { root ->
+                    val prefix = runCatching { root.canonicalFile.path + File.separator }.getOrNull()
+                    prefix != null && source.path.startsWith(prefix)
+                }
+            if (!isInsidePermittedRoot || !source.isFile || source.length() <= 0L) {
                 return GalleryDlDownloadResult(
                     file = null,
                     isSuccessful = false,

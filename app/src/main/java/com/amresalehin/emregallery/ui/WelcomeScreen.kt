@@ -38,6 +38,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -916,10 +917,9 @@ private fun PersonalizeOcrCard(
 
                     Spacer(Modifier.height(8.dp))
 
-                    // Language / Model Chips Row
+                    // Language / Model Chips Row (matches Engine segmented pill row colors & track)
                     if (selectedEngine == DeepReadOcrEngine.ENGINE_ID) {
-                        CenteredScrollablePillRow(
-                            spacing = 8.dp,
+                        WelcomeSegmentedPillRow(
                             rowModifier = Modifier.testTag("welcome_deep_read_models_row")
                         ) {
                             DeepReadModel.OCR_ONLY_MODELS.forEach { model ->
@@ -937,9 +937,8 @@ private fun PersonalizeOcrCard(
                                 .sortedBy { it.title.lowercase(java.util.Locale.ROOT) }
                                 .map { it.code to it.title }
                         }
-                        CenteredScrollablePillRow(
-                            rowModifier = Modifier.testTag("welcome_mlkit_languages_row"),
-                            spacing = 8.dp
+                        WelcomeSegmentedPillRow(
+                            rowModifier = Modifier.testTag("welcome_mlkit_languages_row")
                         ) {
                             mlKitOptions.forEach { (code, label) ->
                                 WelcomeOcrOptionPill(
@@ -956,9 +955,8 @@ private fun PersonalizeOcrCard(
                                 .sortedBy { it.key.lowercase(java.util.Locale.ROOT) }
                                 .map { it.value to it.key }
                         }
-                        CenteredScrollablePillRow(
-                            rowModifier = Modifier.testTag("welcome_tesseract_languages_row"),
-                            spacing = 8.dp
+                        WelcomeSegmentedPillRow(
+                            rowModifier = Modifier.testTag("welcome_tesseract_languages_row")
                         ) {
                             tesseractOptions.forEach { (code, label) ->
                                 WelcomeOcrOptionPill(
@@ -974,9 +972,8 @@ private fun PersonalizeOcrCard(
                             PpOcrV5ScriptPack.entries
                                 .sortedBy { it.title.lowercase(java.util.Locale.ROOT) }
                         }
-                        CenteredScrollablePillRow(
-                            rowModifier = Modifier.testTag("welcome_ppocr_languages_row"),
-                            spacing = 8.dp
+                        WelcomeSegmentedPillRow(
+                            rowModifier = Modifier.testTag("welcome_ppocr_languages_row")
                         ) {
                             ppOcrOptions.forEach { pack ->
                                 WelcomeOcrOptionPill(
@@ -1493,6 +1490,37 @@ private fun PersonalizeAiConfigCard(
 }
 
 @Composable
+private fun WelcomeSegmentedPillRow(
+    rowModifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = Color(0x0F000000),
+        border = BorderStroke(1.dp, Color(0x1F000000)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(3.dp)
+        ) {
+            Row(
+                modifier = rowModifier
+                    .fillMaxHeight()
+                    .horizontalScroll(rememberScrollState())
+                    .widthIn(min = maxWidth),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
 private fun WelcomeOcrOptionPill(
     label: String,
     isSelected: Boolean,
@@ -1500,26 +1528,26 @@ private fun WelcomeOcrOptionPill(
     testTag: String
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) Color(0xFF161A20) else Color(0x12000000),
-        border = BorderStroke(
-            1.dp,
-            if (isSelected) Color(0xFF161A20) else Color(0x22000000)
-        ),
+        shape = RoundedCornerShape(20.dp),
+        color = if (isSelected) Color(0xFF161A20) else Color.Transparent,
         modifier = Modifier
-            .height(38.dp)
-            .defaultMinSize(minWidth = 72.dp)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 14.dp)
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 12.dp)
         ) {
             Text(
                 text = label,
+                maxLines = 1,
+                softWrap = false,
                 style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (isSelected) Color.White else Color(0xFF14171B)
                 )

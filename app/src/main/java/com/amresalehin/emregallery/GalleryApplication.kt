@@ -138,11 +138,16 @@ class GalleryApplication : Application() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             kotlinx.coroutines.delay(600L)
             launch { com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication) }
-            launch { com.arjun.gander.GanderRuntime.warmUpWebView(this@GalleryApplication) }
+            launch {
+                com.amresalehin.emregallery.data.AppStorageCleanupManager.pruneWebViewCachesIfOverBudget(this@GalleryApplication)
+                com.arjun.gander.GanderRuntime.warmUpWebView(this@GalleryApplication)
+            }
             launch { com.amresalehin.emregallery.data.AdBlockEngine.initialize(this@GalleryApplication) }
             launch { com.amresalehin.emregallery.files.FileExplorerEngine.prewarmPersistentIndex(this@GalleryApplication) }
             launch {
+                com.amresalehin.emregallery.data.AppStorageCleanupManager.configureBoundedMapTileCache(this@GalleryApplication)
                 com.amresalehin.emregallery.data.DownloadActivityManager.initialize(this@GalleryApplication)
+                com.amresalehin.emregallery.data.DownloadActivityManager.pruneOrphanedMediaThumbnails(this@GalleryApplication)
                 com.amresalehin.emregallery.data.BrowserBlobCaptureStore.pruneUnusedCaptures(this@GalleryApplication)
                 com.amresalehin.emregallery.data.VaultCrypto.pruneTempFiles(this@GalleryApplication)
                 com.amresalehin.emregallery.data.AppStorageCleanupManager.pruneCrashOrphanedTempFiles(this@GalleryApplication)

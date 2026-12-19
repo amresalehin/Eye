@@ -263,6 +263,7 @@ fun PhotoMapViewContainer(
             AndroidView(
                 modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)),
                 factory = { ctx ->
+                    com.amresalehin.emregallery.data.AppStorageCleanupManager.configureBoundedMapTileCache(ctx)
                     Configuration.getInstance().userAgentValue = ctx.packageName
                     val savedCamera = loadSavedPhotoMapCamera(ctx)
                     MapView(ctx).apply {

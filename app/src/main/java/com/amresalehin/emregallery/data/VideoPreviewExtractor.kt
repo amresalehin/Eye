@@ -48,7 +48,7 @@ object VideoPreviewExtractor {
             }.getOrNull()
 
             if (frame != null) {
-                val directory = File(context.filesDir, "media_thumbnails")
+                val directory = File(context.cacheDir, "media_thumbnails")
                 if (directory.exists() || directory.mkdirs()) {
                     val safeId = itemId.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(100)
                     val target = File(directory, "$safeId.jpg")
@@ -122,7 +122,7 @@ object VideoPreviewExtractor {
                 if (body.contentLength() > 12L * 1024L * 1024L) return@use null
                 val bitmap = body.byteStream().use { BitmapFactory.decodeStream(it) } ?: return@use null
                 try {
-                    val directory = File(context.filesDir, "media_thumbnails")
+                    val directory = File(context.cacheDir, "media_thumbnails")
                     if (!directory.exists() && !directory.mkdirs()) return@use null
                     val safeId = itemId.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(100)
                     val target = File(directory, "$safeId.jpg")

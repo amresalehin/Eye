@@ -2622,12 +2622,8 @@ fun DownloaderSettingsBottomSheet(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    flingBehavior = rememberGalleryFlingBehavior()
-                ) {
-                    items(DownloaderVideoQuality.entries) { q ->
+                CenteredScrollablePillRow(spacing = 8.dp) {
+                    DownloaderVideoQuality.entries.forEach { q ->
                         FilterChip(
                             selected = !audioOnly && videoQuality == q,
                             onClick = {
@@ -2636,7 +2632,14 @@ fun DownloaderSettingsBottomSheet(
                                     downloaderPrefs.setVideoQualityCap(q)
                                 }
                             },
-                            label = { Text(q.label) }
+                            label = {
+                                Text(
+                                    text = q.label,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    maxLines = 1
+                                )
+                            }
                         )
                     }
                 }
@@ -2749,18 +2752,21 @@ fun DownloaderSettingsBottomSheet(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    flingBehavior = rememberGalleryFlingBehavior()
-                ) {
-                    items(BrowserSearchEngine.entries) { engine ->
+                CenteredScrollablePillRow(spacing = 8.dp) {
+                    BrowserSearchEngine.entries.forEach { engine ->
                         FilterChip(
                             selected = searchEngine == engine,
                             onClick = {
                                 scope.launch { downloaderPrefs.setSearchEngine(engine) }
                             },
-                            label = { Text(engine.label) }
+                            label = {
+                                Text(
+                                    text = engine.label,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    maxLines = 1
+                                )
+                            }
                         )
                     }
                 }

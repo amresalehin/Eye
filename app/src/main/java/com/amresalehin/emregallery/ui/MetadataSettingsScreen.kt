@@ -917,41 +917,35 @@ private fun MetadataFloatingTabPillBar(
             .fillMaxWidth()
             .height(44.dp)
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val containerMinWidth = maxWidth
-            Row(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .horizontalScroll(rememberScrollState())
-                    .widthIn(min = containerMinWidth)
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                tabs.forEachIndexed { idx, label ->
-                    val selected = selectedIndex == idx
-                    Surface(
-                        onClick = { onSelect(idx) },
-                        shape = CircleShape,
-                        color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
-                        modifier = Modifier.fillMaxHeight()
+        CenteredScrollablePillRow(
+            modifier = Modifier.fillMaxSize(),
+            rowModifier = Modifier.fillMaxHeight(),
+            spacing = 4.dp,
+            contentPadding = PaddingValues(3.dp)
+        ) {
+            tabs.forEachIndexed { idx, label ->
+                val selected = selectedIndex == idx
+                Surface(
+                    onClick = { onSelect(idx) },
+                    shape = CircleShape,
+                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                    modifier = Modifier.fillMaxHeight()
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp)
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.inverseOnSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1
-                            )
-                        }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.inverseOnSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1
+                        )
                     }
                 }
             }

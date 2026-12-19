@@ -210,7 +210,7 @@ internal fun PeopleMinimalPill(
                 end = if (onClear != null) 8.dp else 12.dp
             ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
         ) {
             if (leadingIcon != null) {
                 Icon(

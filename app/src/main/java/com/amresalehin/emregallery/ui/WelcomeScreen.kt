@@ -918,14 +918,10 @@ private fun PersonalizeOcrCard(
 
                     // Language / Model Chips Row
                     if (selectedEngine == DeepReadOcrEngine.ENGINE_ID) {
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .horizontalScroll(rememberScrollState())
-                                    .widthIn(min = maxWidth)
-                                    .testTag("welcome_deep_read_models_row"),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-                            ) {
+                        CenteredScrollablePillRow(
+                            spacing = 8.dp,
+                            rowModifier = Modifier.testTag("welcome_deep_read_models_row")
+                        ) {
                             DeepReadModel.OCR_ONLY_MODELS.forEach { model ->
                                 val isSelected = selectedDeepReadModel == model
                                 Surface(
@@ -955,7 +951,6 @@ private fun PersonalizeOcrCard(
                                         )
                                     }
                                 }
-                            }
                             }
                         }
                     } else if (selectedEngine == "mlkit") {

@@ -181,16 +181,14 @@ internal fun PeopleHistoryView(
         )
 
         if (showFilterRow) {
-            LazyRow(
-                flingBehavior = rememberGalleryFlingBehavior(),
+            CenteredScrollablePillRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 6.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
+                spacing = 8.dp,
+                contentPadding = PaddingValues(horizontal = 16.dp)
             ) {
-                items(HistoryFilter.entries, key = { it.name }) { filter ->
+                HistoryFilter.entries.forEach { filter ->
                     val label = when (filter) {
                         HistoryFilter.ALL -> "All · ${entries.size}"
                         HistoryFilter.ACTIVE -> "Active · $activeCount"

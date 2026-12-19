@@ -12,6 +12,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Constraints
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
@@ -67,6 +71,29 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private fun distributeAdaptivePillWidths(
+    naturalWidths: List<Int>,
+    availableWidth: Int,
+    spacingPx: Int
+): List<Int> {
+    val count = naturalWidths.size
+    if (count == 0) return emptyList()
+    val totalSpacing = spacingPx * (count - 1).coerceAtLeast(0)
+    val usableWidth = (availableWidth - totalSpacing).coerceAtLeast(0)
+    val equalSlot = usableWidth / count
+    val remainder = usableWidth - equalSlot * count
+    return if (naturalWidths.all { it <= equalSlot }) {
+        List(count) { index -> equalSlot + if (index < remainder) 1 else 0 }
+    } else {
+        val slack = (usableWidth - naturalWidths.sum()).coerceAtLeast(0)
+        val extraPerItem = slack / count
+        val extraRemainder = slack - extraPerItem * count
+        naturalWidths.mapIndexed { index, width ->
+            width + extraPerItem + if (index < extraRemainder) 1 else 0
+        }
+    }
+}
+
 @Composable
 internal fun CenteredScrollablePillRow(
     modifier: Modifier = Modifier,
@@ -74,19 +101,83 @@ internal fun CenteredScrollablePillRow(
     spacing: Dp = 8.dp,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     scrollState: ScrollState = rememberScrollState(),
-    content: @Composable RowScope.() -> Unit
+    content: @Composable () -> Unit
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val containerMinWidth = maxWidth
-        Row(
+        val density = LocalDensity.current
+        val layoutDirection = LocalLayoutDirection.current
+        val startPadPx = with(density) { contentPadding.calculateStartPadding(layoutDirection).roundToPx() }
+        val endPadPx = with(density) { contentPadding.calculateEndPadding(layoutDirection).roundToPx() }
+        val containerWidthPx = with(density) { maxWidth.roundToPx() }
+        val availableWidthPx = (containerWidthPx - startPadPx - endPadPx).coerceAtLeast(0)
+
+        Layout(
+            content = content,
             modifier = rowModifier
                 .horizontalScroll(scrollState)
-                .widthIn(min = containerMinWidth)
-                .padding(contentPadding),
-            horizontalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-            content = content
-        )
+                .padding(contentPadding)
+        ) { measurables, constraints ->
+            if (measurables.isEmpty()) {
+                return@Layout layout(availableWidthPx, constraints.minHeight) {}
+            }
+            val spacingPx = spacing.roundToPx()
+            val totalSpacing = spacingPx * (measurables.size - 1).coerceAtLeast(0)
+            val naturalWidths = try {
+                measurables.map { it.maxIntrinsicWidth(Constraints.Infinity).coerceAtLeast(0) }
+            } catch (_: IllegalStateException) {
+                null
+            }
+            val fitsFullWidth = naturalWidths != null &&
+                availableWidthPx > 0 &&
+                naturalWidths.sum() + totalSpacing <= availableWidthPx
+
+            val placeables = if (fitsFullWidth) {
+                val targetWidths = distributeAdaptivePillWidths(
+                    naturalWidths = naturalWidths!!,
+                    availableWidth = availableWidthPx,
+                    spacingPx = spacingPx
+                )
+                measurables.mapIndexed { index, measurable ->
+                    val targetW = targetWidths[index]
+                    measurable.measure(
+                        constraints.copy(
+                            minWidth = targetW,
+                            maxWidth = targetW,
+                            minHeight = 0
+                        )
+                    )
+                }
+            } else {
+                measurables.map { measurable ->
+                    measurable.measure(
+                        constraints.copy(
+                            minWidth = 0,
+                            maxWidth = Constraints.Infinity,
+                            minHeight = 0
+                        )
+                    )
+                }
+            }
+
+            val totalWidth = if (fitsFullWidth) {
+                availableWidthPx
+            } else {
+                (placeables.sumOf { it.width } + totalSpacing).coerceAtLeast(availableWidthPx)
+            }
+            val maxHeight = (placeables.maxOfOrNull { it.height } ?: 0).coerceAtLeast(constraints.minHeight)
+
+            layout(totalWidth, maxHeight) {
+                var x = 0
+                placeables.forEachIndexed { index, placeable ->
+                    val y = (maxHeight - placeable.height) / 2
+                    placeable.placeRelative(x, y)
+                    x += placeable.width
+                    if (index < placeables.lastIndex) {
+                        x += spacingPx
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -106,43 +197,37 @@ internal fun <T> FileToolScrollableChoicePillRow(
             .fillMaxWidth()
             .height(40.dp)
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val containerMinWidth = maxWidth
-            Row(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .horizontalScroll(rememberScrollState())
-                    .widthIn(min = containerMinWidth)
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                options.forEach { option ->
-                    val selected = option == selectedOption
-                    Surface(
-                        onClick = { onSelect(option) },
-                        shape = CircleShape,
-                        color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
-                        modifier = Modifier.fillMaxHeight()
+        CenteredScrollablePillRow(
+            modifier = Modifier.fillMaxSize(),
+            rowModifier = Modifier.fillMaxHeight(),
+            spacing = 4.dp,
+            contentPadding = PaddingValues(3.dp)
+        ) {
+            options.forEach { option ->
+                val selected = option == selectedOption
+                Surface(
+                    onClick = { onSelect(option) },
+                    shape = CircleShape,
+                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                    modifier = Modifier.fillMaxHeight()
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp)
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        ) {
-                            Text(
-                                text = labelFor(option),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.inverseOnSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = labelFor(option),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.inverseOnSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

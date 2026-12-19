@@ -415,22 +415,20 @@ fun DownloaderActivityPage(
                 .padding(innerPadding)
         ) {
             // Filter Pills Row matching image_ae11436d.png
-            LazyRow(
-                flingBehavior = rememberGalleryFlingBehavior(),
+            val filters = listOf(
+                "All" to activities.size,
+                "Downloading" to downloadingItems.size,
+                "Failed" to failedItems.size,
+                "Finished" to finishedItems.size
+            )
+            CenteredScrollablePillRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag("activity_filter_pills_row"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                spacing = 8.dp
             ) {
-                val filters = listOf(
-                    "All" to activities.size,
-                    "Downloading" to downloadingItems.size,
-                    "Failed" to failedItems.size,
-                    "Finished" to finishedItems.size
-                )
-                items(filters) { (name, count) ->
+                filters.forEach { (name, count) ->
                     val isSelected = selectedFilter == name
                     val labelText = if (name == "All") name else "$name ($count)"
                     Surface(
@@ -457,7 +455,8 @@ fun DownloaderActivityPage(
                                 } else {
                                     MaterialTheme.colorScheme.onSurface
                                 },
-                                fontSize = 13.5.sp
+                                fontSize = 13.5.sp,
+                                maxLines = 1
                             )
                         }
                     }

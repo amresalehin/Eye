@@ -1989,14 +1989,10 @@ fun ActionsTabContent(
 
                 // Language / model chips use the same size, shape, and selected state as Index Status.
                 if (isDeepRead) {
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .widthIn(min = maxWidth)
-                                .testTag("viewer_ocr_models_deep_read_row"),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-                        ) {
+                    CenteredScrollablePillRow(
+                        spacing = 8.dp,
+                        rowModifier = Modifier.testTag("viewer_ocr_models_deep_read_row")
+                    ) {
                         DeepReadModel.OCR_ONLY_MODELS.forEach { model ->
                             val selected = selectedDeepReadModel == model
                             val isReady = readyDeepReadModels?.contains(model.id) == true
@@ -2028,7 +2024,6 @@ fun ActionsTabContent(
                                 availability = availability,
                                 enabled = !isPreparingLanguage && !detailsState.ocrBusy && !detailsState.deepReadBusy
                             )
-                        }
                         }
                     }
                 } else if (isPpOcr) {

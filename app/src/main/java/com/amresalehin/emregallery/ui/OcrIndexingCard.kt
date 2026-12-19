@@ -669,14 +669,10 @@ fun OcrIndexingCard(
                 Spacer(Modifier.height(8.dp))
 
                 if (isDeepRead) {
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .widthIn(min = maxWidth)
-                                .testTag("ocr_models_deep_read_row"),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-                        ) {
+                    CenteredScrollablePillRow(
+                        spacing = 8.dp,
+                        rowModifier = Modifier.testTag("ocr_models_deep_read_row")
+                    ) {
                         DeepReadModel.OCR_ONLY_MODELS.forEach { model ->
                             val isSelected = selectedDeepReadModel == model
                             val isReady = readyDeepReadModels?.contains(model.id) == true
@@ -703,7 +699,6 @@ fun OcrIndexingCard(
                                 availability = availability,
                                 enabled = downloadingLanguageCode == null && !ocrState.isRunning
                             )
-                        }
                         }
                     }
                 } else if (isPpOcr) {

@@ -559,7 +559,7 @@ jobs:
           printf '%s\n' "$BADGING" | sed -n '1,12p'
           PACKAGE_NAME=$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)
           VERSION_CODE=$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionCode='\\([^']*\\)'.*/\\1/p" | head -n 1)
-          MIN_SDK=$(printf '%s\n' "$BADGING" | sed -n "s/^sdkVersion:'\\([^']*\\)'.*/\\1/p" | head -n 1)
+          MIN_SDK=$(printf '%s\n' "$BADGING" | sed -n "s/^minSdkVersion:'\\([^']*\\)'.*/\\1/p" | head -n 1)
           TARGET_SDK=$(printf '%s\n' "$BADGING" | sed -n "s/^targetSdkVersion:'\\([^']*\\)'.*/\\1/p" | head -n 1)
           if [ "$PACKAGE_NAME" != "com.amresalehin.emregallery" ]; then
             echo "Unexpected APK application ID: '$PACKAGE_NAME'"

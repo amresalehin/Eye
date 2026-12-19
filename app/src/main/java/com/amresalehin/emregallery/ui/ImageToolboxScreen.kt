@@ -1181,7 +1181,7 @@ private fun BitmapPreviewCard(bitmap: Bitmap) {
         modifier = Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.Black),
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center
     ) {
         Image(

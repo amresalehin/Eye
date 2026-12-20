@@ -151,12 +151,16 @@ object VaultGroundedQaEngine {
      * Inspects configured remote (OpenAI/Gemini/Anthropic/Ollama) and installed on-device GGUF
      * models to report what is ready for live chat.
      */
-    fun resolveActiveEngineSummary(
+    suspend fun resolveActiveEngineSummary(
         context: Context,
         mode: AskLlmEngineMode = AskLlmEngineMode.AUTO
     ): AskLlmEngineSummary {
         val appCtx = context.applicationContext
-        val remoteConfig = runCatching { AiPreferencesManager(appCtx).currentConfig() }.getOrNull()
+        val remoteConfig = try {
+            AiPreferencesManager(appCtx).currentConfig()
+        } catch (_: Exception) {
+            null
+        }
         val cloudReady = remoteConfig != null &&
             remoteConfig.enabled &&
             remoteConfig.isConfigured &&

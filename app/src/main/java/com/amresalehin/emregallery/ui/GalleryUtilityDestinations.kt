@@ -127,10 +127,8 @@ fun GalleryUtilityDestinationHost(
         Destination.ABOUT -> AboutScreen(onBack = onBack)
 
         Destination.ASK_EMRE -> AskEmreScreen(
-            media = visibleMediaState.homeVisibleMedia,
             bottomContentPadding = bottomContentPadding,
             onOpenMenu = { viewModel.navigation.setSidePanelVisible(true) },
-            onOpenMedia = onOpenInViewer,
             onOpenAiSettings = { viewModel.navigation.navigateTo(Destination.AI_SETTINGS) }
         )
 

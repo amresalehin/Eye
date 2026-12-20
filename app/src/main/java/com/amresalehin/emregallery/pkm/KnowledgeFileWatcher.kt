@@ -3,6 +3,8 @@ package com.amresalehin.emregallery.pkm
 import android.content.Context
 import android.os.Build
 import android.os.FileObserver
+import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,7 +24,8 @@ import java.util.concurrent.ConcurrentHashMap
 object KnowledgeFileWatcher {
 
     private const val WATCH_MASK =
-        FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.CREATE
+        FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.CREATE or
+            FileObserver.DELETE or FileObserver.MOVED_FROM or FileObserver.DELETE_SELF
     private const val DEBOUNCE_MS = 2500L
 
     private val lock = Any()
@@ -106,14 +109,25 @@ object KnowledgeFileWatcher {
     }
 
     private fun createObserver(dir: File, isVault: Boolean): FileObserver {
-        val onEventHandler: (Int, String?) -> Unit = { _, relativePath ->
+        val onEventHandler: (Int, String?) -> Unit = { event, relativePath ->
             if (!relativePath.isNullOrBlank() &&
                 !relativePath.startsWith(".") &&
                 !relativePath.endsWith(".tmp")
             ) {
                 val target = File(dir, relativePath)
-                if (target.isFile) {
-                    scheduleReindex(target, isVault)
+                val cleanEvent = event and FileObserver.ALL_EVENTS
+                val isDeletion = (cleanEvent and (FileObserver.DELETE or FileObserver.MOVED_FROM or FileObserver.DELETE_SELF)) != 0
+                if (isDeletion || !target.exists()) {
+                    scheduleEviction(target)
+                } else if (target.isFile) {
+                    val ctx = appContext
+                    val resolvedIsVault = if (ctx != null) {
+                        val vaultPath = KnowledgeVaultManager.getVaultDirectory(ctx).absolutePath
+                        UnifiedKnowledgeIndexer.isPathInsideRoot(target.absolutePath, vaultPath)
+                    } else {
+                        isVault
+                    }
+                    scheduleReindex(target, resolvedIsVault)
                 }
             }
         }
@@ -127,6 +141,29 @@ object KnowledgeFileWatcher {
                 override fun onEvent(event: Int, path: String?) = onEventHandler(event, path)
             }
         }
+    }
+
+
+    private fun scheduleEviction(file: File) {
+        val ctx = appContext ?: return
+        val key = file.absolutePath
+        pendingJobs[key]?.cancel()
+        val job = scope.launch {
+            delay(DEBOUNCE_MS)
+            try {
+                if (file.exists()) return@launch
+                val profile = SemanticIndexingSettings.getSelectedProfile(ctx)
+                val store = MediaKnowledgeStore.getInstance(ctx)
+                store.deleteBatch(
+                    listOf(KnowledgeUri.forFile(key), KnowledgeUri.forNote(key)),
+                    profile.knowledgeModelId
+                )
+                KnowledgeLinkEvents.notifyChanged()
+            } finally {
+                pendingJobs.remove(key)
+            }
+        }
+        pendingJobs[key] = job
     }
 
     private fun scheduleReindex(file: File, isVault: Boolean) {

@@ -10,6 +10,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +43,7 @@ import com.amresalehin.emregallery.data.MediaItem
  * Renders the top/bottom floating chrome, edge gradient blurs, multi-select toolbar,
  * side navigation drawer, persistent web browser host, and snackbar host.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BoxScope.GalleryChromeAndOverlays(
     navState: GalleryNavigationState,
@@ -165,7 +169,9 @@ fun BoxScope.GalleryChromeAndOverlays(
         Destination.ASK_EMRE,
         Destination.SETTINGS
     )
+    val hideNavForAskEmreIme = baseDestination == Destination.ASK_EMRE && WindowInsets.isImeVisible
     val shouldShowMainNavigation = supportsMainNavigation &&
+        !hideNavForAskEmreIme &&
         (baseDestination != Destination.MEDIA_INBOX || navState.showInboxGlobalNavigation) &&
         (baseDestination != Destination.FILES || navState.showFilesGlobalNavigation)
     val showBottomBarContainer = ((shouldShowMainNavigation && navState.albumFilter == null) ||

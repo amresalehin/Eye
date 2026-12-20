@@ -890,7 +890,12 @@ object FileExplorerSearchEngine {
                 val subTokens = extractAlnumTokens(token.normalized)
                 for (sub in subTokens) {
                     if (sub.length >= 2) {
-                        ftsTerms.add("$sub*")
+                        val lower = sub.lowercase()
+                        if (lower in setOf("and", "or", "not", "near")) {
+                            ftsTerms.add("\"$lower\"*")
+                        } else {
+                            ftsTerms.add("$sub*")
+                        }
                     }
                 }
             }

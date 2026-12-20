@@ -8,6 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,7 +82,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
-import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.pkm.AskLlmEngineMode
 import com.amresalehin.emregallery.pkm.AskLlmEngineSummary
 import com.amresalehin.emregallery.pkm.KnowledgeLinkEvents
@@ -107,17 +110,25 @@ private val CHAT_STARTER_PROMPTS = listOf(
     "Draft a concise message"
 )
 
+private val SLASH_COMMAND_HINTS = listOf(
+    "/reset" to "New chat",
+    "/summarize" to "Summarize",
+    "/notes" to "Vault mode",
+    "/pure" to "Pure LLM"
+)
+
+private val TRAILING_ACTION_FRAGMENT_REGEX = Regex("""\[ACTION:[^\]]*$""")
+
 /**
  * True multi-turn streaming LLM chat screen ("Ask Emre") with optional Vault RAG grounding,
  * workspace system prompts, live SSE streaming + stop generation, Markdown/code rendering,
  * and persistent chat threads — built in Emre Gallery's monochrome design system.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AskEmreScreen(
-    @Suppress("UNUSED_PARAMETER") media: List<MediaItem>,
     bottomContentPadding: Dp,
     onOpenMenu: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onOpenMedia: (MediaItem, List<MediaItem>) -> Unit,
     onOpenAiSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -151,6 +162,7 @@ fun AskEmreScreen(
 
     // Live streaming state
     var streamingJob by remember { mutableStateOf<Job?>(null) }
+    var streamingReplaceLastTurn by remember { mutableStateOf(false) }
     var pendingUserPrompt by remember { mutableStateOf<String?>(null) }
     var streamingBuffer by remember { mutableStateOf("") }
     var streamingStatus by remember { mutableStateOf("Thinking…") }
@@ -191,10 +203,23 @@ fun AskEmreScreen(
         }
     }
 
-    // Auto-scroll to bottom when new turns arrive or streaming tokens grow
+    val shouldAutoScroll by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            if (total == 0) {
+                true
+            } else {
+                val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= (total - 2).coerceAtLeast(0)
+            }
+        }
+    }
+
+    // Auto-scroll to bottom when near bottom and not actively dragging
     LaunchedEffect(chatTurns.size, pendingUserPrompt, streamingBuffer.length / 40) {
         val itemCount = chatTurns.size + if (pendingUserPrompt != null) 1 else 0
-        if (itemCount > 0) {
+        if (itemCount > 0 && shouldAutoScroll && !listState.isScrollInProgress) {
             listState.animateScrollToItem(itemCount - 1)
         }
     }
@@ -223,11 +248,15 @@ fun AskEmreScreen(
     fun stopStreaming() {
         val job = streamingJob ?: return
         val prompt = pendingUserPrompt
-        val partial = streamingBuffer.trim()
-        job.cancel()
+        val partial = streamingBuffer.replace(TRAILING_ACTION_FRAGMENT_REGEX, "").trim()
+        val wasReplacing = streamingReplaceLastTurn
+        val wsId = activeWorkspace.id
+        val existingThreadId = activeThreadId
         streamingJob = null
+        streamingReplaceLastTurn = false
         pendingUserPrompt = null
         streamingBuffer = ""
+        job.cancel()
         if (prompt != null && partial.isNotEmpty()) {
             val stoppedTurn = VaultQaTurn(
                 question = prompt,
@@ -240,23 +269,74 @@ fun AskEmreScreen(
             )
             chatTurns = chatTurns + stoppedTurn
             scope.launch(Dispatchers.IO) {
-                val id = activeThreadId ?: workspaceStore.createThread(activeWorkspace.id, prompt).id
-                workspaceStore.appendTurn(id, stoppedTurn)
-                withContext(Dispatchers.Main) {
-                    activeThreadId = id
+                val id = existingThreadId ?: workspaceStore.createThread(wsId, prompt).id
+                if (wasReplacing && existingThreadId != null) {
+                    workspaceStore.replaceLastTurn(id, stoppedTurn)
+                } else {
+                    workspaceStore.appendTurn(id, stoppedTurn)
                 }
-                val updatedThreads = workspaceStore.listThreads(activeWorkspace.id)
+                val updatedThreads = workspaceStore.listThreads(wsId)
                 withContext(Dispatchers.Main) {
-                    threads = updatedThreads
+                    if (activeWorkspace.id == wsId) {
+                        activeThreadId = id
+                        threads = updatedThreads
+                    }
                 }
             }
         }
     }
 
     fun sendMessage(rawPrompt: String, replaceLastTurn: Boolean = false) {
-        val cleanPrompt = rawPrompt.trim()
-        if (cleanPrompt.isEmpty() || isStreaming) return
+        val trimmed = rawPrompt.trim()
+        if (trimmed.isEmpty() || isStreaming) return
         focusManager.clearFocus()
+
+        var effectivePrompt = trimmed
+        var ragOverride: Boolean? = null
+        if (!replaceLastTurn && trimmed.startsWith("/")) {
+            val parts = trimmed.split(Regex("\\s+"), limit = 2)
+            val cmd = parts[0].lowercase()
+            val arg = parts.getOrNull(1)?.trim().orEmpty()
+            when (cmd) {
+                "/reset" -> {
+                    activeThreadId = null
+                    chatTurns = emptyList()
+                    composerText = ""
+                    Toast.makeText(context, "Started new chat", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                "/pure" -> {
+                    useVaultContext = false
+                    ragOverride = false
+                    if (arg.isEmpty()) {
+                        composerText = ""
+                        Toast.makeText(context, "Switched to Pure LLM mode", Toast.LENGTH_SHORT).show()
+                        return
+                    }
+                    effectivePrompt = arg
+                }
+                "/notes" -> {
+                    useVaultContext = true
+                    ragOverride = true
+                    if (arg.isEmpty()) {
+                        composerText = ""
+                        Toast.makeText(context, "Switched to Vault mode", Toast.LENGTH_SHORT).show()
+                        return
+                    }
+                    effectivePrompt = arg
+                }
+                "/summarize" -> {
+                    effectivePrompt = if (arg.isEmpty()) {
+                        "Summarize the key takeaways from this conversation and cited notes in concise bullet points."
+                    } else {
+                        "Summarize in concise bullet points: $arg"
+                    }
+                }
+            }
+        }
+
+        val cleanPrompt = effectivePrompt.trim()
+        if (cleanPrompt.isEmpty()) return
 
         val baseTurns = if (replaceLastTurn && chatTurns.isNotEmpty()) {
             chatTurns.dropLast(1)
@@ -269,15 +349,18 @@ fun AskEmreScreen(
 
         val history = baseTurns.map { it.question to it.answer.answerText }
         val ws = activeWorkspace
-        val ragEnabled = useVaultContext
+        val ragEnabled = ragOverride ?: useVaultContext
         val mode = engineMode
+        val existingThreadId = activeThreadId
 
         composerText = ""
         pendingUserPrompt = cleanPrompt
         streamingBuffer = ""
+        streamingReplaceLastTurn = replaceLastTurn
         streamingStatus = if (ragEnabled) "Searching Vault context…" else "Connecting to model…"
 
-        streamingJob = scope.launch {
+        lateinit var launchedJob: Job
+        launchedJob = scope.launch {
             try {
                 val answer = VaultGroundedQaEngine.streamChat(
                     context = context.applicationContext,
@@ -288,19 +371,27 @@ fun AskEmreScreen(
                     engineMode = mode,
                     onStatus = { status ->
                         withContext(Dispatchers.Main) {
-                            streamingStatus = status
+                            if (streamingJob === launchedJob) {
+                                streamingStatus = status
+                            }
                         }
                     },
                     onDelta = { chunk ->
                         withContext(Dispatchers.Main) {
-                            streamingBuffer += chunk
+                            if (streamingJob === launchedJob) {
+                                streamingBuffer += chunk
+                            }
                         }
                     }
                 )
                 val newTurn = VaultQaTurn(question = cleanPrompt, answer = answer)
                 val targetThreadId = withContext(Dispatchers.IO) {
-                    val id = activeThreadId ?: workspaceStore.createThread(ws.id, cleanPrompt).id
-                    workspaceStore.appendTurn(id, newTurn)
+                    val id = existingThreadId ?: workspaceStore.createThread(ws.id, cleanPrompt).id
+                    if (replaceLastTurn && existingThreadId != null) {
+                        workspaceStore.replaceLastTurn(id, newTurn)
+                    } else {
+                        workspaceStore.appendTurn(id, newTurn)
+                    }
                     id
                 }
                 activeThreadId = targetThreadId
@@ -308,12 +399,27 @@ fun AskEmreScreen(
                 threads = withContext(Dispatchers.IO) { workspaceStore.listThreads(ws.id) }
             } catch (_: CancellationException) {
                 // Handled cleanly in stopStreaming()
+            } catch (e: Exception) {
+                val errorTurn = VaultQaTurn(
+                    question = cleanPrompt,
+                    answer = VaultQaAnswer(
+                        answerText = "Something went wrong: ${e.message ?: "Unexpected error"}\n\nTap Retry or check AI Settings.",
+                        citations = emptyList(),
+                        engineLabel = "Error",
+                        isExtractiveFallback = true
+                    )
+                )
+                chatTurns = baseTurns + errorTurn
             } finally {
-                pendingUserPrompt = null
-                streamingBuffer = ""
-                streamingJob = null
+                if (streamingJob === launchedJob) {
+                    pendingUserPrompt = null
+                    streamingBuffer = ""
+                    streamingJob = null
+                    streamingReplaceLastTurn = false
+                }
             }
         }
+        streamingJob = launchedJob
     }
 
     fun executeAssistantAction(actionKey: String, turn: VaultQaTurn, action: VaultAssistantAction) {
@@ -384,7 +490,7 @@ fun AskEmreScreen(
             workspaces = workspaces,
             activeWorkspace = activeWorkspace,
             onSelectWorkspace = { ws ->
-                if (ws.id == activeWorkspace.id && !ws.isDefault) {
+                if (ws.id == activeWorkspace.id) {
                     editingWorkspace = ws
                 } else {
                     if (isStreaming) stopStreaming()
@@ -510,6 +616,7 @@ fun AskEmreScreen(
                         onOpenCitation = { citation ->
                             citation.localPath?.let { openLocalDocument(File(it)) }
                         },
+                        onOpenAiSettings = onOpenAiSettings,
                         onRunAction = { key, t, action -> executeAssistantAction(key, t, action) }
                     )
                 }
@@ -527,13 +634,69 @@ fun AskEmreScreen(
             }
         }
 
+        // 4b. Slash command quick-hint pills when typing "/"
+        if (composerText.startsWith("/") && !isStreaming) {
+            val prefix = composerText.trim().lowercase()
+            val matching = SLASH_COMMAND_HINTS.filter { (cmd, _) ->
+                prefix == "/" || cmd.startsWith(prefix)
+            }
+            if (matching.isNotEmpty()) {
+                CenteredScrollablePillRow(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    spacing = 6.dp
+                ) {
+                    matching.forEach { (cmd, desc) ->
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                            ),
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (cmd == "/reset" || cmd == "/summarize") {
+                                        sendMessage(cmd)
+                                    } else {
+                                        composerText = "$cmd "
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = cmd,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = desc,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 5. Pinned Bottom Chat Composer
+        val isImeVisible = WindowInsets.isImeVisible
         AskEmreChatComposer(
             value = composerText,
             onValueChange = { composerText = it },
             placeholder = if (useVaultContext) "Message Emre with Vault…" else "Message Emre…",
             isStreaming = isStreaming,
-            bottomPadding = bottomContentPadding + 8.dp,
+            bottomPadding = if (isImeVisible) 8.dp else bottomContentPadding + 8.dp,
             onSend = { sendMessage(composerText) },
             onStop = { stopStreaming() }
         )
@@ -562,7 +725,14 @@ fun AskEmreScreen(
                     chatTurns = withContext(Dispatchers.IO) { workspaceStore.loadTurns(thread.id) }
                 }
             },
+            onRenameThread = { thread, newTitle ->
+                scope.launch {
+                    withContext(Dispatchers.IO) { workspaceStore.renameThread(thread.id, newTitle) }
+                    threads = withContext(Dispatchers.IO) { workspaceStore.listThreads(activeWorkspace.id) }
+                }
+            },
             onDeleteThread = { thread ->
+                if (isStreaming && activeThreadId == thread.id) stopStreaming()
                 scope.launch {
                     withContext(Dispatchers.IO) { workspaceStore.deleteThread(thread.id) }
                     if (activeThreadId == thread.id) {
@@ -570,6 +740,15 @@ fun AskEmreScreen(
                         chatTurns = emptyList()
                     }
                     threads = withContext(Dispatchers.IO) { workspaceStore.listThreads(activeWorkspace.id) }
+                }
+            },
+            onClearAll = {
+                if (isStreaming) stopStreaming()
+                scope.launch {
+                    withContext(Dispatchers.IO) { workspaceStore.clearWorkspaceThreads(activeWorkspace.id) }
+                    activeThreadId = null
+                    chatTurns = emptyList()
+                    threads = emptyList()
                 }
             },
             onNewChat = {
@@ -590,14 +769,19 @@ fun AskEmreScreen(
                 showCreateWorkspaceDialog = false
                 editingWorkspace = null
             },
-            onSave = { name, sysPrompt, pinnedFolders ->
+            onSave = { name, sysPrompt, pinnedFolders, temperature, chatMode ->
                 scope.launch {
                     val saved = withContext(Dispatchers.IO) {
                         workspaceStore.saveWorkspace(
                             id = target?.id,
                             name = name,
                             systemPrompt = sysPrompt,
-                            pinnedFolders = pinnedFolders
+                            pinnedFolders = pinnedFolders,
+                            pinnedFiles = target?.pinnedFiles.orEmpty(),
+                            temperature = temperature,
+                            similarityThreshold = target?.similarityThreshold ?: 0.22f,
+                            historyDepth = target?.historyDepth ?: 12,
+                            chatMode = chatMode
                         )
                     }
                     workspaces = withContext(Dispatchers.IO) { workspaceStore.listWorkspaces() }
@@ -796,7 +980,7 @@ private fun AskEmreWorkspaceBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (selected && !ws.isDefault) {
+                    if (selected) {
                         Icon(
                             imageVector = Icons.Outlined.Edit,
                             contentDescription = "Edit workspace",
@@ -970,6 +1154,7 @@ private fun AskEmreChatTurnItem(
     onCopy: () -> Unit,
     onRegenerate: () -> Unit,
     onOpenCitation: (VaultQaCitation) -> Unit,
+    onOpenAiSettings: () -> Unit,
     onRunAction: (String, VaultQaTurn, VaultAssistantAction) -> Unit
 ) {
     Column(
@@ -1036,9 +1221,7 @@ private fun AskEmreChatTurnItem(
                     )
                 }
 
-                SelectionContainer {
-                    AskEmreMarkdownContent(text = turn.answer.answerText)
-                }
+                AskEmreMarkdownContent(text = turn.answer.answerText, selectable = true)
 
                 // Passage-Level Citation Pills when Vault RAG contributed sources
                 if (turn.answer.citations.isNotEmpty()) {
@@ -1061,7 +1244,9 @@ private fun AskEmreChatTurnItem(
                                 modifier = Modifier
                                     .height(28.dp)
                                     .clip(CircleShape)
-                                    .clickable { onOpenCitation(citation) }
+                                    .clickable(enabled = !citation.localPath.isNullOrBlank()) {
+                                        onOpenCitation(citation)
+                                    }
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
@@ -1112,6 +1297,13 @@ private fun AskEmreChatTurnItem(
                             label = "Retry",
                             icon = Icons.Outlined.Refresh,
                             onClick = onRegenerate
+                        )
+                    }
+                    if (turn.answer.isExtractiveFallback) {
+                        AskEmreMiniActionPill(
+                            label = "Configure AI",
+                            icon = Icons.Outlined.Settings,
+                            onClick = onOpenAiSettings
                         )
                     }
                     pkmActions.forEachIndexed { aIdx, action ->
@@ -1196,8 +1388,9 @@ private fun AskEmreStreamingTurnItem(
                     )
                 }
 
-                if (streamedText.isNotEmpty()) {
-                    AskEmreMarkdownContent(text = "$streamedText▍")
+                val visibleStreamed = streamedText.replace(TRAILING_ACTION_FRAGMENT_REGEX, "")
+                if (visibleStreamed.isNotEmpty()) {
+                    AskEmreMarkdownContent(text = "$visibleStreamed▍", selectable = false)
                 }
             }
         }
@@ -1397,7 +1590,7 @@ private fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
 }
 
 @Composable
-private fun AskEmreMarkdownContent(text: String) {
+private fun AskEmreMarkdownContent(text: String, selectable: Boolean = false) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val blocks = remember(text) { parseMarkdownBlocks(text) }
@@ -1443,14 +1636,27 @@ private fun AskEmreMarkdownContent(text: String) {
                                 )
                             }
                             Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = block.content,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    lineHeight = 18.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            if (selectable) {
+                                SelectionContainer {
+                                    Text(
+                                        text = block.content,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            lineHeight = 18.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = block.content,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        lineHeight = 18.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }
@@ -1458,11 +1664,21 @@ private fun AskEmreMarkdownContent(text: String) {
                     val styled = remember(block.text, codeBg, inlineCodeColor) {
                         formatInlineMarkdown(block.text, codeBg, inlineCodeColor)
                     }
-                    Text(
-                        text = styled,
-                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    if (selectable) {
+                        SelectionContainer {
+                            Text(
+                                text = styled,
+                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = styled,
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }

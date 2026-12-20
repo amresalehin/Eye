@@ -52,9 +52,11 @@ object UnifiedKnowledgeIndexer {
     )
 
     val INDEXABLE_EXTENSIONS: Set<String> = setOf(
-        "md", "markdown", "txt", "pdf", "docx", "xlsx", "pptx",
+        "md", "markdown", "txt", "log", "pdf", "docx", "docm", "xlsx", "xlsm", "pptx", "pptm",
         "odt", "ods", "odp", "epub", "rtf", "csv", "tsv",
-        "json", "yaml", "yml", "xml", "html", "htm", "org"
+        "json", "yaml", "yml", "xml", "html", "htm", "xhtml", "org",
+        "tex", "bib", "srt", "vtt", "ini", "toml", "conf", "ics", "vcf",
+        "kt", "java", "py", "js", "ts", "tsx", "c", "cpp", "h", "rs", "go", "sql", "sh"
     )
 
     fun isIgnoredDirectoryName(
@@ -278,9 +280,21 @@ object UnifiedKnowledgeIndexer {
 
         val vectors = ArrayList<FloatArray>(doc.chunks.size)
         for (chunk in doc.chunks) {
-            val vec = runCatching {
+            val vecResult = runCatching {
                 MediaKnowledgeEmbedder.embedText(appCtx, chunk, profile)
-            }.getOrNull() ?: return false
+            }
+            val vec = vecResult.getOrNull()
+            if (vec == null) {
+                runCatching {
+                    knowledgeStore.recordFailure(
+                        mediaUri = doc.mediaUri,
+                        modelId = profile.knowledgeModelId,
+                        contentHash = doc.contentHash,
+                        errorMessage = vecResult.exceptionOrNull()?.message ?: "Embedding failed"
+                    )
+                }
+                return false
+            }
             vectors.add(vec)
         }
         if (vectors.size != doc.chunks.size) return false

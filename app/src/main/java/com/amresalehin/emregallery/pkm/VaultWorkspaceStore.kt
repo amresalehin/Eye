@@ -15,13 +15,20 @@ data class VaultWorkspace(
     val systemPrompt: String = "",
     val pinnedFolders: List<String> = emptyList(),
     val pinnedFiles: List<String> = emptyList(),
+    val temperature: Float = 0.6f,
+    val similarityThreshold: Float = 0.22f,
+    val historyDepth: Int = 12,
+    val chatMode: String = MODE_CHAT,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
     val isDefault: Boolean get() = id == DEFAULT_WORKSPACE_ID
+    val isStrictQueryMode: Boolean get() = chatMode.equals(MODE_QUERY, ignoreCase = true)
 
     companion object {
         const val DEFAULT_WORKSPACE_ID = "default"
+        const val MODE_CHAT = "chat"
+        const val MODE_QUERY = "query"
     }
 }
 
@@ -64,6 +71,10 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
                 system_prompt TEXT NOT NULL DEFAULT '',
                 pinned_folders_json TEXT NOT NULL DEFAULT '[]',
                 pinned_files_json TEXT NOT NULL DEFAULT '[]',
+                temperature REAL NOT NULL DEFAULT 0.6,
+                similarity_threshold REAL NOT NULL DEFAULT 0.22,
+                history_depth INTEGER NOT NULL DEFAULT 12,
+                chat_mode TEXT NOT NULL DEFAULT 'chat',
                 created_at_millis INTEGER NOT NULL DEFAULT 0,
                 updated_at_millis INTEGER NOT NULL DEFAULT 0
             )
@@ -103,7 +114,12 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // v1 initial schema
+        if (oldVersion < 2) {
+            runCatching { db.execSQL("ALTER TABLE $TABLE_WORKSPACES ADD COLUMN temperature REAL NOT NULL DEFAULT 0.6") }
+            runCatching { db.execSQL("ALTER TABLE $TABLE_WORKSPACES ADD COLUMN similarity_threshold REAL NOT NULL DEFAULT 0.22") }
+            runCatching { db.execSQL("ALTER TABLE $TABLE_WORKSPACES ADD COLUMN history_depth INTEGER NOT NULL DEFAULT 12") }
+            runCatching { db.execSQL("ALTER TABLE $TABLE_WORKSPACES ADD COLUMN chat_mode TEXT NOT NULL DEFAULT 'chat'") }
+        }
     }
 
     private fun ensureDefaultWorkspaceRow(db: SQLiteDatabase) {
@@ -125,7 +141,9 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
         val result = ArrayList<VaultWorkspace>()
         readableDatabase.rawQuery(
             """
-            SELECT id, name, system_prompt, pinned_folders_json, pinned_files_json, created_at_millis, updated_at_millis
+            SELECT id, name, system_prompt, pinned_folders_json, pinned_files_json,
+                   temperature, similarity_threshold, history_depth, chat_mode,
+                   created_at_millis, updated_at_millis
             FROM $TABLE_WORKSPACES
             ORDER BY CASE WHEN id = '${VaultWorkspace.DEFAULT_WORKSPACE_ID}' THEN 0 ELSE 1 END, updated_at_millis DESC
             """.trimIndent(),
@@ -139,8 +157,12 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
                         systemPrompt = c.getString(2),
                         pinnedFolders = decodeStringList(c.getString(3)),
                         pinnedFiles = decodeStringList(c.getString(4)),
-                        createdAtMillis = c.getLong(5),
-                        updatedAtMillis = c.getLong(6)
+                        temperature = c.getFloat(5).coerceIn(0f, 1.5f),
+                        similarityThreshold = c.getFloat(6).coerceIn(0.05f, 0.9f),
+                        historyDepth = c.getInt(7).coerceIn(2, 32),
+                        chatMode = c.getString(8)?.takeIf { it.isNotBlank() } ?: VaultWorkspace.MODE_CHAT,
+                        createdAtMillis = c.getLong(9),
+                        updatedAtMillis = c.getLong(10)
                     )
                 )
             }
@@ -152,7 +174,9 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
         ensureDefaultWorkspaceRow(writableDatabase)
         readableDatabase.rawQuery(
             """
-            SELECT id, name, system_prompt, pinned_folders_json, pinned_files_json, created_at_millis, updated_at_millis
+            SELECT id, name, system_prompt, pinned_folders_json, pinned_files_json,
+                   temperature, similarity_threshold, history_depth, chat_mode,
+                   created_at_millis, updated_at_millis
             FROM $TABLE_WORKSPACES
             WHERE id = ?
             LIMIT 1
@@ -166,8 +190,12 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
                     systemPrompt = c.getString(2),
                     pinnedFolders = decodeStringList(c.getString(3)),
                     pinnedFiles = decodeStringList(c.getString(4)),
-                    createdAtMillis = c.getLong(5),
-                    updatedAtMillis = c.getLong(6)
+                    temperature = c.getFloat(5).coerceIn(0f, 1.5f),
+                    similarityThreshold = c.getFloat(6).coerceIn(0.05f, 0.9f),
+                    historyDepth = c.getInt(7).coerceIn(2, 32),
+                    chatMode = c.getString(8)?.takeIf { it.isNotBlank() } ?: VaultWorkspace.MODE_CHAT,
+                    createdAtMillis = c.getLong(9),
+                    updatedAtMillis = c.getLong(10)
                 )
             }
         }
@@ -180,7 +208,11 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
         name: String,
         systemPrompt: String = "",
         pinnedFolders: List<String> = emptyList(),
-        pinnedFiles: List<String> = emptyList()
+        pinnedFiles: List<String> = emptyList(),
+        temperature: Float = 0.6f,
+        similarityThreshold: Float = 0.22f,
+        historyDepth: Int = 12,
+        chatMode: String = VaultWorkspace.MODE_CHAT
     ): VaultWorkspace {
         val now = System.currentTimeMillis()
         val resolvedId = id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
@@ -192,6 +224,14 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
         }
         val cleanFolders = pinnedFolders.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val cleanFiles = pinnedFiles.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val clampedTemp = temperature.coerceIn(0f, 1.5f)
+        val clampedSim = similarityThreshold.coerceIn(0.05f, 0.9f)
+        val clampedHist = historyDepth.coerceIn(2, 32)
+        val cleanMode = if (chatMode.equals(VaultWorkspace.MODE_QUERY, ignoreCase = true)) {
+            VaultWorkspace.MODE_QUERY
+        } else {
+            VaultWorkspace.MODE_CHAT
+        }
         val created = existing?.createdAtMillis ?: now
         val cv = ContentValues().apply {
             put("id", resolvedId)
@@ -199,6 +239,10 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
             put("system_prompt", systemPrompt.trim())
             put("pinned_folders_json", encodeStringList(cleanFolders))
             put("pinned_files_json", encodeStringList(cleanFiles))
+            put("temperature", clampedTemp)
+            put("similarity_threshold", clampedSim)
+            put("history_depth", clampedHist)
+            put("chat_mode", cleanMode)
             put("created_at_millis", created)
             put("updated_at_millis", now)
         }
@@ -209,6 +253,10 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
             systemPrompt = systemPrompt.trim(),
             pinnedFolders = cleanFolders,
             pinnedFiles = cleanFiles,
+            temperature = clampedTemp,
+            similarityThreshold = clampedSim,
+            historyDepth = clampedHist,
+            chatMode = cleanMode,
             createdAtMillis = created,
             updatedAtMillis = now
         )
@@ -335,13 +383,65 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
     }
 
     @Synchronized
+    fun replaceLastTurn(threadId: String, turn: VaultQaTurn) {
+        val now = System.currentTimeMillis()
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL(
+                """
+                DELETE FROM $TABLE_TURNS
+                WHERE id = (
+                    SELECT id FROM $TABLE_TURNS
+                    WHERE thread_id = ?
+                    ORDER BY id DESC LIMIT 1
+                )
+                """.trimIndent(),
+                arrayOf(threadId)
+            )
+            val cv = ContentValues().apply {
+                put("thread_id", threadId)
+                put("question", turn.question)
+                put("answer_text", turn.answer.answerText)
+                put("engine_label", turn.answer.engineLabel)
+                put("is_extractive", if (turn.answer.isExtractiveFallback) 1 else 0)
+                put("citations_json", encodeCitations(turn.answer.citations))
+                put("actions_json", encodeActions(turn.answer.suggestedActions))
+                put("created_at_millis", now)
+            }
+            db.insert(TABLE_TURNS, null, cv)
+            val touch = ContentValues().apply { put("updated_at_millis", now) }
+            db.update(TABLE_THREADS, touch, "id = ?", arrayOf(threadId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun renameThread(threadId: String, newTitle: String): Boolean {
+        val clean = newTitle.trim().take(72)
+        if (clean.isEmpty()) return false
+        val cv = ContentValues().apply {
+            put("title", clean)
+            put("updated_at_millis", System.currentTimeMillis())
+        }
+        return writableDatabase.update(TABLE_THREADS, cv, "id = ?", arrayOf(threadId)) > 0
+    }
+
+    @Synchronized
+    fun clearWorkspaceThreads(workspaceId: String): Int {
+        return writableDatabase.delete(TABLE_THREADS, "workspace_id = ?", arrayOf(workspaceId))
+    }
+
+    @Synchronized
     fun deleteThread(threadId: String): Boolean {
         return writableDatabase.delete(TABLE_THREADS, "id = ?", arrayOf(threadId)) > 0
     }
 
     companion object {
         private const val DB_NAME = "emre_vault_workspaces.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val TABLE_WORKSPACES = "vault_workspaces"
         private const val TABLE_THREADS = "vault_chat_threads"
         private const val TABLE_TURNS = "vault_chat_turns"
@@ -449,7 +549,7 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
                         title = obj.optString("title", "Source"),
                         uri = obj.optString("uri", ""),
                         localPath = obj.optString("localPath", "").takeIf { it.isNotBlank() },
-                        chunkIndex = if (obj.has("chunkIndex")) obj.optInt("chunkIndex") else null,
+                        chunkIndex = if (!obj.isNull("chunkIndex")) obj.optInt("chunkIndex") else null,
                         sectionLabel = obj.optString("sectionLabel", "").takeIf { it.isNotBlank() }
                     )
                 }

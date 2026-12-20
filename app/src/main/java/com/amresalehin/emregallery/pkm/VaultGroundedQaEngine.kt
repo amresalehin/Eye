@@ -1,0 +1,710 @@
+package com.amresalehin.emregallery.pkm
+
+import android.app.ActivityManager
+import android.content.Context
+import com.amresalehin.emregallery.ai.AiChatMessage
+import com.amresalehin.emregallery.ai.CustomAiClient
+import com.amresalehin.emregallery.data.preferences.AiConfig
+import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
+import com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher
+import com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge
+import com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
+import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.util.Locale
+
+enum class AskLlmEngineMode(val label: String) {
+    AUTO("Auto"),
+    CLOUD("Cloud"),
+    LOCAL("Local")
+}
+
+data class AskLlmEngineSummary(
+    val cloudModelLabel: String?,
+    val localModelLabel: String?,
+    val activeLabel: String,
+    val hasAnyLlm: Boolean
+)
+
+data class VaultQaCitation(
+    val index: Int,
+    val title: String,
+    val uri: String,
+    val localPath: String?,
+    val chunkIndex: Int? = null,
+    val sectionLabel: String? = null
+)
+
+data class VaultQaAnswer(
+    val answerText: String,
+    val citations: List<VaultQaCitation>,
+    val engineLabel: String,
+    val isExtractiveFallback: Boolean,
+    val suggestedActions: List<VaultAssistantAction> = emptyList()
+)
+
+data class VaultQaTurn(
+    val question: String,
+    val answer: VaultQaAnswer
+)
+
+/**
+ * True multi-turn streaming LLM chat engine with optional Vault RAG grounding.
+ *
+ * Supports OpenAI-compatible/Ollama, Gemini native, Anthropic native (via [CustomAiClient.streamChat]),
+ * and on-device GGUF models (via [LlamaCppBridge.generateText]). When Vault grounding is enabled,
+ * performs conversational query rewriting on follow-up turns, hybrid lexical + vector chunk retrieval
+ * with lexical overlap reranking, and cloud-aware passage budgets.
+ */
+object VaultGroundedQaEngine {
+
+    private const val MAX_FILE_READ_CHARS = 2400
+    private const val DEFAULT_THREADS = 4
+    private const val MAX_CHUNKS_PER_URI = 3
+    private val PAGE_MARKER_REGEX = Regex("""\[Page\s+(\d+)]""", RegexOption.IGNORE_CASE)
+    private val HEADING_REGEX = Regex("""(?:^|\n)#{1,4}\s+([^\n]{2,48})""")
+    private val TOKEN_SPLIT_REGEX = Regex("""[^a-zA-Z0-9]+""")
+
+    private val FOLLOW_UP_CUES = setOf(
+        "it", "its", "this", "that", "these", "those", "they", "them", "their",
+        "he", "she", "his", "her", "more", "above", "previous", "earlier", "same",
+        "why", "how", "compare", "expand", "elaborate", "continue", "again", "else"
+    )
+
+    private val GREETING_OR_ACK = setOf(
+        "hi", "hello", "hey", "thanks", "thank", "ok", "okay", "sure",
+        "cool", "great", "nice", "yes", "no", "bye", "yo", "sup"
+    )
+
+    private val LOCAL_STOP_MARKERS = listOf(
+        "\nUser:", "\nHuman:", "<|im_end|>", "<|eot_id|>", "<|endoftext|>"
+    )
+
+    private const val CLOUD_HISTORY_CHAR_BUDGET = 16_000
+    private const val LOCAL_HISTORY_CHAR_BUDGET = 2_400
+
+    private inline fun <T> suspendRunCatching(block: () -> T): Result<T> {
+        return try {
+            Result.success(block())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    private fun trimHistoryToBudget(
+        history: List<Pair<String, String>>,
+        maxTurns: Int,
+        maxChars: Int
+    ): List<Pair<String, String>> {
+        if (history.isEmpty() || maxTurns <= 0 || maxChars <= 0) return emptyList()
+        val selected = ArrayDeque<Pair<String, String>>()
+        var usedChars = 0
+        for (pair in history.asReversed()) {
+            if (selected.size >= maxTurns) break
+            val turnChars = pair.first.length + pair.second.length
+            if (selected.isNotEmpty() && usedChars + turnChars > maxChars) break
+            val safePair = if (turnChars > maxChars) {
+                val half = (maxChars / 2).coerceAtLeast(256)
+                pair.first.take(half) to pair.second.take(half)
+            } else {
+                pair
+            }
+            selected.addFirst(safePair)
+            usedChars += safePair.first.length + safePair.second.length
+        }
+        return selected.toList()
+    }
+
+    private fun sanitizeLocalGeneration(raw: String): String {
+        var cleaned = raw
+        for (marker in LOCAL_STOP_MARKERS) {
+            val idx = cleaned.indexOf(marker)
+            if (idx >= 0) {
+                cleaned = cleaned.substring(0, idx)
+            }
+        }
+        return cleaned.trim()
+    }
+
+    private val STOP_WORDS = setOf(
+        "the", "and", "for", "with", "from", "that", "this", "what", "when", "where",
+        "which", "who", "whom", "whose", "about", "into", "over", "after", "before",
+        "under", "between", "have", "has", "had", "does", "did", "can", "could",
+        "would", "should", "will", "just", "also", "very", "much", "many", "some",
+        "your", "please", "tell", "give", "show", "make", "list", "explain"
+    )
+
+    private const val ACTION_HINT_SUFFIX =
+        "When helpful, you may end with an optional action tag on its own line: " +
+            "[ACTION:SAVE_NOTE|Short Title], [ACTION:DAILY_NOTE], or [ACTION:TAG_FILES|tag1,tag2]."
+
+    /**
+     * Inspects configured remote (OpenAI/Gemini/Anthropic/Ollama) and installed on-device GGUF
+     * models to report what is ready for live chat.
+     */
+    fun resolveActiveEngineSummary(
+        context: Context,
+        mode: AskLlmEngineMode = AskLlmEngineMode.AUTO
+    ): AskLlmEngineSummary {
+        val appCtx = context.applicationContext
+        val remoteConfig = runCatching { AiPreferencesManager(appCtx).currentConfig() }.getOrNull()
+        val cloudReady = remoteConfig != null &&
+            remoteConfig.enabled &&
+            remoteConfig.isConfigured &&
+            !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(remoteConfig.baseUrl)
+        val cloudLabel = if (cloudReady) {
+            remoteConfig!!.modelId.trim().ifBlank { "Cloud LLM" }
+        } else {
+            null
+        }
+
+        val installedLocal = runCatching {
+            if (!LlamaCppBridge.isAvailable()) return@runCatching null
+            val model = AiOcrEnricher.installedModels(appCtx).firstOrNull() ?: return@runCatching null
+            val gguf = DeepReadModelManager.ggufFile(appCtx, model)
+            if (DeepReadModelManager.isValidGgufFile(gguf)) model.shortName else null
+        }.getOrNull()
+
+        val activeLabel = when (mode) {
+            AskLlmEngineMode.CLOUD -> cloudLabel ?: "Cloud not configured"
+            AskLlmEngineMode.LOCAL -> installedLocal ?: "No local GGUF model"
+            AskLlmEngineMode.AUTO -> cloudLabel ?: installedLocal ?: "No LLM configured"
+        }
+
+        return AskLlmEngineSummary(
+            cloudModelLabel = cloudLabel,
+            localModelLabel = installedLocal,
+            activeLabel = activeLabel,
+            hasAnyLlm = cloudLabel != null || installedLocal != null
+        )
+    }
+
+    /**
+     * True multi-turn streaming LLM chat entry point.
+     */
+    suspend fun streamChat(
+        context: Context,
+        userMessage: String,
+        conversationHistory: List<Pair<String, String>> = emptyList(),
+        workspace: VaultWorkspace? = null,
+        useVaultContext: Boolean = true,
+        engineMode: AskLlmEngineMode = AskLlmEngineMode.AUTO,
+        attachedImages: List<Pair<String, String>> = emptyList(),
+        attachedFilesContext: String = "",
+        onStatus: suspend (String) -> Unit = {},
+        onDelta: suspend (String) -> Unit = {}
+    ): VaultQaAnswer = withContext(Dispatchers.IO) {
+        val cleanQuery = userMessage.trim()
+        val appCtx = context.applicationContext
+        if (cleanQuery.isEmpty()) {
+            return@withContext VaultQaAnswer(
+                answerText = "",
+                citations = emptyList(),
+                engineLabel = "Ask Emre",
+                isExtractiveFallback = false
+            )
+        }
+
+        val tuning = KnowledgeIndexingSettings.load(appCtx)
+        val remoteConfig = runCatching { AiPreferencesManager(appCtx).currentConfig() }.getOrNull()
+        val cloudAvailable = remoteConfig != null &&
+            remoteConfig.enabled &&
+            remoteConfig.isConfigured &&
+            !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(remoteConfig.baseUrl)
+
+        val installedModel = runCatching {
+            if (!LlamaCppBridge.isAvailable()) return@runCatching null
+            val model = AiOcrEnricher.installedModels(appCtx).firstOrNull() ?: return@runCatching null
+            val gguf = DeepReadModelManager.ggufFile(appCtx, model)
+            if (DeepReadModelManager.isValidGgufFile(gguf)) model to gguf else null
+        }.getOrNull()
+
+        val usingCloud = engineMode != AskLlmEngineMode.LOCAL && cloudAvailable
+
+        val wsTemperature = (workspace?.temperature ?: 0.6f).coerceIn(0f, 1.5f).toDouble()
+        val wsSimilarityThreshold = (workspace?.similarityThreshold ?: if (usingCloud) 0.16f else 0.18f)
+            .coerceIn(0.05f, 0.9f)
+        val wsHistoryDepth = (workspace?.historyDepth ?: 12).coerceIn(2, 32)
+        val isStrictQueryMode = workspace?.isStrictQueryMode == true
+        val isScopedWorkspace = workspace != null && !workspace.isDefault &&
+            (workspace.pinnedFolders.isNotEmpty() || workspace.pinnedFiles.isNotEmpty())
+
+        var citations = emptyList<VaultQaCitation>()
+        var contextBlock = ""
+
+        val effectiveUseVault = useVaultContext || isStrictQueryMode
+        if (effectiveUseVault) {
+            val retrievalQuery = rewriteQueryForRetrieval(
+                cleanQuery = cleanQuery,
+                conversationHistory = conversationHistory,
+                cloudConfig = if (usingCloud) remoteConfig else null
+            )
+
+            onStatus("Searching Vault context…")
+            val pinnedUris = if (workspace != null) {
+                VaultWorkspaceStore.resolveWorkspacePinnedUris(appCtx, workspace)
+            } else {
+                emptySet()
+            }
+            val vaultHits = suspendRunCatching {
+                UnifiedKnowledgeIndexer.searchVaultAndIndexedDocs(
+                    context = appCtx,
+                    query = retrievalQuery,
+                    limit = if (usingCloud) 24 else 16
+                )
+            }.getOrDefault(emptyList())
+
+            val scopedHits = if (isScopedWorkspace) {
+                val folders = workspace!!.pinnedFolders
+                val files = workspace.pinnedFiles.map { p ->
+                    runCatching { File(p).canonicalPath }.getOrDefault(p).replace('\\', '/').trimEnd('/')
+                }.toSet()
+                vaultHits.filter { hit ->
+                    val rawPath = KnowledgeUri.extractLocalPath(hit.uri) ?: return@filter false
+                    val normPath = runCatching { File(rawPath).canonicalPath }.getOrDefault(rawPath)
+                        .replace('\\', '/').trimEnd('/')
+                    normPath in files || folders.any { root -> UnifiedKnowledgeIndexer.isPathInsideRoot(normPath, root) }
+                }
+            } else {
+                vaultHits
+            }
+
+            if (!isScopedWorkspace || scopedHits.isNotEmpty() || pinnedUris.isNotEmpty()) {
+                val maxChunks = if (usingCloud) {
+                    tuning.qaMaxSourceChunks.coerceIn(6, 12)
+                } else {
+                    tuning.qaMaxSourceChunks.coerceIn(3, 6)
+                }
+                val rankedChunks = buildPassageChunks(
+                    appCtx = appCtx,
+                    query = retrievalQuery,
+                    vaultHits = scopedHits,
+                    pinnedUris = pinnedUris,
+                    isScopedWorkspace = isScopedWorkspace,
+                    maxChunks = maxChunks,
+                    minSimilarity = wsSimilarityThreshold
+                )
+                if (rankedChunks.isNotEmpty()) {
+                    val selectedChunks = if (usingCloud) {
+                        rankedChunks
+                    } else {
+                        val totalRamBytes = runCatching {
+                            val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                            val memInfo = ActivityManager.MemoryInfo()
+                            am?.getMemoryInfo(memInfo)
+                            memInfo.totalMem
+                        }.getOrDefault(0L)
+                        val window = if (tuning.qaContextWindowTokens > 0) {
+                            tuning.qaContextWindowTokens
+                        } else {
+                            ContextCompactor.recommendContextWindowTokens(totalRamBytes)
+                        }
+                        ContextCompactor.buildGroundedPrompt(
+                            userQuery = cleanQuery,
+                            rankedChunks = rankedChunks,
+                            contextWindowTokens = window,
+                            requestedMaxPredictTokens = tuning.qaMaxResponseTokens,
+                            conversationHistory = emptyList()
+                        ).includedCitations
+                    }
+
+                    val perChunkCharCap = if (usingCloud) 1800 else 900
+                    citations = selectedChunks.mapIndexed { idx, chunk ->
+                        VaultQaCitation(
+                            index = idx + 1,
+                            title = chunk.title,
+                            uri = chunk.sourceUri,
+                            localPath = KnowledgeUri.extractLocalPath(chunk.sourceUri),
+                            chunkIndex = chunk.chunkIndex,
+                            sectionLabel = chunk.sectionLabel
+                        )
+                    }
+                    contextBlock = buildString {
+                        appendLine("Retrieved notes & documents from the user's Vault (cite with [1], [2], etc. ONLY when relevant to the user's message):")
+                        selectedChunks.forEachIndexed { idx, chunk ->
+                            val sec = chunk.sectionLabel?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                            appendLine("[${idx + 1}] ${chunk.title}$sec:")
+                            appendLine(chunk.text.take(perChunkCharCap))
+                            appendLine()
+                        }
+                    }.trim()
+                }
+            }
+        }
+
+        val workspacePrompt = workspace?.systemPrompt?.trim()?.takeIf { it.isNotEmpty() }
+        val baseSystemPrompt = buildString {
+            appendLine(
+                workspacePrompt
+                    ?: "You are Emre, a sharp, helpful personal AI assistant built into Emre Gallery. " +
+                    "Answer clearly and naturally using Markdown when helpful (headings, bullet lists, fenced code blocks). " +
+                    "If Vault notes are provided below and relevant, ground your answer in them with [1], [2] citations; " +
+                    "otherwise answer directly from your own knowledge without inventing citations."
+            )
+            if (isStrictQueryMode) {
+                appendLine()
+                appendLine(
+                    "Strict Query Mode is active: answer ONLY using the retrieved Vault or attached documents below and cite them with [1], [2]. " +
+                        "If no relevant information appears in the retrieved documents, state clearly that no matching information was found in this workspace instead of guessing."
+                )
+            }
+            if (attachedFilesContext.isNotBlank()) {
+                appendLine()
+                appendLine("User-attached document excerpts for this message:")
+                appendLine(attachedFilesContext.take(12_000))
+            }
+            if (contextBlock.isNotEmpty()) {
+                appendLine()
+                appendLine(contextBlock)
+            } else if (isStrictQueryMode && attachedFilesContext.isBlank()) {
+                appendLine()
+                appendLine("Retrieved Vault documents: (none matched this query in the current workspace)")
+            }
+            appendLine()
+            append(ACTION_HINT_SUFFIX)
+        }.trim()
+
+        val budgetedCloudHistory = trimHistoryToBudget(
+            history = conversationHistory,
+            maxTurns = wsHistoryDepth,
+            maxChars = CLOUD_HISTORY_CHAR_BUDGET
+        )
+        val chatMessages = buildList {
+            budgetedCloudHistory.forEach { (userTurn, assistantTurn) ->
+                if (userTurn.isNotBlank()) add(AiChatMessage("user", userTurn))
+                if (assistantTurn.isNotBlank()) add(AiChatMessage("assistant", assistantTurn))
+            }
+            add(AiChatMessage("user", cleanQuery, images = attachedImages))
+        }
+
+        var cloudError: String? = null
+        var localError: String? = null
+
+        // 1. Stream from configured Cloud / Ollama LLM when AUTO or CLOUD
+        if (usingCloud) {
+            val label = remoteConfig!!.modelId.trim().ifBlank { "Cloud LLM" }
+            onStatus("Streaming from $label…")
+            val result = CustomAiClient.shared.streamChat(
+                config = remoteConfig,
+                messages = chatMessages,
+                systemPrompt = baseSystemPrompt,
+                temperature = wsTemperature,
+                maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(2048),
+                onDelta = onDelta
+            )
+            result.onSuccess { raw ->
+                val (cleanAnswer, actions) = VaultAssistantActions.parseActionsFromAnswer(raw)
+                return@withContext VaultQaAnswer(
+                    answerText = cleanAnswer.ifBlank { raw },
+                    citations = citations,
+                    engineLabel = label,
+                    isExtractiveFallback = false,
+                    suggestedActions = actions
+                )
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                cloudError = err.message ?: "Cloud LLM request failed"
+            }
+        }
+
+        // 2. On-device GGUF via LlamaCppBridge when AUTO (fallback) or LOCAL
+        if (engineMode != AskLlmEngineMode.CLOUD && installedModel != null) {
+            val (model, gguf) = installedModel
+            onStatus("Generating on-device (${model.shortName})…")
+            val budgetedLocalHistory = trimHistoryToBudget(
+                history = conversationHistory,
+                maxTurns = wsHistoryDepth.coerceAtMost(6),
+                maxChars = LOCAL_HISTORY_CHAR_BUDGET
+            )
+            val localPrompt = buildString {
+                appendLine("System: $baseSystemPrompt")
+                appendLine()
+                budgetedLocalHistory.forEach { (userTurn, assistantTurn) ->
+                    if (userTurn.isNotBlank()) {
+                        appendLine("User: $userTurn")
+                        appendLine()
+                    }
+                    if (assistantTurn.isNotBlank()) {
+                        appendLine("Assistant: $assistantTurn")
+                        appendLine()
+                    }
+                }
+                appendLine("User: $cleanQuery")
+                appendLine()
+                append("Assistant:")
+            }
+            val localResult = suspendRunCatching {
+                LlamaCppBridge.generateText(
+                    modelPath = gguf.absolutePath,
+                    prompt = localPrompt,
+                    grammar = null,
+                    maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(512),
+                    threads = DEFAULT_THREADS
+                )
+            }
+            val generated = localResult.getOrNull()?.let { sanitizeLocalGeneration(it) }
+            if (!generated.isNullOrBlank()) {
+                val (cleanAnswer, actions) = VaultAssistantActions.parseActionsFromAnswer(generated)
+                val finalText = cleanAnswer.ifBlank { generated }
+                onDelta(finalText)
+                return@withContext VaultQaAnswer(
+                    answerText = finalText,
+                    citations = citations,
+                    engineLabel = model.shortName,
+                    isExtractiveFallback = false,
+                    suggestedActions = actions
+                )
+            } else {
+                localError = localResult.exceptionOrNull()?.message ?: "On-device model returned an empty response"
+            }
+        }
+
+        val fallbackMsg = when {
+            cloudError != null && localError != null ->
+                "Cloud model failed ($cloudError) and on-device fallback failed ($localError). Check AI Settings."
+            cloudError != null ->
+                "Could not reach the configured AI model: $cloudError\n\nCheck your API key, endpoint URL, or network in AI Settings."
+            localError != null ->
+                "On-device model error: $localError\n\nTry shortening the prompt, switching to a cloud model, or reinstalling the GGUF model in AI Settings."
+            engineMode == AskLlmEngineMode.CLOUD ->
+                "No cloud or Ollama model is enabled. Open AI Settings to add an OpenAI, Gemini, Anthropic, OpenRouter, or Ollama endpoint."
+            engineMode == AskLlmEngineMode.LOCAL ->
+                "No on-device GGUF model is installed. Open AI Settings to download a local model, or switch engine mode to Auto / Cloud."
+            else ->
+                "No LLM is configured yet. Tap the model pill above to open AI Settings and connect Gemini, OpenAI, Anthropic, Ollama, or download an on-device GGUF model."
+        }
+        onDelta(fallbackMsg)
+        return@withContext VaultQaAnswer(
+            answerText = fallbackMsg,
+            citations = citations,
+            engineLabel = "Setup required",
+            isExtractiveFallback = true
+        )
+    }
+
+    /**
+     * Rewrites ambiguous multi-turn follow-up questions (e.g. "What about its side effects?")
+     * into a standalone retrieval query using the recent conversation context.
+     */
+    private suspend fun rewriteQueryForRetrieval(
+        cleanQuery: String,
+        conversationHistory: List<Pair<String, String>>,
+        cloudConfig: AiConfig?
+    ): String {
+        if (conversationHistory.isEmpty()) return cleanQuery
+        val words = cleanQuery.lowercase(Locale.US)
+            .split(TOKEN_SPLIT_REGEX)
+            .filter { it.isNotBlank() }
+        if (words.isEmpty() || (words.size <= 2 && words.all { it in GREETING_OR_ACK })) {
+            return cleanQuery
+        }
+        val looksLikeFollowUp = words.size <= 7 || words.any { it in FOLLOW_UP_CUES }
+        if (!looksLikeFollowUp) return cleanQuery
+
+        // Fast deterministic LLM rewrite when cloud/Ollama is available (4s cap)
+        if (cloudConfig != null) {
+            val recentContext = conversationHistory.takeLast(2).joinToString("\n") { (u, a) ->
+                "User: ${u.take(200)}\nAssistant: ${a.take(240)}"
+            }
+            val rewritten = withTimeoutOrNull(4_000L) {
+                suspendRunCatching {
+                    CustomAiClient.shared.streamChat(
+                        config = cloudConfig,
+                        messages = listOf(
+                            AiChatMessage(
+                                role = "user",
+                                content = "Conversation:\n$recentContext\n\nFollow-up: $cleanQuery\n\n" +
+                                    "Rewrite the follow-up into a single self-contained search query (max 15 words, no quotes or commentary):"
+                            )
+                        ),
+                        systemPrompt = "You rewrite conversational follow-up questions into concise standalone search queries.",
+                        temperature = 0.0,
+                        maxTokens = 64,
+                        onDelta = {}
+                    ).getOrNull()
+                }.getOrNull()
+            }
+                ?.lineSequence()
+                ?.firstOrNull { it.isNotBlank() }
+                ?.trim('"', '\'', ' ')
+                ?.take(160)
+
+            if (!rewritten.isNullOrBlank()) {
+                return rewritten
+            }
+        }
+
+        // Offline/local fallback: blend key topic terms from the previous user turn
+        val prevUser = conversationHistory.lastOrNull()?.first.orEmpty()
+        val prevTerms = prevUser.lowercase(Locale.US)
+            .split(TOKEN_SPLIT_REGEX)
+            .filter { it.length >= 3 && it !in STOP_WORDS }
+            .distinct()
+            .take(5)
+        return if (prevTerms.isNotEmpty()) {
+            "${prevTerms.joinToString(" ")} $cleanQuery"
+        } else {
+            cleanQuery
+        }
+    }
+
+    /**
+     * Retrieves the highest-scoring passages from [MediaKnowledgeStore] with a lexical overlap
+     * reranking boost so exact terms, names, and headings surface at the top.
+     */
+    private suspend fun buildPassageChunks(
+        appCtx: Context,
+        query: String,
+        vaultHits: List<UnifiedKnowledgeHit>,
+        pinnedUris: Set<String>,
+        isScopedWorkspace: Boolean,
+        maxChunks: Int,
+        minSimilarity: Float = 0.15f
+    ): List<GroundedContextChunk> {
+        val hitByUri = LinkedHashMap<String, UnifiedKnowledgeHit>(vaultHits.size)
+        vaultHits.forEach { hitByUri.putIfAbsent(it.uri, it) }
+
+        val candidateUris = LinkedHashSet<String>()
+        candidateUris.addAll(pinnedUris)
+        vaultHits.forEach { candidateUris.add(it.uri) }
+
+        val queryTerms = query.lowercase(Locale.US)
+            .split(TOKEN_SPLIT_REGEX)
+            .filter { it.length >= 3 && it !in STOP_WORDS }
+            .distinct()
+
+        fun lexicalBoost(text: String): Float {
+            if (queryTerms.isEmpty()) return 0f
+            val lower = text.lowercase(Locale.US)
+            val matched = queryTerms.count { lower.contains(it) }
+            return (matched.toFloat() / queryTerms.size.toFloat()) * 0.14f
+        }
+
+        val result = ArrayList<GroundedContextChunk>()
+        val coveredUris = HashSet<String>()
+
+        val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+        val queryVec = suspendRunCatching {
+            MediaKnowledgeEmbedder.embedQuery(appCtx, query, profile)
+        }.getOrNull()
+
+        if (queryVec != null && queryVec.isNotEmpty() && (!isScopedWorkspace || candidateUris.isNotEmpty())) {
+            val chunkHits = suspendRunCatching {
+                MediaKnowledgeStore.getInstance(appCtx).searchSimilarChunks(
+                    queryEmbedding = queryVec,
+                    candidateUris = if (isScopedWorkspace) candidateUris else null,
+                    minSimilarity = minSimilarity,
+                    limit = (maxChunks * 3).coerceAtLeast(10),
+                    maxChunksPerUri = MAX_CHUNKS_PER_URI,
+                    modelId = profile.knowledgeModelId
+                )
+            }.getOrDefault(emptyList())
+
+            for (chunkHit in chunkHits) {
+                val title = resolveTitleForUri(chunkHit.mediaUri, hitByUri)
+                val section = extractSectionLabel(chunkHit.chunkText, chunkHit.chunkIndex)
+                val pinBoost = if (chunkHit.mediaUri in pinnedUris) 0.08f else 0f
+                result.add(
+                    GroundedContextChunk(
+                        sourceUri = chunkHit.mediaUri,
+                        title = title,
+                        text = chunkHit.chunkText,
+                        score = chunkHit.similarity + pinBoost + lexicalBoost(chunkHit.chunkText),
+                        chunkIndex = chunkHit.chunkIndex,
+                        sectionLabel = section
+                    )
+                )
+                coveredUris.add(chunkHit.mediaUri)
+            }
+        }
+
+        for (hit in vaultHits) {
+            if (result.size >= maxChunks * 2) break
+            if (hit.uri in coveredUris) continue
+            val localPath = KnowledgeUri.extractLocalPath(hit.uri)
+            val richBody = readExcerptForQa(localPath, fallback = hit.snippet)
+            if (richBody.isBlank()) continue
+            result.add(
+                GroundedContextChunk(
+                    sourceUri = hit.uri,
+                    title = hit.title,
+                    text = richBody,
+                    score = hit.fusedScore + lexicalBoost(richBody),
+                    chunkIndex = 0,
+                    sectionLabel = extractSectionLabel(richBody, 0)
+                )
+            )
+            coveredUris.add(hit.uri)
+        }
+
+        for (uri in pinnedUris) {
+            if (result.size >= maxChunks * 2) break
+            if (uri in coveredUris) continue
+            val localPath = KnowledgeUri.extractLocalPath(uri)
+            val richBody = readExcerptForQa(localPath, fallback = "")
+            if (richBody.isBlank()) continue
+            result.add(
+                GroundedContextChunk(
+                    sourceUri = uri,
+                    title = resolveTitleForUri(uri, hitByUri),
+                    text = richBody,
+                    score = 0.24f + lexicalBoost(richBody),
+                    chunkIndex = 0,
+                    sectionLabel = extractSectionLabel(richBody, 0)
+                )
+            )
+            coveredUris.add(uri)
+        }
+
+        return result.sortedByDescending { it.score }.take(maxChunks)
+    }
+
+    internal fun extractSectionLabel(chunkText: String, chunkIndex: Int): String? {
+        PAGE_MARKER_REGEX.find(chunkText)?.let { match ->
+            return "Page ${match.groupValues[1]}"
+        }
+        HEADING_REGEX.find(chunkText)?.let { match ->
+            val heading = match.groupValues[1].trim()
+            if (heading.isNotEmpty()) return heading.take(24)
+        }
+        return if (chunkIndex > 0) "Part ${chunkIndex + 1}" else null
+    }
+
+    private fun resolveTitleForUri(
+        uri: String,
+        hitByUri: Map<String, UnifiedKnowledgeHit>
+    ): String {
+        hitByUri[uri]?.title?.takeIf { it.isNotBlank() }?.let { return it }
+        val localPath = KnowledgeUri.extractLocalPath(uri)
+        if (!localPath.isNullOrBlank()) {
+            return File(localPath).name.ifBlank { uri }
+        }
+        return uri
+    }
+
+    private fun readExcerptForQa(localPath: String?, fallback: String): String {
+        if (localPath.isNullOrBlank()) return fallback
+        val file = File(localPath)
+        if (!file.exists() || !file.isFile || !file.canRead()) return fallback
+        val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
+        if (ext !in setOf("md", "markdown", "txt", "json", "csv", "tsv", "log", "org", "html", "htm", "xhtml", "xml", "yaml", "yml", "toml", "ini", "conf", "srt", "vtt", "tex", "bib", "ics", "vcf", "kt", "java", "py", "js", "ts", "tsx", "c", "cpp", "h", "rs", "go", "sql", "sh")) return fallback
+        return runCatching {
+            val raw = file.readText(Charsets.UTF_8)
+            val cleaned = if (ext == "md" || ext == "markdown") {
+                KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, file.nameWithoutExtension).body
+            } else {
+                raw
+            }
+            cleaned.trim().take(MAX_FILE_READ_CHARS).ifBlank { fallback }
+        }.getOrDefault(fallback)
+    }
+}

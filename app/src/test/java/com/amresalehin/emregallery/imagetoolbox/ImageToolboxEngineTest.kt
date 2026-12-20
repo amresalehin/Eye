@@ -285,4 +285,115 @@ class ImageToolboxEngineTest {
         decoded.recycle()
         src.recycle()
     }
+
+    @Test
+    fun autoTrimSolidBorders_removesUniformPadding() {
+        val padded = Bitmap.createBitmap(100, 80, Bitmap.Config.ARGB_8888)
+        padded.eraseColor(Color.WHITE)
+        for (y in 20 until 60) {
+            for (x in 15 until 85) {
+                padded.setPixel(x, y, Color.BLUE)
+            }
+        }
+        val trimmed = ImageToolboxEngine.autoTrimSolidBorders(padded)
+        assertEquals(70, trimmed.width)
+        assertEquals(40, trimmed.height)
+        trimmed.recycle()
+        padded.recycle()
+    }
+
+    @Test
+    fun applyTransform_circleAndSquircleShapesMaskCornersTransparent() {
+        val src = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888)
+        src.eraseColor(Color.RED)
+        for (shape in listOf(CropShape.CIRCLE, CropShape.SQUIRCLE, CropShape.ROUNDED)) {
+            val out = ImageToolboxEngine.applyTransform(src, TransformState(cropShape = shape))
+            assertEquals(0, Color.alpha(out.getPixel(0, 0)))
+            assertEquals(255, Color.alpha(out.getPixel(40, 40)))
+            out.recycle()
+        }
+        src.recycle()
+    }
+
+    @Test
+    fun applyAdjustmentsAndFilter_fadeLiftsBlackPoint() {
+        val black = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        black.eraseColor(Color.BLACK)
+        val out = ImageToolboxEngine.applyAdjustmentsAndFilter(
+            black,
+            ImageAdjustments(fade = 0.8f, shadows = 0.4f, highlights = -0.2f)
+        )
+        val px = out.getPixel(16, 16)
+        assertTrue(Color.red(px) >= 25 && Color.green(px) >= 25 && Color.blue(px) >= 25)
+        out.recycle()
+        black.recycle()
+    }
+
+    @Test
+    fun applyMarkupStrokes_blurBrushAndEraserRestoreOriginalPixels() {
+        val src = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888)
+        src.eraseColor(Color.BLUE)
+        val strokes = listOf(
+            MarkupStroke(
+                tool = MarkupToolType.PEN,
+                points = listOf(NormalizedPoint(0.2f, 0.5f), NormalizedPoint(0.8f, 0.5f)),
+                colorArgb = Color.RED,
+                widthFraction = 0.1f
+            ),
+            MarkupStroke(
+                tool = MarkupToolType.ERASER,
+                points = listOf(NormalizedPoint(0.5f, 0.5f)),
+                colorArgb = Color.TRANSPARENT,
+                widthFraction = 0.15f
+            ),
+            MarkupStroke(
+                tool = MarkupToolType.BLUR_BRUSH,
+                points = listOf(NormalizedPoint(0.2f, 0.2f), NormalizedPoint(0.3f, 0.2f)),
+                colorArgb = Color.WHITE,
+                widthFraction = 0.1f
+            )
+        )
+        val out = ImageToolboxEngine.applyMarkupStrokes(src, strokes)
+        val centerPx = out.getPixel(40, 40)
+        assertEquals(Color.BLUE, centerPx)
+        out.recycle()
+        src.recycle()
+    }
+
+    @Test
+    fun applyWatermark_supportsImageLogoOverlay() {
+        val src = Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888)
+        src.eraseColor(Color.BLACK)
+        val logo = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
+        logo.eraseColor(Color.GREEN)
+        val out = ImageToolboxEngine.applyWatermark(
+            source = src,
+            options = WatermarkOptions(
+                text = "",
+                imageUri = "content://logo",
+                anchor = WatermarkAnchor.CENTER,
+                opacity = 1f,
+                imageScaleRatio = 0.3f
+            ),
+            watermarkBitmap = logo
+        )
+        val centerPx = out.getPixel(60, 60)
+        assertTrue(Color.green(centerPx) >= 240)
+        out.recycle()
+        logo.recycle()
+        src.recycle()
+    }
+
+    @Test
+    fun splitImageGrid_producesExactTileCountAndCoversFullBounds() {
+        val src = createTestBitmap(100, 75)
+        val tiles = ImageToolboxEngine.splitImageGrid(src, GridSplitOptions(rows = 2, cols = 3))
+        assertEquals(6, tiles.size)
+        val firstRowWidth = tiles[0].width + tiles[1].width + tiles[2].width
+        val firstColHeight = tiles[0].height + tiles[3].height
+        assertEquals(100, firstRowWidth)
+        assertEquals(75, firstColHeight)
+        tiles.forEach { it.recycle() }
+        src.recycle()
+    }
 }

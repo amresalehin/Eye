@@ -94,6 +94,25 @@ enum class ImageToolboxTool(
         category = ImageToolboxCategory.UTILITIES,
         supportsBatch = false,
         canRunWithoutImages = true
+    ),
+    IMAGE_SPLITTER(
+        title = "Grid Splitter",
+        shortTitle = "Split",
+        category = ImageToolboxCategory.TRANSFORM,
+        supportsBatch = false
+    ),
+    PDF_TO_IMAGES(
+        title = "PDF to Images",
+        shortTitle = "PDF→Img",
+        category = ImageToolboxCategory.UTILITIES,
+        supportsBatch = false,
+        canRunWithoutImages = true
+    ),
+    ZIP_EXPORT(
+        title = "Batch ZIP",
+        shortTitle = "ZIP",
+        category = ImageToolboxCategory.UTILITIES,
+        supportsBatch = true
     )
 }
 
@@ -196,6 +215,13 @@ data class NormalizedCropRect(
     }
 }
 
+enum class CropShape(val label: String) {
+    RECTANGLE("Rect"),
+    ROUNDED("Rounded"),
+    CIRCLE("Circle"),
+    SQUIRCLE("Squircle")
+}
+
 @Immutable
 data class TransformState(
     val cropRect: NormalizedCropRect = NormalizedCropRect.FULL,
@@ -203,14 +229,19 @@ data class TransformState(
     val rotationDegrees: Int = 0,
     val straightenDegrees: Float = 0f,
     val flipHorizontal: Boolean = false,
-    val flipVertical: Boolean = false
+    val flipVertical: Boolean = false,
+    val cropShape: CropShape = CropShape.RECTANGLE,
+    val shapeCornerRadiusFraction: Float = 0.14f,
+    val autoTrimBorders: Boolean = false
 ) {
     val isIdentity: Boolean
         get() = cropRect.isFull &&
             rotationDegrees % 360 == 0 &&
             kotlin.math.abs(straightenDegrees) < 0.05f &&
             !flipHorizontal &&
-            !flipVertical
+            !flipVertical &&
+            cropShape == CropShape.RECTANGLE &&
+            !autoTrimBorders
 }
 
 enum class ImageFilterPreset(val label: String) {
@@ -249,6 +280,9 @@ data class ImageAdjustments(
     val exposure: Float = 0f,         // -2f..+2f EV stops
     val warmth: Float = 0f,           // -1f..+1f
     val tint: Float = 0f,             // -1f..+1f
+    val highlights: Float = 0f,       // -1f..+1f
+    val shadows: Float = 0f,          // -1f..+1f
+    val fade: Float = 0f,             // 0f..1f
     val vignette: Float = 0f,         // 0f..1f
     val blurRadius: Int = 0,          // 0..24
     val sharpen: Float = 0f,          // 0f..1f
@@ -263,6 +297,9 @@ data class ImageAdjustments(
             kotlin.math.abs(exposure) < 0.005f &&
             kotlin.math.abs(warmth) < 0.005f &&
             kotlin.math.abs(tint) < 0.005f &&
+            kotlin.math.abs(highlights) < 0.005f &&
+            kotlin.math.abs(shadows) < 0.005f &&
+            fade < 0.005f &&
             vignette < 0.005f &&
             blurRadius <= 0 &&
             sharpen < 0.005f &&
@@ -313,9 +350,11 @@ data class WatermarkOptions(
     val anchor: WatermarkAnchor = WatermarkAnchor.BOTTOM_RIGHT,
     val tiled: Boolean = false,
     val darkInk: Boolean = false,
-    val withPillBackdrop: Boolean = true
+    val withPillBackdrop: Boolean = true,
+    val imageUri: String? = null,
+    val imageScaleRatio: Float = 0.22f
 ) {
-    val isActive: Boolean get() = text.isNotBlank()
+    val isActive: Boolean get() = text.isNotBlank() || !imageUri.isNullOrBlank()
 }
 
 enum class MarkupToolType(val label: String) {
@@ -325,7 +364,9 @@ enum class MarkupToolType(val label: String) {
     ARROW("Arrow"),
     RECTANGLE("Rect"),
     OVAL("Oval"),
-    PIXELATE_BRUSH("Redact")
+    PIXELATE_BRUSH("Redact"),
+    BLUR_BRUSH("Blur"),
+    ERASER("Eraser")
 }
 
 @Immutable
@@ -362,6 +403,19 @@ enum class PdfPageSizing(val label: String) {
     A4("A4"),
     LETTER("Letter")
 }
+
+@Immutable
+data class GridSplitOptions(
+    val rows: Int = 3,
+    val cols: Int = 3
+)
+
+@Immutable
+data class PdfExtractOptions(
+    val scaleFactor: Float = 2f,
+    val format: OutputImageFormat = OutputImageFormat.PNG,
+    val quality: Int = 92
+)
 
 @Immutable
 data class PaletteColorSwatch(

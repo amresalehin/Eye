@@ -642,12 +642,15 @@ internal fun InteractiveMarkupCanvas(
                 val pxWidth = (stroke.widthFraction * minDim).coerceAtLeast(3f)
                 val drawColor = when (stroke.tool) {
                     MarkupToolType.PIXELATE_BRUSH -> Color.White.copy(alpha = 0.65f)
+                    MarkupToolType.BLUR_BRUSH -> Color(0xFF7DD3FC).copy(alpha = 0.55f)
+                    MarkupToolType.ERASER -> Color(0xFFFCA5A5).copy(alpha = 0.65f)
                     MarkupToolType.HIGHLIGHTER -> Color(stroke.colorArgb).copy(alpha = 0.42f)
                     else -> Color(stroke.colorArgb)
                 }
                 val strokeWidthPx = when (stroke.tool) {
                     MarkupToolType.HIGHLIGHTER -> pxWidth * 2.2f
-                    MarkupToolType.PIXELATE_BRUSH -> pxWidth * 1.8f
+                    MarkupToolType.PIXELATE_BRUSH, MarkupToolType.BLUR_BRUSH -> pxWidth * 1.8f
+                    MarkupToolType.ERASER -> pxWidth * 1.6f
                     else -> pxWidth
                 }
                 val strokeStyle = Stroke(
@@ -656,7 +659,7 @@ internal fun InteractiveMarkupCanvas(
                     join = StrokeJoin.Round
                 )
                 when (stroke.tool) {
-                    MarkupToolType.PEN, MarkupToolType.HIGHLIGHTER, MarkupToolType.PIXELATE_BRUSH -> {
+                    MarkupToolType.PEN, MarkupToolType.HIGHLIGHTER, MarkupToolType.PIXELATE_BRUSH, MarkupToolType.BLUR_BRUSH, MarkupToolType.ERASER -> {
                         val first = stroke.points.first()
                         if (stroke.points.size == 1) {
                             drawCircle(
@@ -874,6 +877,63 @@ internal fun EyedropperPreview(
                 drawCircle(Color.Black, radius = 11.dp.toPx(), center = center, style = Stroke(1.5.dp.toPx()))
             }
         }
+        }
+    }
+}
+
+/**
+ * Live grid-slice preview overlay for Grid Splitter tool.
+ */
+@Composable
+internal fun GridSplitPreview(
+    bitmap: Bitmap,
+    rows: Int,
+    cols: Int,
+    modifier: Modifier = Modifier
+) {
+    val img = remember(bitmap) { bitmap.asImageBitmap() }
+    val aspect = remember(bitmap) {
+        (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.15f, 6.5f)
+    }
+    val safeRows = rows.coerceIn(1, 6)
+    val safeCols = cols.coerceIn(1, 6)
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        val containerAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else aspect
+        val fitModifier = if (aspect >= containerAspect) {
+            Modifier.fillMaxWidth().aspectRatio(aspect, matchHeightConstraintsFirst = false)
+        } else {
+            Modifier.fillMaxHeight().aspectRatio(aspect, matchHeightConstraintsFirst = true)
+        }
+        Box(modifier = fitModifier) {
+            Image(
+                bitmap = img,
+                contentDescription = "Grid split preview",
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.fillMaxSize()
+            )
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokePx = 1.8.dp.toPx()
+                val shadowPx = 3.2.dp.toPx()
+                for (c in 1 until safeCols) {
+                    val x = size.width * (c.toFloat() / safeCols.toFloat())
+                    drawLine(Color.Black.copy(alpha = 0.55f), Offset(x, 0f), Offset(x, size.height), strokeWidth = shadowPx)
+                    drawLine(Color.White.copy(alpha = 0.92f), Offset(x, 0f), Offset(x, size.height), strokeWidth = strokePx)
+                }
+                for (r in 1 until safeRows) {
+                    val y = size.height * (r.toFloat() / safeRows.toFloat())
+                    drawLine(Color.Black.copy(alpha = 0.55f), Offset(0f, y), Offset(size.width, y), strokeWidth = shadowPx)
+                    drawLine(Color.White.copy(alpha = 0.92f), Offset(0f, y), Offset(size.width, y), strokeWidth = strokePx)
+                }
+                drawRect(
+                    color = Color.White.copy(alpha = 0.85f),
+                    topLeft = Offset.Zero,
+                    size = size,
+                    style = Stroke(width = strokePx)
+                )
+            }
         }
     }
 }

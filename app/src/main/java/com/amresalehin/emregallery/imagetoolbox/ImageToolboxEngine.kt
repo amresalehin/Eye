@@ -11,12 +11,15 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -37,6 +40,8 @@ import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -236,7 +241,8 @@ object ImageToolboxEngine {
 
     fun renderStudioSnapshot(
         source: Bitmap,
-        snapshot: StudioEditSnapshot
+        snapshot: StudioEditSnapshot,
+        watermarkBitmap: Bitmap? = null
     ): Bitmap {
         var current = source
         var ownsCurrent = false
@@ -263,7 +269,7 @@ object ImageToolboxEngine {
         }
 
         if (snapshot.watermark.isActive) {
-            val next = applyWatermark(current, snapshot.watermark)
+            val next = applyWatermark(current, snapshot.watermark, watermarkBitmap)
             if (ownsCurrent && next !== current) current.recycle()
             current = next
             ownsCurrent = true
@@ -276,58 +282,199 @@ object ImageToolboxEngine {
     // Crop, Rotate, Straighten & Flip
     // -------------------------------------------------------------------------
 
+    fun autoTrimSolidBorders(source: Bitmap, tolerance: Int = 18): Bitmap {
+        val soft = ensureSoftware(source)
+        try {
+            val w = soft.width
+            val h = soft.height
+            if (w <= 4 || h <= 4) return soft.copy(Bitmap.Config.ARGB_8888, false)
+            val pixels = IntArray(w * h)
+            soft.getPixels(pixels, 0, w, 0, 0, w, h)
+
+            val bg = pixels[0]
+            val bgA = (bg ushr 24) and 0xFF
+            val bgR = (bg ushr 16) and 0xFF
+            val bgG = (bg ushr 8) and 0xFF
+            val bgB = bg and 0xFF
+
+            fun isBg(c: Int): Boolean {
+                val a = (c ushr 24) and 0xFF
+                if (bgA < 16 && a < 16) return true
+                return abs(a - bgA) <= tolerance &&
+                    abs(((c ushr 16) and 0xFF) - bgR) <= tolerance &&
+                    abs(((c ushr 8) and 0xFF) - bgG) <= tolerance &&
+                    abs((c and 0xFF) - bgB) <= tolerance
+            }
+
+            var top = 0
+            while (top < h) {
+                var rowHasContent = false
+                val rowOff = top * w
+                for (x in 0 until w) {
+                    if (!isBg(pixels[rowOff + x])) { rowHasContent = true; break }
+                }
+                if (rowHasContent) break
+                top++
+            }
+            if (top >= h) return soft.copy(Bitmap.Config.ARGB_8888, false)
+
+            var bottom = h - 1
+            while (bottom > top) {
+                var rowHasContent = false
+                val rowOff = bottom * w
+                for (x in 0 until w) {
+                    if (!isBg(pixels[rowOff + x])) { rowHasContent = true; break }
+                }
+                if (rowHasContent) break
+                bottom--
+            }
+
+            var left = 0
+            while (left < w) {
+                var colHasContent = false
+                for (y in top..bottom) {
+                    if (!isBg(pixels[y * w + left])) { colHasContent = true; break }
+                }
+                if (colHasContent) break
+                left++
+            }
+
+            var right = w - 1
+            while (right > left) {
+                var colHasContent = false
+                for (y in top..bottom) {
+                    if (!isBg(pixels[y * w + right])) { colHasContent = true; break }
+                }
+                if (colHasContent) break
+                right--
+            }
+
+            val trimW = (right - left + 1).coerceAtLeast(1)
+            val trimH = (bottom - top + 1).coerceAtLeast(1)
+            if (left == 0 && top == 0 && trimW == w && trimH == h) {
+                return soft.copy(Bitmap.Config.ARGB_8888, false)
+            }
+            return Bitmap.createBitmap(soft, left, top, trimW, trimH)
+        } finally {
+            if (soft !== source) soft.recycle()
+        }
+    }
+
+    fun applyCropShapeMask(
+        source: Bitmap,
+        shape: CropShape,
+        cornerRadiusFraction: Float = 0.14f
+    ): Bitmap {
+        if (shape == CropShape.RECTANGLE) {
+            return source.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        val soft = ensureSoftware(source)
+        try {
+            val w = soft.width
+            val h = soft.height
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+            val maskPath = Path().apply {
+                when (shape) {
+                    CropShape.RECTANGLE -> addRect(rect, Path.Direction.CW)
+                    CropShape.ROUNDED -> {
+                        val r = min(w, h) * cornerRadiusFraction.coerceIn(0.02f, 0.5f)
+                        addRoundRect(rect, r, r, Path.Direction.CW)
+                    }
+                    CropShape.CIRCLE -> {
+                        addOval(rect, Path.Direction.CW)
+                    }
+                    CropShape.SQUIRCLE -> {
+                        val fw = w.toFloat()
+                        val fh = h.toFloat()
+                        val cx = fw * 0.5f
+                        val cy = fh * 0.5f
+                        val k = 0.08f
+                        moveTo(cx, 0f)
+                        cubicTo(fw * (1f - k), 0f, fw, fh * k, fw, cy)
+                        cubicTo(fw, fh * (1f - k), fw * (1f - k), fh, cx, fh)
+                        cubicTo(fw * k, fh, 0f, fh * (1f - k), 0f, cy)
+                        cubicTo(0f, fh * k, fw * k, 0f, cx, 0f)
+                        close()
+                    }
+                }
+            }
+            val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+            canvas.drawPath(maskPath, maskPaint)
+            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            }
+            canvas.drawBitmap(soft, 0f, 0f, imgPaint)
+            return out
+        } finally {
+            if (soft !== source) soft.recycle()
+        }
+    }
+
     fun applyTransform(source: Bitmap, transform: TransformState): Bitmap {
         if (transform.isIdentity) {
             return source.copy(Bitmap.Config.ARGB_8888, false)
         }
+        val base = if (transform.autoTrimBorders) autoTrimSolidBorders(source) else source
         val crop = transform.cropRect.clamped()
-        val cropLeft = (crop.left * source.width).roundToInt().coerceIn(0, source.width - 1)
-        val cropTop = (crop.top * source.height).roundToInt().coerceIn(0, source.height - 1)
-        val cropRight = (crop.right * source.width).roundToInt().coerceIn(cropLeft + 1, source.width)
-        val cropBottom = (crop.bottom * source.height).roundToInt().coerceIn(cropTop + 1, source.height)
+        val cropLeft = (crop.left * base.width).roundToInt().coerceIn(0, base.width - 1)
+        val cropTop = (crop.top * base.height).roundToInt().coerceIn(0, base.height - 1)
+        val cropRight = (crop.right * base.width).roundToInt().coerceIn(cropLeft + 1, base.width)
+        val cropBottom = (crop.bottom * base.height).roundToInt().coerceIn(cropTop + 1, base.height)
 
         val cropped = if (crop.isFull) {
-            source
+            base
         } else {
             Bitmap.createBitmap(
-                source,
+                base,
                 cropLeft,
                 cropTop,
                 (cropRight - cropLeft).coerceAtLeast(1),
                 (cropBottom - cropTop).coerceAtLeast(1)
-            )
+            ).also {
+                if (base !== source) base.recycle()
+            }
         }
 
         val totalRotation = ((transform.rotationDegrees % 360) + 360) % 360
         val hasAngle = totalRotation != 0 || abs(transform.straightenDegrees) >= 0.05f
         val hasFlip = transform.flipHorizontal || transform.flipVertical
 
-        if (!hasAngle && !hasFlip) {
-            return if (cropped === source) source.copy(Bitmap.Config.ARGB_8888, false) else cropped
+        val rotatedOrFlipped = if (!hasAngle && !hasFlip) {
+            if (cropped === source) source.copy(Bitmap.Config.ARGB_8888, false) else cropped
+        } else {
+            val matrix = Matrix().apply {
+                if (hasAngle) {
+                    postRotate(totalRotation.toFloat() + transform.straightenDegrees)
+                }
+                if (hasFlip) {
+                    postScale(
+                        if (transform.flipHorizontal) -1f else 1f,
+                        if (transform.flipVertical) -1f else 1f
+                    )
+                }
+            }
+            Bitmap.createBitmap(
+                cropped,
+                0,
+                0,
+                cropped.width,
+                cropped.height,
+                matrix,
+                true
+            ).also {
+                if (cropped !== source) cropped.recycle()
+            }
         }
 
-        val matrix = Matrix().apply {
-            if (hasAngle) {
-                postRotate(totalRotation.toFloat() + transform.straightenDegrees)
+        return if (transform.cropShape != CropShape.RECTANGLE) {
+            applyCropShapeMask(rotatedOrFlipped, transform.cropShape, transform.shapeCornerRadiusFraction).also {
+                if (rotatedOrFlipped !== source) rotatedOrFlipped.recycle()
             }
-            if (hasFlip) {
-                postScale(
-                    if (transform.flipHorizontal) -1f else 1f,
-                    if (transform.flipVertical) -1f else 1f
-                )
-            }
+        } else {
+            rotatedOrFlipped
         }
-        val transformed = Bitmap.createBitmap(
-            cropped,
-            0,
-            0,
-            cropped.width,
-            cropped.height,
-            matrix,
-            true
-        )
-        if (cropped !== source) cropped.recycle()
-        return transformed
     }
 
     // -------------------------------------------------------------------------
@@ -591,6 +738,10 @@ object ImageToolboxEngine {
         val w = output.width
         val h = output.height
 
+        if (abs(adjustments.highlights) >= 0.005f || abs(adjustments.shadows) >= 0.005f || adjustments.fade >= 0.005f) {
+            applyToneCurveInPlace(output, adjustments.highlights, adjustments.shadows, adjustments.fade)
+        }
+
         // Pixel-level preset passes
         when (adjustments.preset) {
             ImageFilterPreset.SOLARIZE -> applySolarizeInPlace(output)
@@ -642,7 +793,7 @@ object ImageToolboxEngine {
             if (adjustments.preset == ImageFilterPreset.VIGNETTE) 0.65f else 0f
         )
         if (effectiveVignette >= 0.01f) {
-            drawVignette(canvas, w, h, effectiveVignette.coerceIn(0f, 1f))
+            drawVignette(Canvas(output), w, h, effectiveVignette.coerceIn(0f, 1f))
         }
 
         return output
@@ -664,6 +815,39 @@ object ImageToolboxEngine {
         )
         val vignettePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = gradient }
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), vignettePaint)
+    }
+
+    private fun applyToneCurveInPlace(
+        bitmap: Bitmap,
+        highlights: Float,
+        shadows: Float,
+        fade: Float
+    ) {
+        val hi = highlights.coerceIn(-1f, 1f)
+        val sh = shadows.coerceIn(-1f, 1f)
+        val fd = fade.coerceIn(0f, 1f)
+        val lut = IntArray(256)
+        val blackLift = fd * 46f
+        for (i in 0..255) {
+            val t = i / 255f
+            val shadowDelta = sh * 0.42f * (1f - t) * (1f - t) * t * 4f
+            val highlightDelta = hi * 0.42f * t * t * (1f - t) * 4f
+            val curved = ((t + shadowDelta + highlightDelta).coerceIn(0f, 1f)) * (255f - blackLift) + blackLift
+            lut[i] = curved.roundToInt().coerceIn(0, 255)
+        }
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val a = c ushr 24
+            val r = lut[(c ushr 16) and 0xFF]
+            val g = lut[(c ushr 8) and 0xFF]
+            val b = lut[c and 0xFF]
+            pixels[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
     }
 
     private fun applySolarizeInPlace(bitmap: Bitmap) {
@@ -875,8 +1059,13 @@ object ImageToolboxEngine {
     // -------------------------------------------------------------------------
 
     fun applyMarkupStrokes(source: Bitmap, strokes: List<MarkupStroke>): Bitmap {
-        val output = source.copy(Bitmap.Config.ARGB_8888, true)
-        if (strokes.isEmpty()) return output
+        val softSource = ensureSoftware(source)
+        val output = softSource.copy(Bitmap.Config.ARGB_8888, true)
+        if (strokes.isEmpty()) {
+            if (softSource !== source) softSource.recycle()
+            return output
+        }
+        var originalPixels: IntArray? = null
         val canvas = Canvas(output)
         val w = output.width.toFloat()
         val h = output.height.toFloat()
@@ -908,6 +1097,69 @@ object ImageToolboxEngine {
                             val cx = (x0 + (x1 - x0) * t).roundToInt()
                             val cy = (y0 + (y1 - y0) * t).roundToInt()
                             pixelateRegion(output, cx - radius, cy - radius, cx + radius, cy + radius, block)
+                        }
+                    }
+                }
+                continue
+            }
+
+            if (stroke.tool == MarkupToolType.BLUR_BRUSH) {
+                val radius = (strokePx * 1.8f).roundToInt().coerceAtLeast(8)
+                val blurRad = (radius / 3).coerceIn(3, 14)
+                val step = (radius * 0.5f).coerceAtLeast(4f)
+                val pts = stroke.points
+                if (pts.size == 1) {
+                    val cx = (pts[0].x * w).roundToInt()
+                    val cy = (pts[0].y * h).roundToInt()
+                    blurRegion(output, cx - radius, cy - radius, cx + radius, cy + radius, blurRad)
+                } else {
+                    for (i in 0 until pts.lastIndex) {
+                        val x0 = pts[i].x * w
+                        val y0 = pts[i].y * h
+                        val x1 = pts[i + 1].x * w
+                        val y1 = pts[i + 1].y * h
+                        val dist = hypot((x1 - x0).toDouble(), (y1 - y0).toDouble()).toFloat()
+                        val steps = max(1, (dist / step).roundToInt())
+                        for (s in 0..steps) {
+                            val t = s.toFloat() / steps.toFloat()
+                            val cx = (x0 + (x1 - x0) * t).roundToInt()
+                            val cy = (y0 + (y1 - y0) * t).roundToInt()
+                            blurRegion(output, cx - radius, cy - radius, cx + radius, cy + radius, blurRad)
+                        }
+                    }
+                }
+                continue
+            }
+
+            if (stroke.tool == MarkupToolType.ERASER) {
+                if (originalPixels == null) {
+                    originalPixels = IntArray(softSource.width * softSource.height).also {
+                        softSource.getPixels(it, 0, softSource.width, 0, 0, softSource.width, softSource.height)
+                    }
+                }
+                val radius = (strokePx * 1.6f).roundToInt().coerceAtLeast(6)
+                val step = (radius * 0.4f).coerceAtLeast(3f)
+                val pts = stroke.points
+                val orig = originalPixels!!
+                if (pts.size == 1) {
+                    eraseCircleFromSource(output, orig, (pts[0].x * w).roundToInt(), (pts[0].y * h).roundToInt(), radius)
+                } else {
+                    for (i in 0 until pts.lastIndex) {
+                        val x0 = pts[i].x * w
+                        val y0 = pts[i].y * h
+                        val x1 = pts[i + 1].x * w
+                        val y1 = pts[i + 1].y * h
+                        val dist = hypot((x1 - x0).toDouble(), (y1 - y0).toDouble()).toFloat()
+                        val steps = max(1, (dist / step).roundToInt())
+                        for (s in 0..steps) {
+                            val t = s.toFloat() / steps.toFloat()
+                            eraseCircleFromSource(
+                                output,
+                                orig,
+                                (x0 + (x1 - x0) * t).roundToInt(),
+                                (y0 + (y1 - y0) * t).roundToInt(),
+                                radius
+                            )
                         }
                     }
                 }
@@ -991,10 +1243,71 @@ object ImageToolboxEngine {
                     )
                     canvas.drawOval(rect, paint)
                 }
-                MarkupToolType.PIXELATE_BRUSH -> Unit
+                MarkupToolType.PIXELATE_BRUSH,
+                MarkupToolType.BLUR_BRUSH,
+                MarkupToolType.ERASER -> Unit
             }
         }
+        if (softSource !== source) softSource.recycle()
         return output
+    }
+
+    private fun blurRegion(
+        bitmap: Bitmap,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+        radius: Int
+    ) {
+        val l = left.coerceIn(0, bitmap.width - 1)
+        val t = top.coerceIn(0, bitmap.height - 1)
+        val r = right.coerceIn(l + 1, bitmap.width)
+        val b = bottom.coerceIn(t + 1, bitmap.height)
+        val rw = r - l
+        val rh = b - t
+        val sub = Bitmap.createBitmap(bitmap, l, t, rw, rh)
+        try {
+            applyFastBoxBlurInPlace(sub, radius.coerceIn(1, 16))
+            val pixels = IntArray(rw * rh)
+            sub.getPixels(pixels, 0, rw, 0, 0, rw, rh)
+            bitmap.setPixels(pixels, 0, rw, l, t, rw, rh)
+        } finally {
+            sub.recycle()
+        }
+    }
+
+    private fun eraseCircleFromSource(
+        target: Bitmap,
+        sourcePixels: IntArray,
+        cx: Int,
+        cy: Int,
+        radius: Int
+    ) {
+        val w = target.width
+        val h = target.height
+        val l = (cx - radius).coerceIn(0, w - 1)
+        val t = (cy - radius).coerceIn(0, h - 1)
+        val r = (cx + radius).coerceIn(l + 1, w)
+        val b = (cy + radius).coerceIn(t + 1, h)
+        val rw = r - l
+        val rh = b - t
+        val pixels = IntArray(rw * rh)
+        target.getPixels(pixels, 0, rw, l, t, rw, rh)
+        val rSq = radius * radius
+        for (yy in 0 until rh) {
+            val dy = (t + yy) - cy
+            val dySq = dy * dy
+            val rowTarget = yy * rw
+            val rowSrc = (t + yy) * w + l
+            for (xx in 0 until rw) {
+                val dx = (l + xx) - cx
+                if (dx * dx + dySq <= rSq) {
+                    pixels[rowTarget + xx] = sourcePixels[rowSrc + xx]
+                }
+            }
+        }
+        target.setPixels(pixels, 0, rw, l, t, rw, rh)
     }
 
     private fun pixelateRegion(
@@ -1060,15 +1373,81 @@ object ImageToolboxEngine {
     // Watermark
     // -------------------------------------------------------------------------
 
-    fun applyWatermark(source: Bitmap, options: WatermarkOptions): Bitmap {
+    fun applyWatermark(
+        source: Bitmap,
+        options: WatermarkOptions,
+        watermarkBitmap: Bitmap? = null
+    ): Bitmap {
         val output = source.copy(Bitmap.Config.ARGB_8888, true)
         if (!options.isActive) return output
         val canvas = Canvas(output)
         val w = output.width.toFloat()
         val h = output.height.toFloat()
         val minDim = min(w, h).coerceAtLeast(1f)
-        val textSizePx = (minDim * options.fontSizeRatio.coerceIn(0.015f, 0.18f)).coerceAtLeast(14f)
         val alphaInt = (options.opacity.coerceIn(0.05f, 1f) * 255f).roundToInt()
+
+        // 1. Optional Logo / Image Watermark Overlay
+        if (watermarkBitmap != null && !watermarkBitmap.isRecycled) {
+            val softLogo = ensureSoftware(watermarkBitmap)
+            try {
+                val targetMax = (minDim * options.imageScaleRatio.coerceIn(0.06f, 0.65f)).coerceAtLeast(24f)
+                val logoScale = targetMax / max(softLogo.width, softLogo.height).coerceAtLeast(1).toFloat()
+                val logoW = (softLogo.width * logoScale).coerceAtLeast(8f)
+                val logoH = (softLogo.height * logoScale).coerceAtLeast(8f)
+                val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    alpha = alphaInt
+                }
+                if (options.tiled) {
+                    val stepX = (logoW * 2.2f).coerceAtLeast(minDim * 0.28f)
+                    val stepY = (logoH * 2.2f).coerceAtLeast(minDim * 0.24f)
+                    var y = -h * 0.2f
+                    var rowIdx = 0
+                    while (y < h * 1.2f) {
+                        var x = -w * 0.2f + if (rowIdx % 2 == 1) stepX * 0.5f else 0f
+                        while (x < w * 1.2f) {
+                            canvas.save()
+                            canvas.rotate(options.rotationDegrees, x, y)
+                            canvas.drawBitmap(
+                                softLogo,
+                                null,
+                                RectF(x - logoW * 0.5f, y - logoH * 0.5f, x + logoW * 0.5f, y + logoH * 0.5f),
+                                logoPaint
+                            )
+                            canvas.restore()
+                            x += stepX
+                        }
+                        y += stepY
+                        rowIdx++
+                    }
+                } else {
+                    val margin = minDim * 0.045f
+                    val cx = when (options.anchor) {
+                        WatermarkAnchor.TOP_LEFT, WatermarkAnchor.CENTER_LEFT, WatermarkAnchor.BOTTOM_LEFT -> margin + logoW * 0.5f
+                        WatermarkAnchor.TOP_CENTER, WatermarkAnchor.CENTER, WatermarkAnchor.BOTTOM_CENTER -> w * 0.5f
+                        WatermarkAnchor.TOP_RIGHT, WatermarkAnchor.CENTER_RIGHT, WatermarkAnchor.BOTTOM_RIGHT -> w - margin - logoW * 0.5f
+                    }
+                    val cy = when (options.anchor) {
+                        WatermarkAnchor.TOP_LEFT, WatermarkAnchor.TOP_CENTER, WatermarkAnchor.TOP_RIGHT -> margin + logoH * 0.5f
+                        WatermarkAnchor.CENTER_LEFT, WatermarkAnchor.CENTER, WatermarkAnchor.CENTER_RIGHT -> h * 0.5f
+                        WatermarkAnchor.BOTTOM_LEFT, WatermarkAnchor.BOTTOM_CENTER, WatermarkAnchor.BOTTOM_RIGHT -> h - margin - logoH * 0.5f
+                    }
+                    canvas.save()
+                    canvas.rotate(options.rotationDegrees, cx, cy)
+                    canvas.drawBitmap(
+                        softLogo,
+                        null,
+                        RectF(cx - logoW * 0.5f, cy - logoH * 0.5f, cx + logoW * 0.5f, cy + logoH * 0.5f),
+                        logoPaint
+                    )
+                    canvas.restore()
+                }
+            } finally {
+                if (softLogo !== watermarkBitmap) softLogo.recycle()
+            }
+        }
+
+        if (options.text.isBlank()) return output
+        val textSizePx = (minDim * options.fontSizeRatio.coerceIn(0.015f, 0.18f)).coerceAtLeast(14f)
 
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (options.darkInk) Color.BLACK else Color.WHITE
@@ -1851,7 +2230,10 @@ object ImageToolboxEngine {
         var lastMimeType = resizeOptions.format.mimeType
         var lastWidth = 0
         var lastHeight = 0
-
+        val watermarkLogo = snapshot.watermark.imageUri?.takeIf { it.isNotBlank() }?.let {
+            decodeBitmap(context, it, maxEdgePx = 1024)
+        }
+        try {
         items.forEachIndexed { idx, item ->
             coroutineContext.ensureActive()
             onProgress(BatchEditProgress(idx + 1, items.size, item.name))
@@ -1864,7 +2246,7 @@ object ImageToolboxEngine {
             var resized: Bitmap? = null
             try {
                 processed = if (snapshot.hasChanges) {
-                    renderStudioSnapshot(decoded, snapshot)
+                    renderStudioSnapshot(decoded, snapshot, watermarkLogo)
                 } else {
                     decoded
                 }
@@ -1884,7 +2266,16 @@ object ImageToolboxEngine {
                 } else {
                     null
                 }
-                val effectiveFormat = encodedResult?.format ?: resizeOptions.format
+                val preferredFormat = if (
+                    snapshot.transform.cropShape != CropShape.RECTANGLE &&
+                    resizeOptions.mode == ResizeMode.KEEP_SIZE &&
+                    resizeOptions.format == OutputImageFormat.JPEG
+                ) {
+                    OutputImageFormat.PNG
+                } else {
+                    resizeOptions.format
+                }
+                val effectiveFormat = encodedResult?.format ?: preferredFormat
                 val saveRes = saveBitmapToGallery(
                     context = context,
                     bitmap = resized,
@@ -1909,6 +2300,9 @@ object ImageToolboxEngine {
                 decoded.recycle()
             }
         }
+        } finally {
+            watermarkLogo?.recycle()
+        }
 
         if (savedUris.isEmpty()) {
             throw IOException("Could not decode any of the selected images.")
@@ -1924,6 +2318,317 @@ object ImageToolboxEngine {
             savedHeight = lastHeight,
             failedCount = failedCount
         )
+    }
+
+    // -------------------------------------------------------------------------
+    // Grid Splitter / Image Slicer
+    // -------------------------------------------------------------------------
+
+    fun splitImageGrid(source: Bitmap, options: GridSplitOptions): List<Bitmap> {
+        val soft = ensureSoftware(source)
+        val rows = options.rows.coerceIn(1, 6)
+        val cols = options.cols.coerceIn(1, 6)
+        val tiles = ArrayList<Bitmap>(rows * cols)
+        try {
+            val w = soft.width
+            val h = soft.height
+            for (r in 0 until rows) {
+                val top = (r * h) / rows
+                val bottom = ((r + 1) * h) / rows
+                val tileH = (bottom - top).coerceAtLeast(1)
+                for (c in 0 until cols) {
+                    val left = (c * w) / cols
+                    val right = ((c + 1) * w) / cols
+                    val tileW = (right - left).coerceAtLeast(1)
+                    tiles += Bitmap.createBitmap(soft, left, top, tileW, tileH)
+                }
+            }
+            return tiles
+        } finally {
+            if (soft !== source) soft.recycle()
+        }
+    }
+
+    suspend fun exportSplitGridToGallery(
+        context: Context,
+        item: MediaItem,
+        options: GridSplitOptions,
+        format: OutputImageFormat = OutputImageFormat.PNG,
+        quality: Int = 92,
+        onProgress: (BatchEditProgress) -> Unit = {}
+    ): ToolboxSaveResult = withContext(Dispatchers.IO) {
+        val decoded = decodeBitmap(context, item.uri, maxEdgePx = 4096)
+            ?: throw IOException("Could not decode image for grid splitting.")
+        val tiles = try {
+            splitImageGrid(decoded, options)
+        } finally {
+            decoded.recycle()
+        }
+        val savedUris = mutableListOf<String>()
+        val savedPaths = mutableListOf<String>()
+        var totalBytes = 0L
+        val cols = options.cols.coerceIn(1, 6)
+        try {
+            tiles.forEachIndexed { idx, tile ->
+                coroutineContext.ensureActive()
+                val row = idx / cols + 1
+                val col = idx % cols + 1
+                onProgress(BatchEditProgress(idx + 1, tiles.size, "Tile ${row}x${col}"))
+                val res = saveBitmapToGallery(
+                    context = context,
+                    bitmap = tile,
+                    baseName = item.name,
+                    format = format,
+                    quality = quality,
+                    preserveExif = false,
+                    suffix = "tile_r${row}c${col}"
+                )
+                savedUris += res.savedUris
+                savedPaths += res.savedPaths
+                totalBytes += res.totalOutputBytes
+            }
+        } finally {
+            tiles.forEach { if (!it.isRecycled) it.recycle() }
+        }
+        ToolboxSaveResult(
+            savedUris = savedUris,
+            savedPaths = savedPaths,
+            totalOutputBytes = totalBytes,
+            summary = "Split into ${savedUris.size} tiles (${formatByteCount(totalBytes)})",
+            savedMimeType = format.mimeType
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // PDF to Images Extractor (Android PdfRenderer)
+    // -------------------------------------------------------------------------
+
+    suspend fun renderPdfPreviewPage(
+        context: Context,
+        pdfUri: Uri,
+        pageIndex: Int = 0,
+        maxEdgePx: Int = 1080
+    ): Pair<Bitmap?, Int> = withContext(Dispatchers.IO) {
+        val pfd = context.contentResolver.openFileDescriptor(pdfUri, "r") ?: return@withContext (null to 0)
+        pfd.use { fd ->
+            PdfRenderer(fd).use { renderer ->
+                val count = renderer.pageCount
+                if (count <= 0) return@withContext (null to 0)
+                val safeIdx = pageIndex.coerceIn(0, count - 1)
+                renderer.openPage(safeIdx).use { page ->
+                    val scale = min(1.5f, maxEdgePx.toFloat() / max(page.width, page.height).coerceAtLeast(1).toFloat())
+                    val outW = (page.width * scale).roundToInt().coerceAtLeast(1)
+                    val outH = (page.height * scale).roundToInt().coerceAtLeast(1)
+                    val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(bmp)
+                    canvas.drawColor(Color.WHITE)
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bmp to count
+                }
+            }
+        }
+    }
+
+    suspend fun extractPdfPagesToGallery(
+        context: Context,
+        pdfUri: Uri,
+        baseName: String = "pdf_page",
+        options: PdfExtractOptions = PdfExtractOptions(),
+        onProgress: (BatchEditProgress) -> Unit = {}
+    ): ToolboxSaveResult = withContext(Dispatchers.IO) {
+        val pfd = context.contentResolver.openFileDescriptor(pdfUri, "r")
+            ?: throw IOException("Could not open selected PDF file.")
+        val savedUris = mutableListOf<String>()
+        val savedPaths = mutableListOf<String>()
+        var totalBytes = 0L
+        var lastW = 0
+        var lastH = 0
+        pfd.use { fd ->
+            PdfRenderer(fd).use { renderer ->
+                val count = renderer.pageCount
+                if (count <= 0) throw IOException("Selected PDF has no pages.")
+                for (i in 0 until count) {
+                    coroutineContext.ensureActive()
+                    onProgress(BatchEditProgress(i + 1, count, "Page ${i + 1}"))
+                    renderer.openPage(i).use { page ->
+                        val rawScale = options.scaleFactor.coerceIn(0.5f, 3f)
+                        val maxScale = 3000f / max(page.width, page.height).coerceAtLeast(1).toFloat()
+                        val effectiveScale = min(rawScale, maxScale)
+                        val outW = (page.width * effectiveScale).roundToInt().coerceAtLeast(1)
+                        val outH = (page.height * effectiveScale).roundToInt().coerceAtLeast(1)
+                        val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                        try {
+                            Canvas(bmp).drawColor(Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                            val res = saveBitmapToGallery(
+                                context = context,
+                                bitmap = bmp,
+                                baseName = baseName,
+                                format = options.format,
+                                quality = options.quality,
+                                preserveExif = false,
+                                suffix = "p${i + 1}"
+                            )
+                            savedUris += res.savedUris
+                            savedPaths += res.savedPaths
+                            totalBytes += res.totalOutputBytes
+                            lastW = outW
+                            lastH = outH
+                        } finally {
+                            bmp.recycle()
+                        }
+                    }
+                }
+            }
+        }
+        ToolboxSaveResult(
+            savedUris = savedUris,
+            savedPaths = savedPaths,
+            totalOutputBytes = totalBytes,
+            summary = "Extracted ${savedUris.size} ${if (savedUris.size == 1) "page" else "pages"} (${formatByteCount(totalBytes)})",
+            savedMimeType = options.format.mimeType,
+            savedWidth = lastW,
+            savedHeight = lastH
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Batch ZIP Archive Export
+    // -------------------------------------------------------------------------
+
+    suspend fun exportImagesToZip(
+        context: Context,
+        items: List<MediaItem>,
+        snapshot: StudioEditSnapshot = StudioEditSnapshot(),
+        resizeOptions: ResizeConvertOptions = ResizeConvertOptions(),
+        onProgress: (BatchEditProgress) -> Unit = {}
+    ): ToolboxSaveResult = withContext(Dispatchers.IO) {
+        require(items.isNotEmpty()) { "Select at least one image to export as ZIP." }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val fileName = "ImageToolbox_$stamp.zip"
+        var exportedCount = 0
+        var failedCount = 0
+        val usedNames = HashSet<String>()
+        val watermarkLogo = snapshot.watermark.imageUri?.takeIf { it.isNotBlank() }?.let {
+            decodeBitmap(context, it, maxEdgePx = 1024)
+        }
+
+        fun writeEntries(zipOut: ZipOutputStream) {
+            items.forEachIndexed { idx, item ->
+                onProgress(BatchEditProgress(idx + 1, items.size, item.name))
+                val decoded = runCatching {
+                    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    openUriStream(context, item.uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+                    val longest = max(boundsOpts.outWidth, boundsOpts.outHeight)
+                    var sample = 1
+                    while (longest > 0 && (longest / (sample * 2)) >= 4096) sample *= 2
+                    val opts = BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    openUriStream(context, item.uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                }.getOrNull()
+                if (decoded == null) {
+                    failedCount++
+                    return@forEachIndexed
+                }
+                var processed: Bitmap? = null
+                var resized: Bitmap? = null
+                try {
+                    processed = if (snapshot.hasChanges) renderStudioSnapshot(decoded, snapshot, watermarkLogo) else decoded
+                    val (tw, th) = computeTargetDimensions(processed.width, processed.height, resizeOptions)
+                    resized = if (tw != processed.width || th != processed.height) {
+                        Bitmap.createScaledBitmap(processed, tw, th, true)
+                    } else {
+                        processed
+                    }
+                    val bytes = encodeBitmap(resized, resizeOptions.format, resizeOptions.quality, resizeOptions.alphaBackgroundArgb)
+                    val clean = item.name.substringBeforeLast('.').ifBlank { "image_${idx + 1}" }
+                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                        .take(48)
+                    var entryName = "$clean.${resizeOptions.format.extension}"
+                    var dup = 1
+                    while (!usedNames.add(entryName)) {
+                        entryName = "${clean}_${dup}.${resizeOptions.format.extension}"
+                        dup++
+                    }
+                    zipOut.putNextEntry(ZipEntry(entryName))
+                    zipOut.write(bytes)
+                    zipOut.closeEntry()
+                    exportedCount++
+                } finally {
+                    if (resized != null && resized !== processed && resized !== decoded) resized.recycle()
+                    if (processed != null && processed !== decoded) processed.recycle()
+                    decoded.recycle()
+                }
+            }
+        }
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                    put(MediaStore.Downloads.RELATIVE_PATH, TOOLBOX_RELATIVE_DOCUMENTS_DIR)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Files.getContentUri("external"), values)
+                    ?: throw IOException("Could not create MediaStore entry for $fileName")
+                try {
+                    val outStream = resolver.openOutputStream(uri)
+                        ?: throw IOException("Could not open output stream for $fileName")
+                    val bytesWritten = CountingOutputStream(outStream).use { counting ->
+                        ZipOutputStream(counting).use { zos -> writeEntries(zos) }
+                        counting.bytesWritten
+                    }
+                    if (exportedCount == 0) {
+                        throw IOException("Could not decode any selected images for ZIP export.")
+                    }
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    val failedNote = if (failedCount > 0) " ($failedCount skipped)" else ""
+                    return@withContext ToolboxSaveResult(
+                        savedUris = listOf(uri.toString()),
+                        savedPaths = listOf("$TOOLBOX_RELATIVE_DOCUMENTS_DIR/$fileName"),
+                        totalOutputBytes = bytesWritten,
+                        summary = "Archived $exportedCount ${if (exportedCount == 1) "image" else "images"} into $fileName (${formatByteCount(bytesWritten)})$failedNote",
+                        savedMimeType = "application/zip",
+                        failedCount = failedCount
+                    )
+                } catch (t: Throwable) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw t
+                }
+            }
+
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+                "EmreGallery"
+            ).apply { mkdirs() }
+            val outFile = File(dir, fileName)
+            val bytesWritten = CountingOutputStream(FileOutputStream(outFile)).use { counting ->
+                ZipOutputStream(counting).use { zos -> writeEntries(zos) }
+                counting.bytesWritten
+            }
+            if (exportedCount == 0) {
+                runCatching { outFile.delete() }
+                throw IOException("Could not decode any selected images for ZIP export.")
+            }
+            MediaScannerConnection.scanFile(context, arrayOf(outFile.absolutePath), arrayOf("application/zip"), null)
+            val failedNote = if (failedCount > 0) " ($failedCount skipped)" else ""
+            ToolboxSaveResult(
+                savedUris = listOf(Uri.fromFile(outFile).toString()),
+                savedPaths = listOf(outFile.absolutePath),
+                totalOutputBytes = bytesWritten,
+                summary = "Archived $exportedCount ${if (exportedCount == 1) "image" else "images"} into $fileName (${formatByteCount(bytesWritten)})$failedNote",
+                savedMimeType = "application/zip",
+                failedCount = failedCount
+            )
+        } finally {
+            watermarkLogo?.recycle()
+        }
     }
 
     fun formatByteCount(bytes: Long): String {

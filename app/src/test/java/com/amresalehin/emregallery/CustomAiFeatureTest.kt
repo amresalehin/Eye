@@ -523,69 +523,9 @@ class CustomAiFeatureTest {
             val askRes = client.askAboutImage(context, imageUri, "What is this?", remoteStrictConfig)
             assertTrue(askRes.isFailure)
             assertTrue(askRes.exceptionOrNull()?.message?.contains("Strict local-only") == true)
-
-            val searchRes = client.semanticSearch("coffee", emptyList(), remoteStrictConfig)
-            assertTrue(searchRes.isFailure)
-            assertTrue(searchRes.exceptionOrNull()?.message?.contains("Strict local-only") == true)
         } finally {
             tempImage.delete()
         }
-    }
-
-    @Test
-    fun semanticSearch_returnsMatchedUrisAndSummary() = runBlocking {
-        val searchPayload = """
-            {
-              "matched_indices": [1, 99, 0],
-              "summary": "Found 2 travel and receipt screenshots."
-            }
-        """.trimIndent()
-        val openAiResp = JSONObject().put(
-            "choices",
-            JSONArray().put(
-                JSONObject().put(
-                    "message",
-                    JSONObject().put("content", searchPayload)
-                )
-            )
-        ).toString()
-        server.enqueue(MockResponse().setResponseCode(200).setBody(openAiResp))
-
-        val analyses = listOf(
-            AiMediaAnalysis(
-                mediaUri = "content://media/external/images/media/10",
-                title = "Train Ticket",
-                description = "QR boarding pass for Eurostar",
-                tags = listOf("ticket", "travel"),
-                suggestedCollection = "Travel"
-            ),
-            AiMediaAnalysis(
-                mediaUri = "content://media/external/images/media/20",
-                title = "Hotel Invoice",
-                description = "Receipt for two nights stay",
-                tags = listOf("invoice", "receipt"),
-                suggestedCollection = "Receipts"
-            )
-        )
-
-        val config = AiConfig(
-            enabled = true,
-            baseUrl = server.url("/v1").toString().trimEnd('/'),
-            apiKey = "sk-search",
-            modelId = "custom-search-model"
-        )
-
-        val res = client.semanticSearch("Find my hotel invoice or train pass", analyses, config)
-        assertTrue(res.isSuccess)
-        val match = res.getOrThrow()
-        assertEquals(
-            listOf(
-                "content://media/external/images/media/20",
-                "content://media/external/images/media/10"
-            ),
-            match.matchingUris
-        )
-        assertEquals("Found 2 travel and receipt screenshots.", match.summary)
     }
 
     @Test

@@ -1,0 +1,5 @@
+app/src/main/java/com/amresalehin/emregallery/data/MemoryStoryBuilder.kt
+app/src/main/java/com/amresalehin/emregallery/imagetoolbox/ImageToolboxLauncher.kt
+app/src/test/java/com/amresalehin/emregallery/MemoryStoryBuilderTest.kt
+app/src/test/java/com/amresalehin/emregallery/ai/AiNaturalQueryTranslationTest.kt
+app/src/test/java/com/amresalehin/emregallery/imagetoolbox/ImageToolboxLauncherTest.kt

@@ -11,9 +11,7 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
-import android.util.LruCache
 import com.amresalehin.emregallery.data.MetadataNameNormalizer
-import com.amresalehin.emregallery.data.NaturalLanguageKnownEntities
 import com.amresalehin.emregallery.data.preferences.isLocalEndpoint
 import com.amresalehin.emregallery.data.PhotoMapLocationCache
 import com.amresalehin.emregallery.face.FaceClusterStore
@@ -64,30 +62,9 @@ internal data class AiPromptMediaMetadata(
     val people: List<String> = emptyList()
 )
 
-data class AiSearchMatchResult(
-    val matchingUris: List<String>,
-    val summary: String
-)
-
-data class AiNaturalQueryTranslation(
-    val structuredQuery: String,
-    val visualQuery: String,
-    val keywords: List<String>,
-    val summary: String
-) {
-    val hasUsefulOutput: Boolean
-        get() = structuredQuery.isNotBlank() || visualQuery.isNotBlank() || keywords.isNotEmpty()
-}
-
 data class AiKnowledgeAnswerResult(
     val answer: String,
     val matchingUris: List<String>
-)
-
-data class SynthesizedEvidenceInsight(
-    val title: String,
-    val body: String,
-    val evidenceIndices: List<Int> = emptyList()
 )
 
 data class CapabilityCheckResult(
@@ -440,208 +417,6 @@ class CustomAiClient(
         }
     }
 
-    suspend fun semanticSearch(
-        query: String,
-        analyses: List<AiMediaAnalysis>,
-        config: AiConfig,
-        context: Context? = null
-    ): Result<AiSearchMatchResult> = withContext(Dispatchers.IO) {
-        suspendRunCatching {
-            require(config.enabled) { "AI features are currently paused." }
-            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.normalizedBaseUrl)) {
-                "AI Semantic Search requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
-            }
-            validateCredentials(config)
-            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
-                error("Strict local-only mode is enabled.")
-            }
-            val trimmedQuery = query.trim()
-            require(trimmedQuery.isNotEmpty()) { "Enter a search query." }
-            if (analyses.isEmpty()) {
-                return@suspendRunCatching AiSearchMatchResult(
-                    matchingUris = emptyList(),
-                    summary = "No AI-analyzed photos yet."
-                )
-            }
-
-            val indexedItems = analyses.take(120)
-
-            val prompt = buildSemanticSearchPrompt(trimmedQuery, buildSemanticCatalog(indexedItems, 180, 8))
-            val raw = executePrompt(
-                adapter = selectAdapter(config.normalizedBaseUrl),
-                prompt = prompt,
-                jpegBase64 = null,
-                config = config,
-                expectJson = true
-            )
-            val obj = extractJsonObject(raw)
-            val uris = matchedUris(obj, indexedItems)
-            AiSearchMatchResult(matchingUris = uris, summary = semanticSummary(obj, uris))
-        }
-    }
-
-    private fun buildSemanticCatalog(items: List<AiMediaAnalysis>, descChars: Int, tagCount: Int): JSONArray {
-        val catalogJson = JSONArray()
-        items.forEachIndexed { idx, item ->
-            catalogJson.put(
-                JSONObject().apply {
-                    put("i", idx)
-                    put("title", item.title)
-                    put("desc", item.description.take(descChars))
-                    put("tags", JSONArray(item.tags.take(tagCount)))
-                    if (item.suggestedCollections.isNotEmpty()) {
-                        put("collections", JSONArray(item.suggestedCollections))
-                    }
-                }
-            )
-        }
-        return catalogJson
-    }
-
-    private fun buildSemanticSearchPrompt(query: String, catalogJson: JSONArray): String = """
-        You are a smart gallery search engine. Given the user's natural language search query and a catalog of analyzed photos/screenshots (indexed by "i"), return the matching item indices ranked from best match to weakest match.
-        Return ONLY valid JSON with this exact schema:
-        {
-          "matched_indices": [0, 3],
-          "summary": "Brief 1-sentence summary of what was matched"
-        }
-        If nothing matches, return {"matched_indices": [], "summary": "No matching analyzed photos found."}.
-
-        Query: "$query"
-        Catalog:
-        $catalogJson
-    """.trimIndent()
-
-    private fun matchedUris(obj: JSONObject, items: List<AiMediaAnalysis>): List<String> {
-        val indicesArr = obj.optJSONArray("matched_indices") ?: JSONArray()
-        val uris = mutableListOf<String>()
-        for (k in 0 until indicesArr.length()) {
-            val idx = indicesArr.optInt(k, -1)
-            if (idx in items.indices) {
-                val uri = items[idx].mediaUri
-                if (uri !in uris) uris.add(uri)
-            }
-        }
-        return uris
-    }
-
-    private fun semanticSummary(obj: JSONObject, uris: List<String>): String =
-        obj.optString("summary", "").trim()
-            .ifBlank { if (uris.isEmpty()) "No AI matches found." else "Found ${uris.size} matching items." }
-
-    /**
-     * Translates an open-ended or indirect natural language gallery query into
-     * structured SearchQueryParser operators, a concise CLIP visual description,
-     * and fallback keywords using the user's configured LLM provider.
-     */
-    suspend fun translateNaturalLanguageQuery(
-        query: String,
-        nowMillis: Long,
-        knownEntities: NaturalLanguageKnownEntities,
-        config: AiConfig
-    ): Result<AiNaturalQueryTranslation> = withContext(Dispatchers.IO) {
-        suspendRunCatching {
-            require(config.enabled) { "AI features are currently paused." }
-            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.normalizedBaseUrl)) {
-                "Natural-language query translation requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
-            }
-            validateCredentials(config)
-            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
-                error("Strict local-only mode is enabled.")
-            }
-            val trimmed = query.trim()
-            require(trimmed.isNotEmpty()) { "Enter a search query." }
-
-            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMillis))
-            val entitiesHash = hashKnownEntities(knownEntities)
-            val cacheKey = "${config.modelId.trim()}|$todayStr|$entitiesHash|${trimmed.lowercase(Locale.ROOT)}"
-            queryTranslationCache.get(cacheKey)?.let { return@suspendRunCatching it }
-            val prompt = buildNaturalQueryTranslationPrompt(trimmed, todayStr, knownEntities)
-            val raw = executePrompt(
-                adapter = selectAdapter(config.normalizedBaseUrl),
-                prompt = prompt,
-                jpegBase64 = null,
-                config = config,
-                expectJson = true
-            )
-            val parsed = parseNaturalQueryTranslationJson(raw)
-            if (parsed.hasUsefulOutput) {
-                queryTranslationCache.put(cacheKey, parsed)
-            }
-            parsed
-        }
-    }
-
-    private fun hashKnownEntities(entities: NaturalLanguageKnownEntities): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        fun feed(tag: String, items: Collection<String>, limit: Int) {
-            digest.update(tag.toByteArray(Charsets.UTF_8))
-            digest.update(0.toByte())
-            for (item in items.take(limit)) {
-                digest.update(item.toByteArray(Charsets.UTF_8))
-                digest.update(31.toByte())
-            }
-            digest.update(30.toByte())
-        }
-        feed("people", entities.peopleNames, 40)
-        feed("places", entities.placeNames, 40)
-        feed("albums", entities.albumNames, 30)
-        feed("folders", entities.folderNames, 30)
-        feed("tags", entities.tagNames, 40)
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    internal fun buildNaturalQueryTranslationPrompt(
-        query: String,
-        todayIsoDate: String,
-        entities: NaturalLanguageKnownEntities
-    ): String {
-        val people = entities.peopleNames.take(40).joinToString(", ")
-        val places = entities.placeNames.take(40).joinToString(", ")
-        val albums = entities.albumNames.take(30).joinToString(", ")
-        val folders = entities.folderNames.take(30).joinToString(", ")
-        val tags = entities.tagNames.take(40).joinToString(", ")
-        return """
-            You translate natural-language photo gallery queries into structured search operators and visual search terms.
-            Today's date is $todayIsoDate.
-            Supported operators: type:(photo|video|gif|screenshot), year:YYYY or YYYY..YYYY, month:jan..dec, date:today|yesterday|lastweek|lastmonth|YYYY-MM-DD, before:YYYY-MM, after:YYYY-MM, season:spring|summer|monsoon|autumn|winter, time:morning|afternoon|evening|night|goldenhour, day:mon..sun|weekend|weekday, person:"Name", place:"Name", album:"Name", folder:"Name", tag:"Name", is:favorite|selfie|solo|couple|group|edited|hdr|raw, has:face|text|gps|ai, duration:>1m|<30s|short|long, size:>5mb|large|small, orientation:portrait|landscape|square|panorama, resolution:4k|hd, source:whatsapp|camera|downloads|instagram, sort:newest|oldest|largest|longest, limit:N. Prefix with - to negate.
-            Known library entities (use exact spelling only when relevant):
-            - People: ${people.ifBlank { "(none)" }}
-            - Places: ${places.ifBlank { "(none)" }}
-            - Albums: ${albums.ifBlank { "(none)" }}
-            - Folders: ${folders.ifBlank { "(none)" }}
-            - Tags: ${tags.ifBlank { "(none)" }}
-            Return ONLY valid JSON with this exact schema:
-            {
-              "structured_query": "only valid operator clauses separated by spaces, or empty string",
-              "visual_query": "short concrete visual scene description for CLIP image search, or empty string",
-              "keywords": ["concise", "search", "keywords"],
-              "summary": "short 3-8 word summary of the interpreted intent"
-            }
-            User query: "$query"
-        """.trimIndent()
-    }
-
-    internal fun parseNaturalQueryTranslationJson(rawText: String): AiNaturalQueryTranslation {
-        val obj = extractJsonObject(rawText)
-        val structured = obj.optString("structured_query", "").trim()
-        val visual = obj.optString("visual_query", "").trim()
-        val kwArr = obj.optJSONArray("keywords") ?: JSONArray()
-        val keywords = buildList {
-            for (i in 0 until kwArr.length()) {
-                val tok = kwArr.optString(i, "").trim()
-                if (tok.length >= 2) add(tok)
-            }
-        }.distinct().take(8)
-        val summary = obj.optString("summary", "").trim()
-        return AiNaturalQueryTranslation(
-            structuredQuery = structured,
-            visualQuery = visual,
-            keywords = keywords,
-            summary = summary
-        )
-    }
-
     /**
      * NotebookLM-style grounded Q&A over top-K retrieved MediaKnowledgeDocuments.
      * Only the compact retrieved knowledge excerpts (never raw images or the full
@@ -652,8 +427,7 @@ class CustomAiClient(
         query: String,
         retrievedDocuments: List<Pair<String, String>>,
         config: AiConfig,
-        totalMatchingCount: Int = retrievedDocuments.size,
-        graphContext: String = ""
+        totalMatchingCount: Int = retrievedDocuments.size
     ): Result<AiKnowledgeAnswerResult> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
@@ -680,21 +454,16 @@ class CustomAiClient(
                     }
                 )
             }
-            val graphSection = if (graphContext.isNotBlank()) {
-                "\nInterconnected evolving knowledge graph context (chapters, recurring connections, personal notes):\n${graphContext.take(1600)}\n"
-            } else {
-                ""
-            }
             val prompt = """
                 You are a grounded personal media knowledge assistant (like NotebookLM for a photo/video library).
-                Answer the user's question using ONLY the retrieved media sources and evolving knowledge graph context below (media indexed by "i"). Never invent facts not present in the sources.
+                Answer the user's question using ONLY the retrieved media sources below (media indexed by "i"). Never invent facts not present in the sources.
                 Total library items matching the search before top-24 selection: $totalMatchingCount.
                 Return ONLY valid JSON with this exact schema:
                 {
-                  "answer": "Concise 1-4 sentence grounded answer based strictly on the retrieved sources and graph context.",
+                  "answer": "Concise 1-4 sentence grounded answer based strictly on the retrieved sources.",
                   "matched_indices": [0, 2]
                 }
-                User question: "$trimmed"$graphSection
+                User question: "$trimmed"
                 Retrieved media sources:
                 $sourcesJson
             """.trimIndent()
@@ -725,61 +494,6 @@ class CustomAiClient(
             }
         }
         return AiKnowledgeAnswerResult(answer = answer, matchingUris = uris)
-    }
-
-    /**
-     * Synthesizes high-level evolving personal insights from a compact digest of the user's
-     * knowledge graph (top active concepts, episodes, people, places, and co-occurrence edges).
-     */
-    suspend fun synthesizeEvolvingKnowledgeInsights(
-        graphDigest: String,
-        config: AiConfig
-    ): Result<List<Pair<String, String>>> = withContext(Dispatchers.IO) {
-        suspendRunCatching {
-            require(config.enabled) { "AI features are currently paused." }
-            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
-                "AI Insight Synthesis requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
-            }
-            validateCredentials(config)
-            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
-                error("Strict local-only mode is enabled.")
-            }
-            val prompt = """
-                You are an intelligent personal knowledge synthesizer analyzing a user's evolving personal memory graph.
-                Based strictly on the interconnected nodes and relationships below, distill 3 to 4 concise, insightful, human-like observations about recurring themes, evolving interests, life chapters, or meaningful connections. Never invent facts not present in the graph digest.
-                Return ONLY valid JSON with this exact schema:
-                {
-                  "insights": [
-                    { "title": "Short 3-6 word headline", "body": "1-2 grounded sentences explaining the connection or evolution." }
-                  ]
-                }
-                Knowledge graph digest:
-                ${graphDigest.take(3200)}
-            """.trimIndent()
-            val raw = executePrompt(
-                adapter = selectAdapter(config.normalizedBaseUrl),
-                prompt = prompt,
-                jpegBase64 = null,
-                config = config,
-                expectJson = true
-            )
-            parseSynthesizedInsightsJson(raw)
-        }
-    }
-
-    internal fun parseSynthesizedInsightsJson(rawText: String): List<Pair<String, String>> {
-        val obj = extractJsonObject(rawText)
-        val arr = obj.optJSONArray("insights") ?: JSONArray()
-        return buildList {
-            for (i in 0 until arr.length()) {
-                val item = arr.optJSONObject(i) ?: continue
-                val title = item.optString("title", "").trim()
-                val body = item.optString("body", "").trim()
-                if (title.isNotEmpty() && body.isNotEmpty()) {
-                    add(title to body)
-                }
-            }
-        }.take(5)
     }
 
     /**
@@ -823,73 +537,6 @@ class CustomAiClient(
                 expectJson = true
             )
         }
-    }
-
-    /**
-     * Evidence-grounded longitudinal insight synthesis over indexed claims and verbatim evidence snippets.
-     * Requires the model to cite exact `evidence_indices` so every insight is programmatically verifiable.
-     */
-    suspend fun synthesizeGroundedKnowledgeInsights(
-        evidenceBrief: String,
-        config: AiConfig
-    ): Result<List<SynthesizedEvidenceInsight>> = withContext(Dispatchers.IO) {
-        suspendRunCatching {
-            require(config.enabled) { "AI features are currently paused." }
-            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
-                "AI Insight Synthesis requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
-            }
-            validateCredentials(config)
-            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
-                error("Strict local-only mode is enabled.")
-            }
-            val prompt = """
-                You are an evidence-grounded personal knowledge synthesizer.
-                Analyze ONLY the indexed factual claims, verbatim evidence quotes [E0], [E1], ..., and graph connections below.
-                Distill 3 to 4 high-signal, non-obvious observations about recurring themes, factual patterns, study/work topics, or evolving connections.
-                Every insight MUST cite the exact integer evidence indices that support it. Never invent facts not present in the evidence.
-                Return ONLY valid JSON with this exact schema:
-                {
-                  "insights": [
-                    {
-                      "title": "Short 3-6 word headline",
-                      "body": "1-2 grounded sentences citing concrete facts from the evidence.",
-                      "evidence_indices": [0, 3]
-                    }
-                  ]
-                }
-                Grounded knowledge & evidence brief:
-                ${evidenceBrief.take(4500)}
-            """.trimIndent()
-            val raw = executePrompt(
-                adapter = selectAdapter(config.normalizedBaseUrl),
-                prompt = prompt,
-                jpegBase64 = null,
-                config = config,
-                expectJson = true
-            )
-            parseGroundedInsightsJson(raw)
-        }
-    }
-
-    internal fun parseGroundedInsightsJson(rawText: String): List<SynthesizedEvidenceInsight> {
-        val obj = extractJsonObject(rawText)
-        val arr = obj.optJSONArray("insights") ?: JSONArray()
-        return buildList {
-            for (i in 0 until arr.length()) {
-                val item = arr.optJSONObject(i) ?: continue
-                val title = item.optString("title", "").trim()
-                val body = item.optString("body", "").trim()
-                if (title.isEmpty() || body.isEmpty()) continue
-                val idxArr = item.optJSONArray("evidence_indices") ?: JSONArray()
-                val indices = buildList {
-                    for (j in 0 until idxArr.length()) {
-                        val v = idxArr.optInt(j, -1)
-                        if (v >= 0 && v !in this) add(v)
-                    }
-                }
-                add(SynthesizedEvidenceInsight(title = title, body = body, evidenceIndices = indices))
-            }
-        }.take(5)
     }
 
     private fun validateCredentials(config: AiConfig) {
@@ -1546,7 +1193,6 @@ class CustomAiClient(
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-        private val queryTranslationCache = object : LruCache<String, AiNaturalQueryTranslation>(32) {}
 
         val shared: CustomAiClient by lazy { CustomAiClient() }
 

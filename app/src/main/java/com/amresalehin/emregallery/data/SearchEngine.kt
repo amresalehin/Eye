@@ -363,8 +363,6 @@ object PlaceLocationResolver {
         return getCachedPlace(uri)
     }
 
-    fun getAllCachedPlaceNames(): Set<String> = placeToUrisCache.keys.toSet()
-
     /**
      * Returns all known place names across both reverse-geocoded places and user-defined custom places.
      */
@@ -2054,14 +2052,12 @@ class SearchEngine(private val context: Context) {
                         }
                         item.uri to enrichedText
                     }
-                    val graphContext = ""
                     val kbAnswer = runCatchingNonCancellation {
                         aiClient.answerFromMediaKnowledge(
                             query = q,
                             retrievedDocuments = retrievedDocs,
                             config = aiConfig,
-                            totalMatchingCount = rankedFinalList.size,
-                            graphContext = graphContext
+                            totalMatchingCount = rankedFinalList.size
                         ).getOrNull()
                     }.getOrNull()
                     if (kbAnswer != null) {

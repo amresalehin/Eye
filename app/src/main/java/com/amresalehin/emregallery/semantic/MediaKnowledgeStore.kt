@@ -256,18 +256,6 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         return uris.count { it in indexed }
     }
 
-    fun getDocumentText(mediaUri: String, modelId: String? = null): String? {
-        val sql = if (modelId != null) {
-            "SELECT full_text FROM $TABLE_DOCS WHERE media_uri = ? AND model_id = ? LIMIT 1"
-        } else {
-            "SELECT full_text FROM $TABLE_DOCS WHERE media_uri = ? ORDER BY indexed_at_millis DESC LIMIT 1"
-        }
-        val args = if (modelId != null) arrayOf(mediaUri, modelId) else arrayOf(mediaUri)
-        readableDatabase.rawQuery(sql, args).use { cursor ->
-            return if (cursor.moveToFirst()) cursor.getString(0) else null
-        }
-    }
-
     fun getDocumentTexts(mediaUris: Collection<String>, modelId: String? = null): Map<String, String> {
         val distinct = mediaUris.distinct()
         if (distinct.isEmpty()) return emptyMap()
@@ -645,53 +633,6 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                 matchedChunkText = texts[hit.uri to hit.chunkIndex].orEmpty()
             )
         }
-    }
-
-    /**
-     * Computes true cosine-similarity semantic neighbors across indexed media items
-     * using cached L2-normalized chunk embeddings.
-     */
-    fun findTopSemanticNeighbors(
-        mediaUris: List<String>,
-        minSimilarity: Float = 0.62f,
-        maxNeighborsPerItem: Int = 3,
-        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
-    ): List<Triple<String, String, Float>> {
-        if (mediaUris.size < 2) return emptyList()
-        val chunksByUri = loadAllChunkVectors(modelId)
-        if (chunksByUri.size < 2) return emptyList()
-
-        // Compute one L2-normalized mean document vector per requested URI for fast O(N*M) comparison
-        val docVecs = ArrayList<Pair<String, FloatArray>>(mediaUris.size)
-        for (uri in mediaUris) {
-            val chunks = chunksByUri[uri] ?: continue
-            meanPoolChunks(chunks)?.let { docVecs.add(uri to it) }
-        }
-        if (docVecs.size < 2) return emptyList()
-
-        val seenPairs = HashSet<String>()
-        val results = ArrayList<Triple<String, String, Float>>()
-        for (i in 0 until docVecs.size) {
-            val (u1, v1) = docVecs[i]
-            val bestForItem = ArrayList<Pair<String, Float>>()
-            for (j in 0 until docVecs.size) {
-                if (i == j) continue
-                val (u2, v2) = docVecs[j]
-                if (v1.size != v2.size) continue
-                val sim = SemanticVectorMath.dotProduct(v1, v2)
-                if (sim >= minSimilarity) {
-                    bestForItem.add(u2 to sim)
-                }
-            }
-            bestForItem.sortByDescending { it.second }
-            for ((u2, sim) in bestForItem.take(maxNeighborsPerItem)) {
-                val pairKey = if (u1 < u2) "$u1||$u2" else "$u2||$u1"
-                if (seenPairs.add(pairKey)) {
-                    results.add(Triple(u1, u2, sim))
-                }
-            }
-        }
-        return results
     }
 
     @Synchronized

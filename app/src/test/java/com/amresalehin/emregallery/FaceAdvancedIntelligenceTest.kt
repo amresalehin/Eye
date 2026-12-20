@@ -4,8 +4,6 @@ import android.content.Context
 import android.graphics.RectF
 import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emregallery.data.MediaItem
-import com.amresalehin.emregallery.data.MemoryStoryBuilder
-import com.amresalehin.emregallery.data.StoryLocation
 import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import com.amresalehin.emregallery.face.CandidateClusterContext
 import com.amresalehin.emregallery.face.CorrectionActionType
@@ -298,31 +296,6 @@ class FaceAdvancedIntelligenceTest {
         store.setPersonPrivacy(personId, allowRecognition = true, allowMemories = false, allowSearch = true)
         val excludedUris = store.getMemoryExcludedMediaUris(BuffaloLFaceEngine.ENGINE_ID)
         assertTrue("content://media/p_1" in excludedUris)
-
-        val baseTime = 1_700_000_000_000L
-        val items = (1..6).map { i ->
-            MediaItem(
-                id = i.toLong(),
-                uri = if (i == 1) "content://media/p_1" else "content://media/other_$i",
-                name = "img_$i.jpg",
-                mimeType = "image/jpeg",
-                dateAddedSeconds = (baseTime + i * 60_000L) / 1000L,
-                dateTakenMillis = baseTime + i * 60_000L,
-                sizeBytes = 1024L,
-                width = 1000,
-                height = 1000,
-                relativePath = "DCIM/Camera",
-                isVideo = false,
-                durationMillis = 0L
-            )
-        }
-        val locations = items.associate { it.uri to StoryLocation(22.5280, 88.3650) }
-        val stories = MemoryStoryBuilder.build(
-            source = items,
-            locations = locations,
-            excludedMediaUris = excludedUris
-        )
-        assertTrue(stories.all { story -> story.items.none { it.uri == "content://media/p_1" } })
     }
 
     // -------------------------------------------------------------------------

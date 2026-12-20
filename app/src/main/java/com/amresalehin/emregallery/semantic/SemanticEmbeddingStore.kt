@@ -306,19 +306,6 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
     }
 
     /**
-     * Returns a map of L2-normalized Float32 visual embeddings for [modelId].
-     * Prefer [getAllQuantizedVectors] on large galleries to avoid Float32 expansion.
-     */
-    fun getAllVectors(modelId: String = SemanticSearchConstants.MODEL_ID): Map<String, FloatArray> {
-        val quantized = loadAllQuantizedVectors(modelId)
-        val out = HashMap<String, FloatArray>(quantized.size)
-        for ((uri, qv) in quantized) {
-            out[uri] = SemanticVectorMath.dequantizeInt8(qv)
-        }
-        return out
-    }
-
-    /**
      * Finds the top visually similar items to [mediaUri] from the cached embedding index.
      */
     fun findSimilarToMedia(

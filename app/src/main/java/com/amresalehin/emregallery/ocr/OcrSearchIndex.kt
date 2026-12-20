@@ -108,8 +108,6 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             null
         ).use { it.moveToFirst() }
 
-    internal fun isUsingFts5(): Boolean = rwLock.read { isFts5Table(readableDatabase) }
-
     private fun isFts5Table(db: SQLiteDatabase): Boolean =
         db.rawQuery(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='ocr_search_fts' LIMIT 1",

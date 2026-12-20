@@ -1,0 +1,3538 @@
+--- /dev/null
++++ b/app/src/main/java/com/amresalehin/emregallery/data/SearchSettingsStore.kt
+@@ -0,0 +1,176 @@
++package com.amresalehin.emregallery.data
++
++import android.content.Context
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++
++/**
++ * User-configurable toggles controlling which search sources, matching strategies,
++ * and result-ranking behaviors are active in Gallery Search.
++ *
++ * Explicit structured operators (e.g. `text:`, `person:`, `color:`, `place:`, `note:`)
++ * still work even if a source is toggled off for general free-text search.
++ */
++data class SearchSettings(
++    // Search sources
++    val includeFilenameAndFolder: Boolean = true,
++    val includeOcrText: Boolean = true,
++    val includeAiMetadata: Boolean = true,
++    val includeVisualSemantic: Boolean = true,
++    val includeKnowledgeSemantic: Boolean = true,
++    val includePeopleAndFaces: Boolean = true,
++    val includeVideoFaces: Boolean = true,
++    val includePlaces: Boolean = true,
++    val includeNotes: Boolean = true,
++    val includeColors: Boolean = true,
++    val includeAlbumsAndTags: Boolean = true,
++
++    // Matching & intelligence
++    val fuzzyMatchingEnabled: Boolean = true,
++    val naturalLanguageParsingEnabled: Boolean = true,
++    val aiGroundedQaEnabled: Boolean = false,
++    val showMatchBadges: Boolean = true,
++    val includeArchivedMedia: Boolean = false,
++
++    // Ranking & history
++    val preferRelevanceSort: Boolean = true,
++    val flattenGroupingOnRelevance: Boolean = true,
++    val saveRecentSearches: Boolean = true
++) {
++    val activeSourceCount: Int
++        get() = listOf(
++            includeFilenameAndFolder,
++            includeOcrText,
++            includeAiMetadata,
++            includeVisualSemantic,
++            includeKnowledgeSemantic,
++            includePeopleAndFaces,
++            includePlaces,
++            includeNotes,
++            includeColors,
++            includeAlbumsAndTags
++        ).count { it }
++}
++
++/**
++ * Persistent SharedPreferences-backed store for [SearchSettings] with reactive [StateFlow] updates
++ * shared between the Search Settings screen and the Search View Options bottom sheet.
++ */
++object SearchSettingsStore {
++    private const val PREFS_NAME = "emre_search_settings"
++
++    private const val KEY_FILENAME_FOLDER = "include_filename_folder"
++    private const val KEY_OCR = "include_ocr"
++    private const val KEY_AI_METADATA = "include_ai_metadata"
++    private const val KEY_VISUAL_SEMANTIC = "include_visual_semantic"
++    private const val KEY_KNOWLEDGE_SEMANTIC = "include_knowledge_semantic"
++    private const val KEY_PEOPLE_FACES = "include_people_faces"
++    private const val KEY_VIDEO_FACES = "include_video_faces"
++    private const val KEY_PLACES = "include_places"
++    private const val KEY_NOTES = "include_notes"
++    private const val KEY_COLORS = "include_colors"
++    private const val KEY_ALBUMS_TAGS = "include_albums_tags"
++
++    private const val KEY_FUZZY = "fuzzy_matching_enabled"
++    private const val KEY_NL_PARSING = "nl_parsing_enabled"
++    private const val KEY_AI_QA = "ai_grounded_qa_enabled"
++    private const val KEY_MATCH_BADGES = "show_match_badges"
++    private const val KEY_INCLUDE_ARCHIVED = "include_archived_media"
++
++    private const val KEY_PREFER_RELEVANCE = "prefer_relevance_sort"
++    private const val KEY_FLATTEN_RELEVANCE = "flatten_grouping_on_relevance"
++    private const val KEY_SAVE_RECENT = "save_recent_searches"
++
++    private val stateLock = Any()
++
++    @Volatile
++    private var initialized = false
++
++    private val _settings = MutableStateFlow(SearchSettings())
++
++    private fun prefs(context: Context) =
++        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
++
++    fun settingsFlow(context: Context): StateFlow<SearchSettings> {
++        ensureLoaded(context)
++        return _settings.asStateFlow()
++    }
++
++    fun get(context: Context): SearchSettings {
++        ensureLoaded(context)
++        return _settings.value
++    }
++
++    fun update(context: Context, transform: (SearchSettings) -> SearchSettings): SearchSettings {
++        synchronized(stateLock) {
++            val current = readFromPrefs(context)
++            val updated = transform(current)
++            writeToPrefs(context, updated)
++            initialized = true
++            _settings.value = updated
++            return updated
++        }
++    }
++
++    fun reset(context: Context): SearchSettings = update(context) { SearchSettings() }
++
++    private fun ensureLoaded(context: Context) {
++        if (initialized) return
++        synchronized(stateLock) {
++            if (!initialized) {
++                _settings.value = readFromPrefs(context)
++                initialized = true
++            }
++        }
++    }
++
++    private fun readFromPrefs(context: Context): SearchSettings {
++        val p = prefs(context)
++        return SearchSettings(
++            includeFilenameAndFolder = p.getBoolean(KEY_FILENAME_FOLDER, true),
++            includeOcrText = p.getBoolean(KEY_OCR, true),
++            includeAiMetadata = p.getBoolean(KEY_AI_METADATA, true),
++            includeVisualSemantic = p.getBoolean(KEY_VISUAL_SEMANTIC, true),
++            includeKnowledgeSemantic = p.getBoolean(KEY_KNOWLEDGE_SEMANTIC, true),
++            includePeopleAndFaces = p.getBoolean(KEY_PEOPLE_FACES, true),
++            includeVideoFaces = p.getBoolean(KEY_VIDEO_FACES, true),
++            includePlaces = p.getBoolean(KEY_PLACES, true),
++            includeNotes = p.getBoolean(KEY_NOTES, true),
++            includeColors = p.getBoolean(KEY_COLORS, true),
++            includeAlbumsAndTags = p.getBoolean(KEY_ALBUMS_TAGS, true),
++            fuzzyMatchingEnabled = p.getBoolean(KEY_FUZZY, true),
++            naturalLanguageParsingEnabled = p.getBoolean(KEY_NL_PARSING, true),
++            aiGroundedQaEnabled = p.getBoolean(KEY_AI_QA, false),
++            showMatchBadges = p.getBoolean(KEY_MATCH_BADGES, true),
++            includeArchivedMedia = p.getBoolean(KEY_INCLUDE_ARCHIVED, false),
++            preferRelevanceSort = p.getBoolean(KEY_PREFER_RELEVANCE, true),
++            flattenGroupingOnRelevance = p.getBoolean(KEY_FLATTEN_RELEVANCE, true),
++            saveRecentSearches = p.getBoolean(KEY_SAVE_RECENT, true)
++        )
++    }
++
++    private fun writeToPrefs(context: Context, s: SearchSettings) {
++        prefs(context).edit()
++            .putBoolean(KEY_FILENAME_FOLDER, s.includeFilenameAndFolder)
++            .putBoolean(KEY_OCR, s.includeOcrText)
++            .putBoolean(KEY_AI_METADATA, s.includeAiMetadata)
++            .putBoolean(KEY_VISUAL_SEMANTIC, s.includeVisualSemantic)
++            .putBoolean(KEY_KNOWLEDGE_SEMANTIC, s.includeKnowledgeSemantic)
++            .putBoolean(KEY_PEOPLE_FACES, s.includePeopleAndFaces)
++            .putBoolean(KEY_VIDEO_FACES, s.includeVideoFaces)
++            .putBoolean(KEY_PLACES, s.includePlaces)
++            .putBoolean(KEY_NOTES, s.includeNotes)
++            .putBoolean(KEY_COLORS, s.includeColors)
++            .putBoolean(KEY_ALBUMS_TAGS, s.includeAlbumsAndTags)
++            .putBoolean(KEY_FUZZY, s.fuzzyMatchingEnabled)
++            .putBoolean(KEY_NL_PARSING, s.naturalLanguageParsingEnabled)
++            .putBoolean(KEY_AI_QA, s.aiGroundedQaEnabled)
++            .putBoolean(KEY_MATCH_BADGES, s.showMatchBadges)
++            .putBoolean(KEY_INCLUDE_ARCHIVED, s.includeArchivedMedia)
++            .putBoolean(KEY_PREFER_RELEVANCE, s.preferRelevanceSort)
++            .putBoolean(KEY_FLATTEN_RELEVANCE, s.flattenGroupingOnRelevance)
++            .putBoolean(KEY_SAVE_RECENT, s.saveRecentSearches)
++            .apply()
++    }
++}
+--- /dev/null
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/SearchSettingsScreen.kt
+@@ -0,0 +1,519 @@
++package com.amresalehin.emregallery.ui
++
++import androidx.compose.foundation.BorderStroke
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.automirrored.outlined.ArrowBack
++import androidx.compose.material.icons.outlined.*
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.testTag
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import com.amresalehin.emregallery.data.SearchSettings
++import com.amresalehin.emregallery.data.SearchSettingsStore
++
++/**
++ * Dedicated Settings screen for controlling Gallery Search sources, matching strategies,
++ * ranking behavior, and history.
++ */
++@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
++@Composable
++fun SearchSettingsScreen(
++    onClearHistory: () -> Unit,
++    onBack: () -> Unit
++) {
++    val context = LocalContext.current
++    val settings by remember(context) { SearchSettingsStore.settingsFlow(context) }.collectAsState()
++    var historyCleared by remember { mutableStateOf(false) }
++
++    fun updateSettings(transform: (SearchSettings) -> SearchSettings) {
++        SearchSettingsStore.update(context, transform)
++    }
++
++    Scaffold(
++        containerColor = MaterialTheme.colorScheme.background,
++        topBar = {
++            TopAppBar(
++                title = {
++                    Text(
++                        text = "Search",
++                        fontWeight = FontWeight.SemiBold,
++                        maxLines = 1,
++                        overflow = TextOverflow.Ellipsis
++                    )
++                },
++                navigationIcon = {
++                    IconButton(onClick = onBack) {
++                        Icon(
++                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
++                            contentDescription = "Back",
++                            tint = MaterialTheme.colorScheme.onSurface
++                        )
++                    }
++                },
++                actions = {
++                    IconButton(
++                        onClick = { SearchSettingsStore.reset(context) },
++                        modifier = Modifier.testTag("search_settings_reset_button")
++                    ) {
++                        Icon(
++                            imageVector = Icons.Outlined.RestartAlt,
++                            contentDescription = "Reset defaults",
++                            tint = MaterialTheme.colorScheme.onSurface
++                        )
++                    }
++                },
++                colors = TopAppBarDefaults.topAppBarColors(
++                    containerColor = MaterialTheme.colorScheme.background,
++                    titleContentColor = MaterialTheme.colorScheme.onSurface
++                )
++            )
++        }
++    ) { innerPadding ->
++        LazyColumn(
++            modifier = Modifier
++                .fillMaxSize()
++                .padding(innerPadding)
++                .padding(horizontal = 16.dp),
++            contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
++            verticalArrangement = Arrangement.spacedBy(16.dp)
++        ) {
++            item {
++                SearchSettingsSectionHeader(title = "Search Sources")
++                Spacer(Modifier.height(8.dp))
++                SearchSourcePillsGrid(
++                    settings = settings,
++                    onUpdate = ::updateSettings
++                )
++            }
++
++            item {
++                SearchSettingsSectionHeader(title = "Matching & Intelligence")
++                Spacer(Modifier.height(8.dp))
++                Surface(
++                    shape = RoundedCornerShape(16.dp),
++                    color = MaterialTheme.colorScheme.surfaceContainerLow,
++                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
++                ) {
++                    Column(modifier = Modifier.fillMaxWidth()) {
++                        SearchToggleRow(
++                            icon = Icons.Outlined.Spellcheck,
++                            title = "Fuzzy & Typo Tolerance",
++                            checked = settings.fuzzyMatchingEnabled,
++                            testTag = "search_toggle_fuzzy",
++                            onCheckedChange = { v -> updateSettings { it.copy(fuzzyMatchingEnabled = v) } }
++                        )
++                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
++                        SearchToggleRow(
++                            icon = Icons.Outlined.Translate,
++                            title = "Natural Language Parsing",
++                            checked = settings.naturalLanguageParsingEnabled,
++                            testTag = "search_toggle_nl",
++                            onCheckedChange = { v -> updateSettings { it.copy(naturalLanguageParsingEnabled = v) } }
++                        )
++                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
++                        SearchToggleRow(
++                            icon = Icons.Outlined.AutoAwesome,
++                            title = "Grounded AI Q&A",
++                            checked = settings.aiGroundedQaEnabled,
++                            testTag = "search_toggle_ai_qa",
++                            onCheckedChange = { v -> updateSettings { it.copy(aiGroundedQaEnabled = v) } }
++                        )
++                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
++                        SearchToggleRow(
++                            icon = Icons.Outlined.Label,
++                            title = "Match Badges & OCR Snippets",
++                            checked = settings.showMatchBadges,
++                            testTag = "search_toggle_match_badges",
++                            onCheckedChange = { v -> updateSettings { it.copy(showMatchBadges = v) } }
++                        )
++                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
++                        SearchToggleRow(
++                            icon = Icons.Outlined.VideoLibrary,
++                            title = "Video Face Matches",
++                            checked = settings.includeVideoFaces,
++                            testTag = "search_toggle_video_faces",
++                            onCheckedChange = { v -> updateSettings { it.copy(includeVideoFaces = v) } }
++                        )
++                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
++                        SearchToggleRow(
++                            icon = Icons.Outlined.Inventory2,
++                            title = "Include Archived Media",
++                            checked = settings.includeArchivedMedia,
++                            testTag = "search_toggle_archived",
++                            onCheckedChange = { v -> updateSettings { it.copy(includeArchivedMedia = v) } }
++                        )
++                    }
++                }
++            }
++
++            item {
++                SearchSettingsSectionHeader(title = "Ranking & History")
++                Spacer(Modifier.height(8.dp))
++                Surface(
++                    shape = RoundedCornerShape(16.dp),
++                    color = MaterialTheme.colorScheme.surfaceContainerLow,
++                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
++                ) {
++                    Column(modifier = Modifier.fillMaxWidth()) {
++                        SearchToggleRow(
++                            icon = Icons.Outlined.Sort,
++                            title = "Prefer Relevance Ranking",
++                            checked = settings.preferRelevanceSort,
++                            testTag = "search_toggle_relevance",
++                            onCheckedChange = { v -> updateSettings { it.copy(preferRelevanceSort = v) } }
++                        )
++                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
++                        SearchToggleRow(
++                            icon = Icons.Outlined.GridView,
++                            title = "Flatten Date Groups on Relevance",
++                            checked = settings.flattenGroupingOnRelevance,
++                            testTag = "search_toggle_flatten_relevance",
++                            onCheckedChange = { v -> updateSettings { it.copy(flattenGroupingOnRelevance = v) } }
++                        )
++                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
++                        SearchToggleRow(
++                            icon = Icons.Outlined.History,
++                            title = "Save Recent Searches",
++                            checked = settings.saveRecentSearches,
++                            testTag = "search_toggle_recent_history",
++                            onCheckedChange = { v -> updateSettings { it.copy(saveRecentSearches = v) } }
++                        )
++                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
++                        Surface(
++                            onClick = {
++                                onClearHistory()
++                                historyCleared = true
++                            },
++                            color = MaterialTheme.colorScheme.surfaceContainerLow,
++                            modifier = Modifier
++                                .fillMaxWidth()
++                                .testTag("search_settings_clear_history")
++                        ) {
++                            Row(
++                                modifier = Modifier
++                                    .fillMaxWidth()
++                                    .padding(horizontal = 14.dp, vertical = 14.dp),
++                                verticalAlignment = Alignment.CenterVertically,
++                                horizontalArrangement = Arrangement.spacedBy(12.dp)
++                            ) {
++                                Icon(
++                                    imageVector = Icons.Outlined.DeleteSweep,
++                                    contentDescription = null,
++                                    tint = MaterialTheme.colorScheme.onSurface,
++                                    modifier = Modifier.size(20.dp)
++                                )
++                                Text(
++                                    text = if (historyCleared) "Search History Cleared" else "Clear Recent Searches",
++                                    style = MaterialTheme.typography.bodyMedium,
++                                    fontWeight = FontWeight.Medium,
++                                    color = MaterialTheme.colorScheme.onSurface
++                                )
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
++
++/**
++ * Reusable compact Search Settings section embedded inside the Search View Options bottom sheet.
++ * Shares the same reactive [SearchSettingsStore] backing state as [SearchSettingsScreen].
++ */
++@OptIn(ExperimentalLayoutApi::class)
++@Composable
++fun SearchSettingsSheetSection(
++    modifier: Modifier = Modifier
++) {
++    val context = LocalContext.current
++    val settings by remember(context) { SearchSettingsStore.settingsFlow(context) }.collectAsState()
++
++    fun updateSettings(transform: (SearchSettings) -> SearchSettings) {
++        SearchSettingsStore.update(context, transform)
++    }
++
++    Column(
++        modifier = modifier.fillMaxWidth(),
++        verticalArrangement = Arrangement.spacedBy(12.dp)
++    ) {
++        Text(
++            text = "Search Sources",
++            style = MaterialTheme.typography.titleMedium,
++            fontWeight = FontWeight.Bold,
++            color = MaterialTheme.colorScheme.onSurface
++        )
++
++        SearchSourcePillsGrid(
++            settings = settings,
++            onUpdate = ::updateSettings
++        )
++
++        Text(
++            text = "Search Behaviour",
++            style = MaterialTheme.typography.titleMedium,
++            fontWeight = FontWeight.Bold,
++            color = MaterialTheme.colorScheme.onSurface
++        )
++
++        Surface(
++            shape = RoundedCornerShape(14.dp),
++            color = MaterialTheme.colorScheme.surfaceContainerLow,
++            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
++            modifier = Modifier.fillMaxWidth()
++        ) {
++            Column(modifier = Modifier.fillMaxWidth()) {
++                SearchToggleRow(
++                    icon = Icons.Outlined.Spellcheck,
++                    title = "Fuzzy Matching",
++                    checked = settings.fuzzyMatchingEnabled,
++                    testTag = "sheet_search_toggle_fuzzy",
++                    onCheckedChange = { v -> updateSettings { it.copy(fuzzyMatchingEnabled = v) } }
++                )
++                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
++                SearchToggleRow(
++                    icon = Icons.Outlined.Translate,
++                    title = "Natural Language",
++                    checked = settings.naturalLanguageParsingEnabled,
++                    testTag = "sheet_search_toggle_nl",
++                    onCheckedChange = { v -> updateSettings { it.copy(naturalLanguageParsingEnabled = v) } }
++                )
++                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
++                SearchToggleRow(
++                    icon = Icons.Outlined.AutoAwesome,
++                    title = "Grounded AI Q&A",
++                    checked = settings.aiGroundedQaEnabled,
++                    testTag = "sheet_search_toggle_ai_qa",
++                    onCheckedChange = { v -> updateSettings { it.copy(aiGroundedQaEnabled = v) } }
++                )
++                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
++                SearchToggleRow(
++                    icon = Icons.Outlined.Label,
++                    title = "Match Badges & Snippets",
++                    checked = settings.showMatchBadges,
++                    testTag = "sheet_search_toggle_badges",
++                    onCheckedChange = { v -> updateSettings { it.copy(showMatchBadges = v) } }
++                )
++                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
++                SearchToggleRow(
++                    icon = Icons.Outlined.Sort,
++                    title = "Prefer Relevance Sort",
++                    checked = settings.preferRelevanceSort,
++                    testTag = "sheet_search_toggle_relevance",
++                    onCheckedChange = { v -> updateSettings { it.copy(preferRelevanceSort = v) } }
++                )
++                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
++                SearchToggleRow(
++                    icon = Icons.Outlined.Inventory2,
++                    title = "Include Archived",
++                    checked = settings.includeArchivedMedia,
++                    testTag = "sheet_search_toggle_archived",
++                    onCheckedChange = { v -> updateSettings { it.copy(includeArchivedMedia = v) } }
++                )
++            }
++        }
++    }
++}
++
++@OptIn(ExperimentalLayoutApi::class)
++@Composable
++private fun SearchSourcePillsGrid(
++    settings: SearchSettings,
++    onUpdate: ((SearchSettings) -> SearchSettings) -> Unit
++) {
++    FlowRow(
++        modifier = Modifier.fillMaxWidth(),
++        horizontalArrangement = Arrangement.spacedBy(8.dp),
++        verticalArrangement = Arrangement.spacedBy(8.dp)
++    ) {
++        SearchSourcePill(
++            label = "Filename",
++            icon = Icons.Outlined.Folder,
++            selected = settings.includeFilenameAndFolder,
++            testTag = "search_source_filename",
++            onClick = { onUpdate { it.copy(includeFilenameAndFolder = !it.includeFilenameAndFolder) } }
++        )
++        SearchSourcePill(
++            label = "OCR Text",
++            icon = Icons.Outlined.DocumentScanner,
++            selected = settings.includeOcrText,
++            testTag = "search_source_ocr",
++            onClick = { onUpdate { it.copy(includeOcrText = !it.includeOcrText) } }
++        )
++        SearchSourcePill(
++            label = "AI Metadata",
++            icon = Icons.Outlined.AutoAwesome,
++            selected = settings.includeAiMetadata,
++            testTag = "search_source_ai",
++            onClick = { onUpdate { it.copy(includeAiMetadata = !it.includeAiMetadata) } }
++        )
++        SearchSourcePill(
++            label = "Visual Semantic",
++            icon = Icons.Outlined.ImageSearch,
++            selected = settings.includeVisualSemantic,
++            testTag = "search_source_semantic",
++            onClick = { onUpdate { it.copy(includeVisualSemantic = !it.includeVisualSemantic) } }
++        )
++        SearchSourcePill(
++            label = "Knowledge",
++            icon = Icons.Outlined.Hub,
++            selected = settings.includeKnowledgeSemantic,
++            testTag = "search_source_knowledge",
++            onClick = { onUpdate { it.copy(includeKnowledgeSemantic = !it.includeKnowledgeSemantic) } }
++        )
++        SearchSourcePill(
++            label = "People",
++            icon = Icons.Outlined.Person,
++            selected = settings.includePeopleAndFaces,
++            testTag = "search_source_people",
++            onClick = { onUpdate { it.copy(includePeopleAndFaces = !it.includePeopleAndFaces) } }
++        )
++        SearchSourcePill(
++            label = "Places",
++            icon = Icons.Outlined.LocationOn,
++            selected = settings.includePlaces,
++            testTag = "search_source_places",
++            onClick = { onUpdate { it.copy(includePlaces = !it.includePlaces) } }
++        )
++        SearchSourcePill(
++            label = "Notes",
++            icon = Icons.Outlined.StickyNote2,
++            selected = settings.includeNotes,
++            testTag = "search_source_notes",
++            onClick = { onUpdate { it.copy(includeNotes = !it.includeNotes) } }
++        )
++        SearchSourcePill(
++            label = "Colors",
++            icon = Icons.Outlined.Palette,
++            selected = settings.includeColors,
++            testTag = "search_source_colors",
++            onClick = { onUpdate { it.copy(includeColors = !it.includeColors) } }
++        )
++        SearchSourcePill(
++            label = "Albums & Tags",
++            icon = Icons.Outlined.Sell,
++            selected = settings.includeAlbumsAndTags,
++            testTag = "search_source_albums_tags",
++            onClick = { onUpdate { it.copy(includeAlbumsAndTags = !it.includeAlbumsAndTags) } }
++        )
++    }
++}
++
++@Composable
++private fun SearchSourcePill(
++    label: String,
++    icon: ImageVector,
++    selected: Boolean,
++    testTag: String,
++    onClick: () -> Unit
++) {
++    val container = if (selected) {
++        MaterialTheme.colorScheme.inverseSurface
++    } else {
++        MaterialTheme.colorScheme.surfaceContainerLow
++    }
++    val content = if (selected) {
++        MaterialTheme.colorScheme.inverseOnSurface
++    } else {
++        MaterialTheme.colorScheme.onSurface
++    }
++    Surface(
++        onClick = onClick,
++        shape = CircleShape,
++        color = container,
++        contentColor = content,
++        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
++        modifier = Modifier.testTag(testTag)
++    ) {
++        Row(
++            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
++            verticalAlignment = Alignment.CenterVertically,
++            horizontalArrangement = Arrangement.spacedBy(6.dp)
++        ) {
++            Icon(
++                imageVector = icon,
++                contentDescription = null,
++                tint = content,
++                modifier = Modifier.size(16.dp)
++            )
++            Text(
++                text = label,
++                style = MaterialTheme.typography.labelMedium,
++                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
++                color = content,
++                maxLines = 1
++            )
++        }
++    }
++}
++
++@Composable
++private fun SearchToggleRow(
++    icon: ImageVector,
++    title: String,
++    checked: Boolean,
++    testTag: String,
++    onCheckedChange: (Boolean) -> Unit
++) {
++    Surface(
++        onClick = { onCheckedChange(!checked) },
++        color = MaterialTheme.colorScheme.surfaceContainerLow,
++        modifier = Modifier
++            .fillMaxWidth()
++            .testTag(testTag)
++    ) {
++        Row(
++            modifier = Modifier
++                .fillMaxWidth()
++                .padding(horizontal = 14.dp, vertical = 8.dp),
++            verticalAlignment = Alignment.CenterVertically,
++            horizontalArrangement = Arrangement.SpaceBetween
++        ) {
++            Row(
++                verticalAlignment = Alignment.CenterVertically,
++                horizontalArrangement = Arrangement.spacedBy(10.dp),
++                modifier = Modifier.weight(1f)
++            ) {
++                Icon(
++                    imageVector = icon,
++                    contentDescription = null,
++                    tint = MaterialTheme.colorScheme.onSurface,
++                    modifier = Modifier.size(20.dp)
++                )
++                Text(
++                    text = title,
++                    style = MaterialTheme.typography.bodyMedium,
++                    fontWeight = FontWeight.Medium,
++                    color = MaterialTheme.colorScheme.onSurface,
++                    maxLines = 1,
++                    overflow = TextOverflow.Ellipsis
++                )
++            }
++            Switch(
++                checked = checked,
++                onCheckedChange = onCheckedChange
++            )
++        }
++    }
++}
++
++@Composable
++private fun SearchSettingsSectionHeader(title: String) {
++    Text(
++        text = title,
++        style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
++        fontWeight = FontWeight.Bold,
++        color = MaterialTheme.colorScheme.onSurfaceVariant
++    )
++}
+--- a/app/src/main/java/com/amresalehin/emregallery/ai/AiMetadataStore.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ai/AiMetadataStore.kt
+@@ -133,7 +133,7 @@
+     }
+ 
+     private fun createAiSearchIndex(db: SQLiteDatabase) {
+-        runCatching {
++        val createdWithDiacritics = runCatching {
+             db.execSQL(
+                 """
+                 CREATE VIRTUAL TABLE IF NOT EXISTS ai_search_fts USING fts4(
+@@ -149,6 +149,26 @@
+                 )
+                 """.trimIndent()
+             )
++            true
++        }.getOrDefault(false)
++        if (!createdWithDiacritics) {
++            runCatching {
++                db.execSQL(
++                    """
++                    CREATE VIRTUAL TABLE IF NOT EXISTS ai_search_fts USING fts4(
++                        media_uri,
++                        title,
++                        description,
++                        tags,
++                        collections,
++                        search_grams,
++                        notindexed=media_uri,
++                        tokenize=unicode61,
++                        prefix='1,2,3,4,5'
++                    )
++                    """.trimIndent()
++                )
++            }
+         }
+     }
+ 
+@@ -177,7 +197,7 @@
+         // N-grams are reserved for short labels. Long descriptions remain token-prefix
+         // indexed by FTS4, avoiding a several-fold expansion of the AI text index.
+         val searchableText = "$title $tags $collections".lowercase(java.util.Locale.ROOT)
+-        val grams = Regex("[\\p{L}\\p{N}]+")
++        val grams = Regex("[\\p{L}\\p{M}\\p{N}]+")
+             .findAll(searchableText)
+             .flatMap { it.value.windowed(size = 3, step = 1).asSequence() }
+             .joinToString(" ")
+@@ -255,22 +275,16 @@
+     }
+ 
+     private fun buildAiFtsQuery(query: String): String? {
++        val reserved = setOf("and", "or", "not", "near")
+         val tokens = TOKEN_REGEX
+             .findAll(query.lowercase(java.util.Locale.ROOT))
+             .map { it.value }
++            .filterNot { it in reserved }
+             .toList()
+         if (tokens.isEmpty()) return null
+-        return tokens.joinToString(" AND ") { token ->
+-            // FTS4 prefix terms are unquoted, e.g. sunset*.
+-            val prefix = "$token*"
+-            if (token.length >= 3) {
+-                val grams = token.windowed(size = 3, step = 1)
+-                val infix = grams.joinToString(" AND ") { "search_grams:$it" }
+-                "($prefix OR ($infix))"
+-            } else {
+-                prefix
+-            }
+-        }
++        // Use standard FTS4 space-separated implicit AND prefix terms without nested parentheses
++        // so queries work on every Android SQLite build regardless of SQLITE_ENABLE_FTS3_PARENTHESIS.
++        return tokens.joinToString(" ") { "$it*" }
+     }
+ 
+     @Synchronized
+--- a/app/src/main/java/com/amresalehin/emregallery/ai/CustomAiClient.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ai/CustomAiClient.kt
+@@ -11,9 +11,7 @@
+ import android.net.Uri
+ import android.util.Base64
+ import androidx.exifinterface.media.ExifInterface
+-import android.util.LruCache
+ import com.amresalehin.emregallery.data.MetadataNameNormalizer
+-import com.amresalehin.emregallery.data.NaturalLanguageKnownEntities
+ import com.amresalehin.emregallery.data.preferences.isLocalEndpoint
+ import com.amresalehin.emregallery.data.PhotoMapLocationCache
+ import com.amresalehin.emregallery.face.FaceClusterStore
+@@ -64,32 +62,11 @@
+     val people: List<String> = emptyList()
+ )
+ 
+-data class AiSearchMatchResult(
+-    val matchingUris: List<String>,
+-    val summary: String
+-)
+-
+-data class AiNaturalQueryTranslation(
+-    val structuredQuery: String,
+-    val visualQuery: String,
+-    val keywords: List<String>,
+-    val summary: String
+-) {
+-    val hasUsefulOutput: Boolean
+-        get() = structuredQuery.isNotBlank() || visualQuery.isNotBlank() || keywords.isNotEmpty()
+-}
+-
+ data class AiKnowledgeAnswerResult(
+     val answer: String,
+     val matchingUris: List<String>
+ )
+ 
+-data class SynthesizedEvidenceInsight(
+-    val title: String,
+-    val body: String,
+-    val evidenceIndices: List<Int> = emptyList()
+-)
+-
+ data class CapabilityCheckResult(
+     val supported: Boolean,
+     val latencyMs: Long? = null,
+@@ -440,208 +417,6 @@
+         }
+     }
+ 
+-    suspend fun semanticSearch(
+-        query: String,
+-        analyses: List<AiMediaAnalysis>,
+-        config: AiConfig,
+-        context: Context? = null
+-    ): Result<AiSearchMatchResult> = withContext(Dispatchers.IO) {
+-        suspendRunCatching {
+-            require(config.enabled) { "AI features are currently paused." }
+-            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.normalizedBaseUrl)) {
+-                "AI Semantic Search requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
+-            }
+-            validateCredentials(config)
+-            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
+-                error("Strict local-only mode is enabled.")
+-            }
+-            val trimmedQuery = query.trim()
+-            require(trimmedQuery.isNotEmpty()) { "Enter a search query." }
+-            if (analyses.isEmpty()) {
+-                return@suspendRunCatching AiSearchMatchResult(
+-                    matchingUris = emptyList(),
+-                    summary = "No AI-analyzed photos yet."
+-                )
+-            }
+-
+-            val indexedItems = analyses.take(120)
+-
+-            val prompt = buildSemanticSearchPrompt(trimmedQuery, buildSemanticCatalog(indexedItems, 180, 8))
+-            val raw = executePrompt(
+-                adapter = selectAdapter(config.normalizedBaseUrl),
+-                prompt = prompt,
+-                jpegBase64 = null,
+-                config = config,
+-                expectJson = true
+-            )
+-            val obj = extractJsonObject(raw)
+-            val uris = matchedUris(obj, indexedItems)
+-            AiSearchMatchResult(matchingUris = uris, summary = semanticSummary(obj, uris))
+-        }
+-    }
+-
+-    private fun buildSemanticCatalog(items: List<AiMediaAnalysis>, descChars: Int, tagCount: Int): JSONArray {
+-        val catalogJson = JSONArray()
+-        items.forEachIndexed { idx, item ->
+-            catalogJson.put(
+-                JSONObject().apply {
+-                    put("i", idx)
+-                    put("title", item.title)
+-                    put("desc", item.description.take(descChars))
+-                    put("tags", JSONArray(item.tags.take(tagCount)))
+-                    if (item.suggestedCollections.isNotEmpty()) {
+-                        put("collections", JSONArray(item.suggestedCollections))
+-                    }
+-                }
+-            )
+-        }
+-        return catalogJson
+-    }
+-
+-    private fun buildSemanticSearchPrompt(query: String, catalogJson: JSONArray): String = """
+-        You are a smart gallery search engine. Given the user's natural language search query and a catalog of analyzed photos/screenshots (indexed by "i"), return the matching item indices ranked from best match to weakest match.
+-        Return ONLY valid JSON with this exact schema:
+-        {
+-          "matched_indices": [0, 3],
+-          "summary": "Brief 1-sentence summary of what was matched"
+-        }
+-        If nothing matches, return {"matched_indices": [], "summary": "No matching analyzed photos found."}.
+-
+-        Query: "$query"
+-        Catalog:
+-        $catalogJson
+-    """.trimIndent()
+-
+-    private fun matchedUris(obj: JSONObject, items: List<AiMediaAnalysis>): List<String> {
+-        val indicesArr = obj.optJSONArray("matched_indices") ?: JSONArray()
+-        val uris = mutableListOf<String>()
+-        for (k in 0 until indicesArr.length()) {
+-            val idx = indicesArr.optInt(k, -1)
+-            if (idx in items.indices) {
+-                val uri = items[idx].mediaUri
+-                if (uri !in uris) uris.add(uri)
+-            }
+-        }
+-        return uris
+-    }
+-
+-    private fun semanticSummary(obj: JSONObject, uris: List<String>): String =
+-        obj.optString("summary", "").trim()
+-            .ifBlank { if (uris.isEmpty()) "No AI matches found." else "Found ${uris.size} matching items." }
+-
+-    /**
+-     * Translates an open-ended or indirect natural language gallery query into
+-     * structured SearchQueryParser operators, a concise CLIP visual description,
+-     * and fallback keywords using the user's configured LLM provider.
+-     */
+-    suspend fun translateNaturalLanguageQuery(
+-        query: String,
+-        nowMillis: Long,
+-        knownEntities: NaturalLanguageKnownEntities,
+-        config: AiConfig
+-    ): Result<AiNaturalQueryTranslation> = withContext(Dispatchers.IO) {
+-        suspendRunCatching {
+-            require(config.enabled) { "AI features are currently paused." }
+-            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.normalizedBaseUrl)) {
+-                "Natural-language query translation requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
+-            }
+-            validateCredentials(config)
+-            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
+-                error("Strict local-only mode is enabled.")
+-            }
+-            val trimmed = query.trim()
+-            require(trimmed.isNotEmpty()) { "Enter a search query." }
+-
+-            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMillis))
+-            val entitiesHash = hashKnownEntities(knownEntities)
+-            val cacheKey = "${config.modelId.trim()}|$todayStr|$entitiesHash|${trimmed.lowercase(Locale.ROOT)}"
+-            queryTranslationCache.get(cacheKey)?.let { return@suspendRunCatching it }
+-            val prompt = buildNaturalQueryTranslationPrompt(trimmed, todayStr, knownEntities)
+-            val raw = executePrompt(
+-                adapter = selectAdapter(config.normalizedBaseUrl),
+-                prompt = prompt,
+-                jpegBase64 = null,
+-                config = config,
+-                expectJson = true
+-            )
+-            val parsed = parseNaturalQueryTranslationJson(raw)
+-            if (parsed.hasUsefulOutput) {
+-                queryTranslationCache.put(cacheKey, parsed)
+-            }
+-            parsed
+-        }
+-    }
+-
+-    private fun hashKnownEntities(entities: NaturalLanguageKnownEntities): String {
+-        val digest = java.security.MessageDigest.getInstance("SHA-256")
+-        fun feed(tag: String, items: Collection<String>, limit: Int) {
+-            digest.update(tag.toByteArray(Charsets.UTF_8))
+-            digest.update(0.toByte())
+-            for (item in items.take(limit)) {
+-                digest.update(item.toByteArray(Charsets.UTF_8))
+-                digest.update(31.toByte())
+-            }
+-            digest.update(30.toByte())
+-        }
+-        feed("people", entities.peopleNames, 40)
+-        feed("places", entities.placeNames, 40)
+-        feed("albums", entities.albumNames, 30)
+-        feed("folders", entities.folderNames, 30)
+-        feed("tags", entities.tagNames, 40)
+-        return digest.digest().joinToString("") { "%02x".format(it) }
+-    }
+-
+-    internal fun buildNaturalQueryTranslationPrompt(
+-        query: String,
+-        todayIsoDate: String,
+-        entities: NaturalLanguageKnownEntities
+-    ): String {
+-        val people = entities.peopleNames.take(40).joinToString(", ")
+-        val places = entities.placeNames.take(40).joinToString(", ")
+-        val albums = entities.albumNames.take(30).joinToString(", ")
+-        val folders = entities.folderNames.take(30).joinToString(", ")
+-        val tags = entities.tagNames.take(40).joinToString(", ")
+-        return """
+-            You translate natural-language photo gallery queries into structured search operators and visual search terms.
+-            Today's date is $todayIsoDate.
+-            Supported operators: type:(photo|video|gif|screenshot), year:YYYY or YYYY..YYYY, month:jan..dec, date:today|yesterday|lastweek|lastmonth|YYYY-MM-DD, before:YYYY-MM, after:YYYY-MM, season:spring|summer|monsoon|autumn|winter, time:morning|afternoon|evening|night|goldenhour, day:mon..sun|weekend|weekday, person:"Name", place:"Name", album:"Name", folder:"Name", tag:"Name", is:favorite|selfie|solo|couple|group|edited|hdr|raw, has:face|text|gps|ai, duration:>1m|<30s|short|long, size:>5mb|large|small, orientation:portrait|landscape|square|panorama, resolution:4k|hd, source:whatsapp|camera|downloads|instagram, sort:newest|oldest|largest|longest, limit:N. Prefix with - to negate.
+-            Known library entities (use exact spelling only when relevant):
+-            - People: ${people.ifBlank { "(none)" }}
+-            - Places: ${places.ifBlank { "(none)" }}
+-            - Albums: ${albums.ifBlank { "(none)" }}
+-            - Folders: ${folders.ifBlank { "(none)" }}
+-            - Tags: ${tags.ifBlank { "(none)" }}
+-            Return ONLY valid JSON with this exact schema:
+-            {
+-              "structured_query": "only valid operator clauses separated by spaces, or empty string",
+-              "visual_query": "short concrete visual scene description for CLIP image search, or empty string",
+-              "keywords": ["concise", "search", "keywords"],
+-              "summary": "short 3-8 word summary of the interpreted intent"
+-            }
+-            User query: "$query"
+-        """.trimIndent()
+-    }
+-
+-    internal fun parseNaturalQueryTranslationJson(rawText: String): AiNaturalQueryTranslation {
+-        val obj = extractJsonObject(rawText)
+-        val structured = obj.optString("structured_query", "").trim()
+-        val visual = obj.optString("visual_query", "").trim()
+-        val kwArr = obj.optJSONArray("keywords") ?: JSONArray()
+-        val keywords = buildList {
+-            for (i in 0 until kwArr.length()) {
+-                val tok = kwArr.optString(i, "").trim()
+-                if (tok.length >= 2) add(tok)
+-            }
+-        }.distinct().take(8)
+-        val summary = obj.optString("summary", "").trim()
+-        return AiNaturalQueryTranslation(
+-            structuredQuery = structured,
+-            visualQuery = visual,
+-            keywords = keywords,
+-            summary = summary
+-        )
+-    }
+-
+     /**
+      * NotebookLM-style grounded Q&A over top-K retrieved MediaKnowledgeDocuments.
+      * Only the compact retrieved knowledge excerpts (never raw images or the full
+@@ -652,8 +427,7 @@
+         query: String,
+         retrievedDocuments: List<Pair<String, String>>,
+         config: AiConfig,
+-        totalMatchingCount: Int = retrievedDocuments.size,
+-        graphContext: String = ""
++        totalMatchingCount: Int = retrievedDocuments.size
+     ): Result<AiKnowledgeAnswerResult> = withContext(Dispatchers.IO) {
+         suspendRunCatching {
+             require(config.enabled) { "AI features are currently paused." }
+@@ -680,21 +454,16 @@
+                     }
+                 )
+             }
+-            val graphSection = if (graphContext.isNotBlank()) {
+-                "\nInterconnected evolving knowledge graph context (chapters, recurring connections, personal notes):\n${graphContext.take(1600)}\n"
+-            } else {
+-                ""
+-            }
+             val prompt = """
+                 You are a grounded personal media knowledge assistant (like NotebookLM for a photo/video library).
+-                Answer the user's question using ONLY the retrieved media sources and evolving knowledge graph context below (media indexed by "i"). Never invent facts not present in the sources.
++                Answer the user's question using ONLY the retrieved media sources below (media indexed by "i"). Never invent facts not present in the sources.
+                 Total library items matching the search before top-24 selection: $totalMatchingCount.
+                 Return ONLY valid JSON with this exact schema:
+                 {
+-                  "answer": "Concise 1-4 sentence grounded answer based strictly on the retrieved sources and graph context.",
++                  "answer": "Concise 1-4 sentence grounded answer based strictly on the retrieved sources.",
+                   "matched_indices": [0, 2]
+                 }
+-                User question: "$trimmed"$graphSection
++                User question: "$trimmed"
+                 Retrieved media sources:
+                 $sourcesJson
+             """.trimIndent()
+@@ -728,61 +497,6 @@
+     }
+ 
+     /**
+-     * Synthesizes high-level evolving personal insights from a compact digest of the user's
+-     * knowledge graph (top active concepts, episodes, people, places, and co-occurrence edges).
+-     */
+-    suspend fun synthesizeEvolvingKnowledgeInsights(
+-        graphDigest: String,
+-        config: AiConfig
+-    ): Result<List<Pair<String, String>>> = withContext(Dispatchers.IO) {
+-        suspendRunCatching {
+-            require(config.enabled) { "AI features are currently paused." }
+-            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+-                "AI Insight Synthesis requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
+-            }
+-            validateCredentials(config)
+-            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
+-                error("Strict local-only mode is enabled.")
+-            }
+-            val prompt = """
+-                You are an intelligent personal knowledge synthesizer analyzing a user's evolving personal memory graph.
+-                Based strictly on the interconnected nodes and relationships below, distill 3 to 4 concise, insightful, human-like observations about recurring themes, evolving interests, life chapters, or meaningful connections. Never invent facts not present in the graph digest.
+-                Return ONLY valid JSON with this exact schema:
+-                {
+-                  "insights": [
+-                    { "title": "Short 3-6 word headline", "body": "1-2 grounded sentences explaining the connection or evolution." }
+-                  ]
+-                }
+-                Knowledge graph digest:
+-                ${graphDigest.take(3200)}
+-            """.trimIndent()
+-            val raw = executePrompt(
+-                adapter = selectAdapter(config.normalizedBaseUrl),
+-                prompt = prompt,
+-                jpegBase64 = null,
+-                config = config,
+-                expectJson = true
+-            )
+-            parseSynthesizedInsightsJson(raw)
+-        }
+-    }
+-
+-    internal fun parseSynthesizedInsightsJson(rawText: String): List<Pair<String, String>> {
+-        val obj = extractJsonObject(rawText)
+-        val arr = obj.optJSONArray("insights") ?: JSONArray()
+-        return buildList {
+-            for (i in 0 until arr.length()) {
+-                val item = arr.optJSONObject(i) ?: continue
+-                val title = item.optString("title", "").trim()
+-                val body = item.optString("body", "").trim()
+-                if (title.isNotEmpty() && body.isNotEmpty()) {
+-                    add(title to body)
+-                }
+-            }
+-        }.take(5)
+-    }
+-
+-    /**
+      * Runs joint multimodal knowledge extraction (image + layout-preserved OCR + metadata)
+      * returning raw structured JSON.
+      */
+@@ -825,73 +539,6 @@
+         }
+     }
+ 
+-    /**
+-     * Evidence-grounded longitudinal insight synthesis over indexed claims and verbatim evidence snippets.
+-     * Requires the model to cite exact `evidence_indices` so every insight is programmatically verifiable.
+-     */
+-    suspend fun synthesizeGroundedKnowledgeInsights(
+-        evidenceBrief: String,
+-        config: AiConfig
+-    ): Result<List<SynthesizedEvidenceInsight>> = withContext(Dispatchers.IO) {
+-        suspendRunCatching {
+-            require(config.enabled) { "AI features are currently paused." }
+-            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+-                "AI Insight Synthesis requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
+-            }
+-            validateCredentials(config)
+-            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
+-                error("Strict local-only mode is enabled.")
+-            }
+-            val prompt = """
+-                You are an evidence-grounded personal knowledge synthesizer.
+-                Analyze ONLY the indexed factual claims, verbatim evidence quotes [E0], [E1], ..., and graph connections below.
+-                Distill 3 to 4 high-signal, non-obvious observations about recurring themes, factual patterns, study/work topics, or evolving connections.
+-                Every insight MUST cite the exact integer evidence indices that support it. Never invent facts not present in the evidence.
+-                Return ONLY valid JSON with this exact schema:
+-                {
+-                  "insights": [
+-                    {
+-                      "title": "Short 3-6 word headline",
+-                      "body": "1-2 grounded sentences citing concrete facts from the evidence.",
+-                      "evidence_indices": [0, 3]
+-                    }
+-                  ]
+-                }
+-                Grounded knowledge & evidence brief:
+-                ${evidenceBrief.take(4500)}
+-            """.trimIndent()
+-            val raw = executePrompt(
+-                adapter = selectAdapter(config.normalizedBaseUrl),
+-                prompt = prompt,
+-                jpegBase64 = null,
+-                config = config,
+-                expectJson = true
+-            )
+-            parseGroundedInsightsJson(raw)
+-        }
+-    }
+-
+-    internal fun parseGroundedInsightsJson(rawText: String): List<SynthesizedEvidenceInsight> {
+-        val obj = extractJsonObject(rawText)
+-        val arr = obj.optJSONArray("insights") ?: JSONArray()
+-        return buildList {
+-            for (i in 0 until arr.length()) {
+-                val item = arr.optJSONObject(i) ?: continue
+-                val title = item.optString("title", "").trim()
+-                val body = item.optString("body", "").trim()
+-                if (title.isEmpty() || body.isEmpty()) continue
+-                val idxArr = item.optJSONArray("evidence_indices") ?: JSONArray()
+-                val indices = buildList {
+-                    for (j in 0 until idxArr.length()) {
+-                        val v = idxArr.optInt(j, -1)
+-                        if (v >= 0 && v !in this) add(v)
+-                    }
+-                }
+-                add(SynthesizedEvidenceInsight(title = title, body = body, evidenceIndices = indices))
+-            }
+-        }.take(5)
+-    }
+-
+     private fun validateCredentials(config: AiConfig) {
+         require(config.normalizedBaseUrl.isNotBlank()) { "Base URL is required." }
+         require(
+@@ -1546,7 +1193,6 @@
+     companion object {
+         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+ 
+-        private val queryTranslationCache = object : LruCache<String, AiNaturalQueryTranslation>(32) {}
+ 
+         val shared: CustomAiClient by lazy { CustomAiClient() }
+ 
+--- a/app/src/main/java/com/amresalehin/emregallery/data/MediaNoteStore.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/data/MediaNoteStore.kt
+@@ -105,11 +105,20 @@
+     fun searchUris(query: String): Set<String> {
+         val q = query.trim()
+         if (q.isEmpty()) return emptySet()
++        val tokens = q.lowercase(java.util.Locale.ROOT)
++            .split(Regex("\\s+"))
++            .filter { it.isNotBlank() }
++        if (tokens.isEmpty()) return emptySet()
+         return runCatching {
+             val result = LinkedHashSet<String>()
++            val where = tokens.joinToString(" AND ") { "lower(note) LIKE ? ESCAPE char(92)" }
++            val args = tokens.map { tok ->
++                val escaped = tok.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
++                "%$escaped%"
++            }.toTypedArray()
+             readableDatabase.rawQuery(
+-                "SELECT media_uri FROM media_notes WHERE lower(note) LIKE ?",
+-                arrayOf("%${q.lowercase()}%")
++                "SELECT media_uri FROM media_notes WHERE $where",
++                args
+             ).use { cursor ->
+                 while (cursor.moveToNext()) {
+                     cursor.getString(0)?.let { result.add(it) }
+--- a/app/src/main/java/com/amresalehin/emregallery/data/NaturalLanguageQueryParser.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/data/NaturalLanguageQueryParser.kt
+@@ -136,27 +136,28 @@
+             clauses.add(clause(SearchOperatorKey.LIMIT, m.groupValues[1]))
+             true
+         }
++        val mediaSortNouns = "(?:photos?|pictures?|pics?|images?|videos?|clips?|files?|shots?|items?|recordings?)"
+         consume(Regex("""\b(?:most\s+recent|newest|latest)\b""", RegexOption.IGNORE_CASE)) {
+             clauses.add(clause(SearchOperatorKey.SORT, "newest"))
+             true
+         }
+-        consume(Regex("""\b(?:oldest|earliest)\b""", RegexOption.IGNORE_CASE)) {
++        consume(Regex("""\b(?:oldest|earliest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
+             clauses.add(clause(SearchOperatorKey.SORT, "oldest"))
+             true
+         }
+-        consume(Regex("""\b(?:largest|biggest)\b""", RegexOption.IGNORE_CASE)) {
++        consume(Regex("""\b(?:largest|biggest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
+             clauses.add(clause(SearchOperatorKey.SORT, "largest"))
+             true
+         }
+-        consume(Regex("""\b(?:smallest)\b""", RegexOption.IGNORE_CASE)) {
++        consume(Regex("""\b(?:smallest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
+             clauses.add(clause(SearchOperatorKey.SORT, "smallest"))
+             true
+         }
+-        consume(Regex("""\b(?:longest)\b""", RegexOption.IGNORE_CASE)) {
++        consume(Regex("""\b(?:longest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
+             clauses.add(clause(SearchOperatorKey.SORT, "longest"))
+             true
+         }
+-        consume(Regex("""\b(?:shortest)\b""", RegexOption.IGNORE_CASE)) {
++        consume(Regex("""\b(?:shortest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
+             clauses.add(clause(SearchOperatorKey.SORT, "shortest"))
+             true
+         }
+@@ -482,9 +483,15 @@
+                     }
+                 }
+             }
+-            matchedPersonClauses
+-                .sortedBy { it.first }
+-                .forEach { clauses.add(it.second) }
++            val orderedPersons = matchedPersonClauses.sortedBy { it.first }.map { it.second }
++            val positivePersons = orderedPersons.filter { !it.negated }
++            val negatedPersons = orderedPersons.filter { it.negated }
++            if (positivePersons.size >= 2 && Regex("""\bor\b""", RegexOption.IGNORE_CASE).containsMatchIn(original)) {
++                clauses.add(clause(SearchOperatorKey.PERSON, positivePersons.joinToString("|") { it.rawValue }))
++            } else {
++                positivePersons.forEach { clauses.add(it) }
++            }
++            negatedPersons.forEach { clauses.add(it) }
+         }
+ 
+         if (knownEntities.placeNames.isNotEmpty()) {
+@@ -492,21 +499,32 @@
+                 .map { it.trim() }
+                 .filter { it.length >= 2 }
+                 .sortedByDescending { it.length }
++            val positivePlaces = mutableListOf<String>()
+             for (place in sortedPlaces) {
+                 val escaped = Regex.escape(place)
++                val negRegex = Regex("""\b(?:not\s+in|without|outside|excluding)\s+$escaped$ubEnd""", RegexOption.IGNORE_CASE)
+                 val prepRegex = Regex("""\b(?:in|at|from|near)\s+$escaped$ubEnd""", RegexOption.IGNORE_CASE)
+                 val bareRegex = Regex("""$ubStart$escaped$ubEnd""", RegexOption.IGNORE_CASE)
+                 when {
++                    negRegex.containsMatchIn(working) -> {
++                        working = negRegex.replace(working, " ").replace(Regex("\\s+"), " ").trim()
++                        clauses.add(clause(SearchOperatorKey.PLACE, place, negated = true))
++                    }
+                     prepRegex.containsMatchIn(working) -> {
+                         working = prepRegex.replace(working, " ").replace(Regex("\\s+"), " ").trim()
+-                        clauses.add(clause(SearchOperatorKey.PLACE, place))
++                        positivePlaces.add(place)
+                     }
+                     hasMultipleWords && bareRegex.containsMatchIn(working) -> {
+                         working = bareRegex.replace(working, " ").replace(Regex("\\s+"), " ").trim()
+-                        clauses.add(clause(SearchOperatorKey.PLACE, place))
++                        positivePlaces.add(place)
+                     }
+                 }
+             }
++            if (positivePlaces.size >= 2 && Regex("""\bor\b""", RegexOption.IGNORE_CASE).containsMatchIn(original)) {
++                clauses.add(clause(SearchOperatorKey.PLACE, positivePlaces.joinToString("|")))
++            } else {
++                positivePlaces.forEach { clauses.add(clause(SearchOperatorKey.PLACE, it)) }
++            }
+         }
+ 
+         if (knownEntities.albumNames.isNotEmpty()) {
+@@ -554,6 +572,15 @@
+             }
+         }
+ 
++        // ---- 7b. Generic Negated Free-Text Terms ("without sunset", "excluding receipt") ----
++        consume(Regex("""\b(?:without|excluding|except)\s+([\p{L}\p{M}\p{N}_-]{2,})""", RegexOption.IGNORE_CASE)) { m ->
++            val term = m.groupValues[1].lowercase(Locale.ROOT)
++            if (term !in STOPWORDS) {
++                excludedTerms.add(term)
++                true
++            } else false
++        }
++
+         // ---- 8. Token-level Media Type, Trait, Source & Stopword Filtering ----
+         val rawTokens = working.split(Regex("\\s+")).filter { it.isNotBlank() }
+         val remaining = mutableListOf<String>()
+--- a/app/src/main/java/com/amresalehin/emregallery/data/SearchEngine.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/data/SearchEngine.kt
+@@ -28,6 +28,8 @@
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.async
+ import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.withContext
+ import java.io.File
+ import java.text.SimpleDateFormat
+@@ -361,8 +363,6 @@
+         return getCachedPlace(uri)
+     }
+ 
+-    fun getAllCachedPlaceNames(): Set<String> = placeToUrisCache.keys.toSet()
+-
+     /**
+      * Returns all known place names across both reverse-geocoded places and user-defined custom places.
+      */
+@@ -1272,7 +1272,8 @@
+         mediaByUri: Map<String, MediaItem>? = null,
+         faceEngineId: String = FaceRecognitionSettings.getActiveEngine(context),
+         useAiQueryTranslation: Boolean = false,
+-        includeHeavyEnrichment: Boolean = true
++        includeHeavyEnrichment: Boolean = true,
++        searchSettings: SearchSettings = SearchSettings()
+     ): SearchResultData = withContext(Dispatchers.Default) {
+         val q = query.trim()
+         val now = System.currentTimeMillis()
+@@ -1314,7 +1315,7 @@
+         } else {
+             NaturalLanguageKnownEntities()
+         }
+-        val nlResult = if (rawParsedQuery.freeTextQuery.isNotBlank()) {
++        val nlResult = if (searchSettings.naturalLanguageParsingEnabled && rawParsedQuery.freeTextQuery.isNotBlank()) {
+             NaturalLanguageQueryParser.parse(
+                 freeText = rawParsedQuery.freeTextQuery,
+                 nowMillis = now,
+@@ -1347,25 +1348,74 @@
+             val semantic: Map<String, Float>,
+             val knowledge: Map<String, KnowledgeSearchHit>
+         )
++        val allowFuzzy = includeHeavyEnrichment && searchSettings.fuzzyMatchingEnabled
+         val activeSemanticProfile = SemanticIndexingSettings.getSelectedProfile(context)
++        val preFilteredVectorCandidateUris: Set<String>? = if (
++            includeHeavyEnrichment &&
++            (searchSettings.includeVisualSemantic || searchSettings.includeKnowledgeSemantic) &&
++            (freeText.isNotBlank() || semanticQuery.isNotBlank())
++        ) {
++            var seq = media.asSequence().filterNot { it.isTrashed }
++            seq = when (filter.mediaType) {
++                MediaTypeFilter.ALL -> seq
++                MediaTypeFilter.PHOTOS -> seq.filterNot { it.isVideo || isGif(it) }
++                MediaTypeFilter.VIDEOS -> seq.filter { it.isVideo }
++                MediaTypeFilter.GIFS -> seq.filter { isGif(it) }
++            }
++            if (filter.favoritesOnly) {
++                seq = seq.filter { it.uri in favourites }
++            }
++            seq = when (val time = filter.timeRange) {
++                is TimeRangeFilter.AllTime -> seq
++                is TimeRangeFilter.Last30Days -> {
++                    val thirtyDaysAgo = now - 30L * 24 * 60 * 60 * 1000L
++                    seq.filter { getItemTimestamp(it) >= thirtyDaysAgo }
++                }
++                is TimeRangeFilter.Last90Days -> {
++                    val ninetyDaysAgo = now - 90L * 24 * 60 * 60 * 1000L
++                    seq.filter { getItemTimestamp(it) >= ninetyDaysAgo }
++                }
++                is TimeRangeFilter.Custom -> seq.filter {
++                    val t = getItemTimestamp(it)
++                    t in time.startMillis..time.endMillis
++                }
++            }
++            if (filter.selectedAlbumId != null) {
++                if (filter.selectedAlbumId.startsWith("folder:")) {
++                    val folderPath = filter.selectedAlbumId.removePrefix("folder:").trim().trim('/')
++                    seq = seq.filter { item ->
++                        val itemPath = item.relativePath.trim().trim('/')
++                        if (folderPath.isBlank()) itemPath.isBlank()
++                        else itemPath.equals(folderPath, ignoreCase = true) ||
++                            itemPath.startsWith("$folderPath/", ignoreCase = true)
++                    }
++                } else {
++                    val album = customAlbums.find { it.id == filter.selectedAlbumId }
++                    seq = if (album != null) seq.filter { it.uri in album.mediaUris } else emptySequence()
++                }
++            }
++            seq.map { it.uri }.toHashSet()
++        } else {
++            null
++        }
+         val indexHits = if (freeText.isBlank() && semanticQuery.isBlank()) {
+             QueryIndexHits(ai = emptyMap(), ocr = emptySet(), semantic = emptyMap(), knowledge = emptyMap())
+         } else {
+             coroutineScope {
+                 val ai = async(Dispatchers.IO) {
+-                    if (freeText.isBlank()) emptyMap()
+-                    else try { aiStore.searchCompleted(freeText, allowFuzzy = includeHeavyEnrichment) }
++                    if (!searchSettings.includeAiMetadata || freeText.isBlank()) emptyMap()
++                    else try { aiStore.searchCompleted(freeText, allowFuzzy = allowFuzzy) }
+                     catch (cancelled: CancellationException) { throw cancelled }
+                     catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; runCatching { android.util.Log.w("SearchEngine", "Suppressed exception: ${e.message}", e) }; emptyMap() }
+                 }
+                 val ocr = async(Dispatchers.IO) {
+-                    if (freeText.isBlank()) emptySet()
+-                    else try { TesseractOcr.searchCachedResults(context, freeText, allowFuzzy = includeHeavyEnrichment) }
++                    if (!searchSettings.includeOcrText || freeText.isBlank()) emptySet()
++                    else try { TesseractOcr.searchCachedResults(context, freeText, allowFuzzy = allowFuzzy) }
+                     catch (cancelled: CancellationException) { throw cancelled }
+                     catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; runCatching { android.util.Log.w("SearchEngine", "Suppressed exception: ${e.message}", e) }; emptySet() }
+                 }
+                 val semantic = async(Dispatchers.IO) {
+-                    if (!includeHeavyEnrichment || semanticQuery.isBlank() || !SemanticModelManager.isInstalled(context, activeSemanticProfile)) {
++                    if (!searchSettings.includeVisualSemantic || !includeHeavyEnrichment || semanticQuery.isBlank() || !SemanticModelManager.isInstalled(context, activeSemanticProfile)) {
+                         emptyMap()
+                     } else {
+                         try {
+@@ -1373,7 +1423,9 @@
+                             if (textVec != null) {
+                                 semanticStore.searchSimilar(
+                                     queryEmbedding = textVec,
++                                    candidateUris = preFilteredVectorCandidateUris,
+                                     minSimilarity = activeSemanticProfile.visionMinSimilarity,
++                                    limit = Int.MAX_VALUE,
+                                     modelId = activeSemanticProfile.visionModelId
+                                 ).associate { it.mediaUri to it.similarity }
+                             } else emptyMap()
+@@ -1391,7 +1443,7 @@
+                 }
+                 val knowledge = async(Dispatchers.IO) {
+                     val kbQuery = semanticQuery.ifBlank { freeText }
+-                    if (!includeHeavyEnrichment || kbQuery.isBlank() || !SemanticModelManager.isKnowledgeModelInstalled(context, activeSemanticProfile)) {
++                    if (!searchSettings.includeKnowledgeSemantic || !includeHeavyEnrichment || kbQuery.isBlank() || !SemanticModelManager.isKnowledgeModelInstalled(context, activeSemanticProfile)) {
+                         emptyMap()
+                     } else {
+                         try {
+@@ -1399,7 +1451,9 @@
+                             if (qVec != null) {
+                                 knowledgeStore.searchSimilar(
+                                     queryEmbedding = qVec,
++                                    candidateUris = preFilteredVectorCandidateUris,
+                                     minSimilarity = activeSemanticProfile.knowledgeMinSimilarity,
++                                    limit = Int.MAX_VALUE,
+                                     modelId = activeSemanticProfile.knowledgeModelId
+                                 ).associateBy { it.mediaUri }
+                             } else emptyMap()
+@@ -1429,23 +1483,35 @@
+         val knowledgeHitsByUri = indexHits.knowledge
+         val knowledgeScoresByUri = knowledgeHitsByUri.mapValues { it.value.similarity }
+         val freeTextLower = freeText.lowercase(Locale.ROOT)
+-        val coreMatchScores = if (freeText.isBlank()) emptyMap() else {
++        fun matchesTextQuery(candidate: String, queryText: String): Boolean {
++            if (candidate.contains(queryText, ignoreCase = true)) return true
++            return allowFuzzy && FuzzySearchMatcher.matches(candidate, queryText)
++        }
++        val coreMatchScores = if (!searchSettings.includeFilenameAndFolder || freeText.isBlank()) emptyMap() else {
+             media.asSequence().mapNotNull { item ->
+-                val score = computeCoreMatchScore(item, freeTextLower, allowFuzzy = includeHeavyEnrichment)
++                val score = computeCoreMatchScore(item, freeTextLower, allowFuzzy = allowFuzzy)
+                 if (score > 0) item.uri to score else null
+             }.toMap()
+         }
+         val customMetadataMatchUris = if (freeText.isBlank()) emptySet() else {
+-            (customTagsMap.entries.asSequence() + customPeopleMap.entries.asSequence())
+-                .filter { (_, values) -> values.any { FuzzySearchMatcher.matches(it, freeText) } }
+-                .map { it.key }
+-                .toSet()
++            val out = HashSet<String>()
++            if (searchSettings.includeAlbumsAndTags) {
++                customTagsMap.entries.asSequence()
++                    .filter { (_, values) -> values.any { matchesTextQuery(it, freeText) } }
++                    .forEach { out.add(it.key) }
++            }
++            if (searchSettings.includePeopleAndFaces) {
++                customPeopleMap.entries.asSequence()
++                    .filter { (_, values) -> values.any { matchesTextQuery(it, freeText) } }
++                    .forEach { out.add(it.key) }
++            }
++            out
+         }
+-        val facePersonMatchUris: Set<String> = if (freeText.isBlank() || visibleNamedPeople.isEmpty()) {
++        val facePersonMatchUris: Set<String> = if (!searchSettings.includePeopleAndFaces || freeText.isBlank() || visibleNamedPeople.isEmpty()) {
+             emptySet()
+         } else {
+             val matchedIds = visibleNamedPeople
+-                .filter { FuzzySearchMatcher.matches(it.displayName, freeText) }
++                .filter { matchesTextQuery(it.displayName, freeText) }
+                 .map { it.id }
+                 .toSet()
+             if (matchedIds.isEmpty()) {
+@@ -1453,18 +1519,18 @@
+             } else {
+                 withContext(Dispatchers.IO) {
+                     runCatchingNonCancellation {
+-                        val allPhotoUris = media.asSequence()
+-                            .filterNot { it.isTrashed || it.isVideo }
++                        val eligibleFaceUris = media.asSequence()
++                            .filterNot { it.isTrashed || (!searchSettings.includeVideoFaces && it.isVideo) }
+                             .map { it.uri }
+                             .distinct()
+                             .toList()
+-                        val idx = faceStore.personMediaIndex(faceEngineId, allPhotoUris)
++                        val idx = faceStore.personMediaIndex(faceEngineId, eligibleFaceUris)
+                         matchedIds.flatMapTo(HashSet()) { id -> idx[id]?.mediaUris.orEmpty() }
+                     }.getOrDefault(emptySet())
+                 }
+             }
+         }
+-        val noteMatchUris: Set<String> = if (freeText.isBlank()) {
++        val noteMatchUris: Set<String> = if (!searchSettings.includeNotes || freeText.isBlank()) {
+             emptySet()
+         } else {
+             withContext(Dispatchers.IO) {
+@@ -1473,7 +1539,7 @@
+                 }.getOrDefault(emptySet())
+             }
+         }
+-        val freeTextColorKey: String? = if (freeText.isBlank()) null else {
++        val freeTextColorKey: String? = if (!searchSettings.includeColors || freeText.isBlank()) null else {
+             MediaColorPaletteStore.normalizeColorKey(freeText)
+         }
+         val colorMatchUris: Set<String> = if (freeTextColorKey == null) {
+@@ -1483,9 +1549,11 @@
+                 runCatchingNonCancellation {
+                     val store = MediaColorPaletteStore.getInstance(context)
+                     var hits = store.getUrisForColor(freeTextColorKey)
+-                    if (hits.isEmpty() && includeHeavyEnrichment) {
+-                        // Lazily extract palettes for a bounded recent slice so color search works out of the box.
+-                        for (item in media.asSequence().filterNot { it.isTrashed }.take(120)) {
++                    if (includeHeavyEnrichment) {
++                        // Extract palettes across all uncached non-trashed media with cooperative cancellation.
++                        for (item in media) {
++                            currentCoroutineContext().ensureActive()
++                            if (item.isTrashed) continue
+                             if (store.getCachedPalette(item.uri) == null) {
+                                 store.getOrExtractPalette(context, item)
+                             }
+@@ -1496,7 +1564,7 @@
+                 }.getOrDefault(emptySet())
+             }
+         }
+-        val customPlaceMatchUris: Set<String> = if (freeText.isBlank()) {
++        val customPlaceMatchUris: Set<String> = if (!searchSettings.includePlaces || freeText.isBlank()) {
+             emptySet()
+         } else {
+             val matchedCustomPlaces = CustomPlaceStore.getInstance(context).searchByName(freeText)
+@@ -1518,7 +1586,7 @@
+                 }
+             }
+         }
+-        val cachedPlaceMatchUris: Set<String> = if (freeText.isBlank()) {
++        val cachedPlaceMatchUris: Set<String> = if (!searchSettings.includePlaces || freeText.isBlank()) {
+             emptySet()
+         } else {
+             PlaceLocationResolver.hydrateFromDisk(context)
+@@ -1526,12 +1594,12 @@
+             PlaceLocationResolver.searchCachedPlaces(freeText).values.forEach { out.addAll(it) }
+             out
+         }
+-        val customAlbumMatchUris: Set<String> = if (freeText.isBlank()) {
++        val customAlbumMatchUris: Set<String> = if (!searchSettings.includeAlbumsAndTags || freeText.isBlank()) {
+             emptySet()
+         } else {
+             val out = HashSet<String>()
+             customAlbums.asSequence()
+-                .filter { FuzzySearchMatcher.matches(it.name, freeText) }
++                .filter { matchesTextQuery(it.name, freeText) }
+                 .forEach { out.addAll(it.mediaUris) }
+             out
+         }
+@@ -1619,17 +1687,17 @@
+                 val personName = filter.selectedPersonId.removePrefix("name:")
+                 candidateList = candidateList.filter { customPeopleMap[it.uri]?.contains(personName) == true }
+             } else {
+-                val visiblePhotoUris = candidateList.asSequence()
+-                    .filterNot { it.isVideo }
++                val eligiblePersonUris = candidateList.asSequence()
++                    .filterNot { !searchSettings.includeVideoFaces && it.isVideo }
+                     .map { it.uri }
+                     .distinct()
+                     .toList()
+                 val personUris = runCatchingNonCancellation {
+-                    faceStore.personMediaIndex(faceEngineId, visiblePhotoUris)[filter.selectedPersonId]
++                    faceStore.personMediaIndex(faceEngineId, eligiblePersonUris)[filter.selectedPersonId]
+                         ?.mediaUris
+                         .orEmpty()
+                 }.getOrDefault(emptySet())
+-                candidateList = candidateList.filter { !it.isVideo && it.uri in personUris }
++                candidateList = candidateList.filter { (searchSettings.includeVideoFaces || !it.isVideo) && it.uri in personUris }
+             }
+         }
+ 
+@@ -1661,8 +1729,9 @@
+                     runCatchingNonCancellation {
+                         val store = MediaColorPaletteStore.getInstance(context)
+                         var uris = store.getUrisForColor(targetColorKey)
+-                        if (uris.isEmpty()) {
+-                            for (item in candidateList.take(160)) {
++                        if (includeHeavyEnrichment) {
++                            for (item in candidateList) {
++                                currentCoroutineContext().ensureActive()
+                                 if (store.getCachedPalette(item.uri) == null) {
+                                     store.getOrExtractPalette(context, item)
+                                 }
+@@ -1822,7 +1891,9 @@
+                     customPeopleMap = customPeopleMap,
+                     aiAnalysis = aiQueryMatches[item.uri],
+                     ocrMatched = item.uri in ocrMatchUris,
+-                    facePersonMatched = item.uri in facePersonMatchUris
++                    facePersonMatched = item.uri in facePersonMatchUris,
++                    searchSettings = searchSettings,
++                    allowFuzzy = allowFuzzy
+                 )
+                 val semanticSim = semanticScoresByUri[item.uri]
+                 val semanticScore = if (semanticSim != null) {
+@@ -1893,6 +1964,7 @@
+             }
+         } else {
+             when (sortOrder) {
++                "relevance" -> matchedList
+                 "date_taken_asc", "date_asc" ->
+                     matchedList.sortedWith(compareBy<MediaItem>({ if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }, { it.id }))
+                 "date_added_asc" ->
+@@ -1914,15 +1986,15 @@
+             }
+         }
+ 
+-        // When visual semantic search produced matches and no explicit sort override was set,
+-        // preserve relevance ranking so the best visual matches surface at the top.
++        // Preserve relevance ranking for text/semantic queries when no explicit sort override
++        // was set and `preferRelevanceSort` is enabled in Search Settings.
+         val isDefaultSortOrder = sortOrder == "date_desc" || sortOrder == "date_taken_desc"
+         val effectiveSortedList = if (
+             inlineSort == null &&
+             sortMode == null &&
+             isDefaultSortOrder &&
+-            (semanticScoresByUri.isNotEmpty() || knowledgeScoresByUri.isNotEmpty()) &&
+-            hasRankingQuery
++            hasRankingQuery &&
++            (searchSettings.preferRelevanceSort || semanticScoresByUri.isNotEmpty() || knowledgeScoresByUri.isNotEmpty())
+         ) {
+             matchedList
+         } else {
+@@ -1938,13 +2010,19 @@
+         var groundedKnowledgeAnswer: String? = null
+         var rankedFinalList = finalList
+         if (
+-            useAiQueryTranslation &&
+-            q.isNotBlank() &&
+-            !rawParsedQuery.hasStructuredOperators
++            (useAiQueryTranslation || searchSettings.aiGroundedQaEnabled) &&
++            includeHeavyEnrichment &&
++            q.isNotBlank()
+         ) {
+             val aiConfig = runCatchingNonCancellation { withContext(Dispatchers.IO) { aiPrefs.currentConfig() } }.getOrNull()
+             if (aiConfig != null && aiConfig.enabled && aiConfig.isConfigured) {
+-                val topCandidates = rankedFinalList.take(24)
++                val finalUriSet = rankedFinalList.mapTo(HashSet()) { it.uri }
++                val topCandidates = matchedList
++                    .asSequence()
++                    .filter { it.uri in finalUriSet }
++                    .take(24)
++                    .toList()
++                    .ifEmpty { rankedFinalList.take(24) }
+                 if (topCandidates.isNotEmpty()) {
+                     val storedDocs = withContext(Dispatchers.IO) {
+                         runCatchingNonCancellation { knowledgeStore.getDocumentTexts(topCandidates.map { it.uri }) }
+@@ -1974,14 +2052,12 @@
+                         }
+                         item.uri to enrichedText
+                     }
+-                    val graphContext = ""
+                     val kbAnswer = runCatchingNonCancellation {
+                         aiClient.answerFromMediaKnowledge(
+                             query = q,
+                             retrievedDocuments = retrievedDocs,
+                             config = aiConfig,
+-                            totalMatchingCount = rankedFinalList.size,
+-                            graphContext = graphContext
++                            totalMatchingCount = rankedFinalList.size
+                         ).getOrNull()
+                     }.getOrNull()
+                     if (kbAnswer != null) {
+@@ -2050,7 +2126,7 @@
+         val hasNameOrFolderClause = parsedQuery.filterClauses.any {
+             !it.negated && it.key in setOf(SearchOperatorKey.NAME, SearchOperatorKey.FOLDER, SearchOperatorKey.ALBUM)
+         }
+-        val matchCategoriesByUri = if (!includeHeavyEnrichment) {
++        val matchCategoriesByUri = if (!includeHeavyEnrichment || !searchSettings.showMatchBadges) {
+             emptyMap()
+         } else HashMap<String, Set<SearchMatchCategory>>(rankedFinalList.size).also { outCats ->
+         for (item in rankedFinalList) {
+@@ -2104,6 +2180,31 @@
+         }
+         }
+ 
++        val ocrSnippetsByUri: Map<String, String> = if (
++            includeHeavyEnrichment &&
++            searchSettings.showMatchBadges &&
++            freeText.isNotBlank() &&
++            ocrMatchUris.isNotEmpty()
++        ) {
++            val matchedOcrResultUris = rankedFinalList
++                .asSequence()
++                .map { it.uri }
++                .filter { it in ocrMatchUris }
++                .toList()
++            if (matchedOcrResultUris.isEmpty()) {
++                emptyMap()
++            } else {
++                withContext(Dispatchers.IO) {
++                    runCatchingNonCancellation {
++                        com.amresalehin.emregallery.ocr.OcrSearchIndex.get(context)
++                            .searchSnippetsForUris(freeText, matchedOcrResultUris)
++                    }.getOrDefault(emptyMap())
++                }
++            }
++        } else {
++            emptyMap()
++        }
++
+         SearchResultData(
+             query = q,
+             items = rankedFinalList,
+@@ -2112,7 +2213,8 @@
+             totalVideosCount = rankedFinalList.count { it.isVideo },
+             parsedSummary = summaryText,
+             aiKnowledgeAnswer = groundedKnowledgeAnswer,
+-            matchCategoriesByUri = matchCategoriesByUri
++            matchCategoriesByUri = matchCategoriesByUri,
++            ocrSnippetsByUri = ocrSnippetsByUri
+         )
+     }
+ 
+@@ -2149,52 +2251,62 @@
+         customPeopleMap: Map<String, Set<String>>,
+         aiAnalysis: AiMediaAnalysis? = null,
+         ocrMatched: Boolean = false,
+-        facePersonMatched: Boolean = false
++        facePersonMatched: Boolean = false,
++        searchSettings: SearchSettings = SearchSettings(),
++        allowFuzzy: Boolean = true
+     ): Int {
+         val q = query.lowercase(Locale.ROOT)
+         var score = 0
+ 
+         // Custom tags
+-        val tags = customTagsMap[item.uri] ?: emptySet()
+-        if (tags.any { it.equals(q, ignoreCase = true) }) score += 80
+-        else if (tags.any { it.contains(q, ignoreCase = true) }) score += 40
+-        else if (tags.any { FuzzySearchMatcher.matches(it, q) }) score += 28
++        if (searchSettings.includeAlbumsAndTags) {
++            val tags = customTagsMap[item.uri] ?: emptySet()
++            if (tags.any { it.equals(q, ignoreCase = true) }) score += 80
++            else if (tags.any { it.contains(q, ignoreCase = true) }) score += 40
++            else if (allowFuzzy && tags.any { FuzzySearchMatcher.matches(it, q) }) score += 28
++        }
+ 
+         // Custom & face-cluster people
+-        val people = customPeopleMap[item.uri] ?: emptySet()
+-        if (people.any { it.equals(q, ignoreCase = true) }) score += 90
+-        else if (people.any { it.contains(q, ignoreCase = true) }) score += 45
+-        else if (people.any { FuzzySearchMatcher.matches(it, q) }) score += 32
+-        else if (facePersonMatched) score += 75
++        if (searchSettings.includePeopleAndFaces) {
++            val people = customPeopleMap[item.uri] ?: emptySet()
++            if (people.any { it.equals(q, ignoreCase = true) }) score += 90
++            else if (people.any { it.contains(q, ignoreCase = true) }) score += 45
++            else if (allowFuzzy && people.any { FuzzySearchMatcher.matches(it, q) }) score += 32
++            else if (facePersonMatched) score += 75
++        }
+ 
+         // Custom album
+-        val matchingAlbum = customAlbums.any { it.mediaUris.contains(item.uri) && it.name.contains(q, ignoreCase = true) }
+-        if (matchingAlbum) score += 50
+-        else if (customAlbums.any { it.mediaUris.contains(item.uri) && FuzzySearchMatcher.matches(it.name, q) }) score += 34
++        if (searchSettings.includeAlbumsAndTags) {
++            val matchingAlbum = customAlbums.any { it.mediaUris.contains(item.uri) && it.name.contains(q, ignoreCase = true) }
++            if (matchingAlbum) score += 50
++            else if (allowFuzzy && customAlbums.any { it.mediaUris.contains(item.uri) && FuzzySearchMatcher.matches(it.name, q) }) score += 34
++        }
+ 
+         // Cached Place
+-        val place = PlaceLocationResolver.getCachedPlace(item.uri)
+-        if (place != null) {
+-            if (place.contains(q, ignoreCase = true)) score += 70
+-            else if (FuzzySearchMatcher.matches(place, q)) score += 45
++        if (searchSettings.includePlaces) {
++            val place = PlaceLocationResolver.getCachedPlace(item.uri)
++            if (place != null) {
++                if (place.contains(q, ignoreCase = true)) score += 70
++                else if (allowFuzzy && FuzzySearchMatcher.matches(place, q)) score += 45
++            }
+         }
+ 
+         // OCR text is matched by the persistent OCR FTS index. Never open cache
+         // files for every media row while computing a result set.
+-        if (ocrMatched) score += 40
++        if (searchSettings.includeOcrText && ocrMatched) score += 40
+ 
+         // AI-generated metadata (title, description, tags, and suggested collections)
+-        if (aiAnalysis != null && aiAnalysis.isCompleted) {
++        if (searchSettings.includeAiMetadata && aiAnalysis != null && aiAnalysis.isCompleted) {
+             var aiScore = 0
+             if (aiAnalysis.title.contains(q, ignoreCase = true)) aiScore += 85
+-            else if (FuzzySearchMatcher.matches(aiAnalysis.title, q)) aiScore += 52
++            else if (allowFuzzy && FuzzySearchMatcher.matches(aiAnalysis.title, q)) aiScore += 52
+             if (aiAnalysis.suggestedCollections.any { it.contains(q, ignoreCase = true) }) aiScore += 70
+-            else if (aiAnalysis.suggestedCollections.any { FuzzySearchMatcher.matches(it, q) }) aiScore += 44
++            else if (allowFuzzy && aiAnalysis.suggestedCollections.any { FuzzySearchMatcher.matches(it, q) }) aiScore += 44
+             if (aiAnalysis.tags.any { it.equals(q, ignoreCase = true) }) aiScore += 80
+             else if (aiAnalysis.tags.any { it.contains(q, ignoreCase = true) }) aiScore += 60
+-            else if (aiAnalysis.tags.any { FuzzySearchMatcher.matches(it, q) }) aiScore += 40
++            else if (allowFuzzy && aiAnalysis.tags.any { FuzzySearchMatcher.matches(it, q) }) aiScore += 40
+             if (aiAnalysis.description.contains(q, ignoreCase = true)) aiScore += 50
+-            else if (FuzzySearchMatcher.matches(aiAnalysis.description, q)) aiScore += 32
++            else if (allowFuzzy && FuzzySearchMatcher.matches(aiAnalysis.description, q)) aiScore += 32
+ 
+             // Multi-word natural query token match across AI fields
+             val tokens = q.split(WHITESPACE_REGEX).filter { it.length >= 3 }
+@@ -2205,7 +2317,9 @@
+                     append(aiAnalysis.tags.joinToString(" ")).append(' ')
+                     append(aiAnalysis.suggestedCollections.joinToString(" "))
+                 }.lowercase(Locale.ROOT)
+-                val matchedTokens = tokens.count { combinedAiText.contains(it) || FuzzySearchMatcher.matches(combinedAiText, it) }
++                val matchedTokens = tokens.count {
++                    combinedAiText.contains(it) || (allowFuzzy && FuzzySearchMatcher.matches(combinedAiText, it))
++                }
+                 if (matchedTokens > 0) {
+                     aiScore += matchedTokens * 25
+                 }
+@@ -2498,14 +2612,13 @@
+                     val key = MediaColorPaletteStore.normalizeColorKey(term)
+                     if (key != null) {
+                         var uris = store.getUrisForColor(key)
+-                        if (uris.isEmpty()) {
+-                            for (item in candidates.take(160)) {
+-                                if (store.getCachedPalette(item.uri) == null) {
+-                                    store.getOrExtractPalette(context, item)
+-                                }
++                        for (item in candidates) {
++                            currentCoroutineContext().ensureActive()
++                            if (store.getCachedPalette(item.uri) == null) {
++                                store.getOrExtractPalette(context, item)
+                             }
+-                            uris = store.getUrisForColor(key)
+                         }
++                        uris = store.getUrisForColor(key)
+                         colorQueryHitMap[term] = uris
+                     } else {
+                         colorQueryHitMap[term] = emptySet()
+@@ -4094,5 +4207,6 @@
+     val totalVideosCount: Int,
+     val parsedSummary: String? = null,
+     val aiKnowledgeAnswer: String? = null,
+-    val matchCategoriesByUri: Map<String, Set<SearchMatchCategory>> = emptyMap()
++    val matchCategoriesByUri: Map<String, Set<SearchMatchCategory>> = emptyMap(),
++    val ocrSnippetsByUri: Map<String, String> = emptyMap()
+ )
+--- a/app/src/main/java/com/amresalehin/emregallery/files/FileExplorerSearchEngine.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/files/FileExplorerSearchEngine.kt
+@@ -647,12 +647,20 @@
+         }
+     }
+ 
++    private fun isTokenChar(ch: Char): Boolean {
++        if (ch.isLetterOrDigit()) return true
++        val type = Character.getType(ch)
++        return type == Character.NON_SPACING_MARK.toInt() ||
++            type == Character.COMBINING_SPACING_MARK.toInt() ||
++            type == Character.ENCLOSING_MARK.toInt()
++    }
++
+     private fun extractFtsWords(normalized: String): List<String> {
+         if (normalized.isEmpty()) return emptyList()
+         val out = ArrayList<String>(4)
+         val cur = StringBuilder()
+         for (ch in normalized) {
+-            if (ch.isLetterOrDigit()) {
++            if (isTokenChar(ch)) {
+                 cur.append(ch)
+             } else if (cur.isNotEmpty()) {
+                 out.add(cur.toString())
+@@ -786,7 +794,7 @@
+         var prevWasSep = true
+         for (i in text.indices) {
+             val ch = text[i]
+-            if (ch.isLetterOrDigit()) {
++            if (isTokenChar(ch)) {
+                 // Split camelCase boundaries (e.g. "MyBudget" -> "My Budget")
+                 if (!prevWasSep && ch.isUpperCase() && i > 0 && text[i - 1].isLowerCase()) {
+                     sb.append(' ')
+--- a/app/src/main/java/com/amresalehin/emregallery/ocr/OcrSearchIndex.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ocr/OcrSearchIndex.kt
+@@ -70,7 +70,7 @@
+         }.getOrDefault(false)
+ 
+         if (!fts5Created) {
+-            runCatching {
++            val fts4WithDiacritics = runCatching {
+                 db.execSQL(
+                     """
+                     CREATE VIRTUAL TABLE IF NOT EXISTS ocr_search_fts USING fts4(
+@@ -82,6 +82,22 @@
+                     )
+                     """.trimIndent()
+                 )
++                true
++            }.getOrDefault(false)
++            if (!fts4WithDiacritics) {
++                runCatching {
++                    db.execSQL(
++                        """
++                        CREATE VIRTUAL TABLE IF NOT EXISTS ocr_search_fts USING fts4(
++                            uri,
++                            text,
++                            notindexed=uri,
++                            tokenize=unicode61,
++                            prefix='1,2,3,4,5'
++                        )
++                        """.trimIndent()
++                    )
++                }
+             }
+         }
+     }
+@@ -92,8 +108,6 @@
+             null
+         ).use { it.moveToFirst() }
+ 
+-    internal fun isUsingFts5(): Boolean = rwLock.read { isFts5Table(readableDatabase) }
+-
+     private fun isFts5Table(db: SQLiteDatabase): Boolean =
+         db.rawQuery(
+             "SELECT sql FROM sqlite_master WHERE type='table' AND name='ocr_search_fts' LIMIT 1",
+@@ -178,51 +192,76 @@
+         val trimmed = query.trim()
+         if (trimmed.isEmpty()) return emptySet()
+ 
+-        val fuzzyCandidates: List<Pair<String, String>> = rwLock.read {
++        val shouldRunFuzzy: Boolean = rwLock.read {
+             val db = readableDatabase
+-            val matchQuery = buildMatchQuery(trimmed)
+-            if (hasFullTextDocuments(db) && matchQuery != null) {
+-                val useBm25 = isFts5Table(db)
+-                val sql = buildString {
+-                    append("SELECT uri FROM ocr_search_fts WHERE ocr_search_fts MATCH ? ")
+-                    if (useBm25) {
+-                        append("ORDER BY bm25(ocr_search_fts) ASC, rowid DESC")
+-                    } else {
+-                        append("ORDER BY rowid DESC")
++            if (hasFullTextDocuments(db)) {
++                val useFts5 = isFts5Table(db)
++                val matchQuery = buildMatchQuery(trimmed, isFts5 = useFts5)
++                if (matchQuery != null) {
++                    val sql = buildString {
++                        append("SELECT uri FROM ocr_search_fts WHERE ocr_search_fts MATCH ? ")
++                        if (useFts5) {
++                            append("ORDER BY bm25(ocr_search_fts) ASC, rowid DESC")
++                        } else {
++                            append("ORDER BY rowid DESC")
++                        }
++                        if (limit != null && limit > 0) append(" LIMIT ").append(limit)
+                     }
+-                    if (limit != null && limit > 0) append(" LIMIT ").append(limit)
++                    val results = LinkedHashSet<String>()
++                    val ftsSucceeded = runCatching {
++                        db.rawQuery(sql, arrayOf(matchQuery)).use { cursor ->
++                            while (cursor.moveToNext()) results.add(cursor.getString(0))
++                        }
++                    }.onFailure { err ->
++                        runCatching { android.util.Log.w("OcrSearchIndex", "FTS query failed for '$matchQuery': ${err.message}", err) }
++                    }.isSuccess
++                    if (ftsSucceeded && results.isNotEmpty()) return results
+                 }
+-                val results = LinkedHashSet<String>()
+-                val ftsSucceeded = runCatching {
+-                    db.rawQuery(sql, arrayOf(matchQuery)).use { cursor ->
+-                        while (cursor.moveToNext()) results.add(cursor.getString(0))
+-                    }
+-                }.onFailure { err ->
+-                    runCatching { android.util.Log.w("OcrSearchIndex", "FTS query failed for '$matchQuery': ${err.message}", err) }
+-                }.isSuccess
+-                if (ftsSucceeded && results.isNotEmpty()) return results
+             }
+ 
+             // Compatibility fallback for SQLite builds without FTS and punctuation-only input.
+             val likeResults = searchUrisLike(db, trimmed, limit)
+             if (likeResults.isNotEmpty() || !allowFuzzy || trimmed.length < 4) return likeResults
++            true
++        }
++
++        if (!shouldRunFuzzy) return emptySet()
+ 
+-            // Snapshot recent non-empty OCR rows under read lock (bounded to prevent OOM on large libraries),
+-            // then run CPU-bound fuzzy scoring unlocked.
+-            val rows = ArrayList<Pair<String, String>>()
+-            db.rawQuery(
+-                "SELECT uri, text FROM ocr_search_documents WHERE text != '' ORDER BY rowid DESC LIMIT $MAX_FUZZY_CANDIDATES",
+-                null
+-            ).use { cursor ->
+-                while (cursor.moveToNext()) {
+-                    rows.add(cursor.getString(0) to cursor.getString(1))
++        // Stream across the entire OCR corpus in bounded cursor batches (no 500-doc ceiling)
++        // so older receipts/documents remain fuzzy-searchable without spiking RAM.
++        val scored = ArrayList<Pair<String, Int>>()
++        var lastRowId = 0L
++        while (true) {
++            val batch = rwLock.read {
++                val rows = ArrayList<Triple<Long, String, String>>(FUZZY_CURSOR_BATCH_SIZE)
++                readableDatabase.rawQuery(
++                    "SELECT rowid, uri, text FROM ocr_search_documents WHERE rowid > ? AND text != '' ORDER BY rowid ASC LIMIT $FUZZY_CURSOR_BATCH_SIZE",
++                    arrayOf(lastRowId.toString())
++                ).use { cursor ->
++                    while (cursor.moveToNext()) {
++                        rows.add(Triple(cursor.getLong(0), cursor.getString(1), cursor.getString(2)))
++                    }
+                 }
++                rows
+             }
+-            rows
++            if (batch.isEmpty()) break
++            lastRowId = batch.last().first
++            for ((_, uri, text) in batch) {
++                val matchScore = FuzzySearchMatcher.score(text, trimmed)
++                if (matchScore > 0) {
++                    scored.add(uri to matchScore)
++                }
++            }
++            if (batch.size < FUZZY_CURSOR_BATCH_SIZE) break
+         }
+-
+-        if (fuzzyCandidates.isEmpty()) return emptySet()
+-        return scoreFuzzyCandidates(fuzzyCandidates, trimmed, limit)
++        if (scored.isEmpty()) return emptySet()
++        scored.sortByDescending { it.second }
++        val maxResults = if (limit != null && limit > 0) limit else scored.size
++        val results = LinkedHashSet<String>(minOf(maxResults, scored.size))
++        for (i in 0 until minOf(maxResults, scored.size)) {
++            results.add(scored[i].first)
++        }
++        return results
+     }
+ 
+     private fun scoreFuzzyCandidates(
+@@ -286,21 +325,22 @@
+      * Returns matched URI -> highlighted snippet pairs when FTS5 is available.
+      * Falls back to a concise plain-text excerpt on FTS4/non-FTS builds.
+      */
+-    fun searchSnippets(query: String, limit: Int = 50): Map<String, String> {
++    fun searchSnippets(query: String, limit: Int? = null): Map<String, String> {
+         val trimmed = query.trim()
+         if (trimmed.isEmpty()) return emptyMap()
+         return rwLock.read {
+             val db = readableDatabase
+-            val matchQuery = buildMatchQuery(trimmed) ?: return@read emptyMap()
+             if (!hasFullTextDocuments(db)) return@read emptyMap()
++            val useFts5 = isFts5Table(db)
++            val matchQuery = buildMatchQuery(trimmed, isFts5 = useFts5) ?: return@read emptyMap()
+             val out = LinkedHashMap<String, String>()
+-            val safeLimit = limit.coerceIn(1, 500)
+-            if (isFts5Table(db)) {
++            val limitClause = if (limit != null && limit > 0) " LIMIT $limit" else ""
++            if (useFts5) {
+                 runCatching {
+                     db.rawQuery(
+                         "SELECT uri, snippet(ocr_search_fts, 1, '[', ']', '…', 12) " +
+                             "FROM ocr_search_fts WHERE ocr_search_fts MATCH ? " +
+-                            "ORDER BY bm25(ocr_search_fts) ASC, rowid DESC LIMIT $safeLimit",
++                            "ORDER BY bm25(ocr_search_fts) ASC, rowid DESC$limitClause",
+                         arrayOf(matchQuery)
+                     ).use { cursor ->
+                         while (cursor.moveToNext()) {
+@@ -313,12 +353,12 @@
+             } else {
+                 runCatching {
+                     db.rawQuery(
+-                        "SELECT uri, substr(text, 1, 140) FROM ocr_search_fts " +
+-                            "WHERE ocr_search_fts MATCH ? ORDER BY rowid DESC LIMIT $safeLimit",
++                        "SELECT uri, text FROM ocr_search_fts " +
++                            "WHERE ocr_search_fts MATCH ? ORDER BY rowid DESC$limitClause",
+                         arrayOf(matchQuery)
+                     ).use { cursor ->
+                         while (cursor.moveToNext()) {
+-                            out[cursor.getString(0)] = cursor.getString(1).orEmpty()
++                            out[cursor.getString(0)] = extractExcerptAroundMatch(cursor.getString(1).orEmpty(), trimmed)
+                         }
+                     }
+                 }.onFailure { err ->
+@@ -329,6 +369,59 @@
+         }
+     }
+ 
++    /**
++     * Fetches match-centered OCR excerpts for a specific set of URIs (works for FTS5, FTS4, LIKE, and fuzzy hits).
++     */
++    fun searchSnippetsForUris(query: String, uris: Collection<String>): Map<String, String> {
++        val trimmed = query.trim()
++        if (trimmed.isEmpty() || uris.isEmpty()) return emptyMap()
++        val distinct = uris.distinct()
++        return rwLock.read {
++            val db = readableDatabase
++            val out = LinkedHashMap<String, String>(distinct.size)
++            distinct.chunked(400).forEach { chunk ->
++                val placeholders = chunk.joinToString(",") { "?" }
++                db.rawQuery(
++                    "SELECT uri, text FROM ocr_search_documents WHERE uri IN ($placeholders) AND text != ''",
++                    chunk.toTypedArray()
++                ).use { cursor ->
++                    while (cursor.moveToNext()) {
++                        val uri = cursor.getString(0)
++                        val text = cursor.getString(1).orEmpty()
++                        if (text.isNotBlank()) {
++                            out[uri] = extractExcerptAroundMatch(text, trimmed)
++                        }
++                    }
++                }
++            }
++            out
++        }
++    }
++
++    private fun extractExcerptAroundMatch(text: String, query: String, radius: Int = 56): String {
++        val cleaned = text.replace(Regex("\s+"), " ").trim()
++        if (cleaned.length <= radius * 2 + 12) return cleaned
++        val lower = cleaned.lowercase(Locale.ROOT)
++        val qLower = query.lowercase(Locale.ROOT)
++        var idx = lower.indexOf(qLower)
++        var matchLen = qLower.length
++        if (idx < 0) {
++            val firstToken = TOKEN_REGEX.findAll(qLower).map { it.value }.firstOrNull()
++            if (!firstToken.isNullOrEmpty()) {
++                idx = lower.indexOf(firstToken)
++                matchLen = firstToken.length
++            }
++        }
++        if (idx < 0) return cleaned.take(radius * 2) + "…"
++        val start = (idx - radius).coerceAtLeast(0)
++        val end = (idx + matchLen + radius).coerceAtMost(cleaned.length)
++        return buildString {
++            if (start > 0) append('…')
++            append(cleaned.substring(start, end).trim())
++            if (end < cleaned.length) append('…')
++        }
++    }
++
+     private fun rebuildFullTextTable(db: SQLiteDatabase) {
+         if (!hasFullTextTable(db)) return
+         db.delete("ocr_search_fts", null, null)
+@@ -392,20 +485,26 @@
+             if (cursor.moveToFirst()) cursor.getLong(0) else null
+         }
+ 
+-    private fun buildMatchQuery(query: String): String? {
++    private fun buildMatchQuery(query: String, isFts5: Boolean = true): String? {
+         val tokens = TOKEN_REGEX
+             .findAll(query.lowercase(Locale.ROOT))
+             .map { it.value }
+             .toList()
+         if (tokens.isEmpty()) return null
+-        // Quote each token so reserved FTS keywords (AND/OR/NOT/NEAR) or diacritic forms
+-        // are never parsed as FTS operators, while keeping prefix matching intact.
+-        return tokens.joinToString(" AND ") { "\"${it.replace("\"", "\"\"")}\"*" }
++        if (isFts5) {
++            // FTS5 supports quoted prefix queries so reserved keywords (AND/OR/NOT/NEAR) stay literal.
++            return tokens.joinToString(" AND ") { "\"${it.replace("\"", "\"\"")}\"*" }
++        }
++        // FTS4 forbids `"token"*`; emit unquoted prefix terms and skip bare reserved keywords.
++        val fts4Tokens = tokens.filterNot { it in FTS4_RESERVED_KEYWORDS }
++        if (fts4Tokens.isEmpty()) return null
++        return fts4Tokens.joinToString(" ") { "$it*" }
+     }
+ 
+     companion object {
+         private const val DATABASE_NAME = "ocr_search.db"
+-        private const val MAX_FUZZY_CANDIDATES = 500
++        private const val FUZZY_CURSOR_BATCH_SIZE = 1000
++        private val FTS4_RESERVED_KEYWORDS = setOf("and", "or", "not", "near")
+         // Include Unicode combining marks (\p{M}) so Indic/Bengali/Devanagari/Arabic/Thai vowel signs stay attached.
+         private val TOKEN_REGEX = Regex("[\\p{L}\\p{M}\\p{N}]+")
+         private const val DATABASE_VERSION = 4
+--- a/app/src/main/java/com/amresalehin/emregallery/semantic/MediaKnowledgeStore.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/semantic/MediaKnowledgeStore.kt
+@@ -256,18 +256,6 @@
+         return uris.count { it in indexed }
+     }
+ 
+-    fun getDocumentText(mediaUri: String, modelId: String? = null): String? {
+-        val sql = if (modelId != null) {
+-            "SELECT full_text FROM $TABLE_DOCS WHERE media_uri = ? AND model_id = ? LIMIT 1"
+-        } else {
+-            "SELECT full_text FROM $TABLE_DOCS WHERE media_uri = ? ORDER BY indexed_at_millis DESC LIMIT 1"
+-        }
+-        val args = if (modelId != null) arrayOf(mediaUri, modelId) else arrayOf(mediaUri)
+-        readableDatabase.rawQuery(sql, args).use { cursor ->
+-            return if (cursor.moveToFirst()) cursor.getString(0) else null
+-        }
+-    }
+-
+     fun getDocumentTexts(mediaUris: Collection<String>, modelId: String? = null): Map<String, String> {
+         val distinct = mediaUris.distinct()
+         if (distinct.isEmpty()) return emptyMap()
+@@ -589,7 +577,7 @@
+         limit: Int = SemanticSearchConstants.DEFAULT_MAX_RESULTS,
+         modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+     ): List<KnowledgeSearchHit> {
+-        if (limit <= 0 || queryEmbedding.isEmpty()) return emptyList()
++        if (queryEmbedding.isEmpty()) return emptyList()
+         val chunksByUri = loadAllChunkVectors(modelId)
+         if (chunksByUri.isEmpty()) return emptyList()
+ 
+@@ -597,7 +585,8 @@
+         if (qNorm.all { it == 0f }) return emptyList()
+         val qQuant = SemanticVectorMath.quantizeInt8(qNorm)
+         data class RawHit(val uri: String, val chunkIndex: Int, val similarity: Float)
+-        val topHits = ArrayList<RawHit>(minOf(limit + 1, 256))
++        val uncapped = limit <= 0 || limit == Int.MAX_VALUE
++        val topHits = ArrayList<RawHit>(if (uncapped) 128 else minOf(limit + 1, 256))
+         var minTopSim = minSimilarity
+ 
+         for ((uri, chunks) in chunksByUri) {
+@@ -613,21 +602,28 @@
+                 }
+             }
+             if (bestIdx >= 0) {
+-                var pos = topHits.size
+-                while (pos > 0 && topHits[pos - 1].similarity < bestSim) {
+-                    pos--
+-                }
+-                if (pos < limit) {
+-                    topHits.add(pos, RawHit(uri = uri, chunkIndex = bestIdx, similarity = bestSim))
+-                    if (topHits.size > limit) {
+-                        topHits.removeAt(topHits.lastIndex)
++                if (uncapped) {
++                    topHits.add(RawHit(uri = uri, chunkIndex = bestIdx, similarity = bestSim))
++                } else {
++                    var pos = topHits.size
++                    while (pos > 0 && topHits[pos - 1].similarity < bestSim) {
++                        pos--
+                     }
+-                    if (topHits.size == limit) {
+-                        minTopSim = maxOf(minSimilarity, topHits.last().similarity)
++                    if (pos < limit) {
++                        topHits.add(pos, RawHit(uri = uri, chunkIndex = bestIdx, similarity = bestSim))
++                        if (topHits.size > limit) {
++                            topHits.removeAt(topHits.lastIndex)
++                        }
++                        if (topHits.size == limit) {
++                            minTopSim = maxOf(minSimilarity, topHits.last().similarity)
++                        }
+                     }
+                 }
+             }
+         }
++        if (uncapped) {
++            topHits.sortByDescending { it.similarity }
++        }
+         if (topHits.isEmpty()) return emptyList()
+         val texts = loadChunkTexts(topHits.map { it.uri to it.chunkIndex }, modelId)
+         return topHits.map { hit ->
+@@ -639,53 +635,6 @@
+         }
+     }
+ 
+-    /**
+-     * Computes true cosine-similarity semantic neighbors across indexed media items
+-     * using cached L2-normalized chunk embeddings.
+-     */
+-    fun findTopSemanticNeighbors(
+-        mediaUris: List<String>,
+-        minSimilarity: Float = 0.62f,
+-        maxNeighborsPerItem: Int = 3,
+-        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+-    ): List<Triple<String, String, Float>> {
+-        if (mediaUris.size < 2) return emptyList()
+-        val chunksByUri = loadAllChunkVectors(modelId)
+-        if (chunksByUri.size < 2) return emptyList()
+-
+-        // Compute one L2-normalized mean document vector per requested URI for fast O(N*M) comparison
+-        val docVecs = ArrayList<Pair<String, FloatArray>>(mediaUris.size)
+-        for (uri in mediaUris) {
+-            val chunks = chunksByUri[uri] ?: continue
+-            meanPoolChunks(chunks)?.let { docVecs.add(uri to it) }
+-        }
+-        if (docVecs.size < 2) return emptyList()
+-
+-        val seenPairs = HashSet<String>()
+-        val results = ArrayList<Triple<String, String, Float>>()
+-        for (i in 0 until docVecs.size) {
+-            val (u1, v1) = docVecs[i]
+-            val bestForItem = ArrayList<Pair<String, Float>>()
+-            for (j in 0 until docVecs.size) {
+-                if (i == j) continue
+-                val (u2, v2) = docVecs[j]
+-                if (v1.size != v2.size) continue
+-                val sim = SemanticVectorMath.dotProduct(v1, v2)
+-                if (sim >= minSimilarity) {
+-                    bestForItem.add(u2 to sim)
+-                }
+-            }
+-            bestForItem.sortByDescending { it.second }
+-            for ((u2, sim) in bestForItem.take(maxNeighborsPerItem)) {
+-                val pairKey = if (u1 < u2) "$u1||$u2" else "$u2||$u1"
+-                if (seenPairs.add(pairKey)) {
+-                    results.add(Triple(u1, u2, sim))
+-                }
+-            }
+-        }
+-        return results
+-    }
+-
+     @Synchronized
+     fun trimCache() {
+         chunkCache = null
+--- a/app/src/main/java/com/amresalehin/emregallery/semantic/SemanticEmbeddingStore.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/semantic/SemanticEmbeddingStore.kt
+@@ -269,13 +269,27 @@
+         limit: Int = SemanticSearchConstants.DEFAULT_MAX_RESULTS,
+         modelId: String = SemanticSearchConstants.MODEL_ID
+     ): List<SemanticSearchHit> {
+-        if (limit <= 0 || queryEmbedding.isEmpty()) return emptyList()
++        if (queryEmbedding.isEmpty()) return emptyList()
+         val vectors = loadAllQuantizedVectors(modelId)
+         if (vectors.isEmpty()) return emptyList()
+ 
+         val qNorm = SemanticVectorMath.l2Normalize(queryEmbedding)
+         if (qNorm.all { it == 0f }) return emptyList()
+         val qQuant = SemanticVectorMath.quantizeInt8(qNorm)
++        val uncapped = limit <= 0 || limit == Int.MAX_VALUE
++        if (uncapped) {
++            val allHits = ArrayList<SemanticSearchHit>(128)
++            for ((uri, vec) in vectors) {
++                if (candidateUris != null && uri !in candidateUris) continue
++                if (vec.dim != qQuant.dim) continue
++                val sim = SemanticVectorMath.dotProductQuantized(qQuant, vec)
++                if (sim >= minSimilarity) {
++                    allHits.add(SemanticSearchHit(mediaUri = uri, similarity = sim))
++                }
++            }
++            allHits.sortByDescending { it.similarity }
++            return allHits
++        }
+         val topHits = ArrayList<SemanticSearchHit>(minOf(limit + 1, 256))
+         var minTopSim = minSimilarity
+         for ((uri, vec) in vectors) {
+@@ -292,19 +306,6 @@
+     }
+ 
+     /**
+-     * Returns a map of L2-normalized Float32 visual embeddings for [modelId].
+-     * Prefer [getAllQuantizedVectors] on large galleries to avoid Float32 expansion.
+-     */
+-    fun getAllVectors(modelId: String = SemanticSearchConstants.MODEL_ID): Map<String, FloatArray> {
+-        val quantized = loadAllQuantizedVectors(modelId)
+-        val out = HashMap<String, FloatArray>(quantized.size)
+-        for ((uri, qv) in quantized) {
+-            out[uri] = SemanticVectorMath.dequantizeInt8(qv)
+-        }
+-        return out
+-    }
+-
+-    /**
+      * Finds the top visually similar items to [mediaUri] from the cached embedding index.
+      */
+     fun findSimilarToMedia(
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/Destination.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/Destination.kt
+@@ -28,6 +28,7 @@
+     BACKUP_RESTORE,
+     STORAGE_DATA,
+     METADATA_SETTINGS,
++    SEARCH_SETTINGS,
+     ABOUT,
+     SEARCH,
+     VIEWER,
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/GalleryDestinationHost.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/GalleryDestinationHost.kt
+@@ -648,6 +648,7 @@
+         Destination.BACKUP_RESTORE,
+         Destination.STORAGE_DATA,
+         Destination.METADATA_SETTINGS,
++        Destination.SEARCH_SETTINGS,
+         Destination.ABOUT,
+         Destination.MEDIA_INBOX,
+         Destination.SEARCH -> GalleryUtilityDestinationHost(
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/GalleryNavigationState.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/GalleryNavigationState.kt
+@@ -599,6 +599,7 @@
+             Destination.BACKUP_RESTORE,
+             Destination.STORAGE_DATA,
+             Destination.METADATA_SETTINGS,
++            Destination.SEARCH_SETTINGS,
+             Destination.ABOUT
+         )
+     }
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/GalleryUtilityDestinations.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/GalleryUtilityDestinations.kt
+@@ -44,6 +44,7 @@
+                         "Indexing Status" -> viewModel.navigation.navigateTo(Destination.INDEXING_STATUS)
+                         "Backup & Restore" -> viewModel.navigation.navigateTo(Destination.BACKUP_RESTORE)
+                         "Metadata & Sidecars" -> viewModel.navigation.navigateTo(Destination.METADATA_SETTINGS)
++                        "Search" -> viewModel.navigation.navigateTo(Destination.SEARCH_SETTINGS)
+                         "Storage & Clear Data" -> viewModel.navigation.navigateTo(Destination.STORAGE_DATA)
+                         "About" -> viewModel.navigation.navigateTo(Destination.ABOUT)
+                     }
+@@ -119,6 +120,10 @@
+             onMetadataCachesCleared = { viewModel.refreshMedia(userInitiated = false) }
+         )
+         Destination.METADATA_SETTINGS -> MetadataSettingsScreen(media = media, onBack = onBack)
++        Destination.SEARCH_SETTINGS -> SearchSettingsScreen(
++            onClearHistory = { viewModel.clearRecentSearches() },
++            onBack = onBack
++        )
+         Destination.ABOUT -> AboutScreen(onBack = onBack)
+ 
+         Destination.MEDIA_INBOX -> MediaInboxScreen(
+@@ -145,7 +150,33 @@
+             val searchPresentation by viewModel.prefsSlices.search.collectAsStateWithLifecycle()
+             val homeAndCollections by viewModel.prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
+             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
+-            val searchScopeMedia = visibleMediaState.homeVisibleMedia
++            val searchSettingsContext = androidx.compose.ui.platform.LocalContext.current
++            val searchSettings by androidx.compose.runtime.remember(searchSettingsContext) {
++                com.amresalehin.emregallery.data.SearchSettingsStore.settingsFlow(searchSettingsContext)
++            }.collectAsStateWithLifecycle()
++            val searchScopeMedia = androidx.compose.runtime.remember(
++                visibleMediaState.homeVisibleMedia,
++                media,
++                collections.archive,
++                collections.inBin,
++                collections.hidden,
++                searchSettings.includeArchivedMedia
++            ) {
++                if (!searchSettings.includeArchivedMedia || collections.archive.isEmpty()) {
++                    visibleMediaState.homeVisibleMedia
++                } else {
++                    val existingUris = visibleMediaState.homeVisibleMedia.mapTo(HashSet()) { it.uri }
++                    val archivedExtras = media.filter { item ->
++                        !item.isTrashed &&
++                            item.uri !in existingUris &&
++                            item.uri in collections.archive &&
++                            item.uri !in collections.inBin &&
++                            item.uri !in collections.hidden
++                    }
++                    if (archivedExtras.isEmpty()) visibleMediaState.homeVisibleMedia
++                    else visibleMediaState.homeVisibleMedia + archivedExtras
++                }
++            }
+             SearchScreen(
+                 query = navState.searchQuery,
+                 sortOrder = searchPresentation.sortOrder,
+@@ -172,7 +203,7 @@
+                 onSubmitSearch = { submitted ->
+                     val clean = submitted.trim()
+                     viewModel.navigation.submitSearch(clean)
+-                    if (clean.isNotBlank()) viewModel.addRecentSearch(clean)
++                    if (clean.isNotBlank() && searchSettings.saveRecentSearches) viewModel.addRecentSearch(clean)
+                 },
+                 onClearRecent = { viewModel.clearRecentSearches() },
+                 onBack = {
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/HomeViewOptionsBottomSheet.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/HomeViewOptionsBottomSheet.kt
+@@ -6,6 +6,7 @@
+ import androidx.compose.foundation.horizontalScroll
+ import androidx.compose.foundation.layout.*
+ import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
+ import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material.icons.Icons
+@@ -57,13 +58,16 @@
+     hideDayMonthYearAndFolderGroupOptions: Boolean = false,
+     sortSectionTitle: String = "Sort Media",
+     hideFolderSortSection: Boolean = false,
+-    resetGridColumns: Int = 3
++    resetGridColumns: Int = 3,
++    showSearchSettingsSection: Boolean = false,
++    showRelevanceSortOption: Boolean = false
+ ) {
+     var tempGridStyle by remember(gridStyle) { mutableStateOf(normalizeHomeGridStyle(gridStyle)) }
+     var tempGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
+     var tempListView by remember(listViewSelected) { mutableStateOf(listViewSelected) }
+ 
+     val initialField = when {
++        sortOrder == "relevance" -> "relevance"
+         com.amresalehin.emregallery.data.RandomSortOrder.isRandom(sortOrder) -> "random"
+         sortOrder.startsWith("date_added") -> "date_added"
+         sortOrder.startsWith("name") -> "name"
+@@ -91,6 +95,7 @@
+         onGridColumnsChange(tempGridColumns)
+         if (showListOption) onListViewSelected(tempListView)
+         val mappedSortOrder = when (tempSortField) {
++            "relevance" -> "relevance"
+             "random" -> com.amresalehin.emregallery.data.RandomSortOrder.SORT_KEY
+             "date_taken" -> if (tempSortDirection == "asc") "date_taken_asc" else "date_taken_desc"
+             "date_added" -> if (tempSortDirection == "asc") "date_added_asc" else "date_added_desc"
+@@ -118,6 +123,7 @@
+         Column(
+             modifier = Modifier
+                 .fillMaxWidth()
++                .verticalScroll(rememberScrollState())
+                 .padding(horizontal = 20.dp)
+                 .padding(bottom = 36.dp),
+             verticalArrangement = Arrangement.spacedBy(18.dp)
+@@ -243,12 +249,15 @@
+                 color = MaterialTheme.colorScheme.onSurface
+             )
+ 
+-            val sortFields = listOf(
+-                Triple("date_taken", "Date Taken", Icons.Default.CalendarMonth),
+-                Triple("date_added", "Date Added", Icons.Default.EventAvailable),
+-                Triple("name", "File Name", Icons.Default.SortByAlpha),
+-                Triple("size", "File Size", Icons.Default.Description)
+-            )
++            val sortFields = buildList {
++                if (showRelevanceSortOption) {
++                    add(Triple("relevance", "Relevance", Icons.Default.AutoAwesome))
++                }
++                add(Triple("date_taken", "Date Taken", Icons.Default.CalendarMonth))
++                add(Triple("date_added", "Date Added", Icons.Default.EventAvailable))
++                add(Triple("name", "File Name", Icons.Default.SortByAlpha))
++                add(Triple("size", "File Size", Icons.Default.Description))
++            }
+ 
+             val isRandomSortSelected = tempSortField == "random"
+             CenteredScrollablePillRow(spacing = 8.dp) {
+@@ -742,6 +751,10 @@
+                 }
+             }
+ 
++            if (showSearchSettingsSection) {
++                SearchSettingsSheetSection()
++            }
++
+             // 5. Reset to default
+             Row(
+                 modifier = Modifier
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/SearchScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/SearchScreen.kt
+@@ -237,6 +237,7 @@
+     val noteDataVersion by MediaNoteEvents.dataVersion.collectAsState()
+     val colorDataVersion by MediaColorEvents.dataVersion.collectAsState()
+     val customPlaces by remember(context) { CustomPlaceStore.getInstance(context).places }.collectAsState()
++    val searchSettings by remember(context) { SearchSettingsStore.settingsFlow(context) }.collectAsState()
+     val randomSortSeed by RandomSortOrder.seed.collectAsState()
+     val effectiveRandomSeed = if (RandomSortOrder.isRandom(sortOrder)) randomSortSeed else 0L
+ 
+@@ -249,7 +250,8 @@
+         filterState,
+         sortOrder,
+         effectiveRandomSeed,
+-        faceEngineId
++        faceEngineId,
++        searchSettings
+     ) { Any() }
+     val searchRefreshKey = remember(
+         userSearchInputKey,
+@@ -432,7 +434,8 @@
+                     mediaByUri = allMediaByUri,
+                     faceEngineId = faceEngineId,
+                     useAiQueryTranslation = false,
+-                    includeHeavyEnrichment = false
++                    includeHeavyEnrichment = false,
++                    searchSettings = searchSettings
+                 )
+                 currentCoroutineContext().ensureActive()
+                 if (isNewUserInput || hasSearchResultsChanged(searchResultsData, fastResults)) {
+@@ -462,8 +465,9 @@
+                         sortOrder = sortOrder,
+                         mediaByUri = allMediaByUri,
+                         faceEngineId = faceEngineId,
+-                        useAiQueryTranslation = false,
+-                        includeHeavyEnrichment = true
++                        useAiQueryTranslation = searchSettings.aiGroundedQaEnabled,
++                        includeHeavyEnrichment = true,
++                        searchSettings = searchSettings
+                     )
+                     currentCoroutineContext().ensureActive()
+                     if (hasSearchResultsChanged(searchResultsData, enrichedResults)) {
+@@ -702,6 +706,7 @@
+                             onMoveSelectedToLocked = onMoveSelectedToLocked,
+                             onMoveSelectedToBin = onMoveSelectedToBin,
+                             onAddSelectedToAlbum = onAddSelectedToAlbum,
++                            searchSettings = searchSettings,
+                             isDark = isDark
+                         )
+                             }
+@@ -862,7 +867,9 @@
+             onDismiss = { showViewOptionsSheet = false },
+             showListOption = true,
+             listViewSelected = listView,
+-            onListViewSelected = onListViewChange
++            onListViewSelected = onListViewChange,
++            showSearchSettingsSection = true,
++            showRelevanceSortOption = true
+         )
+     }
+ 
+@@ -1613,6 +1620,7 @@
+     onMoveSelectedToLocked: (List<MediaItem>) -> Unit,
+     onMoveSelectedToBin: (List<MediaItem>) -> Unit,
+     onAddSelectedToAlbum: (List<MediaItem>) -> Unit,
++    searchSettings: SearchSettings = SearchSettings(),
+     isDark: Boolean = false
+ ) {
+     if (isSearching) {
+@@ -1650,7 +1658,15 @@
+     // Search used to regroup and chunk its results synchronously during composition.
+     // Prepare the exact same grouped-row structure as Home off the UI thread instead.
+     var preparedGrid by remember { mutableStateOf<PreparedSearchGridData?>(null) }
+-    val effectiveGroupBy = if (RandomSortOrder.isRandom(sortOrder)) "none" else groupBy
++    val isRelevanceOrdered = sortOrder == "relevance" || (
++        searchSettings.preferRelevanceSort &&
++            query.isNotBlank() &&
++            (sortOrder == "date_desc" || sortOrder == "date_taken_desc")
++    )
++    val effectiveGroupBy = if (
++        RandomSortOrder.isRandom(sortOrder) ||
++        (searchSettings.flattenGroupingOnRelevance && isRelevanceOrdered)
++    ) "none" else groupBy
+     LaunchedEffect(results, homeGridColumns, isTrueMosaic, effectiveGroupBy, folderSortOrder, listView) {
+         val nextGrid = withContext(Dispatchers.Default) {
+             val groups = groupMediaBy(results, effectiveGroupBy, folderSortOrder)
+@@ -2014,9 +2030,20 @@
+                             },
+                             contentType = { "search_list_row" }
+                         ) { itemIndex ->
++                            val rowItem = group.items[itemIndex]
+                             CompactMediaListRow(
+-                                item = group.items[itemIndex],
+-                                onOpen = { onOpenMedia(group.items[itemIndex]) },
++                                item = rowItem,
++                                onOpen = { onOpenMedia(rowItem) },
++                                matchCategories = if (searchSettings.showMatchBadges) {
++                                    resultsData.matchCategoriesByUri[rowItem.uri].orEmpty()
++                                } else {
++                                    emptySet()
++                                },
++                                ocrSnippet = if (searchSettings.showMatchBadges) {
++                                    resultsData.ocrSnippetsByUri[rowItem.uri]
++                                } else {
++                                    null
++                                },
+                                 isDark = isDark
+                             )
+                         }
+@@ -2120,6 +2147,8 @@
+ private fun CompactMediaListRow(
+     item: MediaItem,
+     onOpen: () -> Unit,
++    matchCategories: Set<SearchMatchCategory> = emptySet(),
++    ocrSnippet: String? = null,
+     isDark: Boolean = false
+ ) {
+     val textColor = searchPrimaryTextColor(isDark)
+@@ -2163,13 +2192,30 @@
+                     maxLines = 1,
+                     overflow = TextOverflow.Ellipsis
+                 )
++                val badgeSummary = remember(matchCategories) {
++                    if (matchCategories.isEmpty()) null
++                    else matchCategories.take(3).joinToString(" · ") { it.label }
++                }
+                 Text(
+-                    text = item.relativePath,
++                    text = if (badgeSummary != null) {
++                        "${item.relativePath} · $badgeSummary"
++                    } else {
++                        item.relativePath
++                    },
+                     style = MaterialTheme.typography.bodySmall,
+                     color = secondaryText,
+                     maxLines = 1,
+                     overflow = TextOverflow.Ellipsis
+                 )
++                if (!ocrSnippet.isNullOrBlank()) {
++                    Text(
++                        text = ocrSnippet,
++                        style = MaterialTheme.typography.bodySmall,
++                        color = textColor.copy(alpha = 0.8f),
++                        maxLines = 1,
++                        overflow = TextOverflow.Ellipsis
++                    )
++                }
+             }
+ 
+             if (item.isVideo) {
+@@ -2281,6 +2327,8 @@
+         old.parsedSummary != new.parsedSummary ||
+         old.aiKnowledgeAnswer != new.aiKnowledgeAnswer ||
+         old.dynamicChips != new.dynamicChips ||
++        old.matchCategoriesByUri != new.matchCategoriesByUri ||
++        old.ocrSnippetsByUri != new.ocrSnippetsByUri ||
+         old.items.size != new.items.size
+     ) {
+         return true
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/SettingsScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/SettingsScreen.kt
+@@ -11,6 +11,7 @@
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.filled.*
+ import androidx.compose.material.icons.outlined.AutoAwesome
++import androidx.compose.material.icons.outlined.Search
+ import androidx.compose.material3.*
+ import androidx.compose.runtime.*
+ import androidx.compose.ui.Alignment
+@@ -81,6 +82,12 @@
+                 keywords = listOf("AI & API Key", "Cloud", "Local Models", "VLM", "OCR")
+             ),
+             SettingsTileEntry(
++                title = "Search",
++                routeKey = "Search",
++                icon = Icons.Outlined.Search,
++                keywords = listOf("Search", "OCR", "Semantic", "Fuzzy", "Natural Language", "Q&A", "Relevance", "Filters", "History")
++            ),
++            SettingsTileEntry(
+                 title = "Indexing",
+                 routeKey = "Indexing Status",
+                 icon = Icons.Default.Storage,
+--- a/app/src/test/java/com/amresalehin/emregallery/CustomAiFeatureTest.kt
++++ b/app/src/test/java/com/amresalehin/emregallery/CustomAiFeatureTest.kt
+@@ -523,72 +523,12 @@
+             val askRes = client.askAboutImage(context, imageUri, "What is this?", remoteStrictConfig)
+             assertTrue(askRes.isFailure)
+             assertTrue(askRes.exceptionOrNull()?.message?.contains("Strict local-only") == true)
+-
+-            val searchRes = client.semanticSearch("coffee", emptyList(), remoteStrictConfig)
+-            assertTrue(searchRes.isFailure)
+-            assertTrue(searchRes.exceptionOrNull()?.message?.contains("Strict local-only") == true)
+         } finally {
+             tempImage.delete()
+         }
+     }
+ 
+     @Test
+-    fun semanticSearch_returnsMatchedUrisAndSummary() = runBlocking {
+-        val searchPayload = """
+-            {
+-              "matched_indices": [1, 99, 0],
+-              "summary": "Found 2 travel and receipt screenshots."
+-            }
+-        """.trimIndent()
+-        val openAiResp = JSONObject().put(
+-            "choices",
+-            JSONArray().put(
+-                JSONObject().put(
+-                    "message",
+-                    JSONObject().put("content", searchPayload)
+-                )
+-            )
+-        ).toString()
+-        server.enqueue(MockResponse().setResponseCode(200).setBody(openAiResp))
+-
+-        val analyses = listOf(
+-            AiMediaAnalysis(
+-                mediaUri = "content://media/external/images/media/10",
+-                title = "Train Ticket",
+-                description = "QR boarding pass for Eurostar",
+-                tags = listOf("ticket", "travel"),
+-                suggestedCollection = "Travel"
+-            ),
+-            AiMediaAnalysis(
+-                mediaUri = "content://media/external/images/media/20",
+-                title = "Hotel Invoice",
+-                description = "Receipt for two nights stay",
+-                tags = listOf("invoice", "receipt"),
+-                suggestedCollection = "Receipts"
+-            )
+-        )
+-
+-        val config = AiConfig(
+-            enabled = true,
+-            baseUrl = server.url("/v1").toString().trimEnd('/'),
+-            apiKey = "sk-search",
+-            modelId = "custom-search-model"
+-        )
+-
+-        val res = client.semanticSearch("Find my hotel invoice or train pass", analyses, config)
+-        assertTrue(res.isSuccess)
+-        val match = res.getOrThrow()
+-        assertEquals(
+-            listOf(
+-                "content://media/external/images/media/20",
+-                "content://media/external/images/media/10"
+-            ),
+-            match.matchingUris
+-        )
+-        assertEquals("Found 2 travel and receipt screenshots.", match.summary)
+-    }
+-
+-    @Test
+     fun aiMetadataStore_persistsAnalysesFailuresAndCollections() {
+         val uri1 = "content://media/external/images/media/101"
+         val uri2 = "content://media/external/images/media/102"
+--- a/app/src/test/java/com/amresalehin/emregallery/FaceAdvancedIntelligenceTest.kt
++++ b/app/src/test/java/com/amresalehin/emregallery/FaceAdvancedIntelligenceTest.kt
+@@ -4,8 +4,6 @@
+ import android.graphics.RectF
+ import androidx.test.core.app.ApplicationProvider
+ import com.amresalehin.emregallery.data.MediaItem
+-import com.amresalehin.emregallery.data.MemoryStoryBuilder
+-import com.amresalehin.emregallery.data.StoryLocation
+ import com.amresalehin.emregallery.face.BuffaloLFaceEngine
+ import com.amresalehin.emregallery.face.CandidateClusterContext
+ import com.amresalehin.emregallery.face.CorrectionActionType
+@@ -298,31 +296,6 @@
+         store.setPersonPrivacy(personId, allowRecognition = true, allowMemories = false, allowSearch = true)
+         val excludedUris = store.getMemoryExcludedMediaUris(BuffaloLFaceEngine.ENGINE_ID)
+         assertTrue("content://media/p_1" in excludedUris)
+-
+-        val baseTime = 1_700_000_000_000L
+-        val items = (1..6).map { i ->
+-            MediaItem(
+-                id = i.toLong(),
+-                uri = if (i == 1) "content://media/p_1" else "content://media/other_$i",
+-                name = "img_$i.jpg",
+-                mimeType = "image/jpeg",
+-                dateAddedSeconds = (baseTime + i * 60_000L) / 1000L,
+-                dateTakenMillis = baseTime + i * 60_000L,
+-                sizeBytes = 1024L,
+-                width = 1000,
+-                height = 1000,
+-                relativePath = "DCIM/Camera",
+-                isVideo = false,
+-                durationMillis = 0L
+-            )
+-        }
+-        val locations = items.associate { it.uri to StoryLocation(22.5280, 88.3650) }
+-        val stories = MemoryStoryBuilder.build(
+-            source = items,
+-            locations = locations,
+-            excludedMediaUris = excludedUris
+-        )
+-        assertTrue(stories.all { story -> story.items.none { it.uri == "content://media/p_1" } })
+     }
+ 
+     // -------------------------------------------------------------------------
+--- a/app/src/main/java/com/amresalehin/emregallery/data/MemoryStoryBuilder.kt
++++ /dev/null
+@@ -1,350 +0,0 @@
+-package com.amresalehin.emregallery.data
+-
+-import kotlin.math.*
+-
+-/** A GPS point already present in the app's persistent location cache. */
+-data class StoryLocation(val latitude: Double, val longitude: Double)
+-
+-/** Multimodal signals for proactive recall digest generation. */
+-data class ProactiveSignalInput(
+-    val ocrText: String = "",
+-    val aiDescription: String = "",
+-    val aiCategory: String = "",
+-    val groundedClaims: List<String> = emptyList(),
+-    val isPinnedOrVerified: Boolean = false,
+-    val isFavorite: Boolean = false,
+-    val accessCount: Int = 0
+-)
+-
+-/**
+- * Builds event-like memory stories from real signals already available in the library:
+- * capture-session continuity, cached GPS, people labels and user tags.
+- *
+- * Calendar dates are never used as story boundaries or titles. Items without a meaningful
+- * event signal are intentionally left out instead of being presented as arbitrary date piles.
+- */
+-object MemoryStoryBuilder {
+-    private const val MIN_STORY_ITEMS = 5
+-    private const val SHORT_SESSION_GAP_MS = 6L * 60L * 60L * 1000L
+-    private const val SAME_PLACE_GAP_MS = 36L * 60L * 60L * 1000L
+-    private const val MAX_GEO_EVENT_SPAN_MS = 4L * 24L * 60L * 60L * 1000L
+-    private const val MAX_UNLOCATED_EVENT_SPAN_MS = 18L * 60L * 60L * 1000L
+-    private const val SAME_PLACE_KM = 25.0
+-    private const val FAR_TRAVEL_KM = 100.0
+-
+-    fun build(
+-        source: List<MediaItem>,
+-        locations: Map<String, StoryLocation>,
+-        peopleByUri: Map<String, Set<String>> = emptyMap(),
+-        tagsByUri: Map<String, Set<String>> = emptyMap(),
+-        cachedPlaceNames: Map<String, String> = emptyMap(),
+-        excludedPeopleNames: Set<String> = emptySet(),
+-        excludedMediaUris: Set<String> = emptySet()
+-    ): List<StoryGroup> {
+-        if (source.isEmpty()) return emptyList()
+-
+-        val normalizedExcludedNames = excludedPeopleNames.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+-        val effectivePeopleByUri = if (normalizedExcludedNames.isEmpty()) {
+-            peopleByUri
+-        } else {
+-            peopleByUri.mapValues { (_, names) ->
+-                names.filterNot { it.trim().lowercase() in normalizedExcludedNames }.toSet()
+-            }
+-        }
+-
+-        val sorted = source.asSequence()
+-            .filterNot { item ->
+-                item.isTrashed ||
+-                    item.uri in excludedMediaUris ||
+-                    (normalizedExcludedNames.isNotEmpty() && peopleByUri[item.uri].orEmpty().any { it.trim().lowercase() in normalizedExcludedNames })
+-            }
+-            .mapNotNull { item ->
+-                val timestamp = timestampOf(item)
+-                if (timestamp > 0L) item to timestamp else null
+-            }
+-            .sortedBy { it.second }
+-            .toList()
+-        if (sorted.size < MIN_STORY_ITEMS) return emptyList()
+-
+-        val stories = mutableListOf<StoryGroup>()
+-
+-        fun appendStory(cluster: List<Pair<MediaItem, Long>>) {
+-            if (cluster.size < MIN_STORY_ITEMS) return
+-            val items = cluster.map { it.first }
+-            val uriSet = items.mapTo(HashSet()) { it.uri }
+-            val people = countSignals(uriSet, effectivePeopleByUri)
+-            val tags = countSignals(uriSet, tagsByUri)
+-            val hasLocationStory = items.count { item ->
+-                locations[item.uri]?.let(::isValidLocation) == true
+-            } >= 3
+-
+-            val signalThreshold = maxOf(3, ceil(items.size * 0.30).toInt())
+-            val person = people.entries
+-                .filter { it.value >= signalThreshold }
+-                .maxWithOrNull(compareBy<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+-                ?.key
+-            val tag = tags.entries
+-                .filter { it.value >= signalThreshold }
+-                .maxWithOrNull(compareBy<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+-                ?.key
+-
+-            if (!hasLocationStory && person == null && tag == null) return
+-
+-            val knownPlace = items.asSequence()
+-                .mapNotNull { cachedPlaceNames[it.uri]?.trim()?.takeIf(String::isNotBlank) }
+-                .groupingBy { it }
+-                .eachCount()
+-                .maxWithOrNull(compareBy<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+-                ?.key
+-
+-            val duration = cluster.last().second - cluster.first().second
+-            val title = when {
+-                person != null -> "With $person"
+-                knownPlace != null && duration >= 24L * 60L * 60L * 1000L -> "Trip to $knownPlace"
+-                knownPlace != null -> "At $knownPlace"
+-                hasLocationStory -> "Location story"
+-                tag != null -> displayTag(tag)
+-                duration >= 24L * 60L * 60L * 1000L -> "Out and about"
+-                else -> "A day out"
+-            }
+-
+-            val storyItems = items.sortedByDescending(::timestampOf)
+-            val candidate = StoryGroup(title = title, items = storyItems)
+-            if (stories.size < 8) {
+-                stories += candidate
+-            } else {
+-                val oldestIndex = stories.indices.minByOrNull { index ->
+-                    stories[index].items.firstOrNull()?.let(::timestampOf) ?: 0L
+-                } ?: return
+-                val oldestTimestamp = stories[oldestIndex].items.firstOrNull()?.let(::timestampOf) ?: 0L
+-                val candidateTimestamp = storyItems.firstOrNull()?.let(::timestampOf) ?: 0L
+-                if (candidateTimestamp > oldestTimestamp) stories[oldestIndex] = candidate
+-            }
+-        }
+-
+-        var current = mutableListOf<Pair<MediaItem, Long>>()
+-        var currentEventHasGps = false
+-        for (entry in sorted) {
+-            val previous = current.lastOrNull()
+-            if (previous != null && !belongsToSameEvent(
+-                    previous = previous.first,
+-                    previousTimestamp = previous.second,
+-                    next = entry.first,
+-                    nextTimestamp = entry.second,
+-                    eventStartTimestamp = current.first().second,
+-                    currentEventHasGps = currentEventHasGps,
+-                    locations = locations,
+-                    peopleByUri = effectivePeopleByUri,
+-                    tagsByUri = tagsByUri
+-                )
+-            ) {
+-                appendStory(current)
+-                current = mutableListOf()
+-                currentEventHasGps = false
+-            }
+-            current += entry
+-            if (locations[entry.first.uri]?.let(::isValidLocation) == true) {
+-                currentEventHasGps = true
+-            }
+-        }
+-        appendStory(current)
+-
+-        return stories.sortedByDescending { story ->
+-            story.items.firstOrNull()?.let(::timestampOf) ?: 0L
+-        }
+-    }
+-
+-    private fun belongsToSameEvent(
+-        previous: MediaItem,
+-        previousTimestamp: Long,
+-        next: MediaItem,
+-        nextTimestamp: Long,
+-        eventStartTimestamp: Long,
+-        currentEventHasGps: Boolean,
+-        locations: Map<String, StoryLocation>,
+-        peopleByUri: Map<String, Set<String>>,
+-        tagsByUri: Map<String, Set<String>>
+-    ): Boolean {
+-        val gap = nextTimestamp - previousTimestamp
+-        if (gap < 0L) return false
+-
+-        val eventSpan = nextTimestamp - eventStartTimestamp
+-        val previousLocation = locations[previous.uri]?.takeIf(::isValidLocation)
+-        val nextLocation = locations[next.uri]?.takeIf(::isValidLocation)
+-        val distance = if (previousLocation != null && nextLocation != null) {
+-            distanceKm(previousLocation, nextLocation)
+-        } else null
+-
+-        if (distance != null && distance > FAR_TRAVEL_KM && gap > 30L * 60L * 1000L) {
+-            return false
+-        }
+-
+-        val sameNamedContext =
+-            peopleByUri[previous.uri].orEmpty().intersect(peopleByUri[next.uri].orEmpty()).isNotEmpty() ||
+-            tagsByUri[previous.uri].orEmpty().intersect(tagsByUri[next.uri].orEmpty()).isNotEmpty()
+-
+-        val hasGpsContext = currentEventHasGps || nextLocation != null
+-
+-        val maxSpan = if (hasGpsContext) MAX_GEO_EVENT_SPAN_MS else MAX_UNLOCATED_EVENT_SPAN_MS
+-        if (eventSpan > maxSpan) return false
+-
+-        return when {
+-            gap <= SHORT_SESSION_GAP_MS -> true
+-            distance != null && distance <= SAME_PLACE_KM && gap <= SAME_PLACE_GAP_MS -> true
+-            sameNamedContext && gap <= SAME_PLACE_GAP_MS -> true
+-            else -> false
+-        }
+-    }
+-
+-    private fun countSignals(
+-        uris: Set<String>,
+-        signalsByUri: Map<String, Set<String>>
+-    ): Map<String, Int> {
+-        val counts = mutableMapOf<String, Int>()
+-        for (uri in uris) {
+-            for (rawSignal in signalsByUri[uri].orEmpty()) {
+-                val signal = rawSignal.trim()
+-                if (signal.isNotBlank()) counts[signal] = (counts[signal] ?: 0) + 1
+-            }
+-        }
+-        return counts
+-    }
+-
+-    private fun displayTag(rawTag: String): String {
+-        val words = rawTag.trim()
+-            .removePrefix("#")
+-            .replace('_', ' ')
+-            .replace('-', ' ')
+-            .split(Regex("\\s+"))
+-            .filter(String::isNotBlank)
+-        val title = words.joinToString(" ") { word ->
+-            word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+-        }
+-        return if (title.isBlank()) "Shared moments" else "$title moments"
+-    }
+-
+-    private fun centroidOf(points: List<StoryLocation>): StoryLocation? {
+-        if (points.isEmpty()) return null
+-        return StoryLocation(
+-            latitude = points.map { it.latitude }.average(),
+-            longitude = points.map { it.longitude }.average()
+-        ).takeIf(::isValidLocation)
+-    }
+-
+-    private fun isValidLocation(point: StoryLocation): Boolean =
+-        point.latitude.isFinite() && point.longitude.isFinite() &&
+-            point.latitude in -90.0..90.0 && point.longitude in -180.0..180.0 &&
+-            !(point.latitude == 0.0 && point.longitude == 0.0)
+-
+-    private fun distanceKm(a: StoryLocation, b: StoryLocation): Double {
+-        val earthRadiusKm = 6371.0
+-        val lat1 = Math.toRadians(a.latitude)
+-        val lat2 = Math.toRadians(b.latitude)
+-        val deltaLat = Math.toRadians(b.latitude - a.latitude)
+-        val deltaLon = Math.toRadians(b.longitude - a.longitude)
+-        val h = sin(deltaLat / 2).pow(2) +
+-            cos(lat1) * cos(lat2) * sin(deltaLon / 2).pow(2)
+-        return 2.0 * earthRadiusKm * asin(sqrt(h.coerceIn(0.0, 1.0)))
+-    }
+-
+-    /**
+-     * Shifts from passive "On This Day" throwbacks to proactive recall digests:
+-     * surfaces forgotten Actionable (deadlines, bills, prescriptions, tickets),
+-     * Important (whiteboards, lecture/ward notes, pinned/user-verified facts),
+-     * and Interesting (high-claim or starred items not revisited) media.
+-     */
+-    fun buildProactiveDigests(
+-        source: List<MediaItem>,
+-        signalsByUri: Map<String, ProactiveSignalInput>,
+-        mutedUris: Set<String> = emptySet(),
+-        nowMillis: Long = System.currentTimeMillis(),
+-        excludedMediaUris: Set<String> = emptySet()
+-    ): List<StoryGroup> {
+-        if (source.isEmpty() || signalsByUri.isEmpty()) return emptyList()
+-        val minForgottenAgeMs = 3L * 24L * 60L * 60L * 1000L
+-        val fortyFiveDaysMs = 45L * 24L * 60L * 60L * 1000L
+-
+-        val actionable = mutableListOf<Pair<MediaItem, Float>>()
+-        val important = mutableListOf<Pair<MediaItem, Float>>()
+-        val interesting = mutableListOf<Pair<MediaItem, Float>>()
+-
+-        for (item in source) {
+-            if (item.isTrashed || item.uri in mutedUris || item.uri in excludedMediaUris) continue
+-            val sig = signalsByUri[item.uri] ?: continue
+-            val ts = timestampOf(item)
+-            val ageMs = if (ts > 0L && nowMillis > ts) nowMillis - ts else 0L
+-            if (ageMs < minForgottenAgeMs && !sig.isPinnedOrVerified) continue
+-
+-            val corpus = buildString {
+-                append(sig.ocrText).append(' ')
+-                append(sig.aiDescription).append(' ')
+-                append(sig.groundedClaims.joinToString(" "))
+-            }.lowercase()
+-
+-            if (ACTIONABLE_REGEX.containsMatchIn(corpus)) {
+-                val score = 1.0f + (if (ageMs <= fortyFiveDaysMs) 0.5f else 0.15f) +
+-                    (if (sig.isPinnedOrVerified) 0.4f else 0f)
+-                actionable += item to score
+-            }
+-
+-            val normalizedCat = sig.aiCategory.trim().lowercase()
+-            if (sig.isPinnedOrVerified || IMPORTANT_REGEX.containsMatchIn(corpus) ||
+-                normalizedCat in IMPORTANT_CATEGORIES
+-            ) {
+-                val score = (if (sig.isPinnedOrVerified) 1.5f else 0.9f) +
+-                    (if (sig.isFavorite) 0.3f else 0f) +
+-                    (sig.groundedClaims.size * 0.1f)
+-                important += item to score
+-            }
+-
+-            if ((sig.groundedClaims.size >= 2 || sig.isFavorite) && sig.accessCount == 0) {
+-                val score = 0.6f + (sig.groundedClaims.size * 0.2f) + (if (sig.isFavorite) 0.35f else 0f)
+-                interesting += item to score
+-            }
+-        }
+-
+-        return buildList {
+-            if (actionable.isNotEmpty()) {
+-                add(
+-                    StoryGroup(
+-                        title = "Actionable to revisit",
+-                        subtitle = "Deadlines, receipts, prescriptions & follow-ups",
+-                        kind = StoryKind.ACTIONABLE_DIGEST,
+-                        items = actionable.sortedByDescending { it.second }.take(15).map { it.first }
+-                    )
+-                )
+-            }
+-            if (important.isNotEmpty()) {
+-                add(
+-                    StoryGroup(
+-                        title = "Important notes & references",
+-                        subtitle = "Whiteboards, study slides & pinned facts",
+-                        kind = StoryKind.IMPORTANT_DIGEST,
+-                        items = important.sortedByDescending { it.second }.take(15).map { it.first }
+-                    )
+-                )
+-            }
+-            if (interesting.isNotEmpty()) {
+-                add(
+-                    StoryGroup(
+-                        title = "Rediscover forgotten highlights",
+-                        subtitle = "Rich memories you haven't revisited",
+-                        kind = StoryKind.INTERESTING_DIGEST,
+-                        items = interesting.sortedByDescending { it.second }.take(15).map { it.first }
+-                    )
+-                )
+-            }
+-        }
+-    }
+-
+-    private val ACTIONABLE_REGEX = Regex(
+-        "\\b(due|deadline|invoice|receipt|total|pay|payment|appointment|follow[ -]?up|prescription|rx|boarding pass|pnr|ticket|warranty|expires?|renew|todo|to-do|reminder)\\b"
+-    )
+-    private val IMPORTANT_REGEX = Regex(
+-        "\\b(whiteboard|lecture|ward|neurology|diagnosis|differential|protocol|commission|article|amendment|passport|aadhaar|pan|certificate|contract|syllabus)\\b"
+-    )
+-    private val IMPORTANT_CATEGORIES = setOf("document", "whiteboard", "receipt", "slide", "notes", "study_note")
+-
+-    private fun timestampOf(item: MediaItem): Long =
+-        if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L
+-}
+--- a/app/src/main/java/com/amresalehin/emregallery/imagetoolbox/ImageToolboxLauncher.kt
++++ /dev/null
+@@ -1,31 +0,0 @@
+-package com.amresalehin.emregallery.imagetoolbox
+-
+-import android.content.Context
+-import com.amresalehin.emregallery.data.MediaItem
+-import java.util.concurrent.atomic.AtomicBoolean
+-
+-/**
+- * Compatibility facade retained for callers or tests referencing ImageToolboxLauncher.
+- * Emre Gallery launches the built-in native ImageToolboxScreen via Destination.IMAGE_TOOLBOX.
+- */
+-object ImageToolboxLauncher {
+-
+-    private val pendingRefresh = AtomicBoolean(false)
+-
+-    val isBundled: Boolean
+-        get() = true
+-
+-    fun openHub(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = false
+-
+-    fun openSingleEdit(
+-        @Suppress("UNUSED_PARAMETER") context: Context,
+-        item: MediaItem
+-    ): Boolean = !item.isVideo
+-
+-    fun openBatchEdit(
+-        @Suppress("UNUSED_PARAMETER") context: Context,
+-        items: List<MediaItem>
+-    ): Boolean = items.any { !it.isVideo }
+-
+-    fun consumePendingRefresh(): Boolean = pendingRefresh.getAndSet(false)
+-}
+--- a/app/src/test/java/com/amresalehin/emregallery/MemoryStoryBuilderTest.kt
++++ /dev/null
+@@ -1,140 +0,0 @@
+-package com.amresalehin.emregallery
+-
+-import com.amresalehin.emregallery.data.MediaItem
+-import com.amresalehin.emregallery.data.MemoryStoryBuilder
+-import com.amresalehin.emregallery.data.ProactiveSignalInput
+-import com.amresalehin.emregallery.data.StoryKind
+-import com.amresalehin.emregallery.data.StoryLocation
+-import org.junit.Assert.assertEquals
+-import org.junit.Assert.assertTrue
+-import org.junit.Test
+-
+-class MemoryStoryBuilderTest {
+-    private fun item(id: Long, time: Long) = MediaItem(
+-        id = id,
+-        uri = "content://media/external/images/media/$id",
+-        name = "IMG_$id.jpg",
+-        mimeType = "image/jpeg",
+-        dateAddedSeconds = time / 1000L,
+-        dateTakenMillis = time,
+-        sizeBytes = 1024L,
+-        width = 1600,
+-        height = 1200,
+-        relativePath = "DCIM/Camera",
+-        isVideo = false
+-    )
+-
+-    @Test
+-    fun createsSeparateStoriesForDistinctLocationEvents() {
+-        val start = 1_735_689_600_000L
+-        val firstEvent = (1L..6L).map { item(it, start + it * 5L * 60L * 1000L) }
+-        val secondEvent = (7L..12L).map { item(it, start + 7L * 24L * 60L * 60L * 1000L + it * 5L * 60L * 1000L) }
+-        val allItems = firstEvent + secondEvent
+-        val locations = buildMap {
+-            firstEvent.forEach { put(it.uri, StoryLocation(48.8566, 2.3522)) }
+-            secondEvent.forEach { put(it.uri, StoryLocation(51.5072, -0.1276)) }
+-        }
+-        val places = buildMap {
+-            firstEvent.forEach { put(it.uri, "Paris") }
+-            secondEvent.forEach { put(it.uri, "London") }
+-        }
+-
+-        val stories = MemoryStoryBuilder.build(
+-            source = allItems,
+-            locations = locations,
+-            cachedPlaceNames = places
+-        )
+-
+-        assertEquals(2, stories.size)
+-        assertEquals(setOf("At Paris", "At London"), stories.map { it.title }.toSet())
+-        assertEquals(6, stories[0].items.size)
+-        assertEquals(6, stories[1].items.size)
+-    }
+-
+-    @Test
+-    fun doesNotTurnAnOrdinaryDateBucketIntoAStory() {
+-        val start = 1_735_689_600_000L
+-        val ordinaryDay = (1L..8L).map { item(it, start + it * 10L * 60L * 1000L) }
+-
+-        val stories = MemoryStoryBuilder.build(source = ordinaryDay, locations = emptyMap())
+-
+-        assertTrue(stories.isEmpty())
+-    }
+-
+-    @Test
+-    fun usesNamedPeopleAsStoryContext() {
+-        val start = 1_735_689_600_000L
+-        val event = (1L..6L).map { item(it, start + it * 10L * 60L * 1000L) }
+-        val people = event.take(4).associate { it.uri to setOf("Alice") }
+-
+-        val stories = MemoryStoryBuilder.build(
+-            source = event,
+-            locations = emptyMap(),
+-            peopleByUri = people
+-        )
+-
+-        assertEquals(1, stories.size)
+-        assertEquals("With Alice", stories.single().title)
+-    }
+-
+-    @Test
+-    fun usesMeaningfulUserTagsInsteadOfDates() {
+-        val start = 1_735_689_600_000L
+-        val event = (1L..6L).map { item(it, start + it * 10L * 60L * 1000L) }
+-        val tags = event.take(5).associate { it.uri to setOf("birthday_party") }
+-
+-        val stories = MemoryStoryBuilder.build(
+-            source = event,
+-            locations = emptyMap(),
+-            tagsByUri = tags
+-        )
+-
+-        assertEquals(1, stories.size)
+-        assertEquals("Birthday Party moments", stories.single().title)
+-    }
+-
+-    @Test
+-    fun buildsProactiveDigestsAndExcludesMutedAndFreshMedia() {
+-        val now = 1_765_000_000_000L
+-        val tenDaysAgo = now - 10L * 24L * 60L * 60L * 1000L
+-        val oneHourAgo = now - 60L * 60L * 1000L
+-
+-        val receipt = item(101L, tenDaysAgo)
+-        val whiteboard = item(102L, tenDaysAgo)
+-        val mutedMeme = item(103L, tenDaysAgo)
+-        val freshReceipt = item(104L, oneHourAgo)
+-
+-        val signals = mapOf(
+-            receipt.uri to ProactiveSignalInput(
+-                ocrText = "Electricity bill invoice due 15 Dec total Rs 2450",
+-                aiCategory = "receipt"
+-            ),
+-            whiteboard.uri to ProactiveSignalInput(
+-                aiDescription = "Neurology ward whiteboard differential diagnosis",
+-                groundedClaims = listOf("Whiteboard from Neurology ward", "Differential diagnosis protocol"),
+-                isPinnedOrVerified = true
+-            ),
+-            mutedMeme.uri to ProactiveSignalInput(
+-                ocrText = "invoice deadline meme"
+-            ),
+-            freshReceipt.uri to ProactiveSignalInput(
+-                ocrText = "receipt due tomorrow"
+-            )
+-        )
+-
+-        val digests = MemoryStoryBuilder.buildProactiveDigests(
+-            source = listOf(receipt, whiteboard, mutedMeme, freshReceipt),
+-            signalsByUri = signals,
+-            mutedUris = setOf(mutedMeme.uri),
+-            nowMillis = now
+-        )
+-
+-        val actionable = digests.first { it.kind == StoryKind.ACTIONABLE_DIGEST }
+-        val important = digests.first { it.kind == StoryKind.IMPORTANT_DIGEST }
+-        val interesting = digests.first { it.kind == StoryKind.INTERESTING_DIGEST }
+-
+-        assertEquals(listOf(receipt.uri), actionable.items.map { it.uri })
+-        assertTrue(whiteboard.uri in important.items.map { it.uri })
+-        assertEquals(listOf(whiteboard.uri), interesting.items.map { it.uri })
+-    }
+-}
+--- a/app/src/test/java/com/amresalehin/emregallery/ai/AiNaturalQueryTranslationTest.kt
++++ /dev/null
+@@ -1,60 +0,0 @@
+-package com.amresalehin.emregallery.ai
+-
+-import com.amresalehin.emregallery.data.NaturalLanguageKnownEntities
+-import com.amresalehin.emregallery.data.SearchOperatorKey
+-import com.amresalehin.emregallery.data.SearchQueryParser
+-import org.junit.Assert.assertEquals
+-import org.junit.Assert.assertTrue
+-import org.junit.Test
+-import org.junit.runner.RunWith
+-import org.robolectric.RobolectricTestRunner
+-import org.robolectric.annotation.Config
+-
+-@RunWith(RobolectricTestRunner::class)
+-@Config(sdk = [34])
+-class AiNaturalQueryTranslationTest {
+-
+-    private val client = CustomAiClient()
+-
+-    @Test
+-    fun parsesFencedNaturalQueryTranslationJsonIntoValidStructuredAndVisualParts() {
+-        val raw = """
+-            ```json
+-            {
+-              "structured_query": "type:photo time:night person:\"Mom\"",
+-              "visual_query": "dinner celebration cake restaurant table",
+-              "keywords": ["dinner", "celebration", "cake", "a"],
+-              "summary": "Night dinner celebration with Mom"
+-            }
+-            ```
+-        """.trimIndent()
+-
+-        val parsed = client.parseNaturalQueryTranslationJson(raw)
+-        assertTrue(parsed.hasUsefulOutput)
+-        assertEquals("""type:photo time:night person:"Mom"""", parsed.structuredQuery)
+-        assertEquals("dinner celebration cake restaurant table", parsed.visualQuery)
+-        assertEquals(listOf("dinner", "celebration", "cake"), parsed.keywords)
+-        assertEquals("Night dinner celebration with Mom", parsed.summary)
+-
+-        val operators = SearchQueryParser.parse(parsed.structuredQuery)
+-        assertTrue(operators.clauses.any { it.key == SearchOperatorKey.TYPE && it.rawValue == "photo" })
+-        assertTrue(operators.clauses.any { it.key == SearchOperatorKey.TIME && it.rawValue == "night" })
+-        assertTrue(operators.clauses.any { it.key == SearchOperatorKey.PERSON && it.rawValue == "Mom" })
+-    }
+-
+-    @Test
+-    fun buildPromptIncludesDateAndKnownEntities() {
+-        val prompt = client.buildNaturalQueryTranslationPrompt(
+-            query = "that dinner after my exam",
+-            todayIsoDate = "2026-12-08",
+-            entities = NaturalLanguageKnownEntities(
+-                peopleNames = setOf("Mom", "Jui"),
+-                placeNames = setOf("Kolkata")
+-            )
+-        )
+-        assertTrue(prompt.contains("2026-12-08"))
+-        assertTrue(prompt.contains("Mom"))
+-        assertTrue(prompt.contains("Kolkata"))
+-        assertTrue(prompt.contains("that dinner after my exam"))
+-    }
+-}
+--- a/app/src/test/java/com/amresalehin/emregallery/imagetoolbox/ImageToolboxLauncherTest.kt
++++ /dev/null
+@@ -1,63 +0,0 @@
+-package com.amresalehin.emregallery.imagetoolbox
+-
+-import android.content.Context
+-import androidx.test.core.app.ApplicationProvider
+-import com.amresalehin.emregallery.data.MediaItem
+-import org.junit.Assert.assertFalse
+-import org.junit.Assert.assertTrue
+-import org.junit.Test
+-import org.junit.runner.RunWith
+-import org.robolectric.RobolectricTestRunner
+-import org.robolectric.annotation.Config
+-
+-@RunWith(RobolectricTestRunner::class)
+-@Config(sdk = [34])
+-class ImageToolboxLauncherTest {
+-
+-    private fun sampleItem(uri: String, isVideo: Boolean = false) = MediaItem(
+-        id = 1L,
+-        uri = uri,
+-        name = if (isVideo) "clip.mp4" else "photo.jpg",
+-        mimeType = if (isVideo) "video/mp4" else "image/jpeg",
+-        dateAddedSeconds = 1_700_000_000L,
+-        dateTakenMillis = 1_700_000_000_000L,
+-        sizeBytes = 1024L,
+-        width = 1000,
+-        height = 800,
+-        relativePath = "Pictures",
+-        isVideo = isVideo
+-    )
+-
+-    @Test
+-    fun openSingleEdit_ignoresVideoItems() {
+-        val context: Context = ApplicationProvider.getApplicationContext()
+-        val launched = ImageToolboxLauncher.openSingleEdit(context, sampleItem("content://media/video/1", isVideo = true))
+-        assertFalse(launched)
+-        assertFalse(ImageToolboxLauncher.consumePendingRefresh())
+-    }
+-
+-    @Test
+-    fun openBatchEdit_ignoresEmptyOrVideoOnlyLists() {
+-        val context: Context = ApplicationProvider.getApplicationContext()
+-        assertFalse(ImageToolboxLauncher.openBatchEdit(context, emptyList()))
+-        assertFalse(ImageToolboxLauncher.openBatchEdit(context, listOf(sampleItem("content://media/video/2", isVideo = true))))
+-        assertFalse(ImageToolboxLauncher.consumePendingRefresh())
+-    }
+-
+-    @Test
+-    fun openSingleEdit_acceptsImageItems() {
+-        val context: Context = ApplicationProvider.getApplicationContext()
+-        assertTrue(ImageToolboxLauncher.openSingleEdit(context, sampleItem("content://media/image/1", isVideo = false)))
+-    }
+-
+-    @Test
+-    fun openBatchEdit_acceptsMixedImageAndVideoLists() {
+-        val context: Context = ApplicationProvider.getApplicationContext()
+-        val mixed = listOf(
+-            sampleItem("content://media/video/1", isVideo = true),
+-            sampleItem("content://media/image/2", isVideo = false)
+-        )
+-        assertTrue(ImageToolboxLauncher.openBatchEdit(context, mixed))
+-        assertTrue(ImageToolboxLauncher.isBundled)
+-    }
+-}

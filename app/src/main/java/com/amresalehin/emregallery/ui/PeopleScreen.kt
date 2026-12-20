@@ -226,13 +226,25 @@ fun PeopleScreen(
         FaceRecognitionSettings.setActiveEngine(context, target)
     }
 
-    // Dialog states
-    var renamePersonId by remember { mutableStateOf<String?>(null) }
-    var renameValue by remember { mutableStateOf("") }
-    var personToMerge by remember { mutableStateOf<PersonSummary?>(null) }
-    var selectedTargetMergeId by remember { mutableStateOf<String?>(null) }
-    var personMenuExpanded by remember { mutableStateOf(false) }
-    var selectedMediaForAction by remember { mutableStateOf<MediaItem?>(null) }
+    // Dialog states (keyed on selectedEngineId so switching engines cannot mutate the wrong engine's records)
+    var renamePersonId by remember(selectedEngineId) { mutableStateOf<String?>(null) }
+    var renameValue by remember(selectedEngineId) { mutableStateOf("") }
+    var personToMerge by remember(selectedEngineId) { mutableStateOf<PersonSummary?>(null) }
+    var selectedTargetMergeId by remember(selectedEngineId) { mutableStateOf<String?>(null) }
+    var personMenuExpanded by remember(selectedEngineId) { mutableStateOf(false) }
+    var selectedMediaForAction by remember(selectedEngineId) { mutableStateOf<MediaItem?>(null) }
+    LaunchedEffect(selectedEngineId) {
+        facesToAssign = null
+        assignTargetFace = null
+        assignExcludePersonId = null
+        assignSourceMediaUri = null
+        faceToEditBox = null
+        facesToSplit = null
+        showMergeMultipleSheet = false
+        mergeInitialIds = emptyList()
+        showSplitPersonSheet = false
+        showPersonProfileSheet = false
+    }
 
     fun reload(forceRefresh: Boolean = false) {
         // If a fast Stage-1 read is already running, coalesce rather than cancelling it so
@@ -261,7 +273,7 @@ fun PeopleScreen(
                             )
                         }.getOrNull()
                     } ?: return@launch
-                    if (engineId == selectedEngineId) {
+                    if (engineId == selectedEngineId && request == reloadGeneration.get()) {
                         val changed = snapshot.people != allPeople ||
                             snapshot.hiddenPeople != hiddenPeople ||
                             snapshot.suggestions != pendingSuggestions ||
@@ -985,7 +997,7 @@ fun PeopleScreen(
         if (selectedPersonId == null && activeTab == PeopleTab.HIDDEN) {
             HiddenPeopleManagementView(
                 hiddenPeople = hiddenPeople,
-                onBack = onBack,
+                onBack = { activeTab = PeopleTab.HOME },
                 onInspectPerson = { person ->
                     selectedPersonId = person.id
                 },
@@ -1040,7 +1052,7 @@ fun PeopleScreen(
                 entries = correctionHistory,
                 peopleById = peopleById,
                 engineId = selectedEngineId,
-                onBack = onBack,
+                onBack = { activeTab = PeopleTab.HOME },
                 onUndoEntry = { entry ->
                     reloadScope.launch {
                         val loaded = withContext(Dispatchers.IO) {
@@ -2279,6 +2291,7 @@ fun PeopleScreen(
                         engineId = engId,
                         newEmbedding = reEmbedded
                     )
+                    com.amresalehin.emregallery.data.FaceThumbnailFetcher.invalidate(target.mediaUri, context)
                     reload(forceRefresh = true)
                 }
             }

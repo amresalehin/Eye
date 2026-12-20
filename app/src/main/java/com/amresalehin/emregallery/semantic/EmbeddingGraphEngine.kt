@@ -122,7 +122,7 @@ object EmbeddingGraphEngine {
             val newDegree = degreeByUri[node.uri] ?: 0
             if (newDegree == node.degree) node else node.copy(degree = newDegree)
         }
-        val nodeByUri = HashMap<String, EmbeddingNode>(updatedNodes.size * 2)
+        val nodeByUri = HashMap<String, EmbeddingGraphNode>(updatedNodes.size * 2)
         for (node in updatedNodes) nodeByUri[node.uri] = node
 
         val filteredClusters = ArrayList<EmbeddingCluster>(snapshot.clusters.size)

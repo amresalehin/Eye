@@ -59,22 +59,49 @@ internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterS
         var deleted = 0
         db.beginTransaction()
         try {
-            val (whereClause, args) = if (keptIndices.isEmpty()) {
-                "media_uri=? AND engine_id=?" to arrayOf(mediaUri, engineId)
-            } else {
-                val placeholders = keptIndices.joinToString(",") { "?" }
-                val a = arrayOf(mediaUri, engineId) + keptIndices.map { it.toString() }.toTypedArray()
-                "media_uri=? AND engine_id=? AND face_index NOT IN ($placeholders)" to a
-            }
-            val affectedClusters = store.dbHelpers.collectAffectedClustersForQuery(db, "$whereClause AND cluster_id IS NOT NULL", args)
+            val affectedClusters = LinkedHashMap<String, Pair<String, String>>()
             val removedFaceIds = mutableListOf<String>()
-            db.rawQuery("SELECT face_id FROM faces WHERE $whereClause AND face_id IS NOT NULL", args).use { c ->
-                while (c.moveToNext()) c.getString(0)?.let { removedFaceIds += it }
+            if (keptIndices.isEmpty()) {
+                val whereClause = "media_uri=? AND engine_id=?"
+                val args = arrayOf(mediaUri, engineId)
+                affectedClusters.putAll(store.dbHelpers.collectAffectedClustersForQuery(db, "$whereClause AND cluster_id IS NOT NULL", args))
+                db.rawQuery("SELECT face_id FROM faces WHERE $whereClause AND face_id IS NOT NULL", args).use { c ->
+                    while (c.moveToNext()) c.getString(0)?.let { removedFaceIds += it }
+                }
+                deleted = db.delete("faces", whereClause, args)
+                if (deleted > 0) {
+                    db.delete("face_metrics_v2", whereClause, args)
+                    db.delete("review_suggestions", whereClause, args)
+                }
+            } else {
+                val keptSet = keptIndices.toHashSet()
+                val staleIndices = mutableListOf<Int>()
+                db.rawQuery(
+                    "SELECT face_index FROM faces WHERE media_uri=? AND engine_id=?",
+                    arrayOf(mediaUri, engineId)
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val idx = c.getInt(0)
+                        if (idx !in keptSet) staleIndices += idx
+                    }
+                }
+                for (chunk in staleIndices.chunked(900)) {
+                    val placeholders = chunk.joinToString(",") { "?" }
+                    val whereClause = "media_uri=? AND engine_id=? AND face_index IN ($placeholders)"
+                    val args = arrayOf(mediaUri, engineId) + chunk.map { it.toString() }.toTypedArray()
+                    affectedClusters.putAll(store.dbHelpers.collectAffectedClustersForQuery(db, "$whereClause AND cluster_id IS NOT NULL", args))
+                    db.rawQuery("SELECT face_id FROM faces WHERE $whereClause AND face_id IS NOT NULL", args).use { c ->
+                        while (c.moveToNext()) c.getString(0)?.let { removedFaceIds += it }
+                    }
+                    val chunkDeleted = db.delete("faces", whereClause, args)
+                    if (chunkDeleted > 0) {
+                        deleted += chunkDeleted
+                        db.delete("face_metrics_v2", whereClause, args)
+                        db.delete("review_suggestions", whereClause, args)
+                    }
+                }
             }
-            deleted = db.delete("faces", whereClause, args)
             if (deleted > 0) {
-                db.delete("face_metrics_v2", whereClause, args)
-                db.delete("review_suggestions", whereClause, args)
                 store.dbHelpers.reconcileAfterFaceDeletion(db, affectedClusters, setOf(engineId), removedFaceIds)
             }
             db.setTransactionSuccessful()

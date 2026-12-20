@@ -9,6 +9,7 @@ import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 internal data class AffectedClusterKey(
@@ -31,6 +32,11 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
             arrayOf(engineId))
 
     private val backgroundMaintenanceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    internal fun shutdown() {
+        backgroundMaintenanceScope.cancel()
+        coverBackfillInFlight.clear()
+    }
 
     private val coverBackfillInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
@@ -223,7 +229,8 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
         engineId: String,
         modelVersion: String
     ) {
-        if (newEmbedding.isEmpty() || vectorNorm(newEmbedding) < 1e-6f) {
+        val newNorm = vectorNorm(newEmbedding)
+        if (newEmbedding.isEmpty() || !newEmbedding.all { it.isFinite() } || !newNorm.isFinite() || newNorm < 1e-6f) {
             recomputeCentroid(db, clusterId, engineId, modelVersion)
             return
         }
@@ -232,11 +239,18 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
             if (cursor.moveToFirst() && !cursor.isNull(0)) {
                 val oldCentroid = FaceVectorMath.bytesToFloats(cursor.getBlob(0))
                 val oldCount = cursor.getInt(1)
-                if (oldCount > 0 && oldCentroid.size == newEmbedding.size && vectorNorm(oldCentroid) >= 1e-6f) {
+                val oldNorm = vectorNorm(oldCentroid)
+                if (oldCount > 0 && oldCentroid.size == newEmbedding.size &&
+                    oldCentroid.all { it.isFinite() } && oldNorm.isFinite() && oldNorm >= 1e-6f
+                ) {
                     val newCount = oldCount + 1
                     val newCentroidRaw = FloatArray(newEmbedding.size)
                     for (i in newCentroidRaw.indices) {
                         newCentroidRaw[i] = oldCentroid[i] * oldCount + newEmbedding[i]
+                    }
+                    val updatedNorm = vectorNorm(newCentroidRaw)
+                    if (!updatedNorm.isFinite() || updatedNorm < 1e-6f) {
+                        return@use
                     }
                     val updatedCentroid = FaceVectorMath.normalize(newCentroidRaw)
                     val vals = ContentValues().apply {
@@ -267,7 +281,8 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
         engineId: String,
         modelVersion: String
     ) {
-        if (removedEmbedding.isEmpty() || vectorNorm(removedEmbedding) < 1e-6f) {
+        val remNorm = vectorNorm(removedEmbedding)
+        if (removedEmbedding.isEmpty() || !removedEmbedding.all { it.isFinite() } || !remNorm.isFinite() || remNorm < 1e-6f) {
             recomputeCentroid(db, clusterId, engineId, modelVersion)
             return
         }
@@ -280,13 +295,17 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
                     // Last face — let full recompute delete the empty cluster if needed.
                     return@use
                 }
-                if (oldCentroid.size == removedEmbedding.size && vectorNorm(oldCentroid) >= 1e-6f) {
+                val oldNorm = vectorNorm(oldCentroid)
+                if (oldCentroid.size == removedEmbedding.size &&
+                    oldCentroid.all { it.isFinite() } && oldNorm.isFinite() && oldNorm >= 1e-6f
+                ) {
                     val newCount = oldCount - 1
                     val newCentroidRaw = FloatArray(removedEmbedding.size)
                     for (i in newCentroidRaw.indices) {
                         newCentroidRaw[i] = oldCentroid[i] * oldCount - removedEmbedding[i]
                     }
-                    if (vectorNorm(newCentroidRaw) < 1e-6f) {
+                    val newNorm = vectorNorm(newCentroidRaw)
+                    if (!newNorm.isFinite() || newNorm < 1e-6f) {
                         return@use
                     }
                     val updatedCentroid = FaceVectorMath.normalize(newCentroidRaw)
@@ -325,7 +344,11 @@ internal fun recomputeCentroid(
             return
         }
 
-        val validVectors = vectors.filter { it.isNotEmpty() && vectorNorm(it) >= 1e-6f }
+        val validVectors = vectors.filter { vec ->
+            if (vec.isEmpty() || !vec.all { it.isFinite() }) return@filter false
+            val n = vectorNorm(vec)
+            n.isFinite() && n >= 1e-6f
+        }
         val centroid = if (validVectors.isNotEmpty()) {
             val dimensions = validVectors.first().size
             val mean = FloatArray(dimensions)

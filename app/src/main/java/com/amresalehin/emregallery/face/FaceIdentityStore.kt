@@ -166,10 +166,13 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
             val newPersonId = UUID.randomUUID().toString()
             val now = System.currentTimeMillis()
 
-            var engineId = BuffaloLFaceEngine.ENGINE_ID
+            var foundEngineId: String? = null
             db.rawQuery("SELECT engine_id FROM clusters WHERE id=?", arrayOf(clusterId)).use {
-                if (it.moveToFirst() && !it.isNull(0)) engineId = it.getString(0)
+                if (it.moveToFirst()) {
+                    foundEngineId = if (!it.isNull(0)) it.getString(0) else BuffaloLFaceEngine.ENGINE_ID
+                }
             }
+            val engineId = foundEngineId ?: return ""
 
             val personVals = ContentValues().apply {
                 put("id", newPersonId)
@@ -534,14 +537,20 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
                         store.dbHelpers.recomputeCentroid(db, tid, engineId, targetModelVersion)
                     }
                 }
-                affectedOldClusters.forEach { (clusterId, modelVer) ->
+                affectedOldClusters.forEach { (clusterId, fallbackModelVer) ->
+                    val clusterModelVer = db.rawQuery(
+                        "SELECT model_version FROM clusters WHERE id=?",
+                        arrayOf(clusterId)
+                    ).use { c ->
+                        if (c.moveToFirst() && !c.isNull(0)) c.getString(0).ifBlank { fallbackModelVer } else fallbackModelVer
+                    }
                     val removed = affectedOldClusterEmbeddings[clusterId]
                     if (!removed.isNullOrEmpty()) {
                         for (emb in removed) {
-                            store.dbHelpers.removeFromCentroidIncremental(db, clusterId, emb, engineId, modelVer)
+                            store.dbHelpers.removeFromCentroidIncremental(db, clusterId, emb, engineId, clusterModelVer)
                         }
                     } else {
-                        store.dbHelpers.recomputeCentroid(db, clusterId, engineId, modelVer)
+                        store.dbHelpers.recomputeCentroid(db, clusterId, engineId, clusterModelVer)
                     }
                 }
                 val removedOldPeople = mutableListOf<RestorablePersonRecord>()
@@ -714,7 +723,13 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
 
             store.dbHelpers.recomputeCentroid(db, newClusterId, engineId, clusterModelVersion)
             for (oldCluster in affectedOldClusters) {
-                store.dbHelpers.recomputeCentroid(db, oldCluster, engineId, clusterModelVersion)
+                val oldClusterModelVer = db.rawQuery(
+                    "SELECT model_version FROM clusters WHERE id=?",
+                    arrayOf(oldCluster)
+                ).use { c ->
+                    if (c.moveToFirst() && !c.isNull(0)) c.getString(0).ifBlank { clusterModelVersion } else clusterModelVersion
+                }
+                store.dbHelpers.recomputeCentroid(db, oldCluster, engineId, oldClusterModelVer)
             }
             val removedOldPeople = mutableListOf<RestorablePersonRecord>()
             for (oldPerson in affectedOldPeople) {
@@ -1227,8 +1242,40 @@ internal class FaceIdentityStore(private val store: FaceClusterStore) {
                 db.update("pet_detections", pdVals, "id=?", arrayOf(petRef.detectionId))
             }
 
+            db.rawQuery(
+                "SELECT id, COALESCE(model_version, ?) FROM clusters WHERE person_id=? AND engine_id=?",
+                arrayOf(BuffaloLFaceEngine.MODEL_VERSION, snapshot.targetPersonId, snapshot.engineId)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val cid = c.getString(0) ?: continue
+                    val mv = c.getString(1).orEmpty().ifBlank { BuffaloLFaceEngine.MODEL_VERSION }
+                    affectedClusters.putIfAbsent(cid, mv)
+                }
+            }
             affectedClusters.forEach { (clusterId, mv) ->
                 store.dbHelpers.recomputeCentroid(db, clusterId, snapshot.engineId, mv)
+            }
+            db.execSQL(
+                """UPDATE people
+                   SET cover_face_id = NULL, cover_media_uri = NULL, cover_face_index = 0, updated_at = ?
+                   WHERE id = ?
+                     AND cover_face_id IS NOT NULL
+                     AND NOT EXISTS (
+                         SELECT 1 FROM faces f
+                         WHERE f.face_id = people.cover_face_id
+                           AND f.person_id = people.id
+                           AND f.engine_id = people.engine_id
+                     )""".trimIndent(),
+                arrayOf<Any>(now, snapshot.targetPersonId)
+            )
+            val sourceIds = (snapshot.removedPeople.map { it.id } +
+                snapshot.movedFaces.mapNotNull { it.personId }).distinct()
+            for (srcId in sourceIds) {
+                db.delete(
+                    "face_feedback",
+                    "feedback_type='MERGE_PEOPLE' AND source_id=? AND target_id=? AND engine_id=?",
+                    arrayOf(srcId, snapshot.targetPersonId, snapshot.engineId)
+                )
             }
             db.setTransactionSuccessful()
         } finally {

@@ -330,6 +330,7 @@ internal class FaceReclusteringStore(private val store: FaceClusterStore) {
             val db = store.writableDatabase
             val now = System.currentTimeMillis()
             val dim = engineFaces.first().embedding.size
+            var committed = false
             db.beginTransactionNonExclusive()
             try {
                 db.delete("clusters", "engine_id=? AND model_version=?", arrayOf(engineId, modelVersion))
@@ -460,7 +461,11 @@ internal class FaceReclusteringStore(private val store: FaceClusterStore) {
                                              WHERE f.media_uri = video_face_tracks.media_uri
                                                AND f.face_index = video_face_tracks.track_index
                                                AND f.engine_id = video_face_tracks.engine_id)
-                           WHERE engine_id = ?""".trimIndent(),
+                           WHERE engine_id = ?
+                             AND EXISTS (SELECT 1 FROM faces f
+                                         WHERE f.media_uri = video_face_tracks.media_uri
+                                           AND f.face_index = video_face_tracks.track_index
+                                           AND f.engine_id = video_face_tracks.engine_id)""".trimIndent(),
                         arrayOf(engineId)
                     )
 
@@ -479,6 +484,7 @@ internal class FaceReclusteringStore(private val store: FaceClusterStore) {
                     }
                     store.pruneEmptyAutoPeople(db, engineId)
                     db.setTransactionSuccessful()
+                    committed = true
                 } finally {
                     updatePersonStmt.close()
                     insertPersonStmt.close()
@@ -488,8 +494,10 @@ internal class FaceReclusteringStore(private val store: FaceClusterStore) {
                 }
             } finally {
                 db.endTransaction()
-                store.cache.clearPeopleMemoryCache()
-                FaceStoreEvents.notifyAllUpdated()
+                if (committed) {
+                    store.cache.clearPeopleMemoryCache()
+                    FaceStoreEvents.notifyAllUpdated()
+                }
             }
         }
         tempClusters.size

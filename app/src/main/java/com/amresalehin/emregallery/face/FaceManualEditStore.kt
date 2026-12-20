@@ -35,65 +35,83 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
             return ""
         }
         val db = store.writableDatabase
-        db.rawQuery(
-            "SELECT person_id, cluster_id FROM faces WHERE media_uri=? AND face_index=? AND engine_id=?",
-            arrayOf(mediaUri, faceIndex.toString(), engineId)
-        ).use { cursor ->
-            if (cursor.moveToFirst()) {
-                val pId = if (!cursor.isNull(0)) cursor.getString(0) else null
-                if (!pId.isNullOrBlank()) return pId
-                val cId = if (!cursor.isNull(1)) cursor.getString(1) else null
-                if (!cId.isNullOrBlank()) {
-                    val clusterPerson = store.dbHelpers.getPersonIdForCluster(cId)
-                    if (!clusterPerson.isNullOrBlank()) {
-                        db.execSQL(
-                            "UPDATE faces SET person_id=? WHERE media_uri=? AND face_index=? AND engine_id=?",
-                            arrayOf(clusterPerson, mediaUri, faceIndex.toString(), engineId)
-                        )
-                        return clusterPerson
+        var resolvedId: String? = null
+        var mutated = false
+        db.beginTransaction()
+        try {
+            db.rawQuery(
+                "SELECT person_id, cluster_id FROM faces WHERE media_uri=? AND face_index=? AND engine_id=?",
+                arrayOf(mediaUri, faceIndex.toString(), engineId)
+            ).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val pId = if (!cursor.isNull(0)) cursor.getString(0) else null
+                    if (!pId.isNullOrBlank()) {
+                        resolvedId = pId
+                    } else {
+                        val cId = if (!cursor.isNull(1)) cursor.getString(1) else null
+                        if (!cId.isNullOrBlank()) {
+                            val clusterPerson = store.dbHelpers.getPersonIdForCluster(cId)
+                            if (!clusterPerson.isNullOrBlank()) {
+                                db.execSQL(
+                                    "UPDATE faces SET person_id=? WHERE media_uri=? AND face_index=? AND engine_id=?",
+                                    arrayOf(clusterPerson, mediaUri, faceIndex.toString(), engineId)
+                                )
+                                resolvedId = clusterPerson
+                                mutated = true
+                            } else {
+                                val now = System.currentTimeMillis()
+                                val pVals = ContentValues().apply {
+                                    put("id", cId)
+                                    put("name", "")
+                                    put("engine_id", engineId)
+                                    put("created_at", now)
+                                    put("updated_at", now)
+                                }
+                                db.insertWithOnConflict("people", null, pVals, SQLiteDatabase.CONFLICT_IGNORE)
+                                db.execSQL(
+                                    "UPDATE faces SET person_id=? WHERE media_uri=? AND face_index=? AND engine_id=?",
+                                    arrayOf(cId, mediaUri, faceIndex.toString(), engineId)
+                                )
+                                db.execSQL("UPDATE clusters SET person_id=? WHERE id=? AND engine_id=?", arrayOf(cId, cId, engineId))
+                                resolvedId = cId
+                                mutated = true
+                            }
+                        }
                     }
-                    val now = System.currentTimeMillis()
-                    val pVals = ContentValues().apply {
-                        put("id", cId)
-                        put("name", "")
-                        put("engine_id", engineId)
-                        put("created_at", now)
-                        put("updated_at", now)
-                    }
-                    db.insertWithOnConflict("people", null, pVals, SQLiteDatabase.CONFLICT_IGNORE)
-                    db.execSQL(
-                        "UPDATE faces SET person_id=? WHERE media_uri=? AND face_index=? AND engine_id=?",
-                        arrayOf(cId, mediaUri, faceIndex.toString(), engineId)
-                    )
-                    db.execSQL("UPDATE clusters SET person_id=? WHERE id=? AND engine_id=?", arrayOf(cId, cId, engineId))
-                    store.cache.clearPeopleMemoryCache()
-                    FaceStoreEvents.scheduleNotifyAllUpdated()
-                    return cId
                 }
             }
+            if (resolvedId == null) {
+                val newPersonId = UUID.randomUUID().toString()
+                val now = System.currentTimeMillis()
+                val pVals = ContentValues().apply {
+                    put("id", newPersonId)
+                    put("name", "")
+                    put("engine_id", engineId)
+                    put("created_at", now)
+                    put("updated_at", now)
+                }
+                db.insertWithOnConflict("people", null, pVals, SQLiteDatabase.CONFLICT_IGNORE)
+                val fVals = ContentValues().apply {
+                    put("person_id", newPersonId)
+                }
+                db.update(
+                    "faces",
+                    fVals,
+                    "media_uri=? AND face_index=? AND engine_id=?",
+                    arrayOf(mediaUri, faceIndex.toString(), engineId)
+                )
+                resolvedId = newPersonId
+                mutated = true
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
-        val newPersonId = UUID.randomUUID().toString()
-        val now = System.currentTimeMillis()
-        val pVals = ContentValues().apply {
-            put("id", newPersonId)
-            put("name", "")
-            put("engine_id", engineId)
-            put("created_at", now)
-            put("updated_at", now)
+        if (mutated) {
+            store.cache.clearPeopleMemoryCache()
+            FaceStoreEvents.scheduleNotifyAllUpdated()
         }
-        db.insertWithOnConflict("people", null, pVals, SQLiteDatabase.CONFLICT_IGNORE)
-        val fVals = ContentValues().apply {
-            put("person_id", newPersonId)
-        }
-        db.update(
-            "faces",
-            fVals,
-            "media_uri=? AND face_index=? AND engine_id=?",
-            arrayOf(mediaUri, faceIndex.toString(), engineId)
-        )
-        store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.scheduleNotifyAllUpdated()
-        return newPersonId
+        return resolvedId!!
     }
 
     /**
@@ -449,53 +467,62 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
             }
         }
 
-        val values = ContentValues().apply {
-            put("box_left", safeLeft)
-            put("box_top", safeTop)
-            put("box_right", safeRight)
-            put("box_bottom", safeBottom)
-            if (newEmbedding != null && newEmbedding.isNotEmpty()) {
-                val normalized = FaceVectorMath.normalize(newEmbedding)
-                put("embedding", FaceVectorMath.floatsToBytes(normalized))
-                put("embedding_dim", normalized.size)
+        var updated = 0
+        db.beginTransaction()
+        try {
+            val values = ContentValues().apply {
+                put("box_left", safeLeft)
+                put("box_top", safeTop)
+                put("box_right", safeRight)
+                put("box_bottom", safeBottom)
+                if (newEmbedding != null && newEmbedding.isNotEmpty() && newEmbedding.all { it.isFinite() }) {
+                    val normalized = FaceVectorMath.normalize(newEmbedding)
+                    put("embedding", FaceVectorMath.floatsToBytes(normalized))
+                    put("embedding_dim", normalized.size)
+                }
             }
-        }
-        val updated = db.update(
-            "faces",
-            values,
-            "media_uri=? AND face_index=? AND engine_id=?",
-            arrayOf(mediaUri, faceIndex.toString(), engineId)
-        )
-        if (updated > 0) {
-            if (newEmbedding != null && newEmbedding.isNotEmpty() && !clusterId.isNullOrBlank()) {
-                store.dbHelpers.recomputeCentroid(db, clusterId!!, engineId, modelVersion)
-            }
-            store.dbHelpers.recordFeedback(
-                db = db,
-                type = "ADJUST_FACE_BOX",
-                sourceId = "$mediaUri#$faceIndex",
-                targetId = "%.1f,%.1f,%.1f,%.1f".format(java.util.Locale.US, safeLeft, safeTop, safeRight, safeBottom),
-                engineId = engineId
+            updated = db.update(
+                "faces",
+                values,
+                "media_uri=? AND face_index=? AND engine_id=?",
+                arrayOf(mediaUri, faceIndex.toString(), engineId)
             )
-            if (hadPreviousBox) {
-                store.recordCorrectionHistory(
+            if (updated > 0) {
+                if (newEmbedding != null && newEmbedding.isNotEmpty() && newEmbedding.all { it.isFinite() } && !clusterId.isNullOrBlank()) {
+                    store.dbHelpers.recomputeCentroid(db, clusterId!!, engineId, modelVersion)
+                }
+                store.dbHelpers.recordFeedback(
                     db = db,
-                    engineId = engineId,
-                    actionType = CorrectionActionType.UPDATE_FACE_BOX,
-                    summary = "Adjusted face bounding box",
-                    payloadJson = CorrectionHistoryCodec.encodeFaceBoxPayload(
-                        FaceBoxUndoPayload(
-                            mediaUri = mediaUri,
-                            faceIndex = faceIndex,
-                            engineId = engineId,
-                            prevLeft = prevLeft,
-                            prevTop = prevTop,
-                            prevRight = prevRight,
-                            prevBottom = prevBottom
+                    type = "ADJUST_FACE_BOX",
+                    sourceId = "$mediaUri#$faceIndex",
+                    targetId = "%.1f,%.1f,%.1f,%.1f".format(java.util.Locale.US, safeLeft, safeTop, safeRight, safeBottom),
+                    engineId = engineId
+                )
+                if (hadPreviousBox) {
+                    store.recordCorrectionHistory(
+                        db = db,
+                        engineId = engineId,
+                        actionType = CorrectionActionType.UPDATE_FACE_BOX,
+                        summary = "Adjusted face bounding box",
+                        payloadJson = CorrectionHistoryCodec.encodeFaceBoxPayload(
+                            FaceBoxUndoPayload(
+                                mediaUri = mediaUri,
+                                faceIndex = faceIndex,
+                                engineId = engineId,
+                                prevLeft = prevLeft,
+                                prevTop = prevTop,
+                                prevRight = prevRight,
+                                prevBottom = prevBottom
+                            )
                         )
                     )
-                )
+                }
             }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (updated > 0) {
             runCatching { com.amresalehin.emregallery.data.FaceThumbnailFetcher.invalidate(mediaUri, store.appContext) }
             store.cache.clearPeopleMemoryCache()
             FaceStoreEvents.scheduleNotifyAllUpdated()
@@ -577,14 +604,15 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
                 }
             }
 
+            val hasValidEmbedding = rawEmbedding != null && rawEmbedding.isNotEmpty() && rawEmbedding.all { it.isFinite() }
             if (resolvedClusterId == null) {
                 resolvedClusterId = UUID.randomUUID().toString()
                 val cVals = ContentValues().apply {
                     put("id", resolvedClusterId)
                     put("person_id", resolvedPersonId)
                     put("display_name", store.dbHelpers.getPersonName(db, resolvedPersonId))
-                    put("centroid", FaceVectorMath.floatsToBytes(emb))
-                    put("embedding_dim", dim)
+                    put("centroid", if (hasValidEmbedding) FaceVectorMath.floatsToBytes(emb) else ByteArray(0))
+                    put("embedding_dim", if (hasValidEmbedding) dim else 0)
                     put("engine_id", engineId)
                     put("model_version", resolvedModelVersion)
                     put("face_count", 1)

@@ -18,7 +18,9 @@ internal class FacePetAndVideoStore(private val store: FaceClusterStore) {
         maxDistance: Float = PetRecognitionEngine.DEFAULT_PET_CLUSTER_DISTANCE
     ): String? {
         if (detection.mediaUri.isBlank() || detection.visualEmbedding.isEmpty()) return null
+        if (!detection.visualEmbedding.all { it.isFinite() }) return null
         val normEmb = FaceVectorMath.normalize(detection.visualEmbedding)
+        if (normEmb.all { it == 0f }) return null
         val db = store.writableDatabase
         val now = System.currentTimeMillis()
 

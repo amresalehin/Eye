@@ -18,7 +18,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.FloatBuffer
 import java.util.zip.ZipInputStream
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -40,6 +45,9 @@ class BuffaloLFaceEngine private constructor(
     override val formatVersion: Int get() = FORMAT_VERSION
 
     private data class FaceDetection(val bounds: RectF, val landmarks: FloatArray, val score: Float)
+
+    private val sessionLock = ReentrantReadWriteLock()
+    @Volatile private var closed = false
 
     private data class DecodedImage(val bitmap: Bitmap, val origW: Int, val origH: Int)
     @Volatile private var cachedDecoded: Pair<Uri, DecodedImage>? = null
@@ -69,7 +77,8 @@ class BuffaloLFaceEngine private constructor(
         }
     }
 
-    override fun detectFaces(uri: Uri): List<RawFaceDetection> {
+    override fun detectFaces(uri: Uri): List<RawFaceDetection> = sessionLock.read {
+        check(!closed) { "BuffaloLFaceEngine has been closed." }
         val decoded = getOrDecode(uri)
             ?: error("Could not decode image at URI: $uri")
         val detections = detect(decoded.bitmap)
@@ -82,7 +91,7 @@ class BuffaloLFaceEngine private constructor(
             w >= MIN_FACE_SIZE && h >= MIN_FACE_SIZE
         }
 
-        return filtered.mapIndexed { index, face ->
+        filtered.mapIndexed { index, face ->
             val origBounds = RectF(
                 face.bounds.left * scaleX,
                 face.bounds.top * scaleY,
@@ -98,14 +107,15 @@ class BuffaloLFaceEngine private constructor(
         }
     }
 
-    override fun embedFaces(uri: Uri, detections: List<RawFaceDetection>): List<DetectedFaceEmbedding> {
+    override fun embedFaces(uri: Uri, detections: List<RawFaceDetection>): List<DetectedFaceEmbedding> = sessionLock.read {
+        check(!closed) { "BuffaloLFaceEngine has been closed." }
         if (detections.isEmpty()) {
             releaseDecoded(uri)
-            return emptyList()
+            return@read emptyList()
         }
         val decoded = getOrDecode(uri)
             ?: error("Could not decode image at URI: $uri")
-        return try {
+        try {
             val bitmap = decoded.bitmap
             val scaleDownX = bitmap.width.toFloat() / decoded.origW.toFloat().coerceAtLeast(1f)
             val scaleDownY = bitmap.height.toFloat() / decoded.origH.toFloat().coerceAtLeast(1f)
@@ -167,10 +177,11 @@ class BuffaloLFaceEngine private constructor(
         return embedFaces(uri, detections)
     }
 
-    override fun embedBitmap(bitmap: Bitmap): List<DetectedFaceEmbedding> {
+    override fun embedBitmap(bitmap: Bitmap): List<DetectedFaceEmbedding> = sessionLock.read {
+        check(!closed) { "BuffaloLFaceEngine has been closed." }
         val detections = detect(bitmap)
         val valid = detections.filter { it.bounds.width() >= MIN_FACE_SIZE && it.bounds.height() >= MIN_FACE_SIZE }
-        return valid.mapIndexed { index, face ->
+        valid.mapIndexed { index, face ->
             val aligned = EnteFaceAligner.align(bitmap, face.landmarks, face.bounds)
             try {
                 val embedding = inferEmbedding(aligned)
@@ -374,23 +385,37 @@ class BuffaloLFaceEngine private constructor(
                 val cx = (cell % grid) * stride.toFloat()
                 val cy = (cell / grid) * stride.toFloat()
                 val bo = i * 4
+                val bx0 = boxes[bo]
+                val by0 = boxes[bo + 1]
+                val bx1 = boxes[bo + 2]
+                val by1 = boxes[bo + 3]
+                if (!bx0.isFinite() || !by0.isFinite() || !bx1.isFinite() || !by1.isFinite()) continue
                 val bounds = RectF(
-                    ((cx - boxes[bo] * stride) / scale).coerceIn(0f, originalWidth.toFloat()),
-                    ((cy - boxes[bo + 1] * stride) / scale).coerceIn(0f, originalHeight.toFloat()),
-                    ((cx + boxes[bo + 2] * stride) / scale).coerceIn(0f, originalWidth.toFloat()),
-                    ((cy + boxes[bo + 3] * stride) / scale).coerceIn(0f, originalHeight.toFloat())
+                    ((cx - bx0 * stride) / scale).coerceIn(0f, originalWidth.toFloat()),
+                    ((cy - by0 * stride) / scale).coerceIn(0f, originalHeight.toFloat()),
+                    ((cx + bx1 * stride) / scale).coerceIn(0f, originalWidth.toFloat()),
+                    ((cy + by1 * stride) / scale).coerceIn(0f, originalHeight.toFloat())
                 )
                 if (bounds.width() < 1f || bounds.height() < 1f) continue
                 val points = FloatArray(10)
                 val ko = i * 10
-                if (keypoints != null && ko + 9 < keypoints.size) {
+                var keypointsValid = keypoints != null && ko + 9 < keypoints.size
+                if (keypointsValid) {
+                    val kp = keypoints!!
                     for (point in 0 until 5) {
-                        points[point * 2] = ((cx + keypoints[ko + point * 2] * stride) / scale)
+                        val kx = kp[ko + point * 2]
+                        val ky = kp[ko + point * 2 + 1]
+                        if (!kx.isFinite() || !ky.isFinite()) {
+                            keypointsValid = false
+                            break
+                        }
+                        points[point * 2] = ((cx + kx * stride) / scale)
                             .coerceIn(0f, originalWidth.toFloat())
-                        points[point * 2 + 1] = ((cy + keypoints[ko + point * 2 + 1] * stride) / scale)
+                        points[point * 2 + 1] = ((cy + ky * stride) / scale)
                             .coerceIn(0f, originalHeight.toFloat())
                     }
-                } else {
+                }
+                if (!keypointsValid) {
                     points[0] = bounds.left + bounds.width() * 0.32f
                     points[1] = bounds.top + bounds.height() * 0.38f
                     points[2] = bounds.left + bounds.width() * 0.68f
@@ -421,9 +446,15 @@ class BuffaloLFaceEngine private constructor(
                 check(embedding.size == EMBEDDING_DIMENSION) {
                     "Unexpected Buffalo_L embedding size: ${embedding.size} (expected $EMBEDDING_DIMENSION)."
                 }
+                check(embedding.all { it.isFinite() }) {
+                    "Buffalo_L produced non-finite embedding values."
+                }
                 var normSquared = 0.0
-                embedding.forEach { normSquared += it * it }
-                val norm = sqrt(normSquared).toFloat().coerceAtLeast(1e-12f)
+                embedding.forEach { normSquared += it.toDouble() * it.toDouble() }
+                val norm = sqrt(normSquared).toFloat()
+                check(norm.isFinite() && norm > 1e-12f) {
+                    "Buffalo_L produced degenerate embedding norm: $norm"
+                }
                 return FloatArray(embedding.size) { embedding[it] / norm }
             }
         } finally {
@@ -492,7 +523,9 @@ class BuffaloLFaceEngine private constructor(
         return if (union <= 0f) 0f else area / union
     }
 
-    override fun close() {
+    override fun close() = sessionLock.write {
+        if (closed) return@write
+        closed = true
         synchronized(this) {
             cachedDecoded?.second?.bitmap?.let { if (!it.isRecycled) it.recycle() }
             cachedDecoded = null
@@ -545,7 +578,7 @@ class BuffaloLFaceEngine private constructor(
                     val location = conn.getHeaderField("Location")
                     conn.disconnect()
                     if (!location.isNullOrBlank()) {
-                        url = location
+                        url = URL(URL(url), location).toString()
                         redirects++
                         continue
                     }
@@ -578,8 +611,16 @@ class BuffaloLFaceEngine private constructor(
                     check(temporary.length() > 1024 * 1024) {
                         "Bundled Buffalo_L model file is incomplete: $name"
                     }
-                    if (target.exists()) target.delete()
-                    if (!temporary.renameTo(target)) temporary.copyTo(target, overwrite = true)
+                    if (!temporary.renameTo(target)) {
+                        val siblingTmp = File(target.parentFile, "${target.name}.tmp")
+                        try {
+                            temporary.copyTo(siblingTmp, overwrite = true)
+                            if (target.exists()) target.delete()
+                            check(siblingTmp.renameTo(target)) { "Failed to install $name atomically." }
+                        } finally {
+                            siblingTmp.delete()
+                        }
+                    }
                 } finally {
                     temporary.delete()
                 }
@@ -648,6 +689,7 @@ class BuffaloLFaceEngine private constructor(
                         java.io.FileOutputStream(archive, appendMode).buffered().use { output ->
                             val buffer = ByteArray(64 * 1024)
                             while (true) {
+                                currentCoroutineContext().ensureActive()
                                 awaitIfResumed()
                                 if (Thread.currentThread().isInterrupted) throw CancellationException("Download cancelled.")
                                 val count = input.read(buffer)
@@ -673,6 +715,9 @@ class BuffaloLFaceEngine private constructor(
                                 )
                             }
                         }
+                    }
+                    if (serverContentLength > 0L && received != total) {
+                        error("Downloaded Buffalo_L archive truncated ($received of $total bytes).")
                     }
                 }
             } finally {
@@ -730,10 +775,19 @@ class BuffaloLFaceEngine private constructor(
                 REQUIRED_MODELS.forEach { name ->
                     awaitIfResumed()
                     if (Thread.currentThread().isInterrupted) throw CancellationException("Download cancelled.")
+                    currentCoroutineContext().ensureActive()
                     val source = staging.resolve(name)
                     val target = modelDir.resolve(name)
-                    if (target.exists()) target.delete()
-                    if (!source.renameTo(target)) source.copyTo(target, overwrite = true)
+                    if (!source.renameTo(target)) {
+                        val siblingTmp = File(target.parentFile, "${target.name}.tmp")
+                        try {
+                            source.copyTo(siblingTmp, overwrite = true)
+                            if (target.exists()) target.delete()
+                            check(siblingTmp.renameTo(target)) { "Failed to install $name atomically." }
+                        } finally {
+                            siblingTmp.delete()
+                        }
+                    }
                 }
                 staging.listFiles()?.filter { it.isFile && it.name.contains("LICENSE", true) }?.forEach {
                     it.copyTo(modelDir.resolve(it.name), overwrite = true)

@@ -148,6 +148,7 @@ fun FaceRecognitionCard(
                 FaceRecognitionSettings.disableFaceRecognition(context)
             }
             "yolo" -> {
+                if (isScanningRunning || isClusteringActive) return
                 if (currentDownloadState.isDownloading && selectedEngineId != EnteFaceConstants.ENGINE_ID) {
                     onCancelDownload(selectedEngineId)
                 }
@@ -156,6 +157,7 @@ fun FaceRecognitionCard(
                 }
             }
             "buffalo" -> {
+                if (isScanningRunning || isClusteringActive) return
                 if (currentDownloadState.isDownloading && selectedEngineId != BuffaloLFaceEngine.ENGINE_ID) {
                     onCancelDownload(selectedEngineId)
                 }
@@ -237,7 +239,7 @@ fun FaceRecognitionCard(
                                 selectedOption != "disable" -> onToggleFaceFinding(selectedEngineId)
                             }
                         },
-                        enabled = selectedOption != "disable",
+                        enabled = selectedOption != "disable" && !isClusteringActive,
                         shape = RoundedCornerShape(14.dp),
                         color = when {
                             isDownloading -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
@@ -392,11 +394,18 @@ fun FaceRecognitionCard(
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
+                                    val hasOnlyFailuresLeft = effectiveTotalPhotos > 0 &&
+                                        currentFindingState.processed >= effectiveTotalPhotos &&
+                                        currentFindingState.failedCount > 0
                                     Text(
-                                        text = if (currentFindingState.processed > 0) "Start ($scanPercent%)" else "Start",
+                                        text = when {
+                                            hasOnlyFailuresLeft -> "Retry (${currentFindingState.failedCount} failed)"
+                                            currentFindingState.processed > 0 -> "Start ($scanPercent%)"
+                                            else -> "Start"
+                                        },
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = if (hasOnlyFailuresLeft) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                                         )
                                     )
                                 }

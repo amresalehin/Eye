@@ -7,6 +7,9 @@ import android.net.Uri
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import java.io.File
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /**
  * Production-ready Ente-style Face Engine:
@@ -26,6 +29,9 @@ class EnteFaceEngine private constructor(
     override val modelVersion: String get() = EnteFaceConstants.MODEL_VERSION
     override val embeddingDimension: Int get() = embedder.actualDimension
     override val formatVersion: Int get() = EnteFaceConstants.FORMAT_VERSION
+
+    private val sessionLock = ReentrantReadWriteLock()
+    @Volatile private var closed = false
 
     private val detector = EnteFaceDetector(detectorSession, detectionThreshold)
     private val embedder = EnteFaceEmbedder(embedderSession, EnteFaceConstants.EMBEDDING_DIMENSION)
@@ -60,7 +66,8 @@ class EnteFaceEngine private constructor(
         }
     }
 
-    override fun detectFaces(uri: Uri): List<RawFaceDetection> {
+    override fun detectFaces(uri: Uri): List<RawFaceDetection> = sessionLock.read {
+        check(!closed) { "EnteFaceEngine has been closed." }
         val decoded = getOrDecode(uri)
             ?: error("Could not decode image at URI: $uri")
         val detections = detector.detect(decoded.bitmap)
@@ -73,7 +80,7 @@ class EnteFaceEngine private constructor(
             w >= EnteFaceConstants.MIN_FACE_SIZE && h >= EnteFaceConstants.MIN_FACE_SIZE
         }
 
-        return filtered.mapIndexed { index, det ->
+        filtered.mapIndexed { index, det ->
             val origBounds = RectF(
                 det.bounds.left * scaleX,
                 det.bounds.top * scaleY,
@@ -89,14 +96,15 @@ class EnteFaceEngine private constructor(
         }
     }
 
-    override fun embedFaces(uri: Uri, detections: List<RawFaceDetection>): List<DetectedFaceEmbedding> {
+    override fun embedFaces(uri: Uri, detections: List<RawFaceDetection>): List<DetectedFaceEmbedding> = sessionLock.read {
+        check(!closed) { "EnteFaceEngine has been closed." }
         if (detections.isEmpty()) {
             releaseDecoded(uri)
-            return emptyList()
+            return@read emptyList()
         }
         val decoded = getOrDecode(uri)
             ?: error("Could not decode image at URI: $uri")
-        return try {
+        try {
             val bitmap = decoded.bitmap
             val scaleDownX = bitmap.width.toFloat() / decoded.origW.toFloat().coerceAtLeast(1f)
             val scaleDownY = bitmap.height.toFloat() / decoded.origH.toFloat().coerceAtLeast(1f)
@@ -172,7 +180,8 @@ class EnteFaceEngine private constructor(
         return embedFaces(uri, detections)
     }
 
-    override fun embedBitmap(bitmap: Bitmap): List<DetectedFaceEmbedding> {
+    override fun embedBitmap(bitmap: Bitmap): List<DetectedFaceEmbedding> = sessionLock.read {
+        check(!closed) { "EnteFaceEngine has been closed." }
         val detections = detector.detect(bitmap)
         val results = ArrayList<DetectedFaceEmbedding>()
 
@@ -210,7 +219,7 @@ class EnteFaceEngine private constructor(
                 alignedFace.recycle()
             }
         }
-        return results
+        results
     }
 
     private fun decodeOrientedImage(uri: Uri, maxDimension: Int = 1600): DecodedImage? {
@@ -218,7 +227,9 @@ class EnteFaceEngine private constructor(
         return DecodedImage(result.bitmap, result.originalWidth, result.originalHeight)
     }
 
-    override fun close() {
+    override fun close() = sessionLock.write {
+        if (closed) return@write
+        closed = true
         synchronized(decodedCache) {
             val snapshot = decodedCache.snapshot()
             decodedCache.evictAll()
@@ -246,25 +257,24 @@ class EnteFaceEngine private constructor(
             val detectorFile = File(modelDir, EnteFaceConstants.DETECTOR_FILENAME)
             val embedderFile = File(modelDir, EnteFaceConstants.EMBEDDER_FILENAME)
 
-            val sessionOptions = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(2)
-                setInterOpNumThreads(1)
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
-            }
-
             val env = OrtEnvironment.getEnvironment()
-            val detectorSession = env.createSession(detectorFile.absolutePath, sessionOptions)
-            try {
-                val embedderSession = env.createSession(embedderFile.absolutePath, sessionOptions)
-                return EnteFaceEngine(
-                    context.applicationContext,
-                    detectorSession,
-                    embedderSession,
-                    detectionThreshold
-                )
-            } catch (t: Throwable) {
-                detectorSession.close()
-                throw t
+            return OrtSession.SessionOptions().use { sessionOptions ->
+                sessionOptions.setIntraOpNumThreads(2)
+                sessionOptions.setInterOpNumThreads(1)
+                sessionOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
+                val detectorSession = env.createSession(detectorFile.absolutePath, sessionOptions)
+                try {
+                    val embedderSession = env.createSession(embedderFile.absolutePath, sessionOptions)
+                    EnteFaceEngine(
+                        context.applicationContext,
+                        detectorSession,
+                        embedderSession,
+                        detectionThreshold
+                    )
+                } catch (t: Throwable) {
+                    detectorSession.close()
+                    throw t
+                }
             }
         }
     }

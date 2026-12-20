@@ -131,11 +131,24 @@ object BackupUriRemapper {
         if (faceId.isNullOrBlank() || uriMap.isEmpty()) return faceId
         val firstHash = faceId.indexOf('#')
         val lastHash = faceId.lastIndexOf('#')
-        if (firstHash <= 0 || lastHash <= firstHash + 1) return faceId
-        val embeddedUri = faceId.substring(firstHash + 1, lastHash)
-        val newUri = uriMap[embeddedUri] ?: return faceId
+        if (firstHash <= 0 || lastHash <= 0) return faceId
+        if (firstHash == lastHash) {
+            // 2-part format: <mediaUri>#<faceIndex>
+            val embeddedUri = faceId.substring(0, firstHash)
+            val newUri = uriMap[embeddedUri] ?: return faceId
+            val indexSuffix = faceId.substring(firstHash + 1)
+            return "$newUri#$indexSuffix"
+        }
+        val middle = faceId.substring(firstHash + 1, lastHash)
         val enginePrefix = faceId.substring(0, firstHash)
         val indexSuffix = faceId.substring(lastHash + 1)
+        if (middle.startsWith("pet#")) {
+            // 4-part format: <engineId>#pet#<mediaUri>#<petIndex>
+            val petUri = middle.removePrefix("pet#")
+            val newUri = uriMap[petUri] ?: return faceId
+            return "$enginePrefix#pet#$newUri#$indexSuffix"
+        }
+        val newUri = uriMap[middle] ?: return faceId
         return "$enginePrefix#$newUri#$indexSuffix"
     }
 }

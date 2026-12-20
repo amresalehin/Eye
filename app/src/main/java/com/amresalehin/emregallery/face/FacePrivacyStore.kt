@@ -15,50 +15,61 @@ internal class FacePrivacyStore(private val store: FaceClusterStore) {
         if (personId.isBlank()) return
         val db = store.writableDatabase
         val prev = getPersonPrivacy(personId)
-        var engineId = BuffaloLFaceEngine.ENGINE_ID
-        var personName = ""
-        db.rawQuery("SELECT engine_id, name FROM people WHERE id=?", arrayOf(personId)).use { c ->
-            if (c.moveToFirst()) {
-                if (!c.isNull(0)) engineId = c.getString(0)
-                if (!c.isNull(1)) personName = c.getString(1).orEmpty()
+        var updatedRows = 0
+        db.beginTransaction()
+        try {
+            var engineId = BuffaloLFaceEngine.ENGINE_ID
+            var personName = ""
+            db.rawQuery("SELECT engine_id, name FROM people WHERE id=?", arrayOf(personId)).use { c ->
+                if (c.moveToFirst()) {
+                    if (!c.isNull(0)) engineId = c.getString(0)
+                    if (!c.isNull(1)) personName = c.getString(1).orEmpty()
+                }
             }
-        }
-        val vals = ContentValues().apply {
-            put("allow_recognition", if (allowRecognition) 1 else 0)
-            put("allow_memories", if (allowMemories) 1 else 0)
-            put("allow_search", if (allowSearch) 1 else 0)
-            put("updated_at", System.currentTimeMillis())
-        }
-        db.update("people", vals, "id=?", arrayOf(personId))
-        if (!allowRecognition) {
-            db.delete(
-                "review_suggestions",
-                "suggested_person_id=? AND status='pending'",
-                arrayOf(personId)
-            )
-        }
-        if (recordHistory && (prev.allowRecognition != allowRecognition || prev.allowMemories != allowMemories || prev.allowSearch != allowSearch)) {
-            val label = personName.ifBlank { "person" }
-            store.recordCorrectionHistory(
-                db = db,
-                engineId = engineId,
-                actionType = CorrectionActionType.UPDATE_PRIVACY,
-                summary = "Updated privacy for $label",
-                payloadJson = CorrectionHistoryCodec.encodePrivacyPayload(
-                    PrivacyUndoPayload(
-                        personId = personId,
-                        prevAllowRecognition = prev.allowRecognition,
-                        prevAllowMemories = prev.allowMemories,
-                        prevAllowSearch = prev.allowSearch,
-                        newAllowRecognition = allowRecognition,
-                        newAllowMemories = allowMemories,
-                        newAllowSearch = allowSearch
+            val vals = ContentValues().apply {
+                put("allow_recognition", if (allowRecognition) 1 else 0)
+                put("allow_memories", if (allowMemories) 1 else 0)
+                put("allow_search", if (allowSearch) 1 else 0)
+                put("updated_at", System.currentTimeMillis())
+            }
+            updatedRows = db.update("people", vals, "id=?", arrayOf(personId))
+            if (updatedRows > 0) {
+                if (!allowRecognition) {
+                    db.delete(
+                        "review_suggestions",
+                        "suggested_person_id=? AND status='pending'",
+                        arrayOf(personId)
                     )
-                )
-            )
+                }
+                if (recordHistory && (prev.allowRecognition != allowRecognition || prev.allowMemories != allowMemories || prev.allowSearch != allowSearch)) {
+                    val label = personName.ifBlank { "person" }
+                    store.recordCorrectionHistory(
+                        db = db,
+                        engineId = engineId,
+                        actionType = CorrectionActionType.UPDATE_PRIVACY,
+                        summary = "Updated privacy for $label",
+                        payloadJson = CorrectionHistoryCodec.encodePrivacyPayload(
+                            PrivacyUndoPayload(
+                                personId = personId,
+                                prevAllowRecognition = prev.allowRecognition,
+                                prevAllowMemories = prev.allowMemories,
+                                prevAllowSearch = prev.allowSearch,
+                                newAllowRecognition = allowRecognition,
+                                newAllowMemories = allowMemories,
+                                newAllowSearch = allowSearch
+                            )
+                        )
+                    )
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
-        store.cache.clearPeopleMemoryCache()
-        FaceStoreEvents.notifyAllUpdated()
+        if (updatedRows > 0) {
+            store.cache.clearPeopleMemoryCache()
+            FaceStoreEvents.notifyAllUpdated()
+        }
     }
 
     fun getPersonPrivacy(personId: String): PersonPrivacySettings {

@@ -974,9 +974,21 @@ internal fun PeopleDateRangePickerSheet(
     }
 
     if (showCustomCalendarDialog) {
+        val customRange = selectedDateRange as? PeopleDateRange.Custom
+        fun localMillisToUtcMidnight(localMillis: Long): Long {
+            val localCal = java.util.Calendar.getInstance().apply { timeInMillis = localMillis }
+            return java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(
+                    localCal.get(java.util.Calendar.YEAR),
+                    localCal.get(java.util.Calendar.MONTH),
+                    localCal.get(java.util.Calendar.DAY_OF_MONTH)
+                )
+            }.timeInMillis
+        }
         val dateRangePickerState = rememberDateRangePickerState(
-            initialSelectedStartDateMillis = (selectedDateRange as? PeopleDateRange.Custom)?.startMillis,
-            initialSelectedEndDateMillis = (selectedDateRange as? PeopleDateRange.Custom)?.endMillis
+            initialSelectedStartDateMillis = customRange?.startMillis?.let(::localMillisToUtcMidnight),
+            initialSelectedEndDateMillis = customRange?.endMillis?.let(::localMillisToUtcMidnight)
         )
         DatePickerDialog(
             onDismissRequest = { showCustomCalendarDialog = false },

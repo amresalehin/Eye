@@ -298,6 +298,7 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
             val dim = faces.first().embedding.size
             val centroidSum = FloatArray(dim)
             for (f in faces) {
+                if (f.embedding.size != dim) continue
                 val norm = FaceClusterStore.normalize(f.embedding)
                 for (i in 0 until dim) centroidSum[i] += norm[i]
             }
@@ -326,7 +327,8 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
             val excludedForFace = exclusions[face.faceId] ?: emptySet()
             val faceContext = mediaContexts[face.mediaUri]
 
-            val qualityScale = (0.75f + 0.25f * face.quality.coerceIn(0f, 1f))
+            val safeQuality = if (face.quality.isFinite()) face.quality.coerceIn(0f, 1f) else 0.5f
+            val qualityScale = (0.75f + 0.25f * safeQuality)
             val effectiveThresh = maxDistance * qualityScale
             val visualCeiling = effectiveThresh + RecognitionContextScorer.MAX_VISUAL_SLACK
 

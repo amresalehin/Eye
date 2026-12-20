@@ -259,6 +259,8 @@ internal class FaceIndexingStatusStore(private val store: FaceClusterStore) {
                     result.add(cursor.getString(0))
                 }
             }
+        }.onFailure { err ->
+            android.util.Log.w("FaceIndexingStatusStore", "getMediaUrisWithFaces failed for $engineId", err)
         }
         return result
     }
@@ -287,6 +289,8 @@ internal class FaceIndexingStatusStore(private val store: FaceClusterStore) {
                     }
                 }
             }
+        }.onFailure { err ->
+            android.util.Log.w("FaceIndexingStatusStore", "getFaceCountsByMediaUri failed for $engineId", err)
         }
         return counts
     }

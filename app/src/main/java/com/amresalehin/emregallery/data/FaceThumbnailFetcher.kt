@@ -84,7 +84,7 @@ internal fun calculateFaceCropRectPx(
     val faceHeight = safeBottom - safeTop
     if (faceWidth < 1f || faceHeight < 1f) return null
 
-    val padding = expansion.coerceIn(0f, 2f)
+    val padding = if (expansion.isFinite()) expansion.coerceIn(0f, 2f) else FaceThumbnailFetcher.DEFAULT_AVATAR_CROP_EXPANSION
     if (square) {
         val requestedSide = max(faceWidth, faceHeight) * (1f + 2f * padding)
         val cropSide = ceil(requestedSide)
@@ -175,7 +175,10 @@ data class FaceThumbnailRequest(
     val boundsRect: RectF?
         get() = if (
             boundsLeft != null && boundsTop != null &&
-            boundsRight != null && boundsBottom != null
+            boundsRight != null && boundsBottom != null &&
+            boundsLeft.isFinite() && boundsTop.isFinite() &&
+            boundsRight.isFinite() && boundsBottom.isFinite() &&
+            boundsRight > boundsLeft && boundsBottom > boundsTop
         ) {
             RectF(boundsLeft, boundsTop, boundsRight, boundsBottom)
         } else {
@@ -211,7 +214,8 @@ class FaceThumbnailKeyer : Keyer<FaceThumbnailRequest> {
             faceIndex = data.faceIndex,
             engineId = data.engineId,
             cropExpansion = data.cropExpansion,
-            squareCrop = data.squareCrop
+            squareCrop = data.squareCrop,
+            bounds = data.boundsRect
         )
 }
 
@@ -237,20 +241,31 @@ class FaceThumbnailFetcher(
         if (request.mediaUri.isBlank()) return null
 
         val uri = runCatching { Uri.parse(request.mediaUri) }.getOrNull() ?: return null
-        val normalizedExpansion = request.cropExpansion.coerceIn(0f, 2f)
+        val normalizedExpansion = if (request.cropExpansion.isFinite()) {
+            request.cropExpansion.coerceIn(0f, 2f)
+        } else {
+            DEFAULT_AVATAR_CROP_EXPANSION
+        }
         val cacheKey = options.diskCacheKey ?: buildCacheKey(
             uriString = request.mediaUri,
             faceIndex = request.faceIndex,
             engineId = request.engineId,
             cropExpansion = normalizedExpansion,
-            squareCrop = request.squareCrop
+            squareCrop = request.squareCrop,
+            bounds = request.boundsRect
         )
         trackKeyForUri(request.mediaUri, cacheKey)
 
         // 1. Check Coil's unified DiskCache first.
         val diskCache = imageLoader.diskCache
         if (options.diskCachePolicy.readEnabled && diskCache != null) {
-            val snapshot = runCatching { diskCache.openSnapshot(cacheKey) }.getOrNull()
+            val snapshot = try {
+                diskCache.openSnapshot(cacheKey)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             if (snapshot != null) {
                 return SourceResult(
                     source = ImageSource(
@@ -434,16 +449,32 @@ class FaceThumbnailFetcher(
         expansion: Float,
         square: Boolean
     ): Bitmap? {
-        val bestFrameTimeMs = runCatching {
+        val bestFrameTimeMs = try {
             FaceClusterStore.getInstance(context)
                 .getVideoFaceTracks(uriString, engineId)
                 .firstOrNull { it.trackIndex == faceIndex }
                 ?.bestFrameTimeMs
-        }.getOrNull() ?: 500L
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: 500L
 
         val retriever = MediaMetadataRetriever()
+        var videoWidth = 0
+        var videoHeight = 0
         val frame = try {
             retriever.setDataSource(context, uri)
+            val rawW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val rawH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            if (rot == 90 || rot == 270) {
+                videoWidth = rawH
+                videoHeight = rawW
+            } else {
+                videoWidth = rawW
+                videoHeight = rawH
+            }
             val timeUs = bestFrameTimeMs.coerceAtLeast(0L) * 1000L
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 retriever.getScaledFrameAtTime(
@@ -455,6 +486,8 @@ class FaceThumbnailFetcher(
             } else {
                 retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         } finally {
@@ -462,13 +495,20 @@ class FaceThumbnailFetcher(
         } ?: return null
 
         return try {
+            // Scale bounds if they exceed the extracted scaled frame (e.g., full-resolution video coords)
+            val scaleX = if (videoWidth > frame.width && bounds.right > frame.width) {
+                frame.width.toFloat() / videoWidth.toFloat()
+            } else 1f
+            val scaleY = if (videoHeight > frame.height && bounds.bottom > frame.height) {
+                frame.height.toFloat() / videoHeight.toFloat()
+            } else 1f
             val cropRect = calculateFaceCropRectPx(
                 imageWidth = frame.width,
                 imageHeight = frame.height,
-                faceLeft = bounds.left,
-                faceTop = bounds.top,
-                faceRight = bounds.right,
-                faceBottom = bounds.bottom,
+                faceLeft = bounds.left * scaleX,
+                faceTop = bounds.top * scaleY,
+                faceRight = bounds.right * scaleX,
+                faceBottom = bounds.bottom * scaleY,
                 expansion = expansion,
                 square = square
             ) ?: return null
@@ -487,7 +527,7 @@ class FaceThumbnailFetcher(
             cropRect.height
         )
         val scaled = Bitmap.createScaledBitmap(crop, CROP_SIZE, CROP_SIZE, true)
-        if (scaled !== crop) crop.recycle()
+        if (scaled !== crop && crop !== source) crop.recycle()
         return scaled
     }
 
@@ -600,11 +640,22 @@ class FaceThumbnailFetcher(
             faceIndex: Int,
             engineId: String = BuffaloLFaceEngine.ENGINE_ID,
             cropExpansion: Float = DEFAULT_AVATAR_CROP_EXPANSION,
-            squareCrop: Boolean = true
+            squareCrop: Boolean = true,
+            bounds: RectF? = null
         ): String {
-            val normalizedExpansion = cropExpansion.coerceIn(0f, 2f)
+            val normalizedExpansion = if (cropExpansion.isFinite()) cropExpansion.coerceIn(0f, 2f) else DEFAULT_AVATAR_CROP_EXPANSION
             val gen = globalGeneration.get() + (uriGeneration[uriString]?.get() ?: 0)
-            val base = "face_thumb:v$CACHE_VERSION|$engineId|$uriString|$faceIndex|$normalizedExpansion|$squareCrop"
+            val boundsPart = if (
+                bounds != null &&
+                bounds.left.isFinite() && bounds.top.isFinite() &&
+                bounds.right.isFinite() && bounds.bottom.isFinite() &&
+                bounds.right > bounds.left && bounds.bottom > bounds.top
+            ) {
+                "|b${bounds.left.toInt()},${bounds.top.toInt()},${bounds.right.toInt()},${bounds.bottom.toInt()}"
+            } else {
+                ""
+            }
+            val base = "face_thumb:v$CACHE_VERSION|$engineId|$uriString|$faceIndex|$normalizedExpansion|$squareCrop$boundsPart"
             return if (gen == 0) base else "$base|g$gen"
         }
 

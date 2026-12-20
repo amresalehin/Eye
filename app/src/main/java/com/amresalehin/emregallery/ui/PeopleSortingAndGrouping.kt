@@ -2,13 +2,21 @@ package com.amresalehin.emregallery.ui
 
 import com.amresalehin.emregallery.face.PersonMediaIndex
 import com.amresalehin.emregallery.face.PersonSummary
+import java.text.Normalizer
 import java.util.Locale
 
 /** A stable initial key for named people; unnamed/invalid names share the final # group. */
 internal fun peopleInitialKey(person: PersonSummary): String {
     if (!person.isNamed) return "#"
-    val first = person.displayName.trim().firstOrNull { !it.isWhitespace() } ?: return "#"
-    return if (first.isLetterOrDigit()) first.uppercaseChar().toString() else "#"
+    val trimmed = person.displayName.trim()
+    if (trimmed.isEmpty()) return "#"
+    val firstCp = trimmed.codePointAt(0)
+    if (!Character.isLetterOrDigit(firstCp)) return "#"
+    val rawChar = String(Character.toChars(firstCp))
+    val folded = Normalizer.normalize(rawChar, Normalizer.Form.NFD)
+        .replace(Regex("\p{Mn}+"), "")
+        .ifEmpty { rawChar }
+    return folded.uppercase(Locale.getDefault())
 }
 
 /** Sorts the complete filtered list before optional grouping is applied. */
@@ -134,24 +142,19 @@ internal fun resolveVisiblePeopleSummaries(
     return allPeople.mapNotNull { person ->
         val index = personMediaIndex[person.id]
         val photoCount = when {
-            index != null -> {
-                if (availableUris.isEmpty()) index.mediaUris.size
-                else index.mediaUris.count { it in availableUris }
-            }
-            !hasLoadedMediaIndex && personMediaIndex.isEmpty() -> person.faceCount
+            index != null -> index.mediaUris.count { it in availableUris }
+            !hasLoadedMediaIndex && personMediaIndex.isEmpty() -> if (availableUris.isEmpty()) 0 else person.faceCount
             else -> 0
         }
         if (photoCount <= 0 && !person.isNamed) {
             null
         } else {
             val resolvedSampleUri = when {
-                person.sampleUri != null && (availableUris.isEmpty() || person.sampleUri in availableUris) ->
-                    person.sampleUri
-                else -> index?.mediaUris?.firstOrNull { availableUris.isEmpty() || it in availableUris }
+                person.sampleUri != null && person.sampleUri in availableUris -> person.sampleUri
+                else -> index?.mediaUris?.firstOrNull { it in availableUris }
                     ?: person.sampleUri
             }
             val keepPortrait = person.portraitUri == null ||
-                availableUris.isEmpty() ||
                 person.portraitUri in availableUris
             person.copy(
                 faceCount = photoCount,

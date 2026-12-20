@@ -607,21 +607,15 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     val semanticDeferred = async {
                         val isInstalled = SemanticModelManager.isInstalled(context, semanticProfile)
                         val knowledgeUris = knowledgeStore.getIndexedHashes(semanticProfile.knowledgeModelId).keys
-                        val failedKnowledgeUris = knowledgeStore.getFailedHashes(semanticProfile.knowledgeModelId).keys
                         val clipUris = semanticStore.getIndexedUris(semanticProfile.visionModelId)
                         val failedClipUris = semanticStore.getFailedUris(semanticProfile.visionModelId)
                         val knowledgeModelInstalled = SemanticModelManager.isKnowledgeModelInstalled(context, semanticProfile)
-                        var count = 0
-                        var failedCount = 0
-                        for (item in semanticMedia) {
-                            val kbFailed = knowledgeModelInstalled && item.uri in failedKnowledgeUris && item.uri !in knowledgeUris
-                            val visFailed = !item.isVideo && item.uri in failedClipUris && item.uri !in clipUris
-                            if (kbFailed || visFailed) failedCount++
-                            val hasKnowledge = !knowledgeModelInstalled || item.uri in knowledgeUris || item.uri in failedKnowledgeUris
+                        val count = semanticMedia.count { item ->
+                            val hasKnowledge = !knowledgeModelInstalled || item.uri in knowledgeUris
                             val hasVisual = item.isVideo || item.uri in clipUris || item.uri in failedClipUris
-                            if (hasKnowledge && hasVisual) count++
+                            hasKnowledge && hasVisual
                         }
-                        Triple(count, isInstalled, failedCount)
+                        count to isInstalled
                     }
 
                     val (oCount, oFiles) = ocrDeferred.await()
@@ -629,7 +623,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     val (enteSnap, eSummaries) = enteDeferred.await()
                     val (lProcessed, lLocated) = locDeferred.await()
                     val (aiProcessed, aiFailedItems, aiConfig) = aiDeferred.await()
-                    val (semanticProcessed, semanticInstalled, semanticFailed) = semanticDeferred.await()
+                    val (semanticProcessed, semanticInstalled) = semanticDeferred.await()
 
                     FullCountsResult(
                         oCount, oFiles,
@@ -640,7 +634,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         lProcessed, lLocated,
                         aiProcessed, aiFailedItems.size, aiFailedItems,
                         aiConfig.isConfigured, aiConfig.modelId, aiConfig.endpointHost,
-                        semanticProcessed, semanticInstalled, semanticFailed,
+                        semanticProcessed, semanticInstalled,
                         0, 0, 0, 0, 0, 0,
                         false, "", ""
                     )
@@ -673,7 +667,6 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     ),
                     semantic = state.semantic.copy(
                         processed = if (state.semantic.isRunning) state.semantic.processed else result.semanticProcessed.coerceIn(0, semanticMedia.size),
-                        failedCount = result.semanticFailedCount,
                         isModelInstalled = result.semanticInstalled,
                         isAllFolders = semanticIsAllFolders,
                         selectedFolders = semanticSelectedFolders,
@@ -786,7 +779,6 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val aiEndpointLabel: String,
         val semanticProcessed: Int,
         val semanticInstalled: Boolean,
-        val semanticFailedCount: Int,
         val knowledgeProcessed: Int,
         val knowledgeMultimodal: Int,
         val knowledgeMultimodalEligible: Int,
@@ -990,7 +982,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                                 isDownloadingModel = snap.running,
                                 downloadBytes = snap.bytes,
                                 downloadTotalBytes = snap.bytesTotal,
-                                error = snap.error
+                                error = if (snap.running) snap.error else (snap.error ?: newSemantic.error)
                             )
                         }
                         if (prevRunningByTask[IndexingForegroundService.TASK_SEMANTIC_MODEL] == true && !snap.running) anyFinished = true
@@ -1063,11 +1055,16 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         if (targetState.processed >= effectiveFaceTotal && effectiveFaceTotal > 0) {
             val modelVersion = if (engineId == EnteFaceConstants.ENGINE_ID) EnteFaceConstants.MODEL_VERSION else BuffaloLFaceEngine.MODEL_VERSION
             val strategyVersion = if (engineId == EnteFaceConstants.ENGINE_ID) EnteFaceClusteringStrategy.strategyVersion else MANUAL_CLUSTERING_STRATEGY_VERSION
-            if (faceStore.isGroupingRequired(engineId, modelVersion, strategyVersion)) {
-                val dist = if (engineId == EnteFaceConstants.ENGINE_ID) state.enteClustering.clusterDistance else state.clustering.clusterDistance
-                runFaceClustering(dist, engineId, force = true)
-            } else {
-                clearAndRescanFaces(onNeedsModelDownload = { onNeedsModelDownload(true) }, engineId = engineId)
+            viewModelScope.launch {
+                val groupingRequired = withContext(Dispatchers.IO) {
+                    faceStore.isGroupingRequired(engineId, modelVersion, strategyVersion)
+                }
+                if (groupingRequired) {
+                    val dist = if (engineId == EnteFaceConstants.ENGINE_ID) _uiState.value.enteClustering.clusterDistance else _uiState.value.clustering.clusterDistance
+                    runFaceClustering(dist, engineId, force = true)
+                } else {
+                    clearAndRescanFaces(onNeedsModelDownload = { onNeedsModelDownload(true) }, engineId = engineId)
+                }
             }
             return
         }
@@ -1099,6 +1096,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun setFaceIndexingFolders(allFolders: Boolean, folders: Set<String>) {
+        if (_uiState.value.faceFinding.isRunning || _uiState.value.enteFaceFinding.isRunning) return
         FaceRecognitionSettings.setIndexAllFolders(context, allFolders)
         FaceRecognitionSettings.setSelectedFolders(context, folders)
         refreshCounts()
@@ -1137,6 +1135,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             faceStartProcessed = 0
             _uiState.update { it.copy(faceFinding = it.faceFinding.copy(isRunning = true, isPaused = false)) }
         }
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_FACE] = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.startFace(context, rescanAll = true, engineId = engineId)
     }
 
@@ -1146,7 +1145,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     ) {
         val state = _uiState.value
         if (state.modelDownload.isDownloading || state.enteModelDownload.isDownloading ||
-            state.ocr.isRunning || state.ai.isRunning || state.faceFinding.isRunning || state.enteFaceFinding.isRunning
+            state.faceFinding.isRunning || state.enteFaceFinding.isRunning
         ) return
 
         if (engineId == EnteFaceConstants.ENGINE_ID) {
@@ -1324,6 +1323,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         )
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val errorMsg = e.localizedMessage ?: e.message ?: "Clustering failed"
                 runCatching {
@@ -1415,6 +1416,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         )
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val errorMsg = e.localizedMessage ?: "Failed to reset clusters"
                 _uiState.update {
@@ -1717,20 +1720,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val state = _uiState.value.semantic
         if (state.isRunning || state.isDownloadingModel || state.selectedProfile == profile) return
         SemanticIndexingSettings.setSelectedProfile(context, profile)
-        val installed = SemanticModelManager.isInstalled(context, profile)
-        _uiState.update {
-            it.copy(
-                semantic = it.semantic.copy(
-                    selectedProfile = profile,
-                    isModelInstalled = installed,
-                    processed = 0,
-                    failedCount = 0,
-                    downloadBytes = 0L,
-                    downloadTotalBytes = 0L,
-                    error = null
-                )
-            )
-        }
+        _uiState.update { it.copy(semantic = it.semantic.copy(selectedProfile = profile, error = null)) }
         refreshCounts()
     }
 
@@ -1770,16 +1760,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_SEMANTIC)
         IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_SEMANTIC_MODEL)
         _uiState.update {
-            it.copy(
-                semantic = it.semantic.copy(
-                    isRunning = false,
-                    isPaused = false,
-                    isDownloadingModel = false,
-                    downloadBytes = 0L,
-                    downloadTotalBytes = 0L,
-                    currentItemName = ""
-                )
-            )
+            it.copy(semantic = it.semantic.copy(isRunning = false, isPaused = false, isDownloadingModel = false, currentItemName = ""))
         }
     }
 

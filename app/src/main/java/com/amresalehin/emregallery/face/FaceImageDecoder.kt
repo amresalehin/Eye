@@ -111,7 +111,10 @@ object FaceImageDecoder {
                         originalWidth = if (origW > 0) origW else finalBmp.width,
                         originalHeight = if (origH > 0) origH else finalBmp.height
                     )
-                } else null
+                } else {
+                    if (finalBmp != null && !finalBmp.isRecycled) finalBmp.recycle()
+                    null
+                }
             }.onFailure { err ->
                 Log.d(TAG, "ImageDecoder skipped for URI $uri (${err.message}); trying FileDescriptor fallback")
             }.getOrNull()

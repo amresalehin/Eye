@@ -264,7 +264,7 @@ object PeopleSearchEngine {
         """\b(\d{4}(?:-\d{1,2}(?:-\d{1,2})?)?)\s*\.\.\s*(\d{4}(?:-\d{1,2}(?:-\d{1,2})?)?)\b"""
     )
     private val EXPLICIT_LOCATION_PHRASE_REGEX = Regex(
-        """\b(?:in|at|near)\s+([a-zA-Z][a-zA-Z0-9\s'-]{1,36}?)(?=\s+(?:from|between|in|on|during|since|after|before|last|past|this|with|and|&|\+|,|\d{4})\b|$)""",
+        """\b(?:in|at|near)\s+([\p{L}][\p{L}\p{M}0-9\s'-]{1,36}?)(?=\s+(?:from|between|in|on|during|since|after|before|last|past|this|with|and|&|\+|,|\d{4})\b|$)""",
         RegexOption.IGNORE_CASE
     )
     private val LEADING_PREPOSITION_REGEX = Regex(
@@ -307,7 +307,9 @@ object PeopleSearchEngine {
         if (media.isEmpty() || maxItems <= 0) return emptyList()
         val bestScoreByUri = HashMap<String, Float>(faces.size)
         for (face in faces) {
-            val score = (face.quality.coerceIn(0f, 1f) * 0.65f) + (face.confidence.coerceIn(0f, 1f) * 0.35f)
+            val safeQ = if (face.quality.isFinite()) face.quality.coerceIn(0f, 1f) else 0f
+            val safeC = if (face.confidence.isFinite()) face.confidence.coerceIn(0f, 1f) else 0f
+            val score = (safeQ * 0.65f) + (safeC * 0.35f)
             val prev = bestScoreByUri[face.mediaUri]
             if (prev == null || score > prev) {
                 bestScoreByUri[face.mediaUri] = score
@@ -387,12 +389,13 @@ object PeopleSearchEngine {
         selectedPersonIds: Collection<String>,
         allPeople: List<PersonSummary>,
         personMediaIndex: Map<String, PersonMediaIndex>,
-        availablePhotoUris: Set<String>? = null
+        availablePhotoUris: Set<String>? = null,
+        fallbackUriLookup: ((String) -> Set<String>)? = null
     ): List<PeopleCoAppearance> {
         val selectedSet = selectedPersonIds.toSet()
         if (selectedSet.isEmpty()) return emptyList()
 
-        val baseUris = intersectPersonMediaUris(selectedSet, personMediaIndex)
+        val baseUris = intersectPersonMediaUris(selectedSet, personMediaIndex, fallbackUriLookup)
             .let { uris -> if (availablePhotoUris != null) uris.intersect(availablePhotoUris) else uris }
         if (baseUris.isEmpty()) return emptyList()
 

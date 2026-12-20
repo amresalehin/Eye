@@ -153,29 +153,44 @@ internal fun FaceBoundingBoxEditorDialog(
     var normBottom by remember(face) { mutableFloatStateOf(0.75f) }
     var initialNorm by remember(face) { mutableStateOf(RectF(0.25f, 0.25f, 0.75f, 0.75f)) }
 
+    DisposableEffect(decoded) {
+        val current = decoded
+        onDispose {
+            if (current != null && !current.bitmap.isRecycled) {
+                current.bitmap.recycle()
+            }
+        }
+    }
+
     LaunchedEffect(face.mediaUri, face.faceIndex, face.boxLeft, face.boxTop, face.boxRight, face.boxBottom) {
         loadFailed = false
         val result = withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 val uri = Uri.parse(face.mediaUri)
                 val oriented = FaceImageDecoder.decodeOrientedImage(
                     context = context,
                     uri = uri,
                     maxDimension = 1080
-                ) ?: return@runCatching null
+                ) ?: return@withContext null
                 DecodedPreviewImage(
                     bitmap = oriented.bitmap,
                     originalWidth = oriented.originalWidth.coerceAtLeast(1).toFloat(),
                     originalHeight = oriented.originalHeight.coerceAtLeast(1).toFloat()
                 )
-            }.getOrNull()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
         }
 
         if (result == null) {
             loadFailed = true
         } else {
             decoded = result
-            val hasStoredBox = face.boxRight > face.boxLeft && face.boxBottom > face.boxTop
+            val hasStoredBox = face.boxLeft.isFinite() && face.boxTop.isFinite() &&
+                face.boxRight.isFinite() && face.boxBottom.isFinite() &&
+                face.boxRight > face.boxLeft && face.boxBottom > face.boxTop
             val l = if (hasStoredBox) (face.boxLeft / result.originalWidth).coerceIn(0f, 0.92f) else 0.25f
             val t = if (hasStoredBox) (face.boxTop / result.originalHeight).coerceIn(0f, 0.92f) else 0.25f
             val r = if (hasStoredBox) (face.boxRight / result.originalWidth).coerceIn((l + 0.05f).coerceAtMost(1f), 1f) else 0.75f
@@ -463,6 +478,7 @@ internal fun ViewerFaceBoxesOverlay(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 for (entry in faces) {
                     val f = entry.face
+                    if (!f.boxLeft.isFinite() || !f.boxTop.isFinite() || !f.boxRight.isFinite() || !f.boxBottom.isFinite()) continue
                     if (f.boxRight <= f.boxLeft || f.boxBottom <= f.boxTop) continue
                     val left = offsetX + f.boxLeft * scale
                     val top = offsetY + f.boxTop * scale
@@ -480,7 +496,9 @@ internal fun ViewerFaceBoxesOverlay(
 
             faces.forEach { entry ->
                 val f = entry.face
-                if (f.boxRight > f.boxLeft && f.boxBottom > f.boxTop) {
+                if (f.boxLeft.isFinite() && f.boxTop.isFinite() && f.boxRight.isFinite() && f.boxBottom.isFinite() &&
+                    f.boxRight > f.boxLeft && f.boxBottom > f.boxTop
+                ) {
                     val leftPx = (offsetX + f.boxLeft * scale).roundToInt().coerceIn(0, (containerSize.width - 40).coerceAtLeast(0))
                     val bottomPx = (offsetY + f.boxBottom * scale).roundToInt().coerceIn(0, (containerSize.height - 32).coerceAtLeast(0))
                     Surface(
@@ -489,6 +507,7 @@ internal fun ViewerFaceBoxesOverlay(
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
                         modifier = Modifier
                             .offset { IntOffset(leftPx, (bottomPx + 6).coerceAtMost((containerSize.height - 32).coerceAtLeast(0))) }
+                            .widthIn(max = 180.dp)
                             .clip(CircleShape)
                             .clickable { onTapFace(entry) }
                     ) {

@@ -82,6 +82,11 @@ class FaceClusterStore(context: Context) :
         FaceDbSchema.upgrade(db, oldVersion, newVersion)
     }
 
+    override fun close() {
+        runCatching { dbHelpers.shutdown() }
+        super.close()
+    }
+
     fun clearPeopleMemoryCache() =
         cache.clearPeopleMemoryCache()
 

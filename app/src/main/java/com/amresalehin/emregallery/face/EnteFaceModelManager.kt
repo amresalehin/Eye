@@ -3,6 +3,8 @@ package com.amresalehin.emregallery.face
 import android.content.Context
 import android.os.StatFs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.BufferedInputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -102,7 +104,10 @@ object EnteFaceModelManager {
         var allInstalled = true
         for (artifact in REQUIRED_ARTIFACTS) {
             val target = File(dir, artifact.filename)
-            if (target.isFile && target.length() >= artifact.expectedMinBytes) continue
+            val alreadyValid = target.isFile &&
+                target.length() >= artifact.expectedMinBytes &&
+                (artifact.sha256Hex == null || computeSha256(target).equals(artifact.sha256Hex, ignoreCase = true))
+            if (alreadyValid) continue
 
             val assetPath = "${EnteFaceConstants.MODEL_SUBDIR}/${artifact.filename}"
             val copied = runCatching {
@@ -179,7 +184,10 @@ object EnteFaceModelManager {
                 if (Thread.currentThread().isInterrupted) throw CancellationException("Download cancelled.")
 
                 val target = File(modelDir, artifact.filename)
-                if (!force && target.isFile && target.length() >= artifact.expectedMinBytes) {
+                val targetValid = target.isFile &&
+                    target.length() >= artifact.expectedMinBytes &&
+                    (artifact.sha256Hex == null || computeSha256(target).equals(artifact.sha256Hex, ignoreCase = true))
+                if (!force && targetValid) {
                     cumulativeBytes += target.length()
                     onProgress(cumulativeBytes, totalBytesEstimated)
                     onDetailedProgress(
@@ -235,9 +243,10 @@ object EnteFaceModelManager {
                     DetailedDownloadProgress(cumulativeBytes, totalBytesEstimated, 0L, 0L, "verifying")
                 )
 
-                if (stagingFile.length() < artifact.expectedMinBytes) {
+                val actualSize = stagingFile.length()
+                if (actualSize < artifact.expectedMinBytes) {
                     stagingFile.delete()
-                    error("Downloaded artifact ${artifact.filename} is incomplete (${stagingFile.length()} bytes).")
+                    error("Downloaded artifact ${artifact.filename} is incomplete ($actualSize bytes).")
                 }
 
                 if (artifact.sha256Hex != null) {
@@ -258,10 +267,16 @@ object EnteFaceModelManager {
                 val stagingFile = File(stagingDir, "${artifact.filename}.part")
                 if (stagingFile.exists()) {
                     val target = File(modelDir, artifact.filename)
-                    if (target.exists()) target.delete()
                     if (!stagingFile.renameTo(target)) {
-                        stagingFile.copyTo(target, overwrite = true)
-                        stagingFile.delete()
+                        val siblingTmp = File(target.parentFile, "${target.name}.tmp")
+                        try {
+                            stagingFile.copyTo(siblingTmp, overwrite = true)
+                            if (target.exists()) target.delete()
+                            check(siblingTmp.renameTo(target)) { "Failed to install ${artifact.filename} atomically." }
+                            stagingFile.delete()
+                        } finally {
+                            siblingTmp.delete()
+                        }
                     }
                 }
             }
@@ -308,7 +323,7 @@ object EnteFaceModelManager {
                 val location = conn.getHeaderField("Location")
                 conn.disconnect()
                 if (!location.isNullOrBlank()) {
-                    currentUrl = location
+                    currentUrl = URL(URL(currentUrl), location).toString()
                     redirects++
                     continue
                 }
@@ -338,18 +353,25 @@ object EnteFaceModelManager {
                 onBytes(0) // signal resume
             }
 
+            val expectedServerBytes = activeConn.contentLengthLong.coerceAtLeast(-1L)
+            var bytesReadThisResponse = 0L
             BufferedInputStream(activeConn.inputStream).use { input ->
                 java.io.FileOutputStream(destination, appendMode).buffered().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         awaitIfResumed()
                         if (Thread.currentThread().isInterrupted) throw CancellationException("Download cancelled.")
                         val count = input.read(buffer)
                         if (count < 0) break
                         output.write(buffer, 0, count)
+                        bytesReadThisResponse += count
                         onBytes(count)
                     }
                 }
+            }
+            if (expectedServerBytes > 0L && bytesReadThisResponse != expectedServerBytes) {
+                error("Downloaded artifact truncated ($bytesReadThisResponse of $expectedServerBytes bytes).")
             }
         } finally {
             activeConn.disconnect()

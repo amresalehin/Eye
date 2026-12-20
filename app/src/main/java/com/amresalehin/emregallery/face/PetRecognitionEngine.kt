@@ -250,18 +250,18 @@ object PetRecognitionEngine {
         for ((species, proto) in speciesPrototypes) {
             if (proto.size != normImage.size) continue
             val score = dotProduct(normImage, FaceClusterStore.normalize(proto))
-            if (score > bestScore) {
+            if (score.isFinite() && score > bestScore) {
                 bestScore = score
                 bestSpecies = species
             }
         }
-        if (bestSpecies == null || bestScore < minScore) return null
+        if (bestSpecies == null || !bestScore.isFinite() || bestScore < minScore) return null
 
         var bestNegative = Float.NEGATIVE_INFINITY
         for (neg in negativePrototypes) {
             if (neg.size != normImage.size) continue
             val score = dotProduct(normImage, FaceClusterStore.normalize(neg))
-            if (score > bestNegative) bestNegative = score
+            if (score.isFinite() && score > bestNegative) bestNegative = score
         }
 
         if (bestNegative.isFinite() && (bestScore - bestNegative) < minMargin) {
@@ -446,9 +446,9 @@ object PetRecognitionEngine {
     }
 
     private fun dotProduct(a: FloatArray, b: FloatArray): Float {
+        if (a.size != b.size || a.isEmpty()) return Float.NEGATIVE_INFINITY
         var sum = 0f
-        val len = minOf(a.size, b.size)
-        for (i in 0 until len) sum += a[i] * b[i]
+        for (i in a.indices) sum += a[i] * b[i]
         return sum
     }
 }

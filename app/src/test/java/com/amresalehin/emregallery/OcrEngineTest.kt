@@ -220,5 +220,20 @@ class OcrEngineTest {
 
         val nullTextJson = """[{"t":null,"c":0.9,"p":[[0.1,0.1],[0.5,0.1],[0.5,0.5],[0.1,0.5]]}]"""
         assertTrue(OcrTextBoxCodec.decode(nullTextJson).isEmpty())
+
+        // Verify escaped quotes, backslashes, newlines, and Unicode round-trip cleanly on JVM
+        val specialBox = OcrTextBox(
+            text = "Line 1 \"quoted\"\nPath\\dir\t— বাংলা",
+            points = listOf(OcrPoint(0.1f, 0.2f), OcrPoint(0.8f, 0.2f), OcrPoint(0.8f, 0.6f), OcrPoint(0.1f, 0.6f)),
+            confidence = 0.875f
+        )
+        val roundTripped = OcrTextBoxCodec.decode(OcrTextBoxCodec.encode(listOf(specialBox)))
+        assertEquals(1, roundTripped.size)
+        assertEquals(specialBox.text, roundTripped.first().text)
+        assertEquals(0.875f, roundTripped.first().confidence, 0.001f)
+        assertEquals(4, roundTripped.first().points.size)
+
+        // Malformed JSON must fail gracefully without throwing
+        assertTrue(OcrTextBoxCodec.decode("{not valid json").isEmpty())
     }
 }

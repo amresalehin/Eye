@@ -1,6 +1,9 @@
 package com.amresalehin.emregallery.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,6 +69,12 @@ internal fun PeopleMergePersonDialog(
                     "Select the person to combine with ${if (sourcePerson.isNamed) sourcePerson.displayName else "this person"}:",
                     style = MaterialTheme.typography.bodySmall
                 )
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                 mergeCandidates.forEach { candidate ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -90,6 +99,7 @@ internal fun PeopleMergePersonDialog(
                             )
                         }
                     }
+                }
                 }
             }
         },

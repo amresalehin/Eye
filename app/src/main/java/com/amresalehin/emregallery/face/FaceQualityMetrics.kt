@@ -52,11 +52,15 @@ data class FaceQualityMetrics(
             landmarks: FloatArray? = null,
             laplacianVariance: Float? = null
         ): FaceQualityMetrics {
-            val faceArea = (boundsWidth * boundsHeight).coerceAtLeast(1f)
+            val safeBoundsW = if (boundsWidth.isFinite()) boundsWidth.coerceAtLeast(0f) else 0f
+            val safeBoundsH = if (boundsHeight.isFinite()) boundsHeight.coerceAtLeast(0f) else 0f
+            val safeConf = if (confidence.isFinite()) confidence.coerceIn(0f, 1f) else 0.5f
+
+            val faceArea = (safeBoundsW * safeBoundsH).coerceAtLeast(1f)
             val imgArea = (imageWidth.toFloat() * imageHeight.toFloat()).coerceAtLeast(1f)
             val size = (faceArea / imgArea).coerceIn(0.0001f, 1.0f)
 
-            val aspect = if (boundsHeight > 0f) boundsWidth / boundsHeight else 1.0f
+            val aspect = if (safeBoundsH > 0f) (safeBoundsW / safeBoundsH).takeIf { it.isFinite() } ?: 1.0f else 1.0f
             // Standard human face width-to-height ratio is ~0.85
             val aspectScore = (1.0f - kotlin.math.abs(aspect - 0.85f).coerceAtMost(0.85f)).coerceIn(0.1f, 1.0f)
 
@@ -66,7 +70,7 @@ data class FaceQualityMetrics(
                 (laplacianVariance / 400.0f).coerceIn(0.05f, 1.0f)
             } else {
                 // If not supplied, approximate from confidence and resolution
-                (confidence * 0.7f + (boundsWidth / 80f).coerceIn(0.1f, 0.3f)).coerceIn(0.2f, 1.0f)
+                (safeConf * 0.7f + (safeBoundsW / 80f).coerceIn(0.1f, 0.3f)).coerceIn(0.2f, 1.0f)
             }
 
             // Pose score based on 5 landmarks: (le_x, le_y, re_x, re_y, nose_x, nose_y, ml_x, ml_y, mr_x, mr_y)
@@ -79,21 +83,23 @@ data class FaceQualityMetrics(
                 val noseX = landmarks[4]
                 val noseY = landmarks[5]
 
-                // 1. Eye level tilt (horizontal symmetry)
-                val eyeDx = kotlin.math.abs(reX - leX).coerceAtLeast(1f)
-                val eyeDy = kotlin.math.abs(reY - leY)
-                val eyeTiltScore = (1.0f - (eyeDy / eyeDx)).coerceIn(0.1f, 1.0f)
+                if (leX.isFinite() && leY.isFinite() && reX.isFinite() && reY.isFinite() && noseX.isFinite() && noseY.isFinite()) {
+                    // 1. Eye level tilt (horizontal symmetry)
+                    val eyeDx = kotlin.math.abs(reX - leX).coerceAtLeast(1f)
+                    val eyeDy = kotlin.math.abs(reY - leY)
+                    val eyeTiltScore = (1.0f - (eyeDy / eyeDx)).coerceIn(0.1f, 1.0f)
 
-                // 2. Nose horizontal centering between eyes (frontal yaw)
-                val eyeMidX = (leX + reX) / 2.0f
-                val noseDeviation = kotlin.math.abs(noseX - eyeMidX) / eyeDx
-                val noseCenteringScore = (1.0f - noseDeviation * 2.0f).coerceIn(0.1f, 1.0f)
+                    // 2. Nose horizontal centering between eyes (frontal yaw)
+                    val eyeMidX = (leX + reX) / 2.0f
+                    val noseDeviation = kotlin.math.abs(noseX - eyeMidX) / eyeDx
+                    val noseCenteringScore = (1.0f - noseDeviation * 2.0f).coerceIn(0.1f, 1.0f)
 
-                pose = (eyeTiltScore * 0.5f + noseCenteringScore * 0.5f).coerceIn(0.1f, 1.0f)
+                    pose = (eyeTiltScore * 0.5f + noseCenteringScore * 0.5f).coerceIn(0.1f, 1.0f)
+                }
             }
 
             // Overall quality: weighted combination
-            val overall = (confidence * 0.35f + blur * 0.35f + pose * 0.20f + kotlin.math.min(size * 10f, 0.10f))
+            val overall = (safeConf * 0.35f + blur * 0.35f + pose * 0.20f + kotlin.math.min(size * 10f, 0.10f))
                 .coerceIn(0.05f, 1.0f)
 
             return FaceQualityMetrics(

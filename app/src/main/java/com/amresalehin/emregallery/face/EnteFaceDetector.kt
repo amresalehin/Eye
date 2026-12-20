@@ -82,7 +82,7 @@ class EnteFaceDetector(
                 val w = flatValues[offset + 2]
                 val h = flatValues[offset + 3]
 
-                if (w <= 0f || h <= 0f || !cx.isFinite() || !cy.isFinite()) continue
+                if (!w.isFinite() || !h.isFinite() || w <= 0f || h <= 0f || !cx.isFinite() || !cy.isFinite()) continue
 
                 val left640 = cx - w / 2.0f
                 val top640 = cy - h / 2.0f
@@ -98,14 +98,20 @@ class EnteFaceDetector(
                 val bounds = RectF(left, top, right, bottom)
 
                 val landmarks = FloatArray(10)
-                if (stridePerAnchor >= 16) {
+                var landmarksValid = stridePerAnchor >= 16
+                if (landmarksValid) {
                     for (k in 0 until 5) {
                         val lx640 = flatValues[offset + 5 + k * 2]
                         val ly640 = flatValues[offset + 5 + k * 2 + 1]
+                        if (!lx640.isFinite() || !ly640.isFinite()) {
+                            landmarksValid = false
+                            break
+                        }
                         landmarks[k * 2] = ((lx640 - padX) / scale).coerceIn(0f, originalWidth.toFloat())
                         landmarks[k * 2 + 1] = ((ly640 - padY) / scale).coerceIn(0f, originalHeight.toFloat())
                     }
-                } else {
+                }
+                if (!landmarksValid) {
                     // Approximate landmarks from bounds if model does not export them
                     landmarks[0] = bounds.left + bounds.width() * 0.32f
                     landmarks[1] = bounds.top + bounds.height() * 0.38f

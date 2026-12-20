@@ -190,7 +190,7 @@ object FaceRecognitionSettings {
     ): List<T> {
         if (isIndexAllFolders(context)) return media
         val selected = getSelectedFolders(context)
-        if (selected.isEmpty()) return media
+        if (selected.isEmpty()) return emptyList()
         return media.filter { item ->
             val folder = normalizeFolderPath(pathSelector(item))
             selected.contains(folder)

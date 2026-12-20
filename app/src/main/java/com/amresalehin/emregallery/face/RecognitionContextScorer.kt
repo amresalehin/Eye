@@ -92,6 +92,18 @@ object RecognitionContextScorer {
         observationContext: MediaRecognitionContext?,
         candidateContext: CandidateClusterContext?
     ): ContextualMatchEvaluation {
+        if (!rawEmbeddingDistance.isFinite() || !maxDistance.isFinite()) {
+            return ContextualMatchEvaluation(
+                rawEmbeddingDistance = Float.POSITIVE_INFINITY,
+                adjustedDistance = Float.POSITIVE_INFINITY,
+                contextBonus = 0f,
+                timeEvidenceScore = 0f,
+                locationEvidenceScore = 0f,
+                sameMediaConflict = false,
+                visuallyEligibleForContext = false,
+                reason = "invalid_distance"
+            )
+        }
         val safeRaw = rawEmbeddingDistance.coerceAtLeast(0f)
         if (observationContext == null || candidateContext == null) {
             return ContextualMatchEvaluation(

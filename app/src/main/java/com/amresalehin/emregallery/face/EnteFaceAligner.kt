@@ -105,20 +105,31 @@ object EnteFaceAligner {
 
         if (matrix != null) {
             canvas.drawBitmap(sourceBitmap, matrix, paint)
-        } else if (bounds != null && bounds.width() > 1f && bounds.height() > 1f) {
-            // Fallback: centered crop from bounds expanded by 20%
+        } else if (bounds != null &&
+            bounds.left.isFinite() && bounds.top.isFinite() &&
+            bounds.right.isFinite() && bounds.bottom.isFinite() &&
+            bounds.width() > 1f && bounds.height() > 1f &&
+            sourceBitmap.width > 0 && sourceBitmap.height > 0
+        ) {
+            // Fallback: aspect-preserving square crop from bounds expanded by 20%
+            val maxW = sourceBitmap.width.toFloat()
+            val maxH = sourceBitmap.height.toFloat()
             val cx = bounds.centerX()
             val cy = bounds.centerY()
-            val size = (kotlin.math.max(bounds.width(), bounds.height()) * 1.2f).coerceAtLeast(16f)
+            val side = (kotlin.math.max(bounds.width(), bounds.height()) * 1.2f)
+                .coerceAtLeast(16f)
+                .coerceAtMost(kotlin.math.min(maxW, maxH))
 
-            val srcLeft = (cx - size / 2f).coerceIn(0f, sourceBitmap.width.toFloat())
-            val srcTop = (cy - size / 2f).coerceIn(0f, sourceBitmap.height.toFloat())
-            val srcRight = (cx + size / 2f).coerceIn(0f, sourceBitmap.width.toFloat())
-            val srcBottom = (cy + size / 2f).coerceIn(0f, sourceBitmap.height.toFloat())
+            val srcLeft = (cx - side / 2f).coerceIn(0f, (maxW - side).coerceAtLeast(0f))
+            val srcTop = (cy - side / 2f).coerceIn(0f, (maxH - side).coerceAtLeast(0f))
+            val srcRight = (srcLeft + side).coerceAtMost(maxW)
+            val srcBottom = (srcTop + side).coerceAtMost(maxH)
 
             val srcRect = android.graphics.Rect(srcLeft.toInt(), srcTop.toInt(), srcRight.toInt(), srcBottom.toInt())
-            val dstRect = android.graphics.Rect(0, 0, TARGET_SIZE, TARGET_SIZE)
-            canvas.drawBitmap(sourceBitmap, srcRect, dstRect, paint)
+            if (srcRect.width() > 0 && srcRect.height() > 0) {
+                val dstRect = android.graphics.Rect(0, 0, TARGET_SIZE, TARGET_SIZE)
+                canvas.drawBitmap(sourceBitmap, srcRect, dstRect, paint)
+            }
         }
 
         return alignedBitmap

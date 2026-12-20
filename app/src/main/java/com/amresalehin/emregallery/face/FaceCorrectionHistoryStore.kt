@@ -105,29 +105,19 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
             return false
         }
 
-        val undone = when (actionType!!) {
-            CorrectionActionType.MERGE_PEOPLE -> {
-                val baseSnap = CorrectionHistoryCodec.decodeMergeSnapshot(payloadJson!!)
-                val enrichedSnap = enrichMergeSnapshotFromPayload(baseSnap, payloadJson!!)
-                val restored = store.undoMerge(enrichedSnap)
-                if (restored) {
-                    val sourceIds = (enrichedSnap.removedPeople.map { it.id } +
-                        enrichedSnap.movedFaces.mapNotNull { it.personId }).distinct()
-                    for (srcId in sourceIds) {
-                        db.delete(
-                            "face_feedback",
-                            "feedback_type='MERGE_PEOPLE' AND source_id=? AND target_id=? AND engine_id=?",
-                            arrayOf(srcId, enrichedSnap.targetPersonId, enrichedSnap.engineId)
-                        )
-                    }
+        var invalidatedFaceBoxUri: String? = null
+        var undone = false
+        db.beginTransaction()
+        try {
+            undone = when (actionType!!) {
+                CorrectionActionType.MERGE_PEOPLE -> {
+                    val baseSnap = CorrectionHistoryCodec.decodeMergeSnapshot(payloadJson!!)
+                    val enrichedSnap = enrichMergeSnapshotFromPayload(baseSnap, payloadJson!!)
+                    store.undoMerge(enrichedSnap)
                 }
-                restored
-            }
-            CorrectionActionType.RENAME_PERSON -> {
-                val p = CorrectionHistoryCodec.decodeRenamePayload(payloadJson!!)
-                val now = System.currentTimeMillis()
-                db.beginTransaction()
-                try {
+                CorrectionActionType.RENAME_PERSON -> {
+                    val p = CorrectionHistoryCodec.decodeRenamePayload(payloadJson!!)
+                    val now = System.currentTimeMillis()
                     val pVals = ContentValues().apply {
                         put("name", p.previousName)
                         put("updated_at", now)
@@ -138,103 +128,123 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
                         put("updated_at", now)
                     }
                     db.update("clusters", cVals, "person_id=?", arrayOf(p.personId))
-                    db.setTransactionSuccessful()
-                } finally {
-                    db.endTransaction()
+                    true
                 }
-                true
-            }
-            CorrectionActionType.ASSIGN_FACES -> {
-                val p = CorrectionHistoryCodec.decodeAssignFacesPayload(payloadJson!!)
-                val removedPeople = decodeRestorablePeopleFromPayload(payloadJson!!)
-                val restored = restoreFacesToPriorAssignments(
-                    db = db,
-                    priorFaces = p.previousFaces,
-                    engineId = p.engineId,
-                    removedPeople = removedPeople,
-                    targetPersonIdToRecompute = p.targetPersonId
-                )
-                if (restored) {
-                    for (face in p.previousFaces) {
-                        val faceId = "${p.engineId}#${face.mediaUri}#${face.faceIndex}"
-                        db.delete(
-                            "face_feedback",
-                            "feedback_type='ASSIGN_FACE_TO_PERSON' AND source_id=? AND target_id=? AND engine_id=?",
-                            arrayOf(faceId, p.targetPersonId, p.engineId)
-                        )
-                    }
-                }
-                restored
-            }
-            CorrectionActionType.SPLIT_FACES -> {
-                val p = CorrectionHistoryCodec.decodeSplitFacesPayload(payloadJson!!)
-                val removedPeople = decodeRestorablePeopleFromPayload(payloadJson!!)
-                val restored = restoreFacesToPriorAssignments(
-                    db = db,
-                    priorFaces = p.previousFaces,
-                    engineId = p.engineId,
-                    removedPeople = removedPeople
-                )
-                if (restored) {
-                    for (face in p.previousFaces) {
-                        val faceId = "${p.engineId}#${face.mediaUri}#${face.faceIndex}"
-                        db.delete(
-                            "face_feedback",
-                            "feedback_type='ASSIGN_FACE_TO_PERSON' AND source_id=? AND target_id=? AND engine_id=?",
-                            arrayOf(faceId, p.createdPersonId, p.engineId)
-                        )
-                        if (!face.personId.isNullOrBlank()) {
+                CorrectionActionType.ASSIGN_FACES -> {
+                    val p = CorrectionHistoryCodec.decodeAssignFacesPayload(payloadJson!!)
+                    val removedPeople = decodeRestorablePeopleFromPayload(payloadJson!!)
+                    val restored = restoreFacesToPriorAssignments(
+                        db = db,
+                        priorFaces = p.previousFaces,
+                        engineId = p.engineId,
+                        removedPeople = removedPeople,
+                        targetPersonIdToRecompute = p.targetPersonId
+                    )
+                    if (restored) {
+                        for (face in p.previousFaces) {
+                            val faceId = "${p.engineId}#${face.mediaUri}#${face.faceIndex}"
                             db.delete(
                                 "face_feedback",
-                                "feedback_type='REMOVE_FACE_FROM_PERSON' AND source_id=? AND target_id=? AND engine_id=?",
-                                arrayOf(faceId, face.personId, p.engineId)
+                                "feedback_type='ASSIGN_FACE_TO_PERSON' AND source_id=? AND target_id=? AND engine_id=?",
+                                arrayOf(faceId, p.targetPersonId, p.engineId)
                             )
                         }
                     }
-                    db.delete("clusters", "person_id=? AND engine_id=?", arrayOf(p.createdPersonId, p.engineId))
-                    db.delete("people", "id=?", arrayOf(p.createdPersonId))
+                    restored
                 }
-                restored
-            }
-            CorrectionActionType.DISMISS_FACES -> {
-                val p = CorrectionHistoryCodec.decodeDismissFacesPayload(payloadJson!!)
-                val removedPeople = decodeRestorablePeopleFromPayload(payloadJson!!)
-                store.restoreDismissedFaces(p.dismissedFaces, p.engineId, removedPeople) > 0
-            }
-            CorrectionActionType.UPDATE_PRIVACY -> {
-                val p = CorrectionHistoryCodec.decodePrivacyPayload(payloadJson!!)
-                store.setPersonPrivacy(
-                    personId = p.personId,
-                    allowRecognition = p.prevAllowRecognition,
-                    allowMemories = p.prevAllowMemories,
-                    allowSearch = p.prevAllowSearch,
-                    recordHistory = false
-                )
-                true
-            }
-            CorrectionActionType.UPDATE_FACE_BOX -> {
-                val p = CorrectionHistoryCodec.decodeFaceBoxPayload(payloadJson!!)
-                val vals = ContentValues().apply {
-                    put("box_left", p.prevLeft)
-                    put("box_top", p.prevTop)
-                    put("box_right", p.prevRight)
-                    put("box_bottom", p.prevBottom)
+                CorrectionActionType.SPLIT_FACES -> {
+                    val p = CorrectionHistoryCodec.decodeSplitFacesPayload(payloadJson!!)
+                    val removedPeople = decodeRestorablePeopleFromPayload(payloadJson!!)
+                    val restored = restoreFacesToPriorAssignments(
+                        db = db,
+                        priorFaces = p.previousFaces,
+                        engineId = p.engineId,
+                        removedPeople = removedPeople
+                    )
+                    if (restored) {
+                        for (face in p.previousFaces) {
+                            val faceId = "${p.engineId}#${face.mediaUri}#${face.faceIndex}"
+                            db.delete(
+                                "face_feedback",
+                                "feedback_type='ASSIGN_FACE_TO_PERSON' AND source_id=? AND target_id=? AND engine_id=?",
+                                arrayOf(faceId, p.createdPersonId, p.engineId)
+                            )
+                            if (!face.personId.isNullOrBlank()) {
+                                db.delete(
+                                    "face_feedback",
+                                    "feedback_type='REMOVE_FACE_FROM_PERSON' AND source_id=? AND target_id=? AND engine_id=?",
+                                    arrayOf(faceId, face.personId, p.engineId)
+                                )
+                            }
+                        }
+                        db.delete("clusters", "person_id=? AND engine_id=?", arrayOf(p.createdPersonId, p.engineId))
+                        db.delete("people", "id=?", arrayOf(p.createdPersonId))
+                    }
+                    restored
                 }
-                db.update(
-                    "faces",
-                    vals,
-                    "media_uri=? AND face_index=? AND engine_id=?",
-                    arrayOf(p.mediaUri, p.faceIndex.toString(), p.engineId)
-                ) > 0
+                CorrectionActionType.DISMISS_FACES -> {
+                    val p = CorrectionHistoryCodec.decodeDismissFacesPayload(payloadJson!!)
+                    val removedPeople = decodeRestorablePeopleFromPayload(payloadJson!!)
+                    val restored = store.restoreDismissedFaces(p.dismissedFaces, p.engineId, removedPeople) > 0
+                    if (restored) {
+                        for (face in p.dismissedFaces) {
+                            val shortFaceId = "${face.mediaUri}#${face.faceIndex}"
+                            val fullFaceId = "${p.engineId}#${face.mediaUri}#${face.faceIndex}"
+                            db.delete(
+                                "face_feedback",
+                                "feedback_type='DISMISS_FALSE_DETECTION' AND (source_id=? OR source_id=?) AND engine_id=?",
+                                arrayOf(shortFaceId, fullFaceId, p.engineId)
+                            )
+                        }
+                    }
+                    restored
+                }
+                CorrectionActionType.UPDATE_PRIVACY -> {
+                    val p = CorrectionHistoryCodec.decodePrivacyPayload(payloadJson!!)
+                    store.setPersonPrivacy(
+                        personId = p.personId,
+                        allowRecognition = p.prevAllowRecognition,
+                        allowMemories = p.prevAllowMemories,
+                        allowSearch = p.prevAllowSearch,
+                        recordHistory = false
+                    )
+                    true
+                }
+                CorrectionActionType.UPDATE_FACE_BOX -> {
+                    val p = CorrectionHistoryCodec.decodeFaceBoxPayload(payloadJson!!)
+                    val vals = ContentValues().apply {
+                        put("box_left", p.prevLeft)
+                        put("box_top", p.prevTop)
+                        put("box_right", p.prevRight)
+                        put("box_bottom", p.prevBottom)
+                    }
+                    val ok = db.update(
+                        "faces",
+                        vals,
+                        "media_uri=? AND face_index=? AND engine_id=?",
+                        arrayOf(p.mediaUri, p.faceIndex.toString(), p.engineId)
+                    ) > 0
+                    if (ok) invalidatedFaceBoxUri = p.mediaUri
+                    ok
+                }
             }
+
+            if (undone) {
+                val markReverted = ContentValues().apply {
+                    put("status", CorrectionHistoryEntry.STATUS_REVERTED)
+                    put("reverted_at", System.currentTimeMillis())
+                }
+                db.update("correction_history", markReverted, "id=?", arrayOf(correctionId))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
 
         if (undone) {
-            val markReverted = ContentValues().apply {
-                put("status", CorrectionHistoryEntry.STATUS_REVERTED)
-                put("reverted_at", System.currentTimeMillis())
+            invalidatedFaceBoxUri?.let { uri ->
+                runCatching { com.amresalehin.emregallery.data.FaceThumbnailFetcher.invalidate(uri, store.appContext) }
             }
-            db.update("correction_history", markReverted, "id=?", arrayOf(correctionId))
             store.cache.clearPeopleMemoryCache()
             FaceStoreEvents.notifyAllUpdated()
         }

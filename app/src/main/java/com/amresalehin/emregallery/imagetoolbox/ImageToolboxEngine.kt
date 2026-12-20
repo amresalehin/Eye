@@ -2518,7 +2518,7 @@ object ImageToolboxEngine {
                 onProgress(BatchEditProgress(idx + 1, items.size, item.name))
                 val decoded = runCatching {
                     val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    openUriStream(context, item.uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+                    openUriStream(context, Uri.parse(item.uri))?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
                     val longest = max(boundsOpts.outWidth, boundsOpts.outHeight)
                     var sample = 1
                     while (longest > 0 && (longest / (sample * 2)) >= 4096) sample *= 2
@@ -2526,7 +2526,7 @@ object ImageToolboxEngine {
                         inSampleSize = sample
                         inPreferredConfig = Bitmap.Config.ARGB_8888
                     }
-                    openUriStream(context, item.uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                    openUriStream(context, Uri.parse(item.uri))?.use { BitmapFactory.decodeStream(it, null, opts) }
                 }.getOrNull()
                 if (decoded == null) {
                     failedCount++

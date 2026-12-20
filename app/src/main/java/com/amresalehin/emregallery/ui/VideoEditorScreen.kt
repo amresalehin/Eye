@@ -285,7 +285,7 @@ private fun VideoPickerHub(
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(top = 132.dp, start = 24.dp, end = 24.dp),
+                    .padding(top = 76.dp, start = 24.dp, end = 24.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -308,7 +308,7 @@ private fun VideoPickerHub(
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 130.dp,
+                    top = 76.dp,
                     bottom = 24.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -418,91 +418,45 @@ private fun VideoPickerHub(
             }
         }
 
-        // Floating Pill Top Bar + Search Bar (matching Emre Gallery screen implementations)
-        Column(
+        // Single app-style floating search top bar with Back & Pick/Edit/Merge buttons inside it
+        PickerFloatingSearchBar(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            placeholder = when {
+                selectedUris.isNotEmpty() -> "${selectedUris.size} selected · Search videos…"
+                galleryVideos.isEmpty() -> "Search videos…"
+                else -> "Search videos or folders…"
+            },
+            leadingIcon = Icons.AutoMirrored.Filled.ArrowBack,
+            leadingContentDescription = "Back",
+            onLeadingClick = onBack,
+            searchEnabled = galleryVideos.isNotEmpty(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = colors.surfaceContainerHigh,
-                tonalElevation = 4.dp,
-                shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 4.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = colors.onSurface,
+            trailingContent = {
+                if (selectedUris.isNotEmpty()) {
+                    PickerBarActionPill(
+                        label = if (selectedUris.size > 1) "Merge (${selectedUris.size})" else "Edit",
+                        highlighted = true,
+                        icon = Icons.Default.Check,
+                        onClick = { onSelectUris(selectedUris.map(Uri::parse)) },
+                    )
+                } else {
+                    PickerBarActionPill(
+                        label = "Pick",
+                        highlighted = false,
+                        icon = Icons.Default.Add,
+                        onClick = {
+                            systemPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                             )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (selectedUris.isEmpty()) "Video Editor" else "${selectedUris.size} selected",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (selectedUris.isEmpty()) "Tap to edit · circle to merge" else "Tap Merge to combine",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    if (selectedUris.isNotEmpty()) {
-                        ToolboxPillChip(
-                            label = if (selectedUris.size > 1) "Merge (${selectedUris.size})" else "Edit",
-                            selected = true,
-                            icon = Icons.Default.Check,
-                            onClick = { onSelectUris(selectedUris.map(Uri::parse)) },
-                        )
-                    } else {
-                        ToolboxPillChip(
-                            label = "Pick",
-                            selected = false,
-                            icon = Icons.Default.Add,
-                            onClick = {
-                                systemPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                )
-                            },
-                        )
-                    }
+                        },
+                    )
                 }
-            }
-            if (galleryVideos.isNotEmpty()) {
-                PeopleSheetSearchField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = "Search videos or folders...",
-                )
-            }
-        }
+            },
+        )
     }
 }
 

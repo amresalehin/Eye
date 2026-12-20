@@ -36,10 +36,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
@@ -79,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.amresalehin.emregallery.data.MediaItem
@@ -993,6 +1002,147 @@ internal fun PaletteSwatchRow(
  * In-app monochrome gallery image picker modal sheet so users can select 1 or multiple images
  * directly from Emre Gallery without leaving Image Toolbox.
  */
+/**
+ * App-style floating capsule search top bar (matching FloatingSearchPill & SearchBarCapsule)
+ * with navigation and action buttons floating directly inside the bar.
+ */
+@Composable
+internal fun PickerFloatingSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    leadingIcon: ImageVector,
+    leadingContentDescription: String,
+    onLeadingClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    searchEnabled: Boolean = true,
+    trailingContent: @Composable RowScope.() -> Unit = {}
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = CircleShape,
+        color = colors.surfaceContainerHigh,
+        tonalElevation = 4.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(52.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 4.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onLeadingClick,
+                modifier = Modifier.size(44.dp)
+            ) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = leadingContentDescription,
+                    tint = colors.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(start = 2.dp, end = 8.dp)
+                    .size(20.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    enabled = searchEnabled,
+                    modifier = Modifier.fillMaxWidth(),
+                    textStyle = TextStyle(
+                        color = colors.onSurface,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Normal
+                    ),
+                    singleLine = true,
+                    cursorBrush = SolidColor(colors.onSurface),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search)
+                )
+            }
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Clear search",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            trailingContent()
+        }
+    }
+}
+
+@Composable
+internal fun PickerBarActionPill(
+    label: String,
+    highlighted: Boolean,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val bg = if (highlighted) colors.inverseSurface else colors.surfaceContainerHighest
+    val fg = if (highlighted) colors.inverseOnSurface else colors.onSurface
+    Surface(
+        shape = CircleShape,
+        color = bg,
+        contentColor = fg,
+        modifier = modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ToolboxMediaPickerSheet(
@@ -1028,53 +1178,17 @@ internal fun ToolboxMediaPickerSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 600.dp)
-                .padding(horizontal = 16.dp)
+                .heightIn(max = 620.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (allowMultiple) "Select Images (${selectedUris.size})" else "Select Image",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ToolboxPillChip(
-                        label = "Cancel",
-                        selected = false,
-                        icon = Icons.Default.Close,
-                        onClick = onDismiss
-                    )
-                    ToolboxPillChip(
-                        label = "Use",
-                        selected = selectedUris.isNotEmpty(),
-                        icon = Icons.Default.Done,
-                        onClick = {
-                            val chosen = allImages.filter { it.uri in selectedUris }
-                            if (chosen.isNotEmpty()) onConfirm(chosen) else onDismiss()
-                        },
-                        modifier = Modifier.testTag("toolbox_picker_confirm_button")
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            PeopleSheetSearchField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = "Search images or folders..."
-            )
-            Spacer(Modifier.height(10.dp))
             if (filteredImages.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp),
+                        .height(240.dp)
+                        .padding(top = 64.dp, start = 16.dp, end = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -1084,16 +1198,11 @@ internal fun ToolboxMediaPickerSheet(
                     )
                 }
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                ) {
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(4),
                     flingBehavior = rememberGalleryFlingBehavior(),
-                    contentPadding = PaddingValues(bottom = 28.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 66.dp, bottom = 28.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1160,8 +1269,38 @@ internal fun ToolboxMediaPickerSheet(
                     onClick = { scope.launch { gridState.animateScrollToItem(0) } },
                     bottomPadding = 16.dp
                 )
-                }
             }
+
+            // Single app-style floating search top bar with Close & Use buttons inside it
+            PickerFloatingSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = if (allowMultiple && selectedUris.isNotEmpty()) {
+                    "${selectedUris.size} selected · Search images…"
+                } else {
+                    "Search images or folders…"
+                },
+                leadingIcon = Icons.Default.Close,
+                leadingContentDescription = "Close picker",
+                onLeadingClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                trailingContent = {
+                    if (allowMultiple || selectedUris.isNotEmpty()) {
+                        PickerBarActionPill(
+                            label = if (selectedUris.isNotEmpty()) "Use (${selectedUris.size})" else "Use",
+                            highlighted = selectedUris.isNotEmpty(),
+                            icon = Icons.Default.Done,
+                            onClick = {
+                                val chosen = allImages.filter { it.uri in selectedUris }
+                                if (chosen.isNotEmpty()) onConfirm(chosen) else onDismiss()
+                            },
+                            modifier = Modifier.testTag("toolbox_picker_confirm_button")
+                        )
+                    }
+                }
+            )
         }
     }
 }

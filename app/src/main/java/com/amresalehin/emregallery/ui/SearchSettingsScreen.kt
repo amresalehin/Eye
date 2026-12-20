@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -67,7 +68,7 @@ fun SearchSettingsScreen(
                         modifier = Modifier.testTag("search_settings_reset_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.RestartAlt,
+                            imageVector = Icons.Filled.RestartAlt,
                             contentDescription = "Reset defaults",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -107,7 +108,7 @@ fun SearchSettingsScreen(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         SearchToggleRow(
-                            icon = Icons.Outlined.Spellcheck,
+                            icon = Icons.Filled.TextFields,
                             title = "Fuzzy & Typo Tolerance",
                             checked = settings.fuzzyMatchingEnabled,
                             testTag = "search_toggle_fuzzy",
@@ -115,7 +116,7 @@ fun SearchSettingsScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         SearchToggleRow(
-                            icon = Icons.Outlined.Translate,
+                            icon = Icons.Filled.Language,
                             title = "Natural Language Parsing",
                             checked = settings.naturalLanguageParsingEnabled,
                             testTag = "search_toggle_nl",
@@ -131,7 +132,7 @@ fun SearchSettingsScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         SearchToggleRow(
-                            icon = Icons.Outlined.Label,
+                            icon = Icons.Filled.Tag,
                             title = "Match Badges & OCR Snippets",
                             checked = settings.showMatchBadges,
                             testTag = "search_toggle_match_badges",
@@ -139,7 +140,7 @@ fun SearchSettingsScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         SearchToggleRow(
-                            icon = Icons.Outlined.VideoLibrary,
+                            icon = Icons.Filled.VideoLibrary,
                             title = "Video Face Matches",
                             checked = settings.includeVideoFaces,
                             testTag = "search_toggle_video_faces",
@@ -147,7 +148,7 @@ fun SearchSettingsScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         SearchToggleRow(
-                            icon = Icons.Outlined.Inventory2,
+                            icon = Icons.Filled.Storage,
                             title = "Include Archived Media",
                             checked = settings.includeArchivedMedia,
                             testTag = "search_toggle_archived",
@@ -167,7 +168,7 @@ fun SearchSettingsScreen(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         SearchToggleRow(
-                            icon = Icons.Outlined.Sort,
+                            icon = Icons.Filled.SortByAlpha,
                             title = "Prefer Relevance Ranking",
                             checked = settings.preferRelevanceSort,
                             testTag = "search_toggle_relevance",
@@ -175,7 +176,7 @@ fun SearchSettingsScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         SearchToggleRow(
-                            icon = Icons.Outlined.GridView,
+                            icon = Icons.Filled.GridView,
                             title = "Flatten Date Groups on Relevance",
                             checked = settings.flattenGroupingOnRelevance,
                             testTag = "search_toggle_flatten_relevance",
@@ -183,7 +184,7 @@ fun SearchSettingsScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         SearchToggleRow(
-                            icon = Icons.Outlined.History,
+                            icon = Icons.Filled.History,
                             title = "Save Recent Searches",
                             checked = settings.saveRecentSearches,
                             testTag = "search_toggle_recent_history",
@@ -208,7 +209,7 @@ fun SearchSettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.DeleteSweep,
+                                    imageVector = Icons.Filled.DeleteSweep,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp)
@@ -275,7 +276,7 @@ fun SearchSettingsSheetSection(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SearchToggleRow(
-                    icon = Icons.Outlined.Spellcheck,
+                    icon = Icons.Filled.TextFields,
                     title = "Fuzzy Matching",
                     checked = settings.fuzzyMatchingEnabled,
                     testTag = "sheet_search_toggle_fuzzy",
@@ -283,7 +284,7 @@ fun SearchSettingsSheetSection(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                 SearchToggleRow(
-                    icon = Icons.Outlined.Translate,
+                    icon = Icons.Filled.Language,
                     title = "Natural Language",
                     checked = settings.naturalLanguageParsingEnabled,
                     testTag = "sheet_search_toggle_nl",
@@ -299,7 +300,7 @@ fun SearchSettingsSheetSection(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                 SearchToggleRow(
-                    icon = Icons.Outlined.Label,
+                    icon = Icons.Filled.Tag,
                     title = "Match Badges & Snippets",
                     checked = settings.showMatchBadges,
                     testTag = "sheet_search_toggle_badges",
@@ -307,7 +308,7 @@ fun SearchSettingsSheetSection(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                 SearchToggleRow(
-                    icon = Icons.Outlined.Sort,
+                    icon = Icons.Filled.SortByAlpha,
                     title = "Prefer Relevance Sort",
                     checked = settings.preferRelevanceSort,
                     testTag = "sheet_search_toggle_relevance",
@@ -315,7 +316,7 @@ fun SearchSettingsSheetSection(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                 SearchToggleRow(
-                    icon = Icons.Outlined.Inventory2,
+                    icon = Icons.Filled.Storage,
                     title = "Include Archived",
                     checked = settings.includeArchivedMedia,
                     testTag = "sheet_search_toggle_archived",
@@ -346,7 +347,7 @@ private fun SearchSourcePillsGrid(
         )
         SearchSourcePill(
             label = "OCR Text",
-            icon = Icons.Outlined.DocumentScanner,
+            icon = Icons.Filled.Description,
             selected = settings.includeOcrText,
             testTag = "search_source_ocr",
             onClick = { onUpdate { it.copy(includeOcrText = !it.includeOcrText) } }
@@ -360,14 +361,14 @@ private fun SearchSourcePillsGrid(
         )
         SearchSourcePill(
             label = "Visual Semantic",
-            icon = Icons.Outlined.ImageSearch,
+            icon = Icons.Filled.Image,
             selected = settings.includeVisualSemantic,
             testTag = "search_source_semantic",
             onClick = { onUpdate { it.copy(includeVisualSemantic = !it.includeVisualSemantic) } }
         )
         SearchSourcePill(
             label = "Knowledge",
-            icon = Icons.Outlined.Hub,
+            icon = Icons.Filled.Layers,
             selected = settings.includeKnowledgeSemantic,
             testTag = "search_source_knowledge",
             onClick = { onUpdate { it.copy(includeKnowledgeSemantic = !it.includeKnowledgeSemantic) } }
@@ -388,21 +389,21 @@ private fun SearchSourcePillsGrid(
         )
         SearchSourcePill(
             label = "Notes",
-            icon = Icons.Outlined.StickyNote2,
+            icon = Icons.Filled.Notes,
             selected = settings.includeNotes,
             testTag = "search_source_notes",
             onClick = { onUpdate { it.copy(includeNotes = !it.includeNotes) } }
         )
         SearchSourcePill(
             label = "Colors",
-            icon = Icons.Outlined.Palette,
+            icon = Icons.Filled.Palette,
             selected = settings.includeColors,
             testTag = "search_source_colors",
             onClick = { onUpdate { it.copy(includeColors = !it.includeColors) } }
         )
         SearchSourcePill(
             label = "Albums & Tags",
-            icon = Icons.Outlined.Sell,
+            icon = Icons.Filled.LocalOffer,
             selected = settings.includeAlbumsAndTags,
             testTag = "search_source_albums_tags",
             onClick = { onUpdate { it.copy(includeAlbumsAndTags = !it.includeAlbumsAndTags) } }

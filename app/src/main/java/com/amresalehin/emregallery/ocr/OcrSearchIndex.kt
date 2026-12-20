@@ -399,7 +399,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     }
 
     private fun extractExcerptAroundMatch(text: String, query: String, radius: Int = 56): String {
-        val cleaned = text.replace(Regex("\s+"), " ").trim()
+        val cleaned = text.replace(Regex("\\s+"), " ").trim()
         if (cleaned.length <= radius * 2 + 12) return cleaned
         val lower = cleaned.lowercase(Locale.ROOT)
         val qLower = query.lowercase(Locale.ROOT)

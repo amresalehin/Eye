@@ -2,6 +2,8 @@ package com.amresalehin.emregallery.ocr
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -41,8 +43,9 @@ class OcrBackgroundWorker(
             .getOrDefault(false)
         if (!enabled) return@withContext Result.success()
 
-        // Yield if the user's manual foreground indexing service is actively running.
-        if (isForegroundOcrRunning(applicationContext)) {
+        // Yield if the user's manual foreground indexing service is actively running
+        // or the device is under severe thermal throttling.
+        if (isForegroundOcrRunning(applicationContext) || isThermallyThrottled(applicationContext)) {
             return@withContext Result.retry()
         }
 
@@ -118,9 +121,16 @@ class OcrBackgroundWorker(
                 partition.codes
             )
         }.getOrDefault(emptySet())
+        val skippedFailedSet = runCatching {
+            OcrResultStore.get(applicationContext).skippedFailedMediaUrisForSelection(
+                partition.engineId,
+                partition.modelId,
+                partition.codes
+            )
+        }.getOrDefault(emptySet())
         val pending = photos.asSequence()
             .filterNot { item ->
-                if (doneSet != null) item.uri in doneSet else TesseractOcr.hasCachedResultsForSelection(
+                item.uri in skippedFailedSet || if (doneSet != null) item.uri in doneSet else TesseractOcr.hasCachedResultsForSelection(
                     context = applicationContext,
                     uri = Uri.parse(item.uri),
                     engine = partition.engineId,
@@ -142,7 +152,7 @@ class OcrBackgroundWorker(
         try {
             for (item in pending) {
                 if (isStopped) break
-                if (isForegroundOcrRunning(applicationContext)) {
+                if (isForegroundOcrRunning(applicationContext) || isThermallyThrottled(applicationContext)) {
                     yieldedToForeground = true
                     break
                 }
@@ -181,7 +191,6 @@ class OcrBackgroundWorker(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
                     runCatching { android.util.Log.w("OcrBackgroundWorker", "Suppressed exception: ${e.message}", e) }
                     runCatching {
                         TesseractOcr.saveCachedResults(
@@ -202,6 +211,9 @@ class OcrBackgroundWorker(
             if (isDeepRead) {
                 runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
             }
+            if (partition.engineId == "google_mlkit") {
+                runCatching { MlKitOcr.close() }
+            }
         }
 
         if (yieldedToForeground) Result.retry() else Result.success()
@@ -211,6 +223,14 @@ class OcrBackgroundWorker(
         return com.amresalehin.emregallery.IndexingForegroundService.taskStates.value[
             com.amresalehin.emregallery.IndexingForegroundService.TASK_OCR
         ]?.running == true
+    }
+
+    private fun isThermallyThrottled(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return runCatching {
+            powerManager.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+        }.getOrDefault(false)
     }
 
     companion object {

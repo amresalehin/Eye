@@ -198,4 +198,27 @@ class OcrEngineTest {
         assertEquals("fra", supported["French"])
         assertEquals("deu", supported["German"])
     }
+
+    @Test
+    fun testOcrTextBoxRejectsDegeneratePolygonsAndNullJsonText() {
+        val collinear = OcrTextBox(
+            text = "Zero area",
+            points = listOf(OcrPoint(0.1f, 0.1f), OcrPoint(0.5f, 0.1f), OcrPoint(0.9f, 0.1f))
+        )
+        assertFalse(collinear.isValid)
+        assertNull(OcrTextBoxCodec.encode(listOf(collinear)))
+
+        val nanBox = OcrTextBox(
+            text = "Valid",
+            points = listOf(OcrPoint(0f, 0f), OcrPoint(0.5f, 0f), OcrPoint(0.5f, 0.5f), OcrPoint(0f, 0.5f)),
+            confidence = Float.NaN
+        )
+        val encoded = OcrTextBoxCodec.encode(listOf(nanBox))
+        val decoded = OcrTextBoxCodec.decode(encoded)
+        assertEquals(1, decoded.size)
+        assertEquals(0f, decoded.first().confidence, 0.001f)
+
+        val nullTextJson = """[{"t":null,"c":0.9,"p":[[0.1,0.1],[0.5,0.1],[0.5,0.5],[0.1,0.5]]}]"""
+        assertTrue(OcrTextBoxCodec.decode(nullTextJson).isEmpty())
+    }
 }

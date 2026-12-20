@@ -2,6 +2,8 @@ package com.amresalehin.emregallery.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Deselect
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -44,7 +49,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emregallery.ocr.OcrPoint
 import com.amresalehin.emregallery.ocr.OcrTextBox
+import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Pixel rectangle occupied by a ContentScale.Fit image inside its host container.
@@ -108,23 +116,30 @@ object ViewerTextSelectionGeometry {
         paddingPx: Float = 8f
     ): Int {
         if (rect.width <= 0f || rect.height <= 0f || boxes.isEmpty()) return -1
-        var paddedHit = -1
+        var bestPaddedHit = -1
+        var bestPaddedDistSq = Float.POSITIVE_INFINITY
         for (i in boxes.indices) {
             val pts = boxes[i].points
             if (pts.size < 3) continue
             val mapped = pts.map { mapNormalizedPoint(it, rect) }
             if (isPointInPolygon(x, y, mapped)) return i
-            if (paddedHit < 0) {
-                val minX = mapped.minOf { it.first } - paddingPx
-                val maxX = mapped.maxOf { it.first } + paddingPx
-                val minY = mapped.minOf { it.second } - paddingPx
-                val maxY = mapped.maxOf { it.second } + paddingPx
-                if (x in minX..maxX && y in minY..maxY) {
-                    paddedHit = i
+            val minX = mapped.minOf { it.first } - paddingPx
+            val maxX = mapped.maxOf { it.first } + paddingPx
+            val minY = mapped.minOf { it.second } - paddingPx
+            val maxY = mapped.maxOf { it.second } + paddingPx
+            if (x in minX..maxX && y in minY..maxY) {
+                val cx = mapped.sumOf { it.first.toDouble() }.toFloat() / mapped.size
+                val cy = mapped.sumOf { it.second.toDouble() }.toFloat() / mapped.size
+                val dx = x - cx
+                val dy = y - cy
+                val distSq = dx * dx + dy * dy
+                if (distSq < bestPaddedDistSq) {
+                    bestPaddedDistSq = distSq
+                    bestPaddedHit = i
                 }
             }
         }
-        return paddedHit
+        return bestPaddedHit
     }
 
     internal fun isPointInPolygon(x: Float, y: Float, vertices: List<Pair<Float, Float>>): Boolean {
@@ -133,6 +148,7 @@ object ViewerTextSelectionGeometry {
         for (i in vertices.indices) {
             val (xi, yi) = vertices[i]
             val (xj, yj) = vertices[j]
+            if (isPointOnSegment(x, y, xi, yi, xj, yj)) return true
             val intersects = ((yi > y) != (yj > y)) &&
                 (x < (xj - xi) * (y - yi) / ((yj - yi).takeIf { it != 0f } ?: 1e-6f) + xi)
             if (intersects) inside = !inside
@@ -141,13 +157,80 @@ object ViewerTextSelectionGeometry {
         return inside
     }
 
-    fun joinSelectedText(boxes: List<OcrTextBox>, selectedIndices: Set<Int>): String =
-        selectedIndices
+    private fun isPointOnSegment(
+        px: Float,
+        py: Float,
+        ax: Float,
+        ay: Float,
+        bx: Float,
+        by: Float,
+        eps: Float = 1e-3f
+    ): Boolean {
+        val minX = min(ax, bx) - eps
+        val maxX = max(ax, bx) + eps
+        val minY = min(ay, by) - eps
+        val maxY = max(ay, by) + eps
+        if (px < minX || px > maxX || py < minY || py > maxY) return false
+        val dx = bx - ax
+        val dy = by - ay
+        val lenSq = dx * dx + dy * dy
+        if (lenSq <= 1e-6f) return hypot((px - ax).toDouble(), (py - ay).toDouble()) <= eps
+        val cross = abs((px - ax) * dy - (py - ay) * dx)
+        return cross <= eps * hypot(dx.toDouble(), dy.toDouble()).toFloat()
+    }
+
+    fun joinSelectedText(boxes: List<OcrTextBox>, selectedIndices: Set<Int>): String {
+        val selected = selectedIndices
             .filter { it in boxes.indices }
-            .sorted()
-            .map { boxes[it].text }
-            .filter { it.isNotBlank() }
-            .joinToString("\n")
+            .map { boxes[it] }
+            .filter { it.text.isNotBlank() }
+        if (selected.isEmpty()) return ""
+        if (selected.size == 1) return selected.first().text
+
+        data class BoxBounds(
+            val box: OcrTextBox,
+            val minX: Float,
+            val minY: Float,
+            val maxY: Float,
+            val centerY: Float,
+            val height: Float
+        )
+        val withBounds = selected.map { box ->
+            val minX = box.points.minOfOrNull { it.x } ?: 0f
+            val minY = box.points.minOfOrNull { it.y } ?: 0f
+            val maxY = box.points.maxOfOrNull { it.y } ?: minY
+            BoxBounds(
+                box = box,
+                minX = minX,
+                minY = minY,
+                maxY = maxY,
+                centerY = (minY + maxY) * 0.5f,
+                height = (maxY - minY).coerceAtLeast(1e-4f)
+            )
+        }.sortedWith(compareBy<BoxBounds> { it.minY }.thenBy { it.minX })
+
+        // Group boxes whose vertical centers overlap on the same visual line, sort left-to-right
+        // within each line, and join same-line segments with a space and distinct lines with newline.
+        val lines = mutableListOf<MutableList<BoxBounds>>()
+        for (item in withBounds) {
+            val existingLine = lines.lastOrNull()
+            if (existingLine == null) {
+                lines.add(mutableListOf(item))
+            } else {
+                val lineCenterY = existingLine.map { it.centerY }.average().toFloat()
+                val lineHeight = existingLine.maxOf { it.height }
+                val tolerance = max(lineHeight, item.height) * 0.5f
+                if (abs(item.centerY - lineCenterY) <= tolerance) {
+                    existingLine.add(item)
+                } else {
+                    lines.add(mutableListOf(item))
+                }
+            }
+        }
+        return lines.joinToString("\n") { line ->
+            line.sortedBy { it.minX }.joinToString(" ") { it.box.text.trim() }
+        }
+    }
 }
 
 /**
@@ -281,7 +364,11 @@ fun ViewerTextSelectionPillBar(
     onCopySelected: () -> Unit,
     onCopyAll: () -> Unit,
     onExitSelectionMode: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSelectAll: (() -> Unit)? = null,
+    onClearSelection: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
+    onTranslate: (() -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -330,6 +417,7 @@ fun ViewerTextSelectionPillBar(
             Row(
                 modifier = Modifier
                     .height(40.dp)
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -354,13 +442,45 @@ fun ViewerTextSelectionPillBar(
                         )
                     }
                 }
+                if (onSelectAll != null && boxCount > 0 && selectedCount < boxCount) {
+                    TextButton(
+                        onClick = onSelectAll,
+                        modifier = Modifier.testTag("viewer_select_all_text")
+                    ) {
+                        Icon(
+                            Icons.Default.SelectAll,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            "Select All",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+                if (onClearSelection != null && selectedCount > 0) {
+                    IconButton(
+                        onClick = onClearSelection,
+                        modifier = Modifier.size(32.dp).testTag("viewer_clear_text_selection")
+                    ) {
+                        Icon(
+                            Icons.Default.Deselect,
+                            contentDescription = "Clear selection",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
                 TextButton(
                     onClick = onCopyAll,
                     enabled = boxCount > 0,
                     modifier = Modifier.testTag("viewer_copy_all_text")
                 ) {
                     Icon(
-                        Icons.Default.SelectAll,
+                        Icons.Default.ContentCopy,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(15.dp)
@@ -371,6 +491,32 @@ fun ViewerTextSelectionPillBar(
                         color = Color.White,
                         style = MaterialTheme.typography.labelMedium
                     )
+                }
+                if (onShare != null && boxCount > 0) {
+                    IconButton(
+                        onClick = onShare,
+                        modifier = Modifier.size(32.dp).testTag("viewer_share_selected_text")
+                    ) {
+                        Icon(
+                            Icons.Default.Share,
+                            contentDescription = "Share text",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                if (onTranslate != null && boxCount > 0) {
+                    IconButton(
+                        onClick = onTranslate,
+                        modifier = Modifier.size(32.dp).testTag("viewer_translate_selected_text")
+                    ) {
+                        Icon(
+                            Icons.Default.Language,
+                            contentDescription = "Translate text",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onExitSelectionMode,

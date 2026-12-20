@@ -404,7 +404,7 @@ object IntelligenceBackupManager {
                     if (!BackupDatabaseRewriter.validateSqliteFile(stagedDb)) {
                         throw InvalidBackupArchiveException("Database '$dbName' failed integrity verification.")
                     }
-                    if (remapResult.uriMap.isNotEmpty() || dbName == "emre_ai_metadata.db") {
+                    if (remapResult.uriMap.isNotEmpty() || dbName == "emre_ai_metadata.db" || dbName == "ocr_search.db") {
                         BackupDatabaseRewriter.rewriteStagedDatabase(stagedDb, dbName, remapResult.uriMap)
                     }
                     val finalStagedDb = if (restoreMode == RestoreMode.MERGE) {

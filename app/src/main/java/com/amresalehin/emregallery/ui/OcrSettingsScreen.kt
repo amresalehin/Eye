@@ -66,6 +66,8 @@ fun OcrSettingsScreen(
     val isPpOcr = !isDeepRead && (currentEngine.equals(PpOcrV5Engine.ENGINE_ID, ignoreCase = true) || currentEngine.equals("ppocrv5", ignoreCase = true))
     val isMlKit = !isDeepRead && !isPpOcr && (currentEngine.equals("google_mlkit", ignoreCase = true) || currentEngine.equals("mlkit", ignoreCase = true))
     val activeModel = remember(currentModel) { TesseractModel.fromId(currentModel) }
+    val normalizedPpOcrPacks = remember(ppOcrScriptPacks) { PpOcrV5ScriptPack.normalizeSelection(ppOcrScriptPacks) }
+    val latestPpOcrPacks by rememberUpdatedState(normalizedPpOcrPacks)
     val numberFormat = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
 
     var cachedTextCount by remember { mutableIntStateOf(0) }
@@ -81,6 +83,7 @@ fun OcrSettingsScreen(
     var deepReadDownloadStatus by remember { mutableStateOf<String?>(null) }
     var installingLanguageCode by remember { mutableStateOf<String?>(null) }
     var actionMessage by remember { mutableStateOf<String?>(null) }
+    var actionMessageIsError by remember { mutableStateOf(false) }
     var showClearCacheDialog by remember { mutableStateOf(false) }
 
     fun refreshStats() {
@@ -116,13 +119,16 @@ fun OcrSettingsScreen(
     fun downloadAndInstall(code: String) {
         if (installingLanguageCode != null) return
         installingLanguageCode = code
+        actionMessageIsError = false
         actionMessage = "Installing $code for ${activeModel.title}…"
         scope.launch(Dispatchers.IO) {
             val success = runCatching {
                 TesseractOcr.prepareLanguages(context, listOf(code), activeModel)
                 true
             }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 withContext(Dispatchers.Main) {
+                    actionMessageIsError = true
                     actionMessage = "Failed to download $code: ${e.message}"
                 }
             }.getOrDefault(false)
@@ -130,6 +136,7 @@ fun OcrSettingsScreen(
             withContext(Dispatchers.Main) {
                 installingLanguageCode = null
                 if (success) {
+                    actionMessageIsError = false
                     actionMessage = "Successfully installed $code for ${activeModel.title}!"
                     refreshStats()
                 }
@@ -183,9 +190,19 @@ fun OcrSettingsScreen(
             // Action feedback banner if any
             if (actionMessage != null) {
                 item {
+                    val bannerContainerColor = if (actionMessageIsError) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    }
+                    val bannerContentColor = if (actionMessageIsError) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        color = bannerContainerColor,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -193,26 +210,29 @@ fun OcrSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                Icons.Default.Info,
+                                if (actionMessageIsError) Icons.Default.ErrorOutline else Icons.Default.Info,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                tint = bannerContentColor,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 actionMessage.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                color = bannerContentColor,
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(
-                                onClick = { actionMessage = null },
+                                onClick = {
+                                    actionMessage = null
+                                    actionMessageIsError = false
+                                },
                                 modifier = Modifier.size(28.dp)
                             ) {
                                 Icon(
                                     Icons.Default.Close,
                                     contentDescription = "Dismiss",
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    tint = bannerContentColor,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -323,7 +343,7 @@ fun OcrSettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                "Installed model storage: ${"%.1f".format(ppOcrStorageBytes / (1024f * 1024f))} MB · ${ppOcrScriptPacks.size} language(s) selected",
+                                "Installed model storage: ${"%.1f".format(ppOcrStorageBytes / (1024f * 1024f))} MB · ${normalizedPpOcrPacks.size} language(s) selected",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -343,7 +363,7 @@ fun OcrSettingsScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         TextButton(onClick = { onTogglePpOcrScriptPack("all") }) {
-                            Text(if (ppOcrScriptPacks.containsAll(PpOcrV5ScriptPack.ALL_CODES)) "All selected" else "Select all")
+                            Text(if (normalizedPpOcrPacks.containsAll(PpOcrV5ScriptPack.ALL_CODES)) "All selected" else "Select all")
                         }
                     }
                     OutlinedTextField(
@@ -373,7 +393,7 @@ fun OcrSettingsScreen(
                     },
                     key = { "ppocr_${it.code}" }
                 ) { language ->
-                    val isSelected = language.code in ppOcrScriptPacks
+                    val isSelected = language.code in normalizedPpOcrPacks
                     val familyCode = language.modelFamily.code
                     val isInstalled = familyCode in installedPpOcrPacks
                     val isInstalling = installingPpOcrPack == familyCode
@@ -381,19 +401,25 @@ fun OcrSettingsScreen(
                     fun installRecognizerAndSelect() {
                         if (installingPpOcrPack != null) return
                         installingPpOcrPack = familyCode
+                        actionMessageIsError = false
                         actionMessage = "Installing ${language.modelFamily.modelName}…"
                         scope.launch(Dispatchers.IO) {
                             val ok = runCatching {
                                 PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(language))
                                 true
                             }.onFailure { err ->
-                                withContext(Dispatchers.Main) { actionMessage = "Failed: ${err.message}" }
+                                if (err is kotlinx.coroutines.CancellationException) throw err
+                                withContext(Dispatchers.Main) {
+                                    actionMessageIsError = true
+                                    actionMessage = "Failed: ${err.message}"
+                                }
                             }.getOrDefault(false)
                             withContext(Dispatchers.Main) {
                                 installingPpOcrPack = null
                                 if (ok) {
+                                    actionMessageIsError = false
                                     actionMessage = "Installed ${language.modelFamily.modelName}"
-                                    if (!isSelected) onTogglePpOcrScriptPack(language.code)
+                                    if (language.code !in latestPpOcrPacks) onTogglePpOcrScriptPack(language.code)
                                     refreshStats()
                                 }
                             }
@@ -1044,6 +1070,7 @@ fun OcrSettingsScreen(
                                     scope.launch(Dispatchers.IO) {
                                         DeepReadModelManager.deleteModel(context, model)
                                         withContext(Dispatchers.Main) {
+                                            actionMessageIsError = false
                                             actionMessage = "Removed ${model.shortName}"
                                             refreshStats()
                                         }
@@ -1067,12 +1094,17 @@ fun OcrSettingsScreen(
                                             }
                                             true
                                         }.onFailure { err ->
-                                            withContext(Dispatchers.Main) { actionMessage = "Download failed: ${err.message}" }
+                                            if (err is kotlinx.coroutines.CancellationException) throw err
+                                            withContext(Dispatchers.Main) {
+                                                actionMessageIsError = true
+                                                actionMessage = "Download failed: ${err.message}"
+                                            }
                                         }.getOrDefault(false)
                                         withContext(Dispatchers.Main) {
                                             downloadingDeepReadModel = null
                                             deepReadDownloadStatus = null
                                             if (ok) {
+                                                actionMessageIsError = false
                                                 actionMessage = "Installed ${model.shortName}"
                                                 selectedDeepReadModel = model
                                                 DeepReadModelManager.setSelectedModel(context, model)
@@ -1108,6 +1140,7 @@ fun OcrSettingsScreen(
                         scope.launch(Dispatchers.IO) {
                             val deleted = TesseractOcr.clearCachedResults(context)
                             withContext(Dispatchers.Main) {
+                                actionMessageIsError = false
                                 actionMessage = "Cleared $deleted cached OCR text results."
                                 showClearCacheDialog = false
                                 refreshStats()

@@ -477,8 +477,12 @@ fun ViewerScreen(
         if (!isPlayableMedia) {
             val cachedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val results = com.amresalehin.emregallery.ocr.TesseractOcr.readCachedResults(context, android.net.Uri.parse(item.uri))
-                val preferred = results.lastOrNull { it.engine == com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID && it.hasBoxes }
-                    ?: results.lastOrNull { it.hasBoxes }
+                val preferredEngine = com.amresalehin.emregallery.ocr.OcrEngine.fromId(defaultOcrEngine).id
+                val preferred = results.filter { it.engine.equals(preferredEngine, ignoreCase = true) && it.hasBoxes }
+                    .maxByOrNull { it.boxes.size }
+                    ?: results.filter { it.engine == com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID && it.hasBoxes }
+                        .maxByOrNull { it.boxes.size }
+                    ?: results.filter { it.hasBoxes }.maxByOrNull { it.boxes.size }
                 preferred?.boxes.orEmpty()
             }
             viewerTextBoxes = cachedBoxes
@@ -492,7 +496,7 @@ fun ViewerScreen(
             selectedTextBoxIndices = emptySet()
         }
     }
-    LaunchedEffect(item.uri, isPlayableMedia, hasCompletedEnterTransition, showDetails) {
+    LaunchedEffect(item.uri, isPlayableMedia, hasCompletedEnterTransition) {
         if (!hasCompletedEnterTransition) return@LaunchedEffect
         loadViewerTextBoxesForCurrentItem()
     }
@@ -518,10 +522,11 @@ fun ViewerScreen(
             isScanningTextForOverlay = true
             coroutineScope.launch {
                 try {
-                    val detectedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val (detectedBoxes, fellBackToMlKit) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         try {
                             val uri = android.net.Uri.parse(targetUri)
-                            val usePpOcr = defaultOcrEngine.equals(com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID, ignoreCase = true) &&
+                            val wantsPpOcr = defaultOcrEngine.equals(com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID, ignoreCase = true)
+                            val usePpOcr = wantsPpOcr &&
                                 com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack.resolveSelection(defaultPpOcrScriptPacks)
                                     .all { com.amresalehin.emregallery.ocr.PpOcrV5ModelManager.isPackReady(context, it) }
                             val recognized = if (usePpOcr) {
@@ -530,13 +535,24 @@ fun ViewerScreen(
                                 com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(context, uri, defaultMlKitLanguages)
                             }
                             com.amresalehin.emregallery.ocr.TesseractOcr.saveCachedResults(context, uri, recognized)
-                            recognized.lastOrNull { it.hasBoxes }?.boxes.orEmpty()
+                            val bestBoxes = recognized.filter { it.hasBoxes }
+                                .maxByOrNull { it.boxes.size }
+                                ?.boxes
+                                .orEmpty()
+                            bestBoxes to (wantsPpOcr && !usePpOcr)
                         } catch (e: Exception) {
                             if (e is kotlinx.coroutines.CancellationException) throw e
-                            emptyList()
+                            emptyList<com.amresalehin.emregallery.ocr.OcrTextBox>() to false
                         }
                     }
                     if (latestTextItemUri == targetUri) {
+                        if (fellBackToMlKit) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "PP-OCRv5 pack not downloaded; scanned with ML Kit",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
                         viewerTextBoxes = detectedBoxes
                         if (detectedBoxes.isNotEmpty()) {
                             selectedTextBoxIndices = emptySet()
@@ -1215,7 +1231,61 @@ fun ViewerScreen(
                                     copyViewerText(ViewerTextSelectionGeometry.joinSelectedText(viewerTextBoxes, selectedTextBoxIndices))
                                 },
                                 onCopyAll = {
-                                    copyViewerText(viewerTextBoxes.joinToString("\n") { it.text })
+                                    copyViewerText(
+                                        ViewerTextSelectionGeometry.joinSelectedText(
+                                            viewerTextBoxes,
+                                            viewerTextBoxes.indices.toSet()
+                                        )
+                                    )
+                                },
+                                onSelectAll = {
+                                    selectedTextBoxIndices = viewerTextBoxes.indices.toSet()
+                                },
+                                onClearSelection = {
+                                    selectedTextBoxIndices = emptySet()
+                                },
+                                onShare = {
+                                    val textToShare = if (selectedTextBoxIndices.isNotEmpty()) {
+                                        ViewerTextSelectionGeometry.joinSelectedText(viewerTextBoxes, selectedTextBoxIndices)
+                                    } else {
+                                        ViewerTextSelectionGeometry.joinSelectedText(viewerTextBoxes, viewerTextBoxes.indices.toSet())
+                                    }
+                                    if (textToShare.isNotBlank()) {
+                                        val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(android.content.Intent.EXTRA_TEXT, textToShare)
+                                        }
+                                        runCatching {
+                                            context.startActivity(android.content.Intent.createChooser(shareIntent, "Share recognized text"))
+                                        }
+                                    }
+                                },
+                                onTranslate = {
+                                    val textToTranslate = if (selectedTextBoxIndices.isNotEmpty()) {
+                                        ViewerTextSelectionGeometry.joinSelectedText(viewerTextBoxes, selectedTextBoxIndices)
+                                    } else {
+                                        ViewerTextSelectionGeometry.joinSelectedText(viewerTextBoxes, viewerTextBoxes.indices.toSet())
+                                    }
+                                    if (textToTranslate.isNotBlank()) {
+                                        val translateIntent = android.content.Intent(android.content.Intent.ACTION_PROCESS_TEXT).apply {
+                                            type = "text/plain"
+                                            putExtra(android.content.Intent.EXTRA_PROCESS_TEXT, textToTranslate)
+                                            putExtra(android.content.Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+                                        }
+                                        val launched = runCatching {
+                                            context.startActivity(android.content.Intent.createChooser(translateIntent, "Translate text"))
+                                            true
+                                        }.getOrDefault(false)
+                                        if (!launched) {
+                                            val webUri = android.net.Uri.parse(
+                                                "https://translate.google.com/?sl=auto&tl=en&text=" +
+                                                    android.net.Uri.encode(textToTranslate)
+                                            )
+                                            runCatching {
+                                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, webUri))
+                                            }
+                                        }
+                                    }
                                 },
                                 onExitSelectionMode = {
                                     isTextSelectionActive = false

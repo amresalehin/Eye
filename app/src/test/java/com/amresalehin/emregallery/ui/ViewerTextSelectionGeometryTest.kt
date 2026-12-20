@@ -95,4 +95,27 @@ class ViewerTextSelectionGeometryTest {
         // Tap at y = 25 is strictly inside Line 2's polygon even though it also lies within Line 1's 8px padding.
         assertEquals(1, ViewerTextSelectionGeometry.hitTestBoxIndex(50f, 25f, boxes, rect))
     }
+
+    @Test
+    fun hitTestDetectsExactEdgeAndPicksClosestPaddedBox() {
+        val rect = FittedImageRect(left = 0f, top = 0f, width = 100f, height = 100f)
+        val boxes = listOf(
+            OcrTextBox("Top", listOf(OcrPoint(0.1f, 0.1f), OcrPoint(0.9f, 0.1f), OcrPoint(0.9f, 0.2f), OcrPoint(0.1f, 0.2f))),
+            OcrTextBox("Bottom", listOf(OcrPoint(0.1f, 0.30f), OcrPoint(0.9f, 0.30f), OcrPoint(0.9f, 0.40f), OcrPoint(0.1f, 0.40f)))
+        )
+        // Exact top edge of box 0 (y = 10f)
+        assertEquals(0, ViewerTextSelectionGeometry.hitTestBoxIndex(50f, 10f, boxes, rect))
+        // y = 27f is in both boxes' 8px padding (20+8=28, 30-8=22), closer to Bottom (centroid y=35 vs y=15) -> box 1
+        assertEquals(1, ViewerTextSelectionGeometry.hitTestBoxIndex(50f, 27f, boxes, rect))
+    }
+
+    @Test
+    fun joinSelectedTextJoinsSameLineWithSpaceAndDifferentLinesWithNewline() {
+        val boxes = listOf(
+            OcrTextBox("World", listOf(OcrPoint(0.5f, 0.1f), OcrPoint(0.9f, 0.1f), OcrPoint(0.9f, 0.2f), OcrPoint(0.5f, 0.2f))),
+            OcrTextBox("Hello", listOf(OcrPoint(0.1f, 0.1f), OcrPoint(0.4f, 0.1f), OcrPoint(0.4f, 0.2f), OcrPoint(0.1f, 0.2f))),
+            OcrTextBox("Next", listOf(OcrPoint(0.1f, 0.4f), OcrPoint(0.5f, 0.4f), OcrPoint(0.5f, 0.5f), OcrPoint(0.1f, 0.5f)))
+        )
+        assertEquals("Hello World\nNext", ViewerTextSelectionGeometry.joinSelectedText(boxes, setOf(0, 1, 2)))
+    }
 }

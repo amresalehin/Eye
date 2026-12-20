@@ -164,7 +164,7 @@ object DeepReadOcrEngine {
                     threads = DEFAULT_THREADS
                 ).trim()
             } else {
-                val jpegFile = File(context.cacheDir, "deep_read_${System.currentTimeMillis()}.jpg")
+                val jpegFile = File.createTempFile("deep_read_", ".jpg", context.cacheDir)
                 tempImage = jpegFile
                 jpegFile.outputStream().use { out ->
                     workingBitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)

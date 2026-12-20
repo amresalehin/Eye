@@ -523,17 +523,22 @@ object TesseractOcr {
                     val candidate = TessBaseAPI()
                     engine = candidate
                     val initialized = candidate.init(baseDir.absolutePath, code, TessBaseAPI.OEM_LSTM_ONLY)
-                    if (!initialized) error("Tesseract could not initialize the $code model.")
+                    if (!initialized) {
+                        runCatching { dataFile.delete() }
+                        error("Tesseract could not initialize the $code model.")
+                    }
                     candidate.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
                     candidate.setImage(workingBitmap)
                     val text = candidate.getUTF8Text().orEmpty().trim()
+                    val boxes = extractTesseractLineBoxes(candidate, workingBitmap.width, workingBitmap.height)
                     OcrLanguageResult(
                         languageCode = code,
                         languageName = supportedLanguages.entries.firstOrNull { it.value == code }?.key ?: code,
                         engine = "tesseract",
                         status = if (text.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
                         text = text,
-                        modelId = model.id
+                        modelId = model.id,
+                        boxes = boxes
                     )
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
@@ -565,6 +570,56 @@ object TesseractOcr {
             .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
             .joinToString("\n\n") { it.text }
 
+    private fun extractTesseractLineBoxes(
+        api: TessBaseAPI,
+        imageWidth: Int,
+        imageHeight: Int
+    ): List<OcrTextBox> {
+        if (imageWidth <= 0 || imageHeight <= 0) return emptyList()
+        val iterator = runCatching { api.resultIterator }.getOrNull() ?: return emptyList()
+        val boxes = mutableListOf<OcrTextBox>()
+        val w = imageWidth.toFloat()
+        val h = imageHeight.toFloat()
+        try {
+            iterator.begin()
+            do {
+                val lineText = runCatching {
+                    iterator.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
+                }.getOrNull()?.trim().orEmpty()
+                if (lineText.isBlank()) continue
+                val rect = runCatching {
+                    iterator.getBoundingBox(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
+                }.getOrNull() ?: continue
+                if (rect.size < 4) continue
+                val left = (rect[0] / w).coerceIn(0f, 1f)
+                val top = (rect[1] / h).coerceIn(0f, 1f)
+                val right = (rect[2] / w).coerceIn(0f, 1f)
+                val bottom = (rect[3] / h).coerceIn(0f, 1f)
+                if (right <= left || bottom <= top) continue
+                val conf = runCatching {
+                    (iterator.confidence(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE) / 100f).coerceIn(0f, 1f)
+                }.getOrDefault(0f)
+                val box = OcrTextBox(
+                    text = lineText,
+                    points = listOf(
+                        OcrPoint(left, top),
+                        OcrPoint(right, top),
+                        OcrPoint(right, bottom),
+                        OcrPoint(left, bottom)
+                    ),
+                    confidence = conf
+                )
+                if (box.isValid) boxes.add(box)
+            } while (iterator.next(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE))
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("TesseractOcr", "Box extraction failed: ${e.message}", e) }
+        } finally {
+            runCatching { iterator.delete() }
+        }
+        return boxes
+    }
+
     private val trainedDataLock = Any()
 
     private val httpClient: OkHttpClient by lazy {
@@ -582,7 +637,7 @@ object TesseractOcr {
         if (!parent.exists() && !parent.mkdirs()) {
             error("Could not create directory for language: $code")
         }
-        val temporary = File(parent, "$code.traineddata.tmp_${System.currentTimeMillis()}")
+        val temporary = File.createTempFile("$code.traineddata.", ".tmp", parent)
         try {
             var loaded = false
             // 1. Try model-specific asset folder (e.g. assets/tessdata_fast/$code.traineddata or assets/tessdata_best/$code.traineddata)

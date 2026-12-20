@@ -474,6 +474,20 @@ class IndexingForegroundService : Service() {
             for (item in pending) {
                 awaitResume(TASK_OCR)
                 currentCoroutineContext().ensureActive()
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                    var thermalStatus = runCatching { pm?.currentThermalStatus ?: 0 }.getOrDefault(0)
+                    if (thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE) {
+                        updateState(task = TASK_OCR, currentItemStatus = "Cooling down…")
+                        while (thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE) {
+                            currentCoroutineContext().ensureActive()
+                            awaitResume(TASK_OCR)
+                            kotlinx.coroutines.delay(10_000L)
+                            thermalStatus = runCatching { pm?.currentThermalStatus ?: 0 }.getOrDefault(0)
+                        }
+                        updateState(task = TASK_OCR, currentItemStatus = "")
+                    }
+                }
                 attempted++
                 var itemSucceeded = false
                 try {
@@ -498,7 +512,24 @@ class IndexingForegroundService : Service() {
                             else -> TesseractOcr.recognizeResults(this, mediaUri, languages, model)
                         }
                     }
-                    TesseractOcr.saveCachedResults(this, mediaUri, results)
+                    if (results.isEmpty()) {
+                        TesseractOcr.saveCachedResults(
+                            this,
+                            mediaUri,
+                            selectedCodes.map { code ->
+                                com.amresalehin.emregallery.ocr.OcrLanguageResult(
+                                    languageCode = code,
+                                    languageName = code,
+                                    engine = selectedEngineId,
+                                    status = com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED,
+                                    errorMessage = "OCR engine returned no results.",
+                                    modelId = selectedModelId
+                                )
+                            }
+                        )
+                    } else {
+                        TesseractOcr.saveCachedResults(this, mediaUri, results)
+                    }
                     itemSucceeded = results.isNotEmpty() && results.all {
                         it.status == com.amresalehin.emregallery.ocr.OcrResultStatus.SUCCESS ||
                             it.status == com.amresalehin.emregallery.ocr.OcrResultStatus.EMPTY
@@ -533,9 +564,10 @@ class IndexingForegroundService : Service() {
                 if (itemSucceeded) {
                     completed++
                 }
-                updateState(task = TASK_OCR, processed = completed, total = photos.size)
+                val handled = (photos.size - pending.size) + attempted
+                updateState(task = TASK_OCR, processed = handled, total = photos.size, failed = failedCount)
                 if (attempted % 4 == 0 || attempted == pending.size) {
-                    postProgress(TASK_OCR, "OCR", "$completed / ${photos.size}", completed, photos.size)
+                    postProgress(TASK_OCR, "OCR", "$handled / ${photos.size}", handled, photos.size)
                 }
                 kotlinx.coroutines.yield()
             }
@@ -549,6 +581,9 @@ class IndexingForegroundService : Service() {
                         }
                     }
                 }
+            }
+            if (isMlKit) {
+                runCatching { com.amresalehin.emregallery.ocr.MlKitOcr.close() }
             }
         }
         return if (failedCount > 0 && failedCount == pending.size && pending.isNotEmpty()) {

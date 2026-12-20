@@ -118,4 +118,28 @@ class VideoOcrRecognizerTest {
         OcrIndexingSettings.setVideoOcrEnabled(context, true)
         assertTrue(OcrIndexingSettings.isVideoOcrEnabled(context))
     }
+
+    @Test
+    fun textMerger_keepsShortDistinctLinesAndMergeLanguageResultsRetainsBestBoxes() {
+        val merged = VideoOcrTextMerger.mergeFrameTexts(
+            listOf("Date: 2026-12-19 Invoice", "2026")
+        )
+        assertEquals("Date: 2026-12-19 Invoice\n2026", merged)
+
+        val slots = VideoOcrRecognizer.resolveExpectedSlots(
+            engine = OcrEngine.GOOGLE_ML_KIT,
+            languageCodes = listOf("latin")
+        )
+        val box = OcrTextBox(
+            text = "Hello",
+            points = listOf(OcrPoint(0.1f, 0.1f), OcrPoint(0.5f, 0.1f), OcrPoint(0.5f, 0.2f), OcrPoint(0.1f, 0.2f))
+        )
+        val result = VideoOcrRecognizer.mergeLanguageResults(
+            expectedSlots = slots,
+            perFrameResults = listOf(
+                listOf(OcrLanguageResult("latin", "Latin", "google_mlkit", OcrResultStatus.SUCCESS, text = "Hello", boxes = listOf(box)))
+            )
+        )
+        assertEquals(1, result.first().boxes.size)
+    }
 }

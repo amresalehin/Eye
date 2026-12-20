@@ -101,7 +101,7 @@ internal object BackupDatabaseRewriter {
     fun rewriteStagedDatabase(dbFile: File, dbName: String, uriMap: Map<String, String>) {
         if (!dbFile.isFile || dbFile.length() == 0L) return
         val specs = dbUriSpecs[dbName] ?: return
-        if (uriMap.isEmpty() && dbName != "emre_ai_metadata.db") return
+        if (uriMap.isEmpty() && dbName != "emre_ai_metadata.db" && dbName != "ocr_search.db") return
 
         SQLiteDatabase.openDatabase(
             dbFile.absolutePath,
@@ -127,12 +127,14 @@ internal object BackupDatabaseRewriter {
                         remapFaceIdColumn(db, "face_feedback", "target_id", uriMap)
                     }
 
-                    if (dbName == "ocr_search.db") {
-                        rebuildOcrSearchFts(db)
-                    } else if (dbName == "emre_metadata.db") {
+                    if (dbName == "emre_metadata.db") {
                         rebuildUnifiedMetadataFts(db)
                     }
 
+                }
+
+                if (dbName == "ocr_search.db" && (uriMap.isNotEmpty() || isOcrSearchFtsOutOfSync(db))) {
+                    rebuildOcrSearchFts(db)
                 }
 
                 if (dbName == "emre_ai_metadata.db" && (uriMap.isNotEmpty() || isAiSearchFtsOutOfSync(db))) {
@@ -464,19 +466,34 @@ internal object BackupDatabaseRewriter {
         }
     }
 
+    private fun isOcrSearchFtsOutOfSync(db: SQLiteDatabase): Boolean {
+        if (!tableExists(db, "ocr_search_documents") || !tableExists(db, "ocr_search_fts")) return false
+        val docCount = runCatching {
+            db.rawQuery(
+                "SELECT COUNT(*) FROM ocr_search_documents WHERE TRIM(text) != ''",
+                null
+            ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        }.getOrDefault(0)
+        val ftsCount = runCatching {
+            db.rawQuery("SELECT COUNT(*) FROM ocr_search_fts", null)
+                .use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        }.getOrDefault(0)
+        return docCount != ftsCount
+    }
+
     private fun rebuildOcrSearchFts(db: SQLiteDatabase) {
         if (!tableExists(db, "ocr_search_documents") || !tableExists(db, "ocr_search_fts")) return
-        runCatching {
-            db.delete("ocr_search_fts", null, null)
-            db.rawQuery("SELECT rowid, uri, text FROM ocr_search_documents", null).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val values = ContentValues().apply {
-                        put("rowid", cursor.getLong(0))
-                        put("uri", cursor.getString(1))
-                        put("text", cursor.getString(2))
-                    }
-                    db.insert("ocr_search_fts", null, values)
+        db.delete("ocr_search_fts", null, null)
+        db.rawQuery("SELECT rowid, uri, text FROM ocr_search_documents", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val text = cursor.getString(2).orEmpty()
+                if (text.isBlank()) continue
+                val values = ContentValues().apply {
+                    put("rowid", cursor.getLong(0))
+                    put("uri", cursor.getString(1))
+                    put("text", text)
                 }
+                db.insertOrThrow("ocr_search_fts", null, values)
             }
         }
     }

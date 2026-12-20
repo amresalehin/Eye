@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.ocr
 
+import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -22,7 +23,18 @@ data class OcrTextBox(
     val confidence: Float = 1f
 ) {
     val isValid: Boolean
-        get() = text.isNotBlank() && points.size >= 3
+        get() {
+            if (text.isBlank() || points.size < 3) return false
+            if (points.any { !it.x.isFinite() || !it.y.isFinite() }) return false
+            // Shoelace formula: reject degenerate zero-area/collinear polygons.
+            var twiceArea = 0f
+            var j = points.lastIndex
+            for (i in points.indices) {
+                twiceArea += (points[j].x + points[i].x) * (points[j].y - points[i].y)
+                j = i
+            }
+            return abs(twiceArea) > 1e-6f
+        }
 }
 
 /**
@@ -49,7 +61,7 @@ object OcrTextBoxCodec {
             if (pointsArray.length() < 3) continue
             val obj = JSONObject()
             obj.put(KEY_TEXT, box.text)
-            obj.put(KEY_CONFIDENCE, box.confidence.takeIf { it.isFinite() }?.coerceIn(0f, 1f)?.toDouble() ?: 1.0)
+            obj.put(KEY_CONFIDENCE, box.confidence.takeIf { it.isFinite() }?.coerceIn(0f, 1f)?.toDouble() ?: 0.0)
             obj.put(KEY_POINTS, pointsArray)
             root.put(obj)
         }
@@ -63,6 +75,7 @@ object OcrTextBoxCodec {
             buildList(root.length()) {
                 for (index in 0 until root.length()) {
                     val obj = root.optJSONObject(index) ?: continue
+                    if (obj.isNull(KEY_TEXT)) continue
                     val text = obj.optString(KEY_TEXT, "")
                     if (text.isBlank()) continue
                     val pointsArray = obj.optJSONArray(KEY_POINTS) ?: continue
@@ -78,11 +91,12 @@ object OcrTextBoxCodec {
                         }
                     }
                     if (points.size < 3) continue
-                    val confidence = obj.optDouble(KEY_CONFIDENCE, 1.0).toFloat()
+                    val confidence = obj.optDouble(KEY_CONFIDENCE, 0.0).toFloat()
                         .takeIf { it.isFinite() }
                         ?.coerceIn(0f, 1f)
-                        ?: 1f
-                    add(OcrTextBox(text = text, points = points, confidence = confidence))
+                        ?: 0f
+                    val decoded = OcrTextBox(text = text, points = points, confidence = confidence)
+                    if (decoded.isValid) add(decoded)
                 }
             }
         }.getOrDefault(emptyList())

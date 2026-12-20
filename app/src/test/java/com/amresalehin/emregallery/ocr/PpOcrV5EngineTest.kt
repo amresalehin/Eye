@@ -162,4 +162,17 @@ class PpOcrV5EngineTest {
         val sorted = PpOcrV5Engine.sortPolygonsReadingOrder(polygons)
         assertEquals(48, sorted.size)
     }
+
+    @Test
+    fun ctcGreedyDecodeAppliesSoftmaxToRawLogitsEvenInsideUnitRange() {
+        val dict = listOf("A", "B")
+        // Raw logits where max is in [0, 1] (0.5f) and other classes are near 0.4f -> softmax prob ~ 0.355, NOT 0.50!
+        val logits = arrayOf(
+            floatArrayOf(0.4f, 0.5f, 0.4f),
+            floatArrayOf(0.4f, 0.4f, 0.5f)
+        )
+        val (text, confidence) = PpOcrV5Engine.ctcGreedyDecode(logits, dict)
+        assertEquals("AB", text)
+        assertTrue("Expected softmax probability (~0.355), got $confidence", confidence in 0.30f..0.42f)
+    }
 }

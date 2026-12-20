@@ -6,6 +6,9 @@ import com.amresalehin.emregallery.data.FuzzySearchMatcher
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.util.Locale
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /**
  * Persistent full-text index for already-recognized OCR text.
@@ -89,7 +92,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             null
         ).use { it.moveToFirst() }
 
-    internal fun isUsingFts5(): Boolean = synchronized(DATABASE_LOCK) { isFts5Table(readableDatabase) }
+    internal fun isUsingFts5(): Boolean = rwLock.read { isFts5Table(readableDatabase) }
 
     private fun isFts5Table(db: SQLiteDatabase): Boolean =
         db.rawQuery(
@@ -106,7 +109,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             null
         ).use { it.moveToFirst() }
 
-    fun save(uri: String, text: String) = synchronized(DATABASE_LOCK) {
+    fun save(uri: String, text: String) = rwLock.write {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -140,8 +143,8 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
      * Imports pre-existing OCR cache files without doing OCR. Empty records are also marked
      * as checked, so future launches do not repeatedly stat the same uncached media paths.
      */
-    fun importLegacyCache(documents: List<Pair<String, String>>): Int = synchronized(DATABASE_LOCK) {
-        if (documents.isEmpty()) return@synchronized 0
+    fun importLegacyCache(documents: List<Pair<String, String>>): Int = rwLock.write {
+        if (documents.isEmpty()) return@write 0
         val db = writableDatabase
         db.beginTransaction()
         var imported = 0
@@ -175,7 +178,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptySet()
 
-        val fuzzyCandidates: List<Pair<String, String>> = synchronized(DATABASE_LOCK) {
+        val fuzzyCandidates: List<Pair<String, String>> = rwLock.read {
             val db = readableDatabase
             val matchQuery = buildMatchQuery(trimmed)
             if (hasFullTextDocuments(db) && matchQuery != null) {
@@ -194,6 +197,8 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
                     db.rawQuery(sql, arrayOf(matchQuery)).use { cursor ->
                         while (cursor.moveToNext()) results.add(cursor.getString(0))
                     }
+                }.onFailure { err ->
+                    runCatching { android.util.Log.w("OcrSearchIndex", "FTS query failed for '$matchQuery': ${err.message}", err) }
                 }.isSuccess
                 if (ftsSucceeded && results.isNotEmpty()) return results
             }
@@ -202,10 +207,11 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             val likeResults = searchUrisLike(db, trimmed, limit)
             if (likeResults.isNotEmpty() || !allowFuzzy || trimmed.length < 4) return likeResults
 
-            // Snapshot non-empty OCR rows under lock, then run CPU-bound fuzzy scoring unlocked.
+            // Snapshot recent non-empty OCR rows under read lock (bounded to prevent OOM on large libraries),
+            // then run CPU-bound fuzzy scoring unlocked.
             val rows = ArrayList<Pair<String, String>>()
             db.rawQuery(
-                "SELECT uri, text FROM ocr_search_documents WHERE text != '' ORDER BY rowid DESC",
+                "SELECT uri, text FROM ocr_search_documents WHERE text != '' ORDER BY rowid DESC LIMIT $MAX_FUZZY_CANDIDATES",
                 null
             ).use { cursor ->
                 while (cursor.moveToNext()) {
@@ -276,8 +282,56 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         db.insert("ocr_search_fts", null, indexed)
     }
 
+    /**
+     * Returns matched URI -> highlighted snippet pairs when FTS5 is available.
+     * Falls back to a concise plain-text excerpt on FTS4/non-FTS builds.
+     */
+    fun searchSnippets(query: String, limit: Int = 50): Map<String, String> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyMap()
+        return rwLock.read {
+            val db = readableDatabase
+            val matchQuery = buildMatchQuery(trimmed) ?: return@read emptyMap()
+            if (!hasFullTextDocuments(db)) return@read emptyMap()
+            val out = LinkedHashMap<String, String>()
+            val safeLimit = limit.coerceIn(1, 500)
+            if (isFts5Table(db)) {
+                runCatching {
+                    db.rawQuery(
+                        "SELECT uri, snippet(ocr_search_fts, 1, '[', ']', '…', 12) " +
+                            "FROM ocr_search_fts WHERE ocr_search_fts MATCH ? " +
+                            "ORDER BY bm25(ocr_search_fts) ASC, rowid DESC LIMIT $safeLimit",
+                        arrayOf(matchQuery)
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            out[cursor.getString(0)] = cursor.getString(1).orEmpty()
+                        }
+                    }
+                }.onFailure { err ->
+                    runCatching { android.util.Log.w("OcrSearchIndex", "FTS5 snippet query failed: ${err.message}", err) }
+                }
+            } else {
+                runCatching {
+                    db.rawQuery(
+                        "SELECT uri, substr(text, 1, 140) FROM ocr_search_fts " +
+                            "WHERE ocr_search_fts MATCH ? ORDER BY rowid DESC LIMIT $safeLimit",
+                        arrayOf(matchQuery)
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            out[cursor.getString(0)] = cursor.getString(1).orEmpty()
+                        }
+                    }
+                }.onFailure { err ->
+                    runCatching { android.util.Log.w("OcrSearchIndex", "FTS4 snippet query failed: ${err.message}", err) }
+                }
+            }
+            out
+        }
+    }
+
     private fun rebuildFullTextTable(db: SQLiteDatabase) {
         if (!hasFullTextTable(db)) return
+        db.delete("ocr_search_fts", null, null)
         db.rawQuery("SELECT rowid, uri, text FROM ocr_search_documents", null).use { cursor ->
             while (cursor.moveToNext()) {
                 val text = cursor.getString(2).orEmpty()
@@ -288,9 +342,9 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    fun deleteBatch(uris: Collection<String>) = synchronized(DATABASE_LOCK) {
+    fun deleteBatch(uris: Collection<String>) = rwLock.write {
         val distinct = uris.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
-        if (distinct.isEmpty()) return@synchronized
+        if (distinct.isEmpty()) return@write
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -308,7 +362,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    fun clear() = synchronized(DATABASE_LOCK) {
+    fun clear() = rwLock.write {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -320,7 +374,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    fun indexedUris(): Set<String> = synchronized(DATABASE_LOCK) { indexedUris(readableDatabase) }
+    fun indexedUris(): Set<String> = rwLock.read { indexedUris(readableDatabase) }
 
     private fun indexedUris(db: SQLiteDatabase): Set<String> {
         val results = HashSet<String>()
@@ -339,32 +393,34 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         }
 
     private fun buildMatchQuery(query: String): String? {
-        val tokens = Regex("[\\p{L}\\p{N}]+")
+        val tokens = TOKEN_REGEX
             .findAll(query.lowercase(Locale.ROOT))
             .map { it.value }
             .toList()
         if (tokens.isEmpty()) return null
-        // OCR documents can be long; token-prefix matching keeps the FTS index
-        // compact while supporting multi-word and partial-word searches.
-        return tokens.joinToString(" AND ") { "$it*" }
+        // Quote each token so reserved FTS keywords (AND/OR/NOT/NEAR) or diacritic forms
+        // are never parsed as FTS operators, while keeping prefix matching intact.
+        return tokens.joinToString(" AND ") { "\"${it.replace("\"", "\"\"")}\"*" }
     }
 
     companion object {
         private const val DATABASE_NAME = "ocr_search.db"
-        private val TOKEN_REGEX = Regex("[\\p{L}\\p{N}]+")
+        private const val MAX_FUZZY_CANDIDATES = 500
+        // Include Unicode combining marks (\p{M}) so Indic/Bengali/Devanagari/Arabic/Thai vowel signs stay attached.
+        private val TOKEN_REGEX = Regex("[\\p{L}\\p{M}\\p{N}]+")
         private const val DATABASE_VERSION = 4
-        private val DATABASE_LOCK = Any()
+        private val rwLock = ReentrantReadWriteLock()
 
         @Volatile
         private var instance: OcrSearchIndex? = null
 
         fun get(context: Context): OcrSearchIndex =
-            instance ?: synchronized(DATABASE_LOCK) {
+            instance ?: rwLock.write {
                 instance ?: OcrSearchIndex(context.applicationContext).also { instance = it }
             }
 
         fun resetInstanceForRestore() {
-            synchronized(DATABASE_LOCK) {
+            rwLock.write {
                 instance?.let { runCatching { it.close() } }
                 instance = null
             }

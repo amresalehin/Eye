@@ -254,6 +254,7 @@ object PpOcrV5ModelManager {
                         )
                     }.onFailure { err ->
                         if (err is kotlinx.coroutines.CancellationException) throw err
+                        runCatching { android.util.Log.w("PpOcrV5ModelManager", "Optional CLS model download failed: ${err.message}", err) }
                     }
                     completedSteps++
                 }
@@ -529,12 +530,38 @@ object PpOcrV5ModelManager {
         val dictKeyRegex = Regex("""^(\s*)character_dict\s*:\s*$""")
         val useSpaceRegex = Regex("""^\s*use_space_char\s*:\s*(true|false)\s*(?:#.*)?$""", RegexOption.IGNORE_CASE)
 
-        var useSpaceChar = false
+        var hasPostProcessSection = false
+        var postProcessIndent = -1
+        var inPostProcess = false
+        var postProcessUseSpace: Boolean? = null
+        var globalUseSpace = false
         for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            val indent = line.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+            if (trimmed == "PostProcess:" || trimmed.startsWith("PostProcess:")) {
+                hasPostProcessSection = true
+                inPostProcess = true
+                postProcessIndent = indent
+                continue
+            }
+            if (inPostProcess && indent <= postProcessIndent) {
+                inPostProcess = false
+            }
             val match = useSpaceRegex.matchEntire(line)
             if (match != null) {
-                useSpaceChar = match.groupValues[1].equals("true", ignoreCase = true)
+                val enabled = match.groupValues[1].equals("true", ignoreCase = true)
+                if (inPostProcess) {
+                    postProcessUseSpace = enabled
+                } else {
+                    globalUseSpace = enabled
+                }
             }
+        }
+        val useSpaceChar = if (hasPostProcessSection) {
+            postProcessUseSpace ?: false
+        } else {
+            globalUseSpace
         }
 
         val startIndex = lines.indexOfFirst { dictKeyRegex.matches(it) }

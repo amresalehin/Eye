@@ -187,4 +187,21 @@ class PpOcrV5ModelManagerTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun extractDictionaryFromInferenceYamlIgnoresGlobalUseSpaceCharWhenPostProcessDisablesIt() {
+        val yaml = """
+            Global:
+              use_space_char: true
+            PostProcess:
+              name: CTCLabelDecode
+              use_space_char: false
+              character_dict:
+                - 'X'
+                - 'Y'
+        """.trimIndent()
+
+        val chars = PpOcrV5ModelManager.extractDictionaryFromInferenceYaml(yaml)
+        assertEquals(listOf("X", "Y"), chars)
+    }
 }

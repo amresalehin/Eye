@@ -100,4 +100,15 @@ class OcrSearchIndexTest {
             upgraded.close()
         }
     }
+
+    @Test
+    fun searchHandlesReservedFtsKeywordsAndIndicCombiningMarksSafely() {
+        index.save("content://media/item/20", "Not a receipt OR invoice AND summary")
+        index.save("content://media/item/21", "কলকাতা বিলের রসিদ")
+
+        assertTrue(index.searchUris("not or and").contains("content://media/item/20"))
+        assertTrue(index.searchUris("কলকাতা").contains("content://media/item/21"))
+        val snippets = index.searchSnippets("invoice")
+        assertTrue(snippets.containsKey("content://media/item/20"))
+    }
 }

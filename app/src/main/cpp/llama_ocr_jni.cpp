@@ -686,7 +686,11 @@ std::string run_inference_locked(
             const size_t base = n - 3 * period;
             if (std::memcmp(text.data() + base, text.data() + base + period, period) == 0 &&
                 std::memcmp(text.data() + base, text.data() + base + 2 * period, period) == 0) {
-                text.resize(base + period);
+                size_t cut = base + period;
+                while (cut > 0 && (static_cast<uint8_t>(text[cut]) & 0xC0) == 0x80) {
+                    --cut;
+                }
+                text.resize(cut);
                 return true;
             }
         }
@@ -736,7 +740,18 @@ std::string run_inference_locked(
         }
 
         llama_batch batch = llama_batch_get_one(&token, 1);
-        if (llama_decode(g_runtime.ctx, batch) != 0) {
+        const int decode_rc = llama_decode(g_runtime.ctx, batch);
+        if (decode_rc != 0) {
+            __android_log_print(
+                ANDROID_LOG_ERROR,
+                kLogTag,
+                "llama_decode failed during Deep Read token generation (rc=%d, token=%d).",
+                decode_rc,
+                i
+            );
+            if (output.empty()) {
+                throw std::runtime_error("llama_decode failed during Deep Read token generation.");
+            }
             break;
         }
         ++n_past;
@@ -879,7 +894,11 @@ std::string run_text_inference_locked(
             const size_t base = n - 3 * period;
             if (std::memcmp(text.data() + base, text.data() + base + period, period) == 0 &&
                 std::memcmp(text.data() + base, text.data() + base + 2 * period, period) == 0) {
-                text.resize(base + period);
+                size_t cut = base + period;
+                while (cut > 0 && (static_cast<uint8_t>(text[cut]) & 0xC0) == 0x80) {
+                    --cut;
+                }
+                text.resize(cut);
                 return true;
             }
         }
@@ -929,7 +948,18 @@ std::string run_text_inference_locked(
         }
 
         llama_batch batch = llama_batch_get_one(&token, 1);
-        if (llama_decode(g_runtime.ctx, batch) != 0) {
+        const int decode_rc = llama_decode(g_runtime.ctx, batch);
+        if (decode_rc != 0) {
+            __android_log_print(
+                ANDROID_LOG_ERROR,
+                kLogTag,
+                "llama_decode failed during AI OCR token generation (rc=%d, token=%d).",
+                decode_rc,
+                i
+            );
+            if (output.empty()) {
+                throw std::runtime_error("llama_decode failed during AI OCR token generation.");
+            }
             break;
         }
         ++n_past;

@@ -110,11 +110,14 @@ object PpOcrV5Engine {
 
     private fun getOrLoadDictionary(context: Context, family: PpOcrV5ModelFamily): List<String> {
         dictionaries[family.code]?.let { return it }
-        val dictFile = PpOcrV5ModelManager.dictFile(context, family)
-        require(dictFile.isFile) { "PP-OCRv5 character dictionary for ${family.modelName} is not installed." }
-        val loaded = loadDictionary(dictFile)
-        dictionaries[family.code] = loaded
-        return loaded
+        return synchronized(sessionLock) {
+            dictionaries[family.code]?.let { return@synchronized it }
+            val dictFile = PpOcrV5ModelManager.dictFile(context, family)
+            require(dictFile.isFile) { "PP-OCRv5 character dictionary for ${family.modelName} is not installed." }
+            val loaded = loadDictionary(dictFile)
+            dictionaries[family.code] = loaded
+            loaded
+        }
     }
 
     internal fun loadDictionary(file: File): List<String> =
@@ -217,7 +220,14 @@ object PpOcrV5Engine {
             val orientedCrops = ArrayList<Pair<List<OcrPoint>, Bitmap>>(detectedPolygons.size)
             try {
                 for (polygon in detectedPolygons) {
-                    val crop = cropPolygonRegion(bitmap, polygon) ?: continue
+                    val rawCrop = cropPolygonRegion(bitmap, polygon) ?: continue
+                    val crop = if (rawCrop.height > rawCrop.width * 1.5f) {
+                        val matrix = Matrix().apply { postRotate(90f) }
+                        Bitmap.createBitmap(rawCrop, 0, 0, rawCrop.width, rawCrop.height, matrix, true)
+                            .also { if (it !== rawCrop) rawCrop.recycle() }
+                    } else {
+                        rawCrop
+                    }
                     val uprightCrop = if (cls != null && shouldFlip180(cls, crop)) {
                         rotateBitmap180(crop).also { crop.recycle() }
                     } else {
@@ -382,6 +392,21 @@ object PpOcrV5Engine {
         var confSum = 0f
         var charCount = 0
 
+        // Detect once per matrix whether rows are already softmax probabilities (all in [0, 1] with sum ~ 1)
+        // or raw unnormalized logits, so logits landing inside [0, 1] are still converted via softmax.
+        val isProbabilityMatrix = timeSteps.firstOrNull { it.isNotEmpty() }?.let { firstRow ->
+            var sum = 0f
+            var allInUnitRange = true
+            for (v in firstRow) {
+                if (!v.isFinite() || v < -1e-4f || v > 1.0001f) {
+                    allInUnitRange = false
+                    break
+                }
+                sum += v
+            }
+            allInUnitRange && sum in 0.85f..1.15f
+        } ?: false
+
         for (step in timeSteps) {
             if (step.isEmpty()) continue
             var bestIdx = 0
@@ -401,7 +426,7 @@ object PpOcrV5Engine {
                 }
                 if (token != null) {
                     sb.append(token)
-                    val prob = if (bestVal in 0f..1f) bestVal else softmaxMaxProb(step, bestVal)
+                    val prob = if (isProbabilityMatrix) bestVal else softmaxMaxProb(step, bestVal)
                     confSum += prob
                     charCount++
                 }
@@ -505,10 +530,10 @@ object PpOcrV5Engine {
                 val meanScore = scoreSum / max(1, pixelCount)
                 if (meanScore < boxThresh) continue
 
-                // DBNet unclip expansion proportional to area/perimeter
+                // Standard DBNet unclip expansion proportional to area/perimeter
                 val area = (boxW * boxH).toFloat()
                 val perimeter = 2f * (boxW + boxH).toFloat()
-                val distance = (area * unclipRatio / max(1f, perimeter)) * 0.5f
+                val distance = area * unclipRatio / max(1f, perimeter)
 
                 val left = ((minX - distance) / mapWidth.toFloat()).coerceIn(0f, 1f)
                 val top = ((minY - distance) / mapHeight.toFloat()).coerceIn(0f, 1f)
@@ -618,10 +643,10 @@ object PpOcrV5Engine {
             val r = ((px shr 16) and 0xFF) / 255f
             val g = ((px shr 8) and 0xFF) / 255f
             val b = (px and 0xFF) / 255f
-            // Standard PaddleOCR ONNX exports expect BGR channel order.
-            output[i] = (b - mean[0]) / std[0]
+            // Standard PaddleOCR ONNX exports expect BGR channel order while DET_MEAN/DET_STD are RGB [R, G, B].
+            output[i] = (b - mean[2]) / std[2]
             output[planeSize + i] = (g - mean[1]) / std[1]
-            output[2 * planeSize + i] = (r - mean[2]) / std[2]
+            output[2 * planeSize + i] = (r - mean[0]) / std[0]
         }
         return output
     }

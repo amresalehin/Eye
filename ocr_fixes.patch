@@ -1,0 +1,1983 @@
+--- a/app/src/main/cpp/llama_ocr_jni.cpp
++++ b/app/src/main/cpp/llama_ocr_jni.cpp
+@@ -686,7 +686,11 @@
+             const size_t base = n - 3 * period;
+             if (std::memcmp(text.data() + base, text.data() + base + period, period) == 0 &&
+                 std::memcmp(text.data() + base, text.data() + base + 2 * period, period) == 0) {
+-                text.resize(base + period);
++                size_t cut = base + period;
++                while (cut > 0 && (static_cast<uint8_t>(text[cut]) & 0xC0) == 0x80) {
++                    --cut;
++                }
++                text.resize(cut);
+                 return true;
+             }
+         }
+@@ -736,7 +740,18 @@
+         }
+ 
+         llama_batch batch = llama_batch_get_one(&token, 1);
+-        if (llama_decode(g_runtime.ctx, batch) != 0) {
++        const int decode_rc = llama_decode(g_runtime.ctx, batch);
++        if (decode_rc != 0) {
++            __android_log_print(
++                ANDROID_LOG_ERROR,
++                kLogTag,
++                "llama_decode failed during Deep Read token generation (rc=%d, token=%d).",
++                decode_rc,
++                i
++            );
++            if (output.empty()) {
++                throw std::runtime_error("llama_decode failed during Deep Read token generation.");
++            }
+             break;
+         }
+         ++n_past;
+@@ -879,7 +894,11 @@
+             const size_t base = n - 3 * period;
+             if (std::memcmp(text.data() + base, text.data() + base + period, period) == 0 &&
+                 std::memcmp(text.data() + base, text.data() + base + 2 * period, period) == 0) {
+-                text.resize(base + period);
++                size_t cut = base + period;
++                while (cut > 0 && (static_cast<uint8_t>(text[cut]) & 0xC0) == 0x80) {
++                    --cut;
++                }
++                text.resize(cut);
+                 return true;
+             }
+         }
+@@ -929,7 +948,18 @@
+         }
+ 
+         llama_batch batch = llama_batch_get_one(&token, 1);
+-        if (llama_decode(g_runtime.ctx, batch) != 0) {
++        const int decode_rc = llama_decode(g_runtime.ctx, batch);
++        if (decode_rc != 0) {
++            __android_log_print(
++                ANDROID_LOG_ERROR,
++                kLogTag,
++                "llama_decode failed during AI OCR token generation (rc=%d, token=%d).",
++                decode_rc,
++                i
++            );
++            if (output.empty()) {
++                throw std::runtime_error("llama_decode failed during AI OCR token generation.");
++            }
+             break;
+         }
+         ++n_past;
+--- a/app/src/main/java/com/amresalehin/emregallery/IndexingForegroundService.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/IndexingForegroundService.kt
+@@ -474,6 +474,20 @@
+             for (item in pending) {
+                 awaitResume(TASK_OCR)
+                 currentCoroutineContext().ensureActive()
++                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
++                    val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
++                    var thermalStatus = runCatching { pm?.currentThermalStatus ?: 0 }.getOrDefault(0)
++                    if (thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE) {
++                        updateState(task = TASK_OCR, currentItemStatus = "Cooling down…")
++                        while (thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE) {
++                            currentCoroutineContext().ensureActive()
++                            awaitResume(TASK_OCR)
++                            kotlinx.coroutines.delay(10_000L)
++                            thermalStatus = runCatching { pm?.currentThermalStatus ?: 0 }.getOrDefault(0)
++                        }
++                        updateState(task = TASK_OCR, currentItemStatus = "")
++                    }
++                }
+                 attempted++
+                 var itemSucceeded = false
+                 try {
+@@ -498,7 +512,24 @@
+                             else -> TesseractOcr.recognizeResults(this, mediaUri, languages, model)
+                         }
+                     }
+-                    TesseractOcr.saveCachedResults(this, mediaUri, results)
++                    if (results.isEmpty()) {
++                        TesseractOcr.saveCachedResults(
++                            this,
++                            mediaUri,
++                            selectedCodes.map { code ->
++                                com.amresalehin.emregallery.ocr.OcrLanguageResult(
++                                    languageCode = code,
++                                    languageName = code,
++                                    engine = selectedEngineId,
++                                    status = com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED,
++                                    errorMessage = "OCR engine returned no results.",
++                                    modelId = selectedModelId
++                                )
++                            }
++                        )
++                    } else {
++                        TesseractOcr.saveCachedResults(this, mediaUri, results)
++                    }
+                     itemSucceeded = results.isNotEmpty() && results.all {
+                         it.status == com.amresalehin.emregallery.ocr.OcrResultStatus.SUCCESS ||
+                             it.status == com.amresalehin.emregallery.ocr.OcrResultStatus.EMPTY
+@@ -533,9 +564,10 @@
+                 if (itemSucceeded) {
+                     completed++
+                 }
+-                updateState(task = TASK_OCR, processed = completed, total = photos.size)
++                val handled = (photos.size - pending.size) + attempted
++                updateState(task = TASK_OCR, processed = handled, total = photos.size, failed = failedCount)
+                 if (attempted % 4 == 0 || attempted == pending.size) {
+-                    postProgress(TASK_OCR, "OCR", "$completed / ${photos.size}", completed, photos.size)
++                    postProgress(TASK_OCR, "OCR", "$handled / ${photos.size}", handled, photos.size)
+                 }
+                 kotlinx.coroutines.yield()
+             }
+@@ -550,6 +582,9 @@
+                     }
+                 }
+             }
++            if (isMlKit) {
++                runCatching { com.amresalehin.emregallery.ocr.MlKitOcr.close() }
++            }
+         }
+         return if (failedCount > 0 && failedCount == pending.size && pending.isNotEmpty()) {
+             lastFailureMessage ?: "OCR failed for $failedCount images."
+--- a/app/src/main/java/com/amresalehin/emregallery/backup/BackupDatabaseRewriter.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/backup/BackupDatabaseRewriter.kt
+@@ -101,7 +101,7 @@
+     fun rewriteStagedDatabase(dbFile: File, dbName: String, uriMap: Map<String, String>) {
+         if (!dbFile.isFile || dbFile.length() == 0L) return
+         val specs = dbUriSpecs[dbName] ?: return
+-        if (uriMap.isEmpty() && dbName != "emre_ai_metadata.db") return
++        if (uriMap.isEmpty() && dbName != "emre_ai_metadata.db" && dbName != "ocr_search.db") return
+ 
+         SQLiteDatabase.openDatabase(
+             dbFile.absolutePath,
+@@ -127,14 +127,16 @@
+                         remapFaceIdColumn(db, "face_feedback", "target_id", uriMap)
+                     }
+ 
+-                    if (dbName == "ocr_search.db") {
+-                        rebuildOcrSearchFts(db)
+-                    } else if (dbName == "emre_metadata.db") {
++                    if (dbName == "emre_metadata.db") {
+                         rebuildUnifiedMetadataFts(db)
+                     }
+ 
+                 }
+ 
++                if (dbName == "ocr_search.db" && (uriMap.isNotEmpty() || isOcrSearchFtsOutOfSync(db))) {
++                    rebuildOcrSearchFts(db)
++                }
++
+                 if (dbName == "emre_ai_metadata.db" && (uriMap.isNotEmpty() || isAiSearchFtsOutOfSync(db))) {
+                     rebuildAiSearchFts(db)
+                 }
+@@ -464,19 +466,34 @@
+         }
+     }
+ 
++    private fun isOcrSearchFtsOutOfSync(db: SQLiteDatabase): Boolean {
++        if (!tableExists(db, "ocr_search_documents") || !tableExists(db, "ocr_search_fts")) return false
++        val docCount = runCatching {
++            db.rawQuery(
++                "SELECT COUNT(*) FROM ocr_search_documents WHERE TRIM(text) != ''",
++                null
++            ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
++        }.getOrDefault(0)
++        val ftsCount = runCatching {
++            db.rawQuery("SELECT COUNT(*) FROM ocr_search_fts", null)
++                .use { if (it.moveToFirst()) it.getInt(0) else 0 }
++        }.getOrDefault(0)
++        return docCount != ftsCount
++    }
++
+     private fun rebuildOcrSearchFts(db: SQLiteDatabase) {
+         if (!tableExists(db, "ocr_search_documents") || !tableExists(db, "ocr_search_fts")) return
+-        runCatching {
+-            db.delete("ocr_search_fts", null, null)
+-            db.rawQuery("SELECT rowid, uri, text FROM ocr_search_documents", null).use { cursor ->
+-                while (cursor.moveToNext()) {
+-                    val values = ContentValues().apply {
+-                        put("rowid", cursor.getLong(0))
+-                        put("uri", cursor.getString(1))
+-                        put("text", cursor.getString(2))
+-                    }
+-                    db.insert("ocr_search_fts", null, values)
++        db.delete("ocr_search_fts", null, null)
++        db.rawQuery("SELECT rowid, uri, text FROM ocr_search_documents", null).use { cursor ->
++            while (cursor.moveToNext()) {
++                val text = cursor.getString(2).orEmpty()
++                if (text.isBlank()) continue
++                val values = ContentValues().apply {
++                    put("rowid", cursor.getLong(0))
++                    put("uri", cursor.getString(1))
++                    put("text", text)
+                 }
++                db.insertOrThrow("ocr_search_fts", null, values)
+             }
+         }
+     }
+--- a/app/src/main/java/com/amresalehin/emregallery/backup/IntelligenceBackupManager.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/backup/IntelligenceBackupManager.kt
+@@ -404,7 +404,7 @@
+                     if (!BackupDatabaseRewriter.validateSqliteFile(stagedDb)) {
+                         throw InvalidBackupArchiveException("Database '$dbName' failed integrity verification.")
+                     }
+-                    if (remapResult.uriMap.isNotEmpty() || dbName == "emre_ai_metadata.db") {
++                    if (remapResult.uriMap.isNotEmpty() || dbName == "emre_ai_metadata.db" || dbName == "ocr_search.db") {
+                         BackupDatabaseRewriter.rewriteStagedDatabase(stagedDb, dbName, remapResult.uriMap)
+                     }
+                     val finalStagedDb = if (restoreMode == RestoreMode.MERGE) {
+--- a/app/src/main/java/com/amresalehin/emregallery/ocr/MlKitOcr.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ocr/MlKitOcr.kt
+@@ -75,8 +75,9 @@
+             } else {
+                 InputImage.fromFilePath(context, uri)
+             }
+-        } catch (error: Exception) {
++        } catch (error: Throwable) {
+             if (error is kotlinx.coroutines.CancellationException) throw error
++            if (error !is Exception && error !is OutOfMemoryError) throw error
+             val message = error.localizedMessage ?: error.message ?: "Could not decode image."
+             return selectedLanguages.map { lang -> OcrLanguageResult(
+                 languageCode = lang.code,
+--- a/app/src/main/java/com/amresalehin/emregallery/ocr/OcrBackgroundScheduler.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ocr/OcrBackgroundScheduler.kt
+@@ -14,8 +14,8 @@
+ /**
+  * Schedules or cancels automatic Tier-1 background OCR indexing via [WorkManager].
+  *
+- * Requests use WorkManager's default constraints and are not gated by device charging,
+- * idle state, or battery level.
++ * Requests use WorkManager's battery-not-low constraint ([androidx.work.Constraints.Builder.setRequiresBatteryNotLow])
++ * and are not gated by device charging or idle state.
+  */
+ object OcrBackgroundScheduler {
+ 
+--- a/app/src/main/java/com/amresalehin/emregallery/ocr/OcrBackgroundWorker.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ocr/OcrBackgroundWorker.kt
+@@ -2,6 +2,8 @@
+ 
+ import android.content.Context
+ import android.net.Uri
++import android.os.Build
++import android.os.PowerManager
+ import android.os.Process
+ import androidx.work.CoroutineWorker
+ import androidx.work.WorkerParameters
+@@ -41,8 +43,9 @@
+             .getOrDefault(false)
+         if (!enabled) return@withContext Result.success()
+ 
+-        // Yield if the user's manual foreground indexing service is actively running.
+-        if (isForegroundOcrRunning(applicationContext)) {
++        // Yield if the user's manual foreground indexing service is actively running
++        // or the device is under severe thermal throttling.
++        if (isForegroundOcrRunning(applicationContext) || isThermallyThrottled(applicationContext)) {
+             return@withContext Result.retry()
+         }
+ 
+@@ -118,9 +121,16 @@
+                 partition.codes
+             )
+         }.getOrDefault(emptySet())
++        val skippedFailedSet = runCatching {
++            OcrResultStore.get(applicationContext).skippedFailedMediaUrisForSelection(
++                partition.engineId,
++                partition.modelId,
++                partition.codes
++            )
++        }.getOrDefault(emptySet())
+         val pending = photos.asSequence()
+             .filterNot { item ->
+-                if (doneSet != null) item.uri in doneSet else TesseractOcr.hasCachedResultsForSelection(
++                item.uri in skippedFailedSet || if (doneSet != null) item.uri in doneSet else TesseractOcr.hasCachedResultsForSelection(
+                     context = applicationContext,
+                     uri = Uri.parse(item.uri),
+                     engine = partition.engineId,
+@@ -142,7 +152,7 @@
+         try {
+             for (item in pending) {
+                 if (isStopped) break
+-                if (isForegroundOcrRunning(applicationContext)) {
++                if (isForegroundOcrRunning(applicationContext) || isThermallyThrottled(applicationContext)) {
+                     yieldedToForeground = true
+                     break
+                 }
+@@ -181,7 +191,6 @@
+                 } catch (cancelled: CancellationException) {
+                     throw cancelled
+                 } catch (e: Exception) {
+-                    if (e is kotlinx.coroutines.CancellationException) throw e
+                     runCatching { android.util.Log.w("OcrBackgroundWorker", "Suppressed exception: ${e.message}", e) }
+                     runCatching {
+                         TesseractOcr.saveCachedResults(
+@@ -202,6 +211,9 @@
+             if (isDeepRead) {
+                 runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+             }
++            if (partition.engineId == "google_mlkit") {
++                runCatching { MlKitOcr.close() }
++            }
+         }
+ 
+         if (yieldedToForeground) Result.retry() else Result.success()
+@@ -213,6 +225,14 @@
+         ]?.running == true
+     }
+ 
++    private fun isThermallyThrottled(context: Context): Boolean {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
++        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
++        return runCatching {
++            powerManager.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
++        }.getOrDefault(false)
++    }
++
+     companion object {
+         const val KEY_MAX_ITEMS_PER_RUN = "max_items_per_run"
+         const val DEFAULT_MAX_ITEMS_PER_RUN = 60
+--- a/app/src/main/java/com/amresalehin/emregallery/ocr/OcrResultStore.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ocr/OcrResultStore.kt
+@@ -6,6 +6,9 @@
+ import android.database.sqlite.SQLiteOpenHelper
+ import android.util.LruCache
+ import java.util.Locale
++import java.util.concurrent.locks.ReentrantReadWriteLock
++import kotlin.concurrent.read
++import kotlin.concurrent.write
+ 
+ /**
+  * Durable OCR result store.
+@@ -24,6 +27,7 @@
+     DATABASE_VERSION
+ ) {
+     private val readCache = LruCache<String, List<OcrLanguageResult>>(256)
++    private val rwLock = ReentrantReadWriteLock()
+ 
+     override fun onConfigure(db: SQLiteDatabase) {
+         super.onConfigure(db)
+@@ -48,6 +52,8 @@
+                 error_message TEXT,
+                 updated_at INTEGER NOT NULL,
+                 boxes_json TEXT,
++                retry_count INTEGER NOT NULL DEFAULT 0,
++                last_failed_at INTEGER NOT NULL DEFAULT 0,
+                 PRIMARY KEY(media_uri, engine_id, model_id, language_code)
+             )
+             """.trimIndent()
+@@ -64,6 +70,14 @@
+                 db.execSQL("ALTER TABLE ocr_results ADD COLUMN boxes_json TEXT")
+             }
+         }
++        if (oldVersion < 3) {
++            if (!hasColumn(db, "ocr_results", "retry_count")) {
++                db.execSQL("ALTER TABLE ocr_results ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0")
++            }
++            if (!hasColumn(db, "ocr_results", "last_failed_at")) {
++                db.execSQL("ALTER TABLE ocr_results ADD COLUMN last_failed_at INTEGER NOT NULL DEFAULT 0")
++            }
++        }
+     }
+ 
+     private fun hasColumn(db: SQLiteDatabase, tableName: String, columnName: String): Boolean =
+@@ -77,8 +91,8 @@
+             false
+         }
+ 
+-    fun readForMedia(mediaUri: String): List<OcrLanguageResult> = synchronized(DATABASE_LOCK) {
+-        readCache.get(mediaUri)?.let { return@synchronized it }
++    fun readForMedia(mediaUri: String): List<OcrLanguageResult> = rwLock.read {
++        readCache.get(mediaUri)?.let { return@read it }
+         val results = ArrayList<OcrLanguageResult>()
+         readableDatabase.rawQuery(
+             """
+@@ -115,16 +129,20 @@
+     /** Atomically upserts only the supplied engine/model/language records. */
+     fun upsert(mediaUri: String, results: List<OcrLanguageResult>) {
+         if (results.isEmpty()) return
+-        synchronized(DATABASE_LOCK) {
++        rwLock.write {
+             val db = writableDatabase
++            var committed = false
+             db.beginTransaction()
+             try {
+                 writeResults(db, mediaUri, results, ignoreExisting = false)
+                 db.setTransactionSuccessful()
+-                readCache.remove(mediaUri)
++                committed = true
+             } finally {
+                 db.endTransaction()
+             }
++            if (committed) {
++                readCache.remove(mediaUri)
++            }
+         }
+         OcrSyncEvents.notifyDataChanged(mediaUri)
+     }
+@@ -132,16 +150,20 @@
+     /** Imports old per-image cache files without overwriting newer database records. */
+     fun importIfAbsent(mediaUri: String, results: List<OcrLanguageResult>) {
+         if (results.isEmpty()) return
+-        synchronized(DATABASE_LOCK) {
++        rwLock.write {
+             val db = writableDatabase
++            var committed = false
+             db.beginTransaction()
+             try {
+                 writeResults(db, mediaUri, results, ignoreExisting = true)
+                 db.setTransactionSuccessful()
+-                readCache.remove(mediaUri)
++                committed = true
+             } finally {
+                 db.endTransaction()
+             }
++            if (committed) {
++                readCache.remove(mediaUri)
++            }
+         }
+         OcrSyncEvents.notifyDataChanged(mediaUri)
+     }
+@@ -155,16 +177,16 @@
+         modelId: String,
+         languageCodes: Collection<String>,
+         mediaUris: Collection<String>? = null
+-    ): Pair<Int, Set<String>> = synchronized<Pair<Int, Set<String>>>(DATABASE_LOCK) {
++    ): Pair<Int, Set<String>> = rwLock.write<Pair<Int, Set<String>>> {
+         val languages = languageCodes.map(::normalize).filter { it.isNotEmpty() }.distinct()
+-        if (languages.isEmpty()) return@synchronized 0 to emptySet<String>()
++        if (languages.isEmpty()) return@write 0 to emptySet<String>()
+         val scopedUris = mediaUris
+             ?.asSequence()
+             ?.map { it.trim() }
+             ?.filter { it.isNotEmpty() }
+             ?.distinct()
+             ?.toList()
+-        if (mediaUris != null && scopedUris.isNullOrEmpty()) return@synchronized 0 to emptySet<String>()
++        if (mediaUris != null && scopedUris.isNullOrEmpty()) return@write 0 to emptySet<String>()
+ 
+         val langPlaceholders = languages.joinToString(",") { "?" }
+         val normalizedEngine = normalize(engineId)
+@@ -201,21 +223,23 @@
+                 }
+             }
+             db.setTransactionSuccessful()
+-            affectedUris.forEach { readCache.remove(it) }
+             totalDeleted to affectedUris
+         } finally {
+             db.endTransaction()
++        }.also { (_, affected) ->
++            affected.forEach { readCache.remove(it) }
+         }
+     }.also { (deleted, _) ->
+         if (deleted > 0) OcrSyncEvents.notifyBulkDataChanged()
+     }
+ 
+     /** Removes all OCR result records for the given deleted media URIs. */
+-    fun deleteBatch(uris: Collection<String>): Int = synchronized(DATABASE_LOCK) {
++    fun deleteBatch(uris: Collection<String>): Int = rwLock.write {
+         val distinct = uris.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+-        if (distinct.isEmpty()) return@synchronized 0
++        if (distinct.isEmpty()) return@write 0
+         val db = writableDatabase
+         var totalDeleted = 0
++        var committed = false
+         db.beginTransaction()
+         try {
+             distinct.chunked(500).forEach { chunk ->
+@@ -223,18 +247,22 @@
+                 totalDeleted += db.delete("ocr_results", "media_uri IN ($placeholders)", chunk.toTypedArray())
+             }
+             db.setTransactionSuccessful()
+-            distinct.forEach { readCache.remove(it) }
++            committed = true
+         } finally {
+             db.endTransaction()
+         }
++        if (committed) {
++            distinct.forEach { readCache.remove(it) }
++        }
+         totalDeleted
+     }.also { deleted ->
+         if (deleted > 0) OcrSyncEvents.notifyBulkDataChanged()
+     }
+ 
+     /** Removes every OCR result record. Legacy cache files are handled by the caller. */
+-    fun clearAll(): Int = synchronized(DATABASE_LOCK) {
++    fun clearAll(): Int = rwLock.write {
+         val db = writableDatabase
++        var committed = false
+         db.beginTransaction()
+         try {
+             val mediaCount = db.rawQuery(
+@@ -243,16 +271,18 @@
+             ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+             db.delete("ocr_results", null, null)
+             db.setTransactionSuccessful()
+-            readCache.evictAll()
++            committed = true
+             mediaCount
+         } finally {
+             db.endTransaction()
++        }.also {
++            if (committed) readCache.evictAll()
+         }
+     }.also {
+         OcrSyncEvents.notifyBulkDataChanged()
+     }
+ 
+-    fun cachedMediaCount(): Int = synchronized(DATABASE_LOCK) {
++    fun cachedMediaCount(): Int = rwLock.read {
+         readableDatabase.rawQuery(
+             "SELECT COUNT(DISTINCT media_uri) FROM ocr_results",
+             null
+@@ -261,9 +291,9 @@
+ 
+     /** Media that already have SUCCESS/EMPTY results for every requested language of one engine/model. */
+     fun mediaUrisForSelection(engineId: String, modelId: String, languageCodes: Collection<String>): Set<String> =
+-        synchronized(DATABASE_LOCK) {
++        rwLock.read {
+             val codes = languageCodes.map(::normalize).filter { it.isNotEmpty() }.distinct()
+-            if (codes.isEmpty()) return@synchronized emptySet()
++            if (codes.isEmpty()) return@read emptySet()
+             val placeholders = codes.joinToString(",") { "?" }
+             val args = arrayOf(normalize(engineId), normalize(modelId), *codes.toTypedArray())
+             val uris = HashSet<String>()
+@@ -278,9 +308,9 @@
+ 
+     /** Media that have at least one FAILED result for the requested engine/model/languages. */
+     fun failedMediaUrisForSelection(engineId: String, modelId: String, languageCodes: Collection<String>): Set<String> =
+-        synchronized(DATABASE_LOCK) {
++        rwLock.read {
+             val codes = languageCodes.map(::normalize).filter { it.isNotEmpty() }.distinct()
+-            if (codes.isEmpty()) return@synchronized emptySet()
++            if (codes.isEmpty()) return@read emptySet()
+             val placeholders = codes.joinToString(",") { "?" }
+             val args = arrayOf(normalize(engineId), normalize(modelId), *codes.toTypedArray())
+             val uris = HashSet<String>()
+@@ -292,8 +322,42 @@
+             uris
+         }
+ 
++    /**
++     * Media URIs whose FAILED records have hit [maxRetries] or are still within [cooldownMillis]
++     * of their last failure, so background workers skip terminally unreadable files instead of
++     * burning CPU/battery retrying them every run.
++     */
++    fun skippedFailedMediaUrisForSelection(
++        engineId: String,
++        modelId: String,
++        languageCodes: Collection<String>,
++        maxRetries: Int = DEFAULT_MAX_RETRIES,
++        cooldownMillis: Long = DEFAULT_RETRY_COOLDOWN_MS,
++        nowMillis: Long = System.currentTimeMillis()
++    ): Set<String> = rwLock.read {
++        val codes = languageCodes.map(::normalize).filter { it.isNotEmpty() }.distinct()
++        if (codes.isEmpty()) return@read emptySet()
++        val placeholders = codes.joinToString(",") { "?" }
++        val cutoffMillis = (nowMillis - cooldownMillis).coerceAtLeast(0L)
++        val args = arrayOf(
++            normalize(engineId),
++            normalize(modelId),
++            *codes.toTypedArray(),
++            maxRetries.toString(),
++            cutoffMillis.toString()
++        )
++        val uris = HashSet<String>()
++        readableDatabase.rawQuery(
++            "SELECT DISTINCT media_uri FROM ocr_results WHERE engine_id = ? AND model_id = ? " +
++                "AND language_code IN ($placeholders) AND status = 'FAILED' " +
++                "AND (retry_count >= ? OR last_failed_at > ?)",
++            args
++        ).use { c -> while (c.moveToNext()) uris.add(c.getString(0)) }
++        uris
++    }
++
+     /** Bulk set of media URIs that have at least one non-blank SUCCESS OCR text result. */
+-    fun mediaUrisWithText(): Set<String> = synchronized(DATABASE_LOCK) {
++    fun mediaUrisWithText(): Set<String> = rwLock.read {
+         val uris = HashSet<String>()
+         readableDatabase.rawQuery(
+             "SELECT DISTINCT media_uri FROM ocr_results WHERE status = 'SUCCESS' AND TRIM(recognized_text) != ''",
+@@ -306,7 +370,7 @@
+         uris
+     }
+ 
+-    fun cachedMediaUris(): Set<String> = synchronized(DATABASE_LOCK) {
++    fun cachedMediaUris(): Set<String> = rwLock.read {
+         val uris = HashSet<String>()
+         readableDatabase.rawQuery(
+             "SELECT DISTINCT media_uri FROM ocr_results",
+@@ -330,14 +394,28 @@
+         } else {
+             SQLiteDatabase.CONFLICT_REPLACE
+         }
+-        val baseTimestamp = System.currentTimeMillis() * 1000L
++        val nowMillis = System.currentTimeMillis()
++        val baseTimestamp = nowMillis * 1000L
+         results.forEachIndexed { index, result ->
++            val normEngine = normalize(result.engine)
++            val normModel = normalize(result.modelId)
++            val normLang = normalize(result.languageCode)
++            val prevRetryCount = if (result.status == OcrResultStatus.FAILED && !ignoreExisting) {
++                db.rawQuery(
++                    "SELECT retry_count FROM ocr_results WHERE media_uri = ? AND engine_id = ? AND model_id = ? AND language_code = ?",
++                    arrayOf(mediaUri, normEngine, normModel, normLang)
++                ).use { cursor ->
++                    if (cursor.moveToFirst()) cursor.getInt(0) else 0
++                }
++            } else {
++                0
++            }
+             val encodedBoxes = OcrTextBoxCodec.encode(result.boxes)
+             val values = ContentValues().apply {
+                 put("media_uri", mediaUri)
+-                put("engine_id", normalize(result.engine))
+-                put("model_id", normalize(result.modelId))
+-                put("language_code", normalize(result.languageCode))
++                put("engine_id", normEngine)
++                put("model_id", normModel)
++                put("language_code", normLang)
+                 put("language_name", result.languageName)
+                 put("status", result.status.name)
+                 put("recognized_text", result.text)
+@@ -346,6 +424,13 @@
+                 put("updated_at", baseTimestamp + index)
+                 if (encodedBoxes == null) putNull("boxes_json")
+                 else put("boxes_json", encodedBoxes)
++                if (result.status == OcrResultStatus.FAILED) {
++                    put("retry_count", prevRetryCount + 1)
++                    put("last_failed_at", nowMillis)
++                } else {
++                    put("retry_count", 0)
++                    put("last_failed_at", 0L)
++                }
+             }
+             db.insertWithOnConflict("ocr_results", null, values, conflict)
+         }
+@@ -355,7 +440,9 @@
+ 
+     companion object {
+         private const val DATABASE_NAME = "ocr_results.db"
+-        private const val DATABASE_VERSION = 2
++        private const val DATABASE_VERSION = 3
++        const val DEFAULT_MAX_RETRIES = 3
++        const val DEFAULT_RETRY_COOLDOWN_MS = 6L * 60L * 60L * 1000L
+         private val DATABASE_LOCK = Any()
+ 
+         @Volatile
+--- a/app/src/main/java/com/amresalehin/emregallery/ocr/OcrSearchIndex.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ocr/OcrSearchIndex.kt
+@@ -6,6 +6,9 @@
+ import android.database.sqlite.SQLiteDatabase
+ import android.database.sqlite.SQLiteOpenHelper
+ import java.util.Locale
++import java.util.concurrent.locks.ReentrantReadWriteLock
++import kotlin.concurrent.read
++import kotlin.concurrent.write
+ 
+ /**
+  * Persistent full-text index for already-recognized OCR text.
+@@ -89,7 +92,7 @@
+             null
+         ).use { it.moveToFirst() }
+ 
+-    internal fun isUsingFts5(): Boolean = synchronized(DATABASE_LOCK) { isFts5Table(readableDatabase) }
++    internal fun isUsingFts5(): Boolean = rwLock.read { isFts5Table(readableDatabase) }
+ 
+     private fun isFts5Table(db: SQLiteDatabase): Boolean =
+         db.rawQuery(
+@@ -106,7 +109,7 @@
+             null
+         ).use { it.moveToFirst() }
+ 
+-    fun save(uri: String, text: String) = synchronized(DATABASE_LOCK) {
++    fun save(uri: String, text: String) = rwLock.write {
+         val db = writableDatabase
+         db.beginTransaction()
+         try {
+@@ -140,8 +143,8 @@
+      * Imports pre-existing OCR cache files without doing OCR. Empty records are also marked
+      * as checked, so future launches do not repeatedly stat the same uncached media paths.
+      */
+-    fun importLegacyCache(documents: List<Pair<String, String>>): Int = synchronized(DATABASE_LOCK) {
+-        if (documents.isEmpty()) return@synchronized 0
++    fun importLegacyCache(documents: List<Pair<String, String>>): Int = rwLock.write {
++        if (documents.isEmpty()) return@write 0
+         val db = writableDatabase
+         db.beginTransaction()
+         var imported = 0
+@@ -175,7 +178,7 @@
+         val trimmed = query.trim()
+         if (trimmed.isEmpty()) return emptySet()
+ 
+-        val fuzzyCandidates: List<Pair<String, String>> = synchronized(DATABASE_LOCK) {
++        val fuzzyCandidates: List<Pair<String, String>> = rwLock.read {
+             val db = readableDatabase
+             val matchQuery = buildMatchQuery(trimmed)
+             if (hasFullTextDocuments(db) && matchQuery != null) {
+@@ -194,6 +197,8 @@
+                     db.rawQuery(sql, arrayOf(matchQuery)).use { cursor ->
+                         while (cursor.moveToNext()) results.add(cursor.getString(0))
+                     }
++                }.onFailure { err ->
++                    runCatching { android.util.Log.w("OcrSearchIndex", "FTS query failed for '$matchQuery': ${err.message}", err) }
+                 }.isSuccess
+                 if (ftsSucceeded && results.isNotEmpty()) return results
+             }
+@@ -202,10 +207,11 @@
+             val likeResults = searchUrisLike(db, trimmed, limit)
+             if (likeResults.isNotEmpty() || !allowFuzzy || trimmed.length < 4) return likeResults
+ 
+-            // Snapshot non-empty OCR rows under lock, then run CPU-bound fuzzy scoring unlocked.
++            // Snapshot recent non-empty OCR rows under read lock (bounded to prevent OOM on large libraries),
++            // then run CPU-bound fuzzy scoring unlocked.
+             val rows = ArrayList<Pair<String, String>>()
+             db.rawQuery(
+-                "SELECT uri, text FROM ocr_search_documents WHERE text != '' ORDER BY rowid DESC",
++                "SELECT uri, text FROM ocr_search_documents WHERE text != '' ORDER BY rowid DESC LIMIT $MAX_FUZZY_CANDIDATES",
+                 null
+             ).use { cursor ->
+                 while (cursor.moveToNext()) {
+@@ -276,8 +282,56 @@
+         db.insert("ocr_search_fts", null, indexed)
+     }
+ 
++    /**
++     * Returns matched URI -> highlighted snippet pairs when FTS5 is available.
++     * Falls back to a concise plain-text excerpt on FTS4/non-FTS builds.
++     */
++    fun searchSnippets(query: String, limit: Int = 50): Map<String, String> {
++        val trimmed = query.trim()
++        if (trimmed.isEmpty()) return emptyMap()
++        return rwLock.read {
++            val db = readableDatabase
++            val matchQuery = buildMatchQuery(trimmed) ?: return@read emptyMap()
++            if (!hasFullTextDocuments(db)) return@read emptyMap()
++            val out = LinkedHashMap<String, String>()
++            val safeLimit = limit.coerceIn(1, 500)
++            if (isFts5Table(db)) {
++                runCatching {
++                    db.rawQuery(
++                        "SELECT uri, snippet(ocr_search_fts, 1, '[', ']', '…', 12) " +
++                            "FROM ocr_search_fts WHERE ocr_search_fts MATCH ? " +
++                            "ORDER BY bm25(ocr_search_fts) ASC, rowid DESC LIMIT $safeLimit",
++                        arrayOf(matchQuery)
++                    ).use { cursor ->
++                        while (cursor.moveToNext()) {
++                            out[cursor.getString(0)] = cursor.getString(1).orEmpty()
++                        }
++                    }
++                }.onFailure { err ->
++                    runCatching { android.util.Log.w("OcrSearchIndex", "FTS5 snippet query failed: ${err.message}", err) }
++                }
++            } else {
++                runCatching {
++                    db.rawQuery(
++                        "SELECT uri, substr(text, 1, 140) FROM ocr_search_fts " +
++                            "WHERE ocr_search_fts MATCH ? ORDER BY rowid DESC LIMIT $safeLimit",
++                        arrayOf(matchQuery)
++                    ).use { cursor ->
++                        while (cursor.moveToNext()) {
++                            out[cursor.getString(0)] = cursor.getString(1).orEmpty()
++                        }
++                    }
++                }.onFailure { err ->
++                    runCatching { android.util.Log.w("OcrSearchIndex", "FTS4 snippet query failed: ${err.message}", err) }
++                }
++            }
++            out
++        }
++    }
++
+     private fun rebuildFullTextTable(db: SQLiteDatabase) {
+         if (!hasFullTextTable(db)) return
++        db.delete("ocr_search_fts", null, null)
+         db.rawQuery("SELECT rowid, uri, text FROM ocr_search_documents", null).use { cursor ->
+             while (cursor.moveToNext()) {
+                 val text = cursor.getString(2).orEmpty()
+@@ -288,9 +342,9 @@
+         }
+     }
+ 
+-    fun deleteBatch(uris: Collection<String>) = synchronized(DATABASE_LOCK) {
++    fun deleteBatch(uris: Collection<String>) = rwLock.write {
+         val distinct = uris.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+-        if (distinct.isEmpty()) return@synchronized
++        if (distinct.isEmpty()) return@write
+         val db = writableDatabase
+         db.beginTransaction()
+         try {
+@@ -308,7 +362,7 @@
+         }
+     }
+ 
+-    fun clear() = synchronized(DATABASE_LOCK) {
++    fun clear() = rwLock.write {
+         val db = writableDatabase
+         db.beginTransaction()
+         try {
+@@ -320,7 +374,7 @@
+         }
+     }
+ 
+-    fun indexedUris(): Set<String> = synchronized(DATABASE_LOCK) { indexedUris(readableDatabase) }
++    fun indexedUris(): Set<String> = rwLock.read { indexedUris(readableDatabase) }
+ 
+     private fun indexedUris(db: SQLiteDatabase): Set<String> {
+         val results = HashSet<String>()
+@@ -339,32 +393,34 @@
+         }
+ 
+     private fun buildMatchQuery(query: String): String? {
+-        val tokens = Regex("[\\p{L}\\p{N}]+")
++        val tokens = TOKEN_REGEX
+             .findAll(query.lowercase(Locale.ROOT))
+             .map { it.value }
+             .toList()
+         if (tokens.isEmpty()) return null
+-        // OCR documents can be long; token-prefix matching keeps the FTS index
+-        // compact while supporting multi-word and partial-word searches.
+-        return tokens.joinToString(" AND ") { "$it*" }
++        // Quote each token so reserved FTS keywords (AND/OR/NOT/NEAR) or diacritic forms
++        // are never parsed as FTS operators, while keeping prefix matching intact.
++        return tokens.joinToString(" AND ") { "\"${it.replace("\"", "\"\"")}\"*" }
+     }
+ 
+     companion object {
+         private const val DATABASE_NAME = "ocr_search.db"
+-        private val TOKEN_REGEX = Regex("[\\p{L}\\p{N}]+")
++        private const val MAX_FUZZY_CANDIDATES = 500
++        // Include Unicode combining marks (\p{M}) so Indic/Bengali/Devanagari/Arabic/Thai vowel signs stay attached.
++        private val TOKEN_REGEX = Regex("[\\p{L}\\p{M}\\p{N}]+")
+         private const val DATABASE_VERSION = 4
+-        private val DATABASE_LOCK = Any()
++        private val rwLock = ReentrantReadWriteLock()
+ 
+         @Volatile
+         private var instance: OcrSearchIndex? = null
+ 
+         fun get(context: Context): OcrSearchIndex =
+-            instance ?: synchronized(DATABASE_LOCK) {
++            instance ?: rwLock.write {
+                 instance ?: OcrSearchIndex(context.applicationContext).also { instance = it }
+             }
+ 
+         fun resetInstanceForRestore() {
+-            synchronized(DATABASE_LOCK) {
++            rwLock.write {
+                 instance?.let { runCatching { it.close() } }
+                 instance = null
+             }
+--- a/app/src/main/java/com/amresalehin/emregallery/ocr/OcrTextBox.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ocr/OcrTextBox.kt
+@@ -1,5 +1,6 @@
+ package com.amresalehin.emregallery.ocr
+ 
++import kotlin.math.abs
+ import org.json.JSONArray
+ import org.json.JSONObject
+ 
+@@ -22,7 +23,18 @@
+     val confidence: Float = 1f
+ ) {
+     val isValid: Boolean
+-        get() = text.isNotBlank() && points.size >= 3
++        get() {
++            if (text.isBlank() || points.size < 3) return false
++            if (points.any { !it.x.isFinite() || !it.y.isFinite() }) return false
++            // Shoelace formula: reject degenerate zero-area/collinear polygons.
++            var twiceArea = 0f
++            var j = points.lastIndex
++            for (i in points.indices) {
++                twiceArea += (points[j].x + points[i].x) * (points[j].y - points[i].y)
++                j = i
++            }
++            return abs(twiceArea) > 1e-6f
++        }
+ }
+ 
+ /**
+@@ -49,7 +61,7 @@
+             if (pointsArray.length() < 3) continue
+             val obj = JSONObject()
+             obj.put(KEY_TEXT, box.text)
+-            obj.put(KEY_CONFIDENCE, box.confidence.takeIf { it.isFinite() }?.coerceIn(0f, 1f)?.toDouble() ?: 1.0)
++            obj.put(KEY_CONFIDENCE, box.confidence.takeIf { it.isFinite() }?.coerceIn(0f, 1f)?.toDouble() ?: 0.0)
+             obj.put(KEY_POINTS, pointsArray)
+             root.put(obj)
+         }
+@@ -63,6 +75,7 @@
+             buildList(root.length()) {
+                 for (index in 0 until root.length()) {
+                     val obj = root.optJSONObject(index) ?: continue
++                    if (obj.isNull(KEY_TEXT)) continue
+                     val text = obj.optString(KEY_TEXT, "")
+                     if (text.isBlank()) continue
+                     val pointsArray = obj.optJSONArray(KEY_POINTS) ?: continue
+@@ -78,11 +91,12 @@
+                         }
+                     }
+                     if (points.size < 3) continue
+-                    val confidence = obj.optDouble(KEY_CONFIDENCE, 1.0).toFloat()
++                    val confidence = obj.optDouble(KEY_CONFIDENCE, 0.0).toFloat()
+                         .takeIf { it.isFinite() }
+                         ?.coerceIn(0f, 1f)
+-                        ?: 1f
+-                    add(OcrTextBox(text = text, points = points, confidence = confidence))
++                        ?: 0f
++                    val decoded = OcrTextBox(text = text, points = points, confidence = confidence)
++                    if (decoded.isValid) add(decoded)
+                 }
+             }
+         }.getOrDefault(emptyList())
+--- a/app/src/main/java/com/amresalehin/emregallery/ocr/PpOcrV5Engine.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ocr/PpOcrV5Engine.kt
+@@ -110,11 +110,14 @@
+ 
+     private fun getOrLoadDictionary(context: Context, family: PpOcrV5ModelFamily): List<String> {
+         dictionaries[family.code]?.let { return it }
+-        val dictFile = PpOcrV5ModelManager.dictFile(context, family)
+-        require(dictFile.isFile) { "PP-OCRv5 character dictionary for ${family.modelName} is not installed." }
+-        val loaded = loadDictionary(dictFile)
+-        dictionaries[family.code] = loaded
+-        return loaded
++        return synchronized(sessionLock) {
++            dictionaries[family.code]?.let { return@synchronized it }
++            val dictFile = PpOcrV5ModelManager.dictFile(context, family)
++            require(dictFile.isFile) { "PP-OCRv5 character dictionary for ${family.modelName} is not installed." }
++            val loaded = loadDictionary(dictFile)
++            dictionaries[family.code] = loaded
++            loaded
++        }
+     }
+ 
+     internal fun loadDictionary(file: File): List<String> =
+@@ -217,7 +220,14 @@
+             val orientedCrops = ArrayList<Pair<List<OcrPoint>, Bitmap>>(detectedPolygons.size)
+             try {
+                 for (polygon in detectedPolygons) {
+-                    val crop = cropPolygonRegion(bitmap, polygon) ?: continue
++                    val rawCrop = cropPolygonRegion(bitmap, polygon) ?: continue
++                    val crop = if (rawCrop.height > rawCrop.width * 1.5f) {
++                        val matrix = Matrix().apply { postRotate(90f) }
++                        Bitmap.createBitmap(rawCrop, 0, 0, rawCrop.width, rawCrop.height, matrix, true)
++                            .also { if (it !== rawCrop) rawCrop.recycle() }
++                    } else {
++                        rawCrop
++                    }
+                     val uprightCrop = if (cls != null && shouldFlip180(cls, crop)) {
+                         rotateBitmap180(crop).also { crop.recycle() }
+                     } else {
+@@ -382,6 +392,21 @@
+         var confSum = 0f
+         var charCount = 0
+ 
++        // Detect once per matrix whether rows are already softmax probabilities (all in [0, 1] with sum ~ 1)
++        // or raw unnormalized logits, so logits landing inside [0, 1] are still converted via softmax.
++        val isProbabilityMatrix = timeSteps.firstOrNull { it.isNotEmpty() }?.let { firstRow ->
++            var sum = 0f
++            var allInUnitRange = true
++            for (v in firstRow) {
++                if (!v.isFinite() || v < -1e-4f || v > 1.0001f) {
++                    allInUnitRange = false
++                    break
++                }
++                sum += v
++            }
++            allInUnitRange && sum in 0.85f..1.15f
++        } ?: false
++
+         for (step in timeSteps) {
+             if (step.isEmpty()) continue
+             var bestIdx = 0
+@@ -401,7 +426,7 @@
+                 }
+                 if (token != null) {
+                     sb.append(token)
+-                    val prob = if (bestVal in 0f..1f) bestVal else softmaxMaxProb(step, bestVal)
++                    val prob = if (isProbabilityMatrix) bestVal else softmaxMaxProb(step, bestVal)
+                     confSum += prob
+                     charCount++
+                 }
+@@ -505,10 +530,10 @@
+                 val meanScore = scoreSum / max(1, pixelCount)
+                 if (meanScore < boxThresh) continue
+ 
+-                // DBNet unclip expansion proportional to area/perimeter
++                // Standard DBNet unclip expansion proportional to area/perimeter
+                 val area = (boxW * boxH).toFloat()
+                 val perimeter = 2f * (boxW + boxH).toFloat()
+-                val distance = (area * unclipRatio / max(1f, perimeter)) * 0.5f
++                val distance = area * unclipRatio / max(1f, perimeter)
+ 
+                 val left = ((minX - distance) / mapWidth.toFloat()).coerceIn(0f, 1f)
+                 val top = ((minY - distance) / mapHeight.toFloat()).coerceIn(0f, 1f)
+@@ -618,10 +643,10 @@
+             val r = ((px shr 16) and 0xFF) / 255f
+             val g = ((px shr 8) and 0xFF) / 255f
+             val b = (px and 0xFF) / 255f
+-            // Standard PaddleOCR ONNX exports expect BGR channel order.
+-            output[i] = (b - mean[0]) / std[0]
++            // Standard PaddleOCR ONNX exports expect BGR channel order while DET_MEAN/DET_STD are RGB [R, G, B].
++            output[i] = (b - mean[2]) / std[2]
+             output[planeSize + i] = (g - mean[1]) / std[1]
+-            output[2 * planeSize + i] = (r - mean[2]) / std[2]
++            output[2 * planeSize + i] = (r - mean[0]) / std[0]
+         }
+         return output
+     }
+--- a/app/src/main/java/com/amresalehin/emregallery/ocr/PpOcrV5ModelManager.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ocr/PpOcrV5ModelManager.kt
+@@ -254,6 +254,7 @@
+                         )
+                     }.onFailure { err ->
+                         if (err is kotlinx.coroutines.CancellationException) throw err
++                        runCatching { android.util.Log.w("PpOcrV5ModelManager", "Optional CLS model download failed: ${err.message}", err) }
+                     }
+                     completedSteps++
+                 }
+@@ -529,13 +530,39 @@
+         val dictKeyRegex = Regex("""^(\s*)character_dict\s*:\s*$""")
+         val useSpaceRegex = Regex("""^\s*use_space_char\s*:\s*(true|false)\s*(?:#.*)?$""", RegexOption.IGNORE_CASE)
+ 
+-        var useSpaceChar = false
++        var hasPostProcessSection = false
++        var postProcessIndent = -1
++        var inPostProcess = false
++        var postProcessUseSpace: Boolean? = null
++        var globalUseSpace = false
+         for (line in lines) {
++            val trimmed = line.trim()
++            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
++            val indent = line.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
++            if (trimmed == "PostProcess:" || trimmed.startsWith("PostProcess:")) {
++                hasPostProcessSection = true
++                inPostProcess = true
++                postProcessIndent = indent
++                continue
++            }
++            if (inPostProcess && indent <= postProcessIndent) {
++                inPostProcess = false
++            }
+             val match = useSpaceRegex.matchEntire(line)
+             if (match != null) {
+-                useSpaceChar = match.groupValues[1].equals("true", ignoreCase = true)
++                val enabled = match.groupValues[1].equals("true", ignoreCase = true)
++                if (inPostProcess) {
++                    postProcessUseSpace = enabled
++                } else {
++                    globalUseSpace = enabled
++                }
+             }
+         }
++        val useSpaceChar = if (hasPostProcessSection) {
++            postProcessUseSpace ?: false
++        } else {
++            globalUseSpace
++        }
+ 
+         val startIndex = lines.indexOfFirst { dictKeyRegex.matches(it) }
+         if (startIndex == -1) return emptyList()
+--- a/app/src/main/java/com/amresalehin/emregallery/ocr/TesseractOcr.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ocr/TesseractOcr.kt
+@@ -523,17 +523,22 @@
+                     val candidate = TessBaseAPI()
+                     engine = candidate
+                     val initialized = candidate.init(baseDir.absolutePath, code, TessBaseAPI.OEM_LSTM_ONLY)
+-                    if (!initialized) error("Tesseract could not initialize the $code model.")
++                    if (!initialized) {
++                        runCatching { dataFile.delete() }
++                        error("Tesseract could not initialize the $code model.")
++                    }
+                     candidate.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
+                     candidate.setImage(workingBitmap)
+                     val text = candidate.getUTF8Text().orEmpty().trim()
++                    val boxes = extractTesseractLineBoxes(candidate, workingBitmap.width, workingBitmap.height)
+                     OcrLanguageResult(
+                         languageCode = code,
+                         languageName = supportedLanguages.entries.firstOrNull { it.value == code }?.key ?: code,
+                         engine = "tesseract",
+                         status = if (text.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
+                         text = text,
+-                        modelId = model.id
++                        modelId = model.id,
++                        boxes = boxes
+                     )
+                 } catch (error: Exception) {
+                     if (error is kotlinx.coroutines.CancellationException) throw error
+@@ -565,6 +570,56 @@
+             .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
+             .joinToString("\n\n") { it.text }
+ 
++    private fun extractTesseractLineBoxes(
++        api: TessBaseAPI,
++        imageWidth: Int,
++        imageHeight: Int
++    ): List<OcrTextBox> {
++        if (imageWidth <= 0 || imageHeight <= 0) return emptyList()
++        val iterator = runCatching { api.resultIterator }.getOrNull() ?: return emptyList()
++        val boxes = mutableListOf<OcrTextBox>()
++        val w = imageWidth.toFloat()
++        val h = imageHeight.toFloat()
++        try {
++            iterator.begin()
++            do {
++                val lineText = runCatching {
++                    iterator.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
++                }.getOrNull()?.trim().orEmpty()
++                if (lineText.isBlank()) continue
++                val rect = runCatching {
++                    iterator.getBoundingBox(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
++                }.getOrNull() ?: continue
++                if (rect.size < 4) continue
++                val left = (rect[0] / w).coerceIn(0f, 1f)
++                val top = (rect[1] / h).coerceIn(0f, 1f)
++                val right = (rect[2] / w).coerceIn(0f, 1f)
++                val bottom = (rect[3] / h).coerceIn(0f, 1f)
++                if (right <= left || bottom <= top) continue
++                val conf = runCatching {
++                    (iterator.confidence(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE) / 100f).coerceIn(0f, 1f)
++                }.getOrDefault(0f)
++                val box = OcrTextBox(
++                    text = lineText,
++                    points = listOf(
++                        OcrPoint(left, top),
++                        OcrPoint(right, top),
++                        OcrPoint(right, bottom),
++                        OcrPoint(left, bottom)
++                    ),
++                    confidence = conf
++                )
++                if (box.isValid) boxes.add(box)
++            } while (iterator.next(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE))
++        } catch (e: Exception) {
++            if (e is kotlinx.coroutines.CancellationException) throw e
++            runCatching { android.util.Log.w("TesseractOcr", "Box extraction failed: ${e.message}", e) }
++        } finally {
++            runCatching { iterator.delete() }
++        }
++        return boxes
++    }
++
+     private val trainedDataLock = Any()
+ 
+     private val httpClient: OkHttpClient by lazy {
+@@ -582,7 +637,7 @@
+         if (!parent.exists() && !parent.mkdirs()) {
+             error("Could not create directory for language: $code")
+         }
+-        val temporary = File(parent, "$code.traineddata.tmp_${System.currentTimeMillis()}")
++        val temporary = File.createTempFile("$code.traineddata.", ".tmp", parent)
+         try {
+             var loaded = false
+             // 1. Try model-specific asset folder (e.g. assets/tessdata_fast/$code.traineddata or assets/tessdata_best/$code.traineddata)
+--- a/app/src/main/java/com/amresalehin/emregallery/ocr/VideoOcrRecognizer.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ocr/VideoOcrRecognizer.kt
+@@ -100,8 +100,11 @@
+                 if (norm.isEmpty()) continue
+                 if (norm in seenNormalized) continue
+ 
+-                // Skip short/partial duplicates already contained in a previously captured line.
+-                if (norm.length >= 4 && keptNormalized.any { existing -> existing.contains(norm) }) {
++                // Skip partial duplicates already contained in a previously captured line
++                // (require >= 8 chars or >= 60% of the existing line so distinct short tokens are kept).
++                if (norm.length >= 4 && keptNormalized.any { existing ->
++                        existing.contains(norm) && (norm.length >= 8 || norm.length * 10 >= existing.length * 6)
++                    }) {
+                     continue
+                 }
+ 
+@@ -219,7 +222,8 @@
+             }
+         } catch (cancelled: kotlinx.coroutines.CancellationException) {
+             throw cancelled
+-        } catch (error: Exception) {
++        } catch (error: Throwable) {
++            if (error !is Exception && error !is OutOfMemoryError) throw error
+             decodeError = error.localizedMessage ?: error.message ?: "Could not decode video frames."
+             runCatching { android.util.Log.w("VideoOcrRecognizer", "Video OCR failed: ${error.message}", error) }
+         } finally {
+@@ -333,12 +337,18 @@
+             }
+             val firstError = matching.firstOrNull { it.status == OcrResultStatus.FAILED }?.errorMessage
+ 
++            val bestBoxes = matching
++                .filter { it.status == OcrResultStatus.SUCCESS && it.boxes.isNotEmpty() }
++                .maxByOrNull { it.boxes.size }
++                ?.boxes
++                .orEmpty()
++
+             when {
+                 mergedText.isNotBlank() -> slot.copy(
+                     status = OcrResultStatus.SUCCESS,
+                     text = mergedText,
+                     errorMessage = null,
+-                    boxes = emptyList()
++                    boxes = bestBoxes
+                 )
+                 hadAnyNonFailure -> slot.copy(
+                     status = OcrResultStatus.EMPTY,
+@@ -427,7 +437,11 @@
+         if (raw.config == Bitmap.Config.ARGB_8888) {
+             return raw
+         }
+-        val software = raw.copy(Bitmap.Config.ARGB_8888, false)
++        val software = try {
++            raw.copy(Bitmap.Config.ARGB_8888, false)
++        } catch (_: OutOfMemoryError) {
++            null
++        }
+         raw.recycle()
+         return software
+     }
+--- a/app/src/main/java/com/amresalehin/emregallery/ocr/vlm/DeepReadOcrEngine.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ocr/vlm/DeepReadOcrEngine.kt
+@@ -164,7 +164,7 @@
+                     threads = DEFAULT_THREADS
+                 ).trim()
+             } else {
+-                val jpegFile = File(context.cacheDir, "deep_read_${System.currentTimeMillis()}.jpg")
++                val jpegFile = File.createTempFile("deep_read_", ".jpg", context.cacheDir)
+                 tempImage = jpegFile
+                 jpegFile.outputStream().use { out ->
+                     workingBitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/OcrSettingsScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/OcrSettingsScreen.kt
+@@ -66,6 +66,8 @@
+     val isPpOcr = !isDeepRead && (currentEngine.equals(PpOcrV5Engine.ENGINE_ID, ignoreCase = true) || currentEngine.equals("ppocrv5", ignoreCase = true))
+     val isMlKit = !isDeepRead && !isPpOcr && (currentEngine.equals("google_mlkit", ignoreCase = true) || currentEngine.equals("mlkit", ignoreCase = true))
+     val activeModel = remember(currentModel) { TesseractModel.fromId(currentModel) }
++    val normalizedPpOcrPacks = remember(ppOcrScriptPacks) { PpOcrV5ScriptPack.normalizeSelection(ppOcrScriptPacks) }
++    val latestPpOcrPacks by rememberUpdatedState(normalizedPpOcrPacks)
+     val numberFormat = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
+ 
+     var cachedTextCount by remember { mutableIntStateOf(0) }
+@@ -81,6 +83,7 @@
+     var deepReadDownloadStatus by remember { mutableStateOf<String?>(null) }
+     var installingLanguageCode by remember { mutableStateOf<String?>(null) }
+     var actionMessage by remember { mutableStateOf<String?>(null) }
++    var actionMessageIsError by remember { mutableStateOf(false) }
+     var showClearCacheDialog by remember { mutableStateOf(false) }
+ 
+     fun refreshStats() {
+@@ -116,13 +119,16 @@
+     fun downloadAndInstall(code: String) {
+         if (installingLanguageCode != null) return
+         installingLanguageCode = code
++        actionMessageIsError = false
+         actionMessage = "Installing $code for ${activeModel.title}…"
+         scope.launch(Dispatchers.IO) {
+             val success = runCatching {
+                 TesseractOcr.prepareLanguages(context, listOf(code), activeModel)
+                 true
+             }.onFailure { e ->
++                if (e is kotlinx.coroutines.CancellationException) throw e
+                 withContext(Dispatchers.Main) {
++                    actionMessageIsError = true
+                     actionMessage = "Failed to download $code: ${e.message}"
+                 }
+             }.getOrDefault(false)
+@@ -130,6 +136,7 @@
+             withContext(Dispatchers.Main) {
+                 installingLanguageCode = null
+                 if (success) {
++                    actionMessageIsError = false
+                     actionMessage = "Successfully installed $code for ${activeModel.title}!"
+                     refreshStats()
+                 }
+@@ -183,9 +190,19 @@
+             // Action feedback banner if any
+             if (actionMessage != null) {
+                 item {
++                    val bannerContainerColor = if (actionMessageIsError) {
++                        MaterialTheme.colorScheme.errorContainer
++                    } else {
++                        MaterialTheme.colorScheme.secondaryContainer
++                    }
++                    val bannerContentColor = if (actionMessageIsError) {
++                        MaterialTheme.colorScheme.onErrorContainer
++                    } else {
++                        MaterialTheme.colorScheme.onSecondaryContainer
++                    }
+                     Surface(
+                         shape = RoundedCornerShape(12.dp),
+-                        color = MaterialTheme.colorScheme.secondaryContainer,
++                        color = bannerContainerColor,
+                         modifier = Modifier.fillMaxWidth()
+                     ) {
+                         Row(
+@@ -193,26 +210,29 @@
+                             verticalAlignment = Alignment.CenterVertically
+                         ) {
+                             Icon(
+-                                Icons.Default.Info,
++                                if (actionMessageIsError) Icons.Default.ErrorOutline else Icons.Default.Info,
+                                 contentDescription = null,
+-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
++                                tint = bannerContentColor,
+                                 modifier = Modifier.size(20.dp)
+                             )
+                             Spacer(Modifier.width(8.dp))
+                             Text(
+                                 actionMessage.orEmpty(),
+                                 style = MaterialTheme.typography.bodySmall,
+-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
++                                color = bannerContentColor,
+                                 modifier = Modifier.weight(1f)
+                             )
+                             IconButton(
+-                                onClick = { actionMessage = null },
++                                onClick = {
++                                    actionMessage = null
++                                    actionMessageIsError = false
++                                },
+                                 modifier = Modifier.size(28.dp)
+                             ) {
+                                 Icon(
+                                     Icons.Default.Close,
+                                     contentDescription = "Dismiss",
+-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
++                                    tint = bannerContentColor,
+                                     modifier = Modifier.size(16.dp)
+                                 )
+                             }
+@@ -323,7 +343,7 @@
+                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                             )
+                             Text(
+-                                "Installed model storage: ${"%.1f".format(ppOcrStorageBytes / (1024f * 1024f))} MB · ${ppOcrScriptPacks.size} language(s) selected",
++                                "Installed model storage: ${"%.1f".format(ppOcrStorageBytes / (1024f * 1024f))} MB · ${normalizedPpOcrPacks.size} language(s) selected",
+                                 style = MaterialTheme.typography.labelMedium,
+                                 color = MaterialTheme.colorScheme.primary
+                             )
+@@ -343,7 +363,7 @@
+                             color = MaterialTheme.colorScheme.primary
+                         )
+                         TextButton(onClick = { onTogglePpOcrScriptPack("all") }) {
+-                            Text(if (ppOcrScriptPacks.containsAll(PpOcrV5ScriptPack.ALL_CODES)) "All selected" else "Select all")
++                            Text(if (normalizedPpOcrPacks.containsAll(PpOcrV5ScriptPack.ALL_CODES)) "All selected" else "Select all")
+                         }
+                     }
+                     OutlinedTextField(
+@@ -373,7 +393,7 @@
+                     },
+                     key = { "ppocr_${it.code}" }
+                 ) { language ->
+-                    val isSelected = language.code in ppOcrScriptPacks
++                    val isSelected = language.code in normalizedPpOcrPacks
+                     val familyCode = language.modelFamily.code
+                     val isInstalled = familyCode in installedPpOcrPacks
+                     val isInstalling = installingPpOcrPack == familyCode
+@@ -381,19 +401,25 @@
+                     fun installRecognizerAndSelect() {
+                         if (installingPpOcrPack != null) return
+                         installingPpOcrPack = familyCode
++                        actionMessageIsError = false
+                         actionMessage = "Installing ${language.modelFamily.modelName}…"
+                         scope.launch(Dispatchers.IO) {
+                             val ok = runCatching {
+                                 PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(language))
+                                 true
+                             }.onFailure { err ->
+-                                withContext(Dispatchers.Main) { actionMessage = "Failed: ${err.message}" }
++                                if (err is kotlinx.coroutines.CancellationException) throw err
++                                withContext(Dispatchers.Main) {
++                                    actionMessageIsError = true
++                                    actionMessage = "Failed: ${err.message}"
++                                }
+                             }.getOrDefault(false)
+                             withContext(Dispatchers.Main) {
+                                 installingPpOcrPack = null
+                                 if (ok) {
++                                    actionMessageIsError = false
+                                     actionMessage = "Installed ${language.modelFamily.modelName}"
+-                                    if (!isSelected) onTogglePpOcrScriptPack(language.code)
++                                    if (language.code !in latestPpOcrPacks) onTogglePpOcrScriptPack(language.code)
+                                     refreshStats()
+                                 }
+                             }
+@@ -1044,6 +1070,7 @@
+                                     scope.launch(Dispatchers.IO) {
+                                         DeepReadModelManager.deleteModel(context, model)
+                                         withContext(Dispatchers.Main) {
++                                            actionMessageIsError = false
+                                             actionMessage = "Removed ${model.shortName}"
+                                             refreshStats()
+                                         }
+@@ -1067,12 +1094,17 @@
+                                             }
+                                             true
+                                         }.onFailure { err ->
+-                                            withContext(Dispatchers.Main) { actionMessage = "Download failed: ${err.message}" }
++                                            if (err is kotlinx.coroutines.CancellationException) throw err
++                                            withContext(Dispatchers.Main) {
++                                                actionMessageIsError = true
++                                                actionMessage = "Download failed: ${err.message}"
++                                            }
+                                         }.getOrDefault(false)
+                                         withContext(Dispatchers.Main) {
+                                             downloadingDeepReadModel = null
+                                             deepReadDownloadStatus = null
+                                             if (ok) {
++                                                actionMessageIsError = false
+                                                 actionMessage = "Installed ${model.shortName}"
+                                                 selectedDeepReadModel = model
+                                                 DeepReadModelManager.setSelectedModel(context, model)
+@@ -1108,6 +1140,7 @@
+                         scope.launch(Dispatchers.IO) {
+                             val deleted = TesseractOcr.clearCachedResults(context)
+                             withContext(Dispatchers.Main) {
++                                actionMessageIsError = false
+                                 actionMessage = "Cleared $deleted cached OCR text results."
+                                 showClearCacheDialog = false
+                                 refreshStats()
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/ViewerScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/ViewerScreen.kt
+@@ -477,8 +477,12 @@
+         if (!isPlayableMedia) {
+             val cachedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                 val results = com.amresalehin.emregallery.ocr.TesseractOcr.readCachedResults(context, android.net.Uri.parse(item.uri))
+-                val preferred = results.lastOrNull { it.engine == com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID && it.hasBoxes }
+-                    ?: results.lastOrNull { it.hasBoxes }
++                val preferredEngine = com.amresalehin.emregallery.ocr.OcrEngine.fromId(defaultOcrEngine).id
++                val preferred = results.filter { it.engine.equals(preferredEngine, ignoreCase = true) && it.hasBoxes }
++                    .maxByOrNull { it.boxes.size }
++                    ?: results.filter { it.engine == com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID && it.hasBoxes }
++                        .maxByOrNull { it.boxes.size }
++                    ?: results.filter { it.hasBoxes }.maxByOrNull { it.boxes.size }
+                 preferred?.boxes.orEmpty()
+             }
+             viewerTextBoxes = cachedBoxes
+@@ -492,7 +496,7 @@
+             selectedTextBoxIndices = emptySet()
+         }
+     }
+-    LaunchedEffect(item.uri, isPlayableMedia, hasCompletedEnterTransition, showDetails) {
++    LaunchedEffect(item.uri, isPlayableMedia, hasCompletedEnterTransition) {
+         if (!hasCompletedEnterTransition) return@LaunchedEffect
+         loadViewerTextBoxesForCurrentItem()
+     }
+@@ -518,10 +522,11 @@
+             isScanningTextForOverlay = true
+             coroutineScope.launch {
+                 try {
+-                    val detectedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
++                    val (detectedBoxes, fellBackToMlKit) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                         try {
+                             val uri = android.net.Uri.parse(targetUri)
+-                            val usePpOcr = defaultOcrEngine.equals(com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID, ignoreCase = true) &&
++                            val wantsPpOcr = defaultOcrEngine.equals(com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID, ignoreCase = true)
++                            val usePpOcr = wantsPpOcr &&
+                                 com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack.resolveSelection(defaultPpOcrScriptPacks)
+                                     .all { com.amresalehin.emregallery.ocr.PpOcrV5ModelManager.isPackReady(context, it) }
+                             val recognized = if (usePpOcr) {
+@@ -530,13 +535,24 @@
+                                 com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(context, uri, defaultMlKitLanguages)
+                             }
+                             com.amresalehin.emregallery.ocr.TesseractOcr.saveCachedResults(context, uri, recognized)
+-                            recognized.lastOrNull { it.hasBoxes }?.boxes.orEmpty()
++                            val bestBoxes = recognized.filter { it.hasBoxes }
++                                .maxByOrNull { it.boxes.size }
++                                ?.boxes
++                                .orEmpty()
++                            bestBoxes to (wantsPpOcr && !usePpOcr)
+                         } catch (e: Exception) {
+                             if (e is kotlinx.coroutines.CancellationException) throw e
+-                            emptyList()
++                            emptyList<com.amresalehin.emregallery.ocr.OcrTextBox>() to false
+                         }
+                     }
+                     if (latestTextItemUri == targetUri) {
++                        if (fellBackToMlKit) {
++                            android.widget.Toast.makeText(
++                                context,
++                                "PP-OCRv5 pack not downloaded; scanned with ML Kit",
++                                android.widget.Toast.LENGTH_SHORT
++                            ).show()
++                        }
+                         viewerTextBoxes = detectedBoxes
+                         if (detectedBoxes.isNotEmpty()) {
+                             selectedTextBoxIndices = emptySet()
+@@ -1215,7 +1231,61 @@
+                                     copyViewerText(ViewerTextSelectionGeometry.joinSelectedText(viewerTextBoxes, selectedTextBoxIndices))
+                                 },
+                                 onCopyAll = {
+-                                    copyViewerText(viewerTextBoxes.joinToString("\n") { it.text })
++                                    copyViewerText(
++                                        ViewerTextSelectionGeometry.joinSelectedText(
++                                            viewerTextBoxes,
++                                            viewerTextBoxes.indices.toSet()
++                                        )
++                                    )
++                                },
++                                onSelectAll = {
++                                    selectedTextBoxIndices = viewerTextBoxes.indices.toSet()
++                                },
++                                onClearSelection = {
++                                    selectedTextBoxIndices = emptySet()
++                                },
++                                onShare = {
++                                    val textToShare = if (selectedTextBoxIndices.isNotEmpty()) {
++                                        ViewerTextSelectionGeometry.joinSelectedText(viewerTextBoxes, selectedTextBoxIndices)
++                                    } else {
++                                        ViewerTextSelectionGeometry.joinSelectedText(viewerTextBoxes, viewerTextBoxes.indices.toSet())
++                                    }
++                                    if (textToShare.isNotBlank()) {
++                                        val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
++                                            type = "text/plain"
++                                            putExtra(android.content.Intent.EXTRA_TEXT, textToShare)
++                                        }
++                                        runCatching {
++                                            context.startActivity(android.content.Intent.createChooser(shareIntent, "Share recognized text"))
++                                        }
++                                    }
++                                },
++                                onTranslate = {
++                                    val textToTranslate = if (selectedTextBoxIndices.isNotEmpty()) {
++                                        ViewerTextSelectionGeometry.joinSelectedText(viewerTextBoxes, selectedTextBoxIndices)
++                                    } else {
++                                        ViewerTextSelectionGeometry.joinSelectedText(viewerTextBoxes, viewerTextBoxes.indices.toSet())
++                                    }
++                                    if (textToTranslate.isNotBlank()) {
++                                        val translateIntent = android.content.Intent(android.content.Intent.ACTION_PROCESS_TEXT).apply {
++                                            type = "text/plain"
++                                            putExtra(android.content.Intent.EXTRA_PROCESS_TEXT, textToTranslate)
++                                            putExtra(android.content.Intent.EXTRA_PROCESS_TEXT_READONLY, true)
++                                        }
++                                        val launched = runCatching {
++                                            context.startActivity(android.content.Intent.createChooser(translateIntent, "Translate text"))
++                                            true
++                                        }.getOrDefault(false)
++                                        if (!launched) {
++                                            val webUri = android.net.Uri.parse(
++                                                "https://translate.google.com/?sl=auto&tl=en&text=" +
++                                                    android.net.Uri.encode(textToTranslate)
++                                            )
++                                            runCatching {
++                                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, webUri))
++                                            }
++                                        }
++                                    }
+                                 },
+                                 onExitSelectionMode = {
+                                     isTextSelectionActive = false
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/ViewerTextSelectionOverlay.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/ViewerTextSelectionOverlay.kt
+@@ -2,6 +2,8 @@
+ 
+ import androidx.compose.foundation.BorderStroke
+ import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.horizontalScroll
++import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.gestures.awaitEachGesture
+ import androidx.compose.foundation.gestures.awaitFirstDown
+ import androidx.compose.foundation.layout.Arrangement
+@@ -16,7 +18,10 @@
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.filled.Close
+ import androidx.compose.material.icons.filled.ContentCopy
++import androidx.compose.material.icons.filled.Deselect
++import androidx.compose.material.icons.filled.Language
+ import androidx.compose.material.icons.filled.SelectAll
++import androidx.compose.material.icons.filled.Share
+ import androidx.compose.material.icons.filled.TextFields
+ import androidx.compose.material3.CircularProgressIndicator
+ import androidx.compose.material3.Icon
+@@ -44,7 +49,10 @@
+ import androidx.compose.ui.unit.dp
+ import com.amresalehin.emregallery.ocr.OcrPoint
+ import com.amresalehin.emregallery.ocr.OcrTextBox
++import kotlin.math.abs
+ import kotlin.math.hypot
++import kotlin.math.max
++import kotlin.math.min
+ 
+ /**
+  * Pixel rectangle occupied by a ContentScale.Fit image inside its host container.
+@@ -108,23 +116,30 @@
+         paddingPx: Float = 8f
+     ): Int {
+         if (rect.width <= 0f || rect.height <= 0f || boxes.isEmpty()) return -1
+-        var paddedHit = -1
++        var bestPaddedHit = -1
++        var bestPaddedDistSq = Float.POSITIVE_INFINITY
+         for (i in boxes.indices) {
+             val pts = boxes[i].points
+             if (pts.size < 3) continue
+             val mapped = pts.map { mapNormalizedPoint(it, rect) }
+             if (isPointInPolygon(x, y, mapped)) return i
+-            if (paddedHit < 0) {
+-                val minX = mapped.minOf { it.first } - paddingPx
+-                val maxX = mapped.maxOf { it.first } + paddingPx
+-                val minY = mapped.minOf { it.second } - paddingPx
+-                val maxY = mapped.maxOf { it.second } + paddingPx
+-                if (x in minX..maxX && y in minY..maxY) {
+-                    paddedHit = i
++            val minX = mapped.minOf { it.first } - paddingPx
++            val maxX = mapped.maxOf { it.first } + paddingPx
++            val minY = mapped.minOf { it.second } - paddingPx
++            val maxY = mapped.maxOf { it.second } + paddingPx
++            if (x in minX..maxX && y in minY..maxY) {
++                val cx = mapped.sumOf { it.first.toDouble() }.toFloat() / mapped.size
++                val cy = mapped.sumOf { it.second.toDouble() }.toFloat() / mapped.size
++                val dx = x - cx
++                val dy = y - cy
++                val distSq = dx * dx + dy * dy
++                if (distSq < bestPaddedDistSq) {
++                    bestPaddedDistSq = distSq
++                    bestPaddedHit = i
+                 }
+             }
+         }
+-        return paddedHit
++        return bestPaddedHit
+     }
+ 
+     internal fun isPointInPolygon(x: Float, y: Float, vertices: List<Pair<Float, Float>>): Boolean {
+@@ -133,6 +148,7 @@
+         for (i in vertices.indices) {
+             val (xi, yi) = vertices[i]
+             val (xj, yj) = vertices[j]
++            if (isPointOnSegment(x, y, xi, yi, xj, yj)) return true
+             val intersects = ((yi > y) != (yj > y)) &&
+                 (x < (xj - xi) * (y - yi) / ((yj - yi).takeIf { it != 0f } ?: 1e-6f) + xi)
+             if (intersects) inside = !inside
+@@ -141,13 +157,80 @@
+         return inside
+     }
+ 
+-    fun joinSelectedText(boxes: List<OcrTextBox>, selectedIndices: Set<Int>): String =
+-        selectedIndices
++    private fun isPointOnSegment(
++        px: Float,
++        py: Float,
++        ax: Float,
++        ay: Float,
++        bx: Float,
++        by: Float,
++        eps: Float = 1e-3f
++    ): Boolean {
++        val minX = min(ax, bx) - eps
++        val maxX = max(ax, bx) + eps
++        val minY = min(ay, by) - eps
++        val maxY = max(ay, by) + eps
++        if (px < minX || px > maxX || py < minY || py > maxY) return false
++        val dx = bx - ax
++        val dy = by - ay
++        val lenSq = dx * dx + dy * dy
++        if (lenSq <= 1e-6f) return hypot((px - ax).toDouble(), (py - ay).toDouble()) <= eps
++        val cross = abs((px - ax) * dy - (py - ay) * dx)
++        return cross <= eps * hypot(dx.toDouble(), dy.toDouble()).toFloat()
++    }
++
++    fun joinSelectedText(boxes: List<OcrTextBox>, selectedIndices: Set<Int>): String {
++        val selected = selectedIndices
+             .filter { it in boxes.indices }
+-            .sorted()
+-            .map { boxes[it].text }
+-            .filter { it.isNotBlank() }
+-            .joinToString("\n")
++            .map { boxes[it] }
++            .filter { it.text.isNotBlank() }
++        if (selected.isEmpty()) return ""
++        if (selected.size == 1) return selected.first().text
++
++        data class BoxBounds(
++            val box: OcrTextBox,
++            val minX: Float,
++            val minY: Float,
++            val maxY: Float,
++            val centerY: Float,
++            val height: Float
++        )
++        val withBounds = selected.map { box ->
++            val minX = box.points.minOfOrNull { it.x } ?: 0f
++            val minY = box.points.minOfOrNull { it.y } ?: 0f
++            val maxY = box.points.maxOfOrNull { it.y } ?: minY
++            BoxBounds(
++                box = box,
++                minX = minX,
++                minY = minY,
++                maxY = maxY,
++                centerY = (minY + maxY) * 0.5f,
++                height = (maxY - minY).coerceAtLeast(1e-4f)
++            )
++        }.sortedWith(compareBy<BoxBounds> { it.minY }.thenBy { it.minX })
++
++        // Group boxes whose vertical centers overlap on the same visual line, sort left-to-right
++        // within each line, and join same-line segments with a space and distinct lines with newline.
++        val lines = mutableListOf<MutableList<BoxBounds>>()
++        for (item in withBounds) {
++            val existingLine = lines.lastOrNull()
++            if (existingLine == null) {
++                lines.add(mutableListOf(item))
++            } else {
++                val lineCenterY = existingLine.map { it.centerY }.average().toFloat()
++                val lineHeight = existingLine.maxOf { it.height }
++                val tolerance = max(lineHeight, item.height) * 0.5f
++                if (abs(item.centerY - lineCenterY) <= tolerance) {
++                    existingLine.add(item)
++                } else {
++                    lines.add(mutableListOf(item))
++                }
++            }
++        }
++        return lines.joinToString("\n") { line ->
++            line.sortedBy { it.minX }.joinToString(" ") { it.box.text.trim() }
++        }
++    }
+ }
+ 
+ /**
+@@ -281,7 +364,11 @@
+     onCopySelected: () -> Unit,
+     onCopyAll: () -> Unit,
+     onExitSelectionMode: () -> Unit,
+-    modifier: Modifier = Modifier
++    modifier: Modifier = Modifier,
++    onSelectAll: (() -> Unit)? = null,
++    onClearSelection: (() -> Unit)? = null,
++    onShare: (() -> Unit)? = null,
++    onTranslate: (() -> Unit)? = null
+ ) {
+     Surface(
+         shape = RoundedCornerShape(22.dp),
+@@ -330,6 +417,7 @@
+             Row(
+                 modifier = Modifier
+                     .height(40.dp)
++                    .horizontalScroll(rememberScrollState())
+                     .padding(horizontal = 8.dp),
+                 verticalAlignment = Alignment.CenterVertically,
+                 horizontalArrangement = Arrangement.spacedBy(2.dp)
+@@ -354,13 +442,45 @@
+                         )
+                     }
+                 }
++                if (onSelectAll != null && boxCount > 0 && selectedCount < boxCount) {
++                    TextButton(
++                        onClick = onSelectAll,
++                        modifier = Modifier.testTag("viewer_select_all_text")
++                    ) {
++                        Icon(
++                            Icons.Default.SelectAll,
++                            contentDescription = null,
++                            tint = Color.White,
++                            modifier = Modifier.size(15.dp)
++                        )
++                        Spacer(Modifier.width(5.dp))
++                        Text(
++                            "Select All",
++                            color = Color.White,
++                            style = MaterialTheme.typography.labelMedium
++                        )
++                    }
++                }
++                if (onClearSelection != null && selectedCount > 0) {
++                    IconButton(
++                        onClick = onClearSelection,
++                        modifier = Modifier.size(32.dp).testTag("viewer_clear_text_selection")
++                    ) {
++                        Icon(
++                            Icons.Default.Deselect,
++                            contentDescription = "Clear selection",
++                            tint = Color.White,
++                            modifier = Modifier.size(16.dp)
++                        )
++                    }
++                }
+                 TextButton(
+                     onClick = onCopyAll,
+                     enabled = boxCount > 0,
+                     modifier = Modifier.testTag("viewer_copy_all_text")
+                 ) {
+                     Icon(
+-                        Icons.Default.SelectAll,
++                        Icons.Default.ContentCopy,
+                         contentDescription = null,
+                         tint = Color.White,
+                         modifier = Modifier.size(15.dp)
+@@ -372,6 +492,32 @@
+                         style = MaterialTheme.typography.labelMedium
+                     )
+                 }
++                if (onShare != null && boxCount > 0) {
++                    IconButton(
++                        onClick = onShare,
++                        modifier = Modifier.size(32.dp).testTag("viewer_share_selected_text")
++                    ) {
++                        Icon(
++                            Icons.Default.Share,
++                            contentDescription = "Share text",
++                            tint = Color.White,
++                            modifier = Modifier.size(16.dp)
++                        )
++                    }
++                }
++                if (onTranslate != null && boxCount > 0) {
++                    IconButton(
++                        onClick = onTranslate,
++                        modifier = Modifier.size(32.dp).testTag("viewer_translate_selected_text")
++                    ) {
++                        Icon(
++                            Icons.Default.Language,
++                            contentDescription = "Translate text",
++                            tint = Color.White,
++                            modifier = Modifier.size(16.dp)
++                        )
++                    }
++                }
+                 IconButton(
+                     onClick = onExitSelectionMode,
+                     modifier = Modifier.size(32.dp).testTag("viewer_exit_text_selection")
+--- a/app/src/test/java/com/amresalehin/emregallery/OcrEngineTest.kt
++++ b/app/src/test/java/com/amresalehin/emregallery/OcrEngineTest.kt
+@@ -198,4 +198,27 @@
+         assertEquals("fra", supported["French"])
+         assertEquals("deu", supported["German"])
+     }
++
++    @Test
++    fun testOcrTextBoxRejectsDegeneratePolygonsAndNullJsonText() {
++        val collinear = OcrTextBox(
++            text = "Zero area",
++            points = listOf(OcrPoint(0.1f, 0.1f), OcrPoint(0.5f, 0.1f), OcrPoint(0.9f, 0.1f))
++        )
++        assertFalse(collinear.isValid)
++        assertNull(OcrTextBoxCodec.encode(listOf(collinear)))
++
++        val nanBox = OcrTextBox(
++            text = "Valid",
++            points = listOf(OcrPoint(0f, 0f), OcrPoint(0.5f, 0f), OcrPoint(0.5f, 0.5f), OcrPoint(0f, 0.5f)),
++            confidence = Float.NaN
++        )
++        val encoded = OcrTextBoxCodec.encode(listOf(nanBox))
++        val decoded = OcrTextBoxCodec.decode(encoded)
++        assertEquals(1, decoded.size)
++        assertEquals(0f, decoded.first().confidence, 0.001f)
++
++        val nullTextJson = """[{"t":null,"c":0.9,"p":[[0.1,0.1],[0.5,0.1],[0.5,0.5],[0.1,0.5]]}]"""
++        assertTrue(OcrTextBoxCodec.decode(nullTextJson).isEmpty())
++    }
+ }
+--- a/app/src/test/java/com/amresalehin/emregallery/ocr/OcrSearchIndexTest.kt
++++ b/app/src/test/java/com/amresalehin/emregallery/ocr/OcrSearchIndexTest.kt
+@@ -100,4 +100,15 @@
+             upgraded.close()
+         }
+     }
++
++    @Test
++    fun searchHandlesReservedFtsKeywordsAndIndicCombiningMarksSafely() {
++        index.save("content://media/item/20", "Not a receipt OR invoice AND summary")
++        index.save("content://media/item/21", "কলকাতা বিলের রসিদ")
++
++        assertTrue(index.searchUris("not or and").contains("content://media/item/20"))
++        assertTrue(index.searchUris("কলকাতা").contains("content://media/item/21"))
++        val snippets = index.searchSnippets("invoice")
++        assertTrue(snippets.containsKey("content://media/item/20"))
++    }
+ }
+--- a/app/src/test/java/com/amresalehin/emregallery/ocr/PpOcrV5EngineTest.kt
++++ b/app/src/test/java/com/amresalehin/emregallery/ocr/PpOcrV5EngineTest.kt
+@@ -162,4 +162,17 @@
+         val sorted = PpOcrV5Engine.sortPolygonsReadingOrder(polygons)
+         assertEquals(48, sorted.size)
+     }
++
++    @Test
++    fun ctcGreedyDecodeAppliesSoftmaxToRawLogitsEvenInsideUnitRange() {
++        val dict = listOf("A", "B")
++        // Raw logits where max is in [0, 1] (0.5f) and other classes are near 0.4f -> softmax prob ~ 0.355, NOT 0.50!
++        val logits = arrayOf(
++            floatArrayOf(0.4f, 0.5f, 0.4f),
++            floatArrayOf(0.4f, 0.4f, 0.5f)
++        )
++        val (text, confidence) = PpOcrV5Engine.ctcGreedyDecode(logits, dict)
++        assertEquals("AB", text)
++        assertTrue("Expected softmax probability (~0.355), got $confidence", confidence in 0.30f..0.42f)
++    }
+ }
+--- a/app/src/test/java/com/amresalehin/emregallery/ocr/PpOcrV5ModelManagerTest.kt
++++ b/app/src/test/java/com/amresalehin/emregallery/ocr/PpOcrV5ModelManagerTest.kt
+@@ -187,4 +187,21 @@
+             server.shutdown()
+         }
+     }
++
++    @Test
++    fun extractDictionaryFromInferenceYamlIgnoresGlobalUseSpaceCharWhenPostProcessDisablesIt() {
++        val yaml = """
++            Global:
++              use_space_char: true
++            PostProcess:
++              name: CTCLabelDecode
++              use_space_char: false
++              character_dict:
++                - 'X'
++                - 'Y'
++        """.trimIndent()
++
++        val chars = PpOcrV5ModelManager.extractDictionaryFromInferenceYaml(yaml)
++        assertEquals(listOf("X", "Y"), chars)
++    }
+ }
+--- a/app/src/test/java/com/amresalehin/emregallery/ocr/VideoOcrRecognizerTest.kt
++++ b/app/src/test/java/com/amresalehin/emregallery/ocr/VideoOcrRecognizerTest.kt
+@@ -118,4 +118,28 @@
+         OcrIndexingSettings.setVideoOcrEnabled(context, true)
+         assertTrue(OcrIndexingSettings.isVideoOcrEnabled(context))
+     }
++
++    @Test
++    fun textMerger_keepsShortDistinctLinesAndMergeLanguageResultsRetainsBestBoxes() {
++        val merged = VideoOcrTextMerger.mergeFrameTexts(
++            listOf("Date: 2026-12-19 Invoice", "2026")
++        )
++        assertEquals("Date: 2026-12-19 Invoice\n2026", merged)
++
++        val slots = VideoOcrRecognizer.resolveExpectedSlots(
++            engine = OcrEngine.GOOGLE_ML_KIT,
++            languageCodes = listOf("latin")
++        )
++        val box = OcrTextBox(
++            text = "Hello",
++            points = listOf(OcrPoint(0.1f, 0.1f), OcrPoint(0.5f, 0.1f), OcrPoint(0.5f, 0.2f), OcrPoint(0.1f, 0.2f))
++        )
++        val result = VideoOcrRecognizer.mergeLanguageResults(
++            expectedSlots = slots,
++            perFrameResults = listOf(
++                listOf(OcrLanguageResult("latin", "Latin", "google_mlkit", OcrResultStatus.SUCCESS, text = "Hello", boxes = listOf(box)))
++            )
++        )
++        assertEquals(1, result.first().boxes.size)
++    }
+ }
+--- a/app/src/test/java/com/amresalehin/emregallery/ui/ViewerTextSelectionGeometryTest.kt
++++ b/app/src/test/java/com/amresalehin/emregallery/ui/ViewerTextSelectionGeometryTest.kt
+@@ -95,4 +95,27 @@
+         // Tap at y = 25 is strictly inside Line 2's polygon even though it also lies within Line 1's 8px padding.
+         assertEquals(1, ViewerTextSelectionGeometry.hitTestBoxIndex(50f, 25f, boxes, rect))
+     }
++
++    @Test
++    fun hitTestDetectsExactEdgeAndPicksClosestPaddedBox() {
++        val rect = FittedImageRect(left = 0f, top = 0f, width = 100f, height = 100f)
++        val boxes = listOf(
++            OcrTextBox("Top", listOf(OcrPoint(0.1f, 0.1f), OcrPoint(0.9f, 0.1f), OcrPoint(0.9f, 0.2f), OcrPoint(0.1f, 0.2f))),
++            OcrTextBox("Bottom", listOf(OcrPoint(0.1f, 0.30f), OcrPoint(0.9f, 0.30f), OcrPoint(0.9f, 0.40f), OcrPoint(0.1f, 0.40f)))
++        )
++        // Exact top edge of box 0 (y = 10f)
++        assertEquals(0, ViewerTextSelectionGeometry.hitTestBoxIndex(50f, 10f, boxes, rect))
++        // y = 27f is in both boxes' 8px padding (20+8=28, 30-8=22), closer to Bottom (centroid y=35 vs y=15) -> box 1
++        assertEquals(1, ViewerTextSelectionGeometry.hitTestBoxIndex(50f, 27f, boxes, rect))
++    }
++
++    @Test
++    fun joinSelectedTextJoinsSameLineWithSpaceAndDifferentLinesWithNewline() {
++        val boxes = listOf(
++            OcrTextBox("World", listOf(OcrPoint(0.5f, 0.1f), OcrPoint(0.9f, 0.1f), OcrPoint(0.9f, 0.2f), OcrPoint(0.5f, 0.2f))),
++            OcrTextBox("Hello", listOf(OcrPoint(0.1f, 0.1f), OcrPoint(0.4f, 0.1f), OcrPoint(0.4f, 0.2f), OcrPoint(0.1f, 0.2f))),
++            OcrTextBox("Next", listOf(OcrPoint(0.1f, 0.4f), OcrPoint(0.5f, 0.4f), OcrPoint(0.5f, 0.5f), OcrPoint(0.1f, 0.5f)))
++        )
++        assertEquals("Hello World\nNext", ViewerTextSelectionGeometry.joinSelectedText(boxes, setOf(0, 1, 2)))
++    }
+ }

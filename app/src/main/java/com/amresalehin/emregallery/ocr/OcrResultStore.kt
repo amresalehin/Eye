@@ -6,6 +6,9 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.LruCache
 import java.util.Locale
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /**
  * Durable OCR result store.
@@ -24,6 +27,7 @@ internal class OcrResultStore(
     DATABASE_VERSION
 ) {
     private val readCache = LruCache<String, List<OcrLanguageResult>>(256)
+    private val rwLock = ReentrantReadWriteLock()
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -48,6 +52,8 @@ internal class OcrResultStore(
                 error_message TEXT,
                 updated_at INTEGER NOT NULL,
                 boxes_json TEXT,
+                retry_count INTEGER NOT NULL DEFAULT 0,
+                last_failed_at INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY(media_uri, engine_id, model_id, language_code)
             )
             """.trimIndent()
@@ -64,6 +70,14 @@ internal class OcrResultStore(
                 db.execSQL("ALTER TABLE ocr_results ADD COLUMN boxes_json TEXT")
             }
         }
+        if (oldVersion < 3) {
+            if (!hasColumn(db, "ocr_results", "retry_count")) {
+                db.execSQL("ALTER TABLE ocr_results ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0")
+            }
+            if (!hasColumn(db, "ocr_results", "last_failed_at")) {
+                db.execSQL("ALTER TABLE ocr_results ADD COLUMN last_failed_at INTEGER NOT NULL DEFAULT 0")
+            }
+        }
     }
 
     private fun hasColumn(db: SQLiteDatabase, tableName: String, columnName: String): Boolean =
@@ -77,8 +91,8 @@ internal class OcrResultStore(
             false
         }
 
-    fun readForMedia(mediaUri: String): List<OcrLanguageResult> = synchronized(DATABASE_LOCK) {
-        readCache.get(mediaUri)?.let { return@synchronized it }
+    fun readForMedia(mediaUri: String): List<OcrLanguageResult> = rwLock.read {
+        readCache.get(mediaUri)?.let { return@read it }
         val results = ArrayList<OcrLanguageResult>()
         readableDatabase.rawQuery(
             """
@@ -115,15 +129,19 @@ internal class OcrResultStore(
     /** Atomically upserts only the supplied engine/model/language records. */
     fun upsert(mediaUri: String, results: List<OcrLanguageResult>) {
         if (results.isEmpty()) return
-        synchronized(DATABASE_LOCK) {
+        rwLock.write {
             val db = writableDatabase
+            var committed = false
             db.beginTransaction()
             try {
                 writeResults(db, mediaUri, results, ignoreExisting = false)
                 db.setTransactionSuccessful()
-                readCache.remove(mediaUri)
+                committed = true
             } finally {
                 db.endTransaction()
+            }
+            if (committed) {
+                readCache.remove(mediaUri)
             }
         }
         OcrSyncEvents.notifyDataChanged(mediaUri)
@@ -132,15 +150,19 @@ internal class OcrResultStore(
     /** Imports old per-image cache files without overwriting newer database records. */
     fun importIfAbsent(mediaUri: String, results: List<OcrLanguageResult>) {
         if (results.isEmpty()) return
-        synchronized(DATABASE_LOCK) {
+        rwLock.write {
             val db = writableDatabase
+            var committed = false
             db.beginTransaction()
             try {
                 writeResults(db, mediaUri, results, ignoreExisting = true)
                 db.setTransactionSuccessful()
-                readCache.remove(mediaUri)
+                committed = true
             } finally {
                 db.endTransaction()
+            }
+            if (committed) {
+                readCache.remove(mediaUri)
             }
         }
         OcrSyncEvents.notifyDataChanged(mediaUri)
@@ -155,16 +177,16 @@ internal class OcrResultStore(
         modelId: String,
         languageCodes: Collection<String>,
         mediaUris: Collection<String>? = null
-    ): Pair<Int, Set<String>> = synchronized<Pair<Int, Set<String>>>(DATABASE_LOCK) {
+    ): Pair<Int, Set<String>> = rwLock.write<Pair<Int, Set<String>>> {
         val languages = languageCodes.map(::normalize).filter { it.isNotEmpty() }.distinct()
-        if (languages.isEmpty()) return@synchronized 0 to emptySet<String>()
+        if (languages.isEmpty()) return@write 0 to emptySet<String>()
         val scopedUris = mediaUris
             ?.asSequence()
             ?.map { it.trim() }
             ?.filter { it.isNotEmpty() }
             ?.distinct()
             ?.toList()
-        if (mediaUris != null && scopedUris.isNullOrEmpty()) return@synchronized 0 to emptySet<String>()
+        if (mediaUris != null && scopedUris.isNullOrEmpty()) return@write 0 to emptySet<String>()
 
         val langPlaceholders = languages.joinToString(",") { "?" }
         val normalizedEngine = normalize(engineId)
@@ -201,21 +223,23 @@ internal class OcrResultStore(
                 }
             }
             db.setTransactionSuccessful()
-            affectedUris.forEach { readCache.remove(it) }
             totalDeleted to affectedUris
         } finally {
             db.endTransaction()
+        }.also { (_, affected) ->
+            affected.forEach { readCache.remove(it) }
         }
     }.also { (deleted, _) ->
         if (deleted > 0) OcrSyncEvents.notifyBulkDataChanged()
     }
 
     /** Removes all OCR result records for the given deleted media URIs. */
-    fun deleteBatch(uris: Collection<String>): Int = synchronized(DATABASE_LOCK) {
+    fun deleteBatch(uris: Collection<String>): Int = rwLock.write {
         val distinct = uris.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
-        if (distinct.isEmpty()) return@synchronized 0
+        if (distinct.isEmpty()) return@write 0
         val db = writableDatabase
         var totalDeleted = 0
+        var committed = false
         db.beginTransaction()
         try {
             distinct.chunked(500).forEach { chunk ->
@@ -223,9 +247,12 @@ internal class OcrResultStore(
                 totalDeleted += db.delete("ocr_results", "media_uri IN ($placeholders)", chunk.toTypedArray())
             }
             db.setTransactionSuccessful()
-            distinct.forEach { readCache.remove(it) }
+            committed = true
         } finally {
             db.endTransaction()
+        }
+        if (committed) {
+            distinct.forEach { readCache.remove(it) }
         }
         totalDeleted
     }.also { deleted ->
@@ -233,8 +260,9 @@ internal class OcrResultStore(
     }
 
     /** Removes every OCR result record. Legacy cache files are handled by the caller. */
-    fun clearAll(): Int = synchronized(DATABASE_LOCK) {
+    fun clearAll(): Int = rwLock.write {
         val db = writableDatabase
+        var committed = false
         db.beginTransaction()
         try {
             val mediaCount = db.rawQuery(
@@ -243,16 +271,18 @@ internal class OcrResultStore(
             ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
             db.delete("ocr_results", null, null)
             db.setTransactionSuccessful()
-            readCache.evictAll()
+            committed = true
             mediaCount
         } finally {
             db.endTransaction()
+        }.also {
+            if (committed) readCache.evictAll()
         }
     }.also {
         OcrSyncEvents.notifyBulkDataChanged()
     }
 
-    fun cachedMediaCount(): Int = synchronized(DATABASE_LOCK) {
+    fun cachedMediaCount(): Int = rwLock.read {
         readableDatabase.rawQuery(
             "SELECT COUNT(DISTINCT media_uri) FROM ocr_results",
             null
@@ -261,9 +291,9 @@ internal class OcrResultStore(
 
     /** Media that already have SUCCESS/EMPTY results for every requested language of one engine/model. */
     fun mediaUrisForSelection(engineId: String, modelId: String, languageCodes: Collection<String>): Set<String> =
-        synchronized(DATABASE_LOCK) {
+        rwLock.read {
             val codes = languageCodes.map(::normalize).filter { it.isNotEmpty() }.distinct()
-            if (codes.isEmpty()) return@synchronized emptySet()
+            if (codes.isEmpty()) return@read emptySet()
             val placeholders = codes.joinToString(",") { "?" }
             val args = arrayOf(normalize(engineId), normalize(modelId), *codes.toTypedArray())
             val uris = HashSet<String>()
@@ -278,9 +308,9 @@ internal class OcrResultStore(
 
     /** Media that have at least one FAILED result for the requested engine/model/languages. */
     fun failedMediaUrisForSelection(engineId: String, modelId: String, languageCodes: Collection<String>): Set<String> =
-        synchronized(DATABASE_LOCK) {
+        rwLock.read {
             val codes = languageCodes.map(::normalize).filter { it.isNotEmpty() }.distinct()
-            if (codes.isEmpty()) return@synchronized emptySet()
+            if (codes.isEmpty()) return@read emptySet()
             val placeholders = codes.joinToString(",") { "?" }
             val args = arrayOf(normalize(engineId), normalize(modelId), *codes.toTypedArray())
             val uris = HashSet<String>()
@@ -292,8 +322,42 @@ internal class OcrResultStore(
             uris
         }
 
+    /**
+     * Media URIs whose FAILED records have hit [maxRetries] or are still within [cooldownMillis]
+     * of their last failure, so background workers skip terminally unreadable files instead of
+     * burning CPU/battery retrying them every run.
+     */
+    fun skippedFailedMediaUrisForSelection(
+        engineId: String,
+        modelId: String,
+        languageCodes: Collection<String>,
+        maxRetries: Int = DEFAULT_MAX_RETRIES,
+        cooldownMillis: Long = DEFAULT_RETRY_COOLDOWN_MS,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Set<String> = rwLock.read {
+        val codes = languageCodes.map(::normalize).filter { it.isNotEmpty() }.distinct()
+        if (codes.isEmpty()) return@read emptySet()
+        val placeholders = codes.joinToString(",") { "?" }
+        val cutoffMillis = (nowMillis - cooldownMillis).coerceAtLeast(0L)
+        val args = arrayOf(
+            normalize(engineId),
+            normalize(modelId),
+            *codes.toTypedArray(),
+            maxRetries.toString(),
+            cutoffMillis.toString()
+        )
+        val uris = HashSet<String>()
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT media_uri FROM ocr_results WHERE engine_id = ? AND model_id = ? " +
+                "AND language_code IN ($placeholders) AND status = 'FAILED' " +
+                "AND (retry_count >= ? OR last_failed_at > ?)",
+            args
+        ).use { c -> while (c.moveToNext()) uris.add(c.getString(0)) }
+        uris
+    }
+
     /** Bulk set of media URIs that have at least one non-blank SUCCESS OCR text result. */
-    fun mediaUrisWithText(): Set<String> = synchronized(DATABASE_LOCK) {
+    fun mediaUrisWithText(): Set<String> = rwLock.read {
         val uris = HashSet<String>()
         readableDatabase.rawQuery(
             "SELECT DISTINCT media_uri FROM ocr_results WHERE status = 'SUCCESS' AND TRIM(recognized_text) != ''",
@@ -306,7 +370,7 @@ internal class OcrResultStore(
         uris
     }
 
-    fun cachedMediaUris(): Set<String> = synchronized(DATABASE_LOCK) {
+    fun cachedMediaUris(): Set<String> = rwLock.read {
         val uris = HashSet<String>()
         readableDatabase.rawQuery(
             "SELECT DISTINCT media_uri FROM ocr_results",
@@ -330,14 +394,28 @@ internal class OcrResultStore(
         } else {
             SQLiteDatabase.CONFLICT_REPLACE
         }
-        val baseTimestamp = System.currentTimeMillis() * 1000L
+        val nowMillis = System.currentTimeMillis()
+        val baseTimestamp = nowMillis * 1000L
         results.forEachIndexed { index, result ->
+            val normEngine = normalize(result.engine)
+            val normModel = normalize(result.modelId)
+            val normLang = normalize(result.languageCode)
+            val prevRetryCount = if (result.status == OcrResultStatus.FAILED && !ignoreExisting) {
+                db.rawQuery(
+                    "SELECT retry_count FROM ocr_results WHERE media_uri = ? AND engine_id = ? AND model_id = ? AND language_code = ?",
+                    arrayOf(mediaUri, normEngine, normModel, normLang)
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getInt(0) else 0
+                }
+            } else {
+                0
+            }
             val encodedBoxes = OcrTextBoxCodec.encode(result.boxes)
             val values = ContentValues().apply {
                 put("media_uri", mediaUri)
-                put("engine_id", normalize(result.engine))
-                put("model_id", normalize(result.modelId))
-                put("language_code", normalize(result.languageCode))
+                put("engine_id", normEngine)
+                put("model_id", normModel)
+                put("language_code", normLang)
                 put("language_name", result.languageName)
                 put("status", result.status.name)
                 put("recognized_text", result.text)
@@ -346,6 +424,13 @@ internal class OcrResultStore(
                 put("updated_at", baseTimestamp + index)
                 if (encodedBoxes == null) putNull("boxes_json")
                 else put("boxes_json", encodedBoxes)
+                if (result.status == OcrResultStatus.FAILED) {
+                    put("retry_count", prevRetryCount + 1)
+                    put("last_failed_at", nowMillis)
+                } else {
+                    put("retry_count", 0)
+                    put("last_failed_at", 0L)
+                }
             }
             db.insertWithOnConflict("ocr_results", null, values, conflict)
         }
@@ -355,7 +440,9 @@ internal class OcrResultStore(
 
     companion object {
         private const val DATABASE_NAME = "ocr_results.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
+        const val DEFAULT_MAX_RETRIES = 3
+        const val DEFAULT_RETRY_COOLDOWN_MS = 6L * 60L * 60L * 1000L
         private val DATABASE_LOCK = Any()
 
         @Volatile

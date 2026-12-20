@@ -75,8 +75,9 @@ object MlKitOcr {
             } else {
                 InputImage.fromFilePath(context, uri)
             }
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
             if (error is kotlinx.coroutines.CancellationException) throw error
+            if (error !is Exception && error !is OutOfMemoryError) throw error
             val message = error.localizedMessage ?: error.message ?: "Could not decode image."
             return selectedLanguages.map { lang -> OcrLanguageResult(
                 languageCode = lang.code,

@@ -100,8 +100,11 @@ object VideoOcrTextMerger {
                 if (norm.isEmpty()) continue
                 if (norm in seenNormalized) continue
 
-                // Skip short/partial duplicates already contained in a previously captured line.
-                if (norm.length >= 4 && keptNormalized.any { existing -> existing.contains(norm) }) {
+                // Skip partial duplicates already contained in a previously captured line
+                // (require >= 8 chars or >= 60% of the existing line so distinct short tokens are kept).
+                if (norm.length >= 4 && keptNormalized.any { existing ->
+                        existing.contains(norm) && (norm.length >= 8 || norm.length * 10 >= existing.length * 6)
+                    }) {
                     continue
                 }
 
@@ -219,7 +222,8 @@ object VideoOcrRecognizer {
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
+            if (error !is Exception && error !is OutOfMemoryError) throw error
             decodeError = error.localizedMessage ?: error.message ?: "Could not decode video frames."
             runCatching { android.util.Log.w("VideoOcrRecognizer", "Video OCR failed: ${error.message}", error) }
         } finally {
@@ -333,12 +337,18 @@ object VideoOcrRecognizer {
             }
             val firstError = matching.firstOrNull { it.status == OcrResultStatus.FAILED }?.errorMessage
 
+            val bestBoxes = matching
+                .filter { it.status == OcrResultStatus.SUCCESS && it.boxes.isNotEmpty() }
+                .maxByOrNull { it.boxes.size }
+                ?.boxes
+                .orEmpty()
+
             when {
                 mergedText.isNotBlank() -> slot.copy(
                     status = OcrResultStatus.SUCCESS,
                     text = mergedText,
                     errorMessage = null,
-                    boxes = emptyList()
+                    boxes = bestBoxes
                 )
                 hadAnyNonFailure -> slot.copy(
                     status = OcrResultStatus.EMPTY,
@@ -427,7 +437,11 @@ object VideoOcrRecognizer {
         if (raw.config == Bitmap.Config.ARGB_8888) {
             return raw
         }
-        val software = raw.copy(Bitmap.Config.ARGB_8888, false)
+        val software = try {
+            raw.copy(Bitmap.Config.ARGB_8888, false)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
         raw.recycle()
         return software
     }

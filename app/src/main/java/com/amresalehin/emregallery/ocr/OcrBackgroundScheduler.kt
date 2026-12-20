@@ -14,8 +14,8 @@ import java.util.concurrent.TimeUnit
 /**
  * Schedules or cancels automatic Tier-1 background OCR indexing via [WorkManager].
  *
- * Requests use WorkManager's default constraints and are not gated by device charging,
- * idle state, or battery level.
+ * Requests use WorkManager's battery-not-low constraint ([androidx.work.Constraints.Builder.setRequiresBatteryNotLow])
+ * and are not gated by device charging or idle state.
  */
 object OcrBackgroundScheduler {
 

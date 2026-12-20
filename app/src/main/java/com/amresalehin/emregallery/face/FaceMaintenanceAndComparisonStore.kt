@@ -59,12 +59,12 @@ internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterS
         var deleted = 0
         db.beginTransaction()
         try {
-            val affectedClusters = LinkedHashMap<String, Pair<String, String>>()
+            val affectedClusters = LinkedHashSet<AffectedClusterKey>()
             val removedFaceIds = mutableListOf<String>()
             if (keptIndices.isEmpty()) {
                 val whereClause = "media_uri=? AND engine_id=?"
                 val args = arrayOf(mediaUri, engineId)
-                affectedClusters.putAll(store.dbHelpers.collectAffectedClustersForQuery(db, "$whereClause AND cluster_id IS NOT NULL", args))
+                affectedClusters.addAll(store.dbHelpers.collectAffectedClustersForQuery(db, "$whereClause AND cluster_id IS NOT NULL", args))
                 db.rawQuery("SELECT face_id FROM faces WHERE $whereClause AND face_id IS NOT NULL", args).use { c ->
                     while (c.moveToNext()) c.getString(0)?.let { removedFaceIds += it }
                 }
@@ -89,7 +89,7 @@ internal class FaceMaintenanceAndComparisonStore(private val store: FaceClusterS
                     val placeholders = chunk.joinToString(",") { "?" }
                     val whereClause = "media_uri=? AND engine_id=? AND face_index IN ($placeholders)"
                     val args = arrayOf(mediaUri, engineId) + chunk.map { it.toString() }.toTypedArray()
-                    affectedClusters.putAll(store.dbHelpers.collectAffectedClustersForQuery(db, "$whereClause AND cluster_id IS NOT NULL", args))
+                    affectedClusters.addAll(store.dbHelpers.collectAffectedClustersForQuery(db, "$whereClause AND cluster_id IS NOT NULL", args))
                     db.rawQuery("SELECT face_id FROM faces WHERE $whereClause AND face_id IS NOT NULL", args).use { c ->
                         while (c.moveToNext()) c.getString(0)?.let { removedFaceIds += it }
                     }

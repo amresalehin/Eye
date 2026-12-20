@@ -405,7 +405,7 @@ object IntelligenceBackupManager {
                     if (!BackupDatabaseRewriter.validateSqliteFile(stagedDb)) {
                         throw InvalidBackupArchiveException("Database '$dbName' failed integrity verification.")
                     }
-                    if (remapResult.uriMap.isNotEmpty() || dbName == "emre_ai_metadata.db") {
+                    if (remapResult.uriMap.isNotEmpty() || dbName == "emre_ai_metadata.db" || dbName == "ocr_search.db") {
                         BackupDatabaseRewriter.rewriteStagedDatabase(stagedDb, dbName, remapResult.uriMap)
                     }
                     val finalStagedDb = if (restoreMode == RestoreMode.MERGE) {
@@ -442,13 +442,11 @@ object IntelligenceBackupManager {
                 // the user's databases in a half-restored state.
                 val collectionsRestored = withContext(NonCancellable) {
                     onProgress(BackupProgress("Applying restored databases…", 0.84f))
-                    runCatching { com.amresalehin.emregallery.IndexingForegroundService.cancel(appCtx) }
+                    runCatching { com.amresalehin.emregallery.IndexingForegroundService.cancelAndAwaitIdle(appCtx) }
                     val quiesceDeadline = System.currentTimeMillis() + 5_000L
                     while (System.currentTimeMillis() < quiesceDeadline) {
                         val faceBusy = com.amresalehin.emregallery.face.FaceProcessingCoordinator.isBusy()
-                        val serviceRunning = com.amresalehin.emregallery.IndexingForegroundService.faceState.value.running ||
-                            com.amresalehin.emregallery.IndexingForegroundService.ocrState.value.running ||
-                            com.amresalehin.emregallery.IndexingForegroundService.aiState.value.running
+                        val serviceRunning = com.amresalehin.emregallery.IndexingForegroundService.taskStates.value.values.any { it.running }
                         if (!faceBusy && !serviceRunning) break
                         delay(100L)
                     }
@@ -473,6 +471,9 @@ object IntelligenceBackupManager {
                     cachedLocalSummary = null
                     runCatching { com.amresalehin.emregallery.ui.IndexingStatusCountsCache.clear(appCtx) }
                     runCatching { com.amresalehin.emregallery.ui.ConstellationOverviewSnapshotCache.clear(appCtx) }
+                    if (BackupCategory.SEMANTIC in effectiveCategories) {
+                        runCatching { com.amresalehin.emregallery.semantic.EmbeddingGraphCacheStore.getInstance(appCtx).clearAll() }
+                    }
                     runCatching { com.amresalehin.emregallery.ui.ConstellationViewModel.clearCachedState() }
                     runCatching { com.amresalehin.emregallery.data.SearchEngine.clearDiscoveryCache() }
                     runCatching { com.amresalehin.emregallery.ui.PhotoMapBackgroundIndexer.resetForRestore() }

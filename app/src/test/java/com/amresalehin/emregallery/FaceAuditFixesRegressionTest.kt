@@ -116,19 +116,21 @@ class FaceAuditFixesRegressionTest {
     fun peopleSortingAndGrouping_foldsDiacriticsAndHandlesEmptyReadyCatalog() {
         val emile = PersonSummary(
             id = "p1",
-            name = "Émile",
+            displayName = "Émile",
             faceCount = 3,
-            sampleUri = "content://media/1"
+            sampleUri = "content://media/1",
+            isNamed = true
         )
         assertEquals("E", peopleInitialKey(emile))
 
         val unnamed = PersonSummary(
             id = "p2",
-            name = "",
+            displayName = "",
             faceCount = 2,
-            sampleUri = "content://media/2"
+            sampleUri = "content://media/2",
+            isNamed = false
         )
-        val index = mapOf("p2" to PersonMediaIndex(mediaUris = setOf("content://media/2")))
+        val index = mapOf("p2" to PersonMediaIndex(faceCount = 2, mediaUris = setOf("content://media/2")))
         val visible = resolveVisiblePeopleSummaries(
             allPeople = listOf(unnamed),
             personMediaIndex = index,

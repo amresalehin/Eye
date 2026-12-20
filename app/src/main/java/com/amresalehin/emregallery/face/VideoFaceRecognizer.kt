@@ -7,7 +7,6 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ensureActive
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -503,7 +502,7 @@ object VideoFaceRecognizer {
             val timestampsUs = VideoFrameSamplingPolicy.sampleTimestampsMicros(metaDuration)
 
             for (tsUs in timestampsUs) {
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (Thread.currentThread().isInterrupted) throw CancellationException("Video face sampling cancelled")
                 val frame: Bitmap = extractScaledFrame(retriever, tsUs) ?: continue
                 try {
                     val detections = engine.embedBitmap(frame)

@@ -101,7 +101,7 @@ internal object BackupDatabaseRewriter {
     fun rewriteStagedDatabase(dbFile: File, dbName: String, uriMap: Map<String, String>) {
         if (!dbFile.isFile || dbFile.length() == 0L) return
         val specs = dbUriSpecs[dbName] ?: return
-        if (uriMap.isEmpty() && dbName != "emre_ai_metadata.db") return
+        if (uriMap.isEmpty() && dbName != "emre_ai_metadata.db" && dbName != "ocr_search.db") return
 
         SQLiteDatabase.openDatabase(
             dbFile.absolutePath,
@@ -129,12 +129,14 @@ internal object BackupDatabaseRewriter {
                         remapCorrectionHistoryPayloads(db, uriMap)
                     }
 
-                    if (dbName == "ocr_search.db") {
-                        rebuildOcrSearchFts(db)
-                    } else if (dbName == "emre_metadata.db") {
+                    if (dbName == "emre_metadata.db") {
                         rebuildUnifiedMetadataFts(db)
                     }
 
+                }
+
+                if (dbName == "ocr_search.db" && (uriMap.isNotEmpty() || isOcrSearchFtsOutOfSync(db))) {
+                    rebuildOcrSearchFts(db)
                 }
 
                 if (dbName == "emre_ai_metadata.db" && (uriMap.isNotEmpty() || isAiSearchFtsOutOfSync(db))) {
@@ -279,6 +281,21 @@ internal object BackupDatabaseRewriter {
                 targetDb.execSQL("PRAGMA foreign_keys = OFF")
                 targetDb.beginTransaction()
                 try {
+                    if (dbName == "emre_media_knowledge.db" &&
+                        sourceTables.containsKey("media_knowledge_docs") &&
+                        targetTables.containsKey("media_knowledge_docs")
+                    ) {
+                        // Track which (media_uri, model_id) already exist locally so we never mix
+                        // chunk rows from a backup document version into a newer local document.
+                        targetDb.execSQL(
+                            "CREATE TEMP TABLE IF NOT EXISTS _local_kb_keys (media_uri TEXT NOT NULL, model_id TEXT NOT NULL, PRIMARY KEY (media_uri, model_id))"
+                        )
+                        targetDb.execSQL("DELETE FROM _local_kb_keys")
+                        targetDb.execSQL(
+                            "INSERT OR IGNORE INTO _local_kb_keys (media_uri, model_id) SELECT media_uri, model_id FROM main.media_knowledge_docs"
+                        )
+                    }
+
                     for ((tableName, sourceSql) in sourceTables) {
                         if (shouldSkipMergeTable(tableName, virtualTables)) continue
                         val quotedTable = quoteIdentifier(tableName)
@@ -307,8 +324,41 @@ internal object BackupDatabaseRewriter {
                                      )""".trimIndent()
                             )
                         }
+                        if (dbName == "emre_media_knowledge.db" && tableName == "media_knowledge_chunks") {
+                            val qualifiedSelect = sharedCols.joinToString(", ") { "s.${quoteIdentifier(it)}" }
+                            targetDb.execSQL(
+                                "INSERT OR IGNORE INTO main.$quotedTable ($colList) " +
+                                    "SELECT $qualifiedSelect FROM backup_src.$quotedTable s " +
+                                    "WHERE NOT EXISTS (" +
+                                    "SELECT 1 FROM _local_kb_keys k WHERE k.media_uri = s.media_uri AND k.model_id = s.model_id" +
+                                    ")"
+                            )
+                        } else {
+                            targetDb.execSQL(
+                                "INSERT OR IGNORE INTO main.$quotedTable ($colList) SELECT $colList FROM backup_src.$quotedTable"
+                            )
+                        }
+                    }
+
+                    if (dbName == "emre_semantic_embeddings.db" &&
+                        targetTables.containsKey("semantic_embeddings") &&
+                        targetTables.containsKey("semantic_failed")
+                    ) {
                         targetDb.execSQL(
-                            "INSERT OR IGNORE INTO main.$quotedTable ($colList) SELECT $colList FROM backup_src.$quotedTable"
+                            "DELETE FROM main.semantic_failed WHERE EXISTS (" +
+                                "SELECT 1 FROM main.semantic_embeddings e " +
+                                "WHERE e.media_uri = main.semantic_failed.media_uri AND e.model_id = main.semantic_failed.model_id" +
+                                ")"
+                        )
+                    } else if (dbName == "emre_media_knowledge.db" &&
+                        targetTables.containsKey("media_knowledge_docs") &&
+                        targetTables.containsKey("media_knowledge_failed")
+                    ) {
+                        targetDb.execSQL(
+                            "DELETE FROM main.media_knowledge_failed WHERE EXISTS (" +
+                                "SELECT 1 FROM main.media_knowledge_docs d " +
+                                "WHERE d.media_uri = main.media_knowledge_failed.media_uri AND d.model_id = main.media_knowledge_failed.model_id" +
+                                ")"
                         )
                     }
 
@@ -508,19 +558,34 @@ internal object BackupDatabaseRewriter {
         }
     }
 
+    private fun isOcrSearchFtsOutOfSync(db: SQLiteDatabase): Boolean {
+        if (!tableExists(db, "ocr_search_documents") || !tableExists(db, "ocr_search_fts")) return false
+        val docCount = runCatching {
+            db.rawQuery(
+                "SELECT COUNT(*) FROM ocr_search_documents WHERE TRIM(text) != ''",
+                null
+            ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        }.getOrDefault(0)
+        val ftsCount = runCatching {
+            db.rawQuery("SELECT COUNT(*) FROM ocr_search_fts", null)
+                .use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        }.getOrDefault(0)
+        return docCount != ftsCount
+    }
+
     private fun rebuildOcrSearchFts(db: SQLiteDatabase) {
         if (!tableExists(db, "ocr_search_documents") || !tableExists(db, "ocr_search_fts")) return
-        runCatching {
-            db.delete("ocr_search_fts", null, null)
-            db.rawQuery("SELECT rowid, uri, text FROM ocr_search_documents", null).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val values = ContentValues().apply {
-                        put("rowid", cursor.getLong(0))
-                        put("uri", cursor.getString(1))
-                        put("text", cursor.getString(2))
-                    }
-                    db.insert("ocr_search_fts", null, values)
+        db.delete("ocr_search_fts", null, null)
+        db.rawQuery("SELECT rowid, uri, text FROM ocr_search_documents", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val text = cursor.getString(2).orEmpty()
+                if (text.isBlank()) continue
+                val values = ContentValues().apply {
+                    put("rowid", cursor.getLong(0))
+                    put("uri", cursor.getString(1))
+                    put("text", text)
                 }
+                db.insertOrThrow("ocr_search_fts", null, values)
             }
         }
     }

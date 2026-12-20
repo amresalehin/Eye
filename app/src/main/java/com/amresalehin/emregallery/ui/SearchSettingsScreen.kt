@@ -92,7 +92,7 @@ fun SearchSettingsScreen(
             item {
                 SearchSettingsSectionHeader(title = "Search Sources")
                 Spacer(Modifier.height(8.dp))
-                SearchSourcePillsGrid(
+                SearchSourceTilesGrid(
                     settings = settings,
                     onUpdate = ::updateSettings
                 )
@@ -256,7 +256,7 @@ fun SearchSettingsSheetSection(
             color = MaterialTheme.colorScheme.onSurface
         )
 
-        SearchSourcePillsGrid(
+        SearchSourceTilesGrid(
             settings = settings,
             onUpdate = ::updateSettings
         )
@@ -327,134 +327,182 @@ fun SearchSettingsSheetSection(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+private data class SearchSourceOption(
+    val label: String,
+    val icon: ImageVector,
+    val selected: Boolean,
+    val testTag: String,
+    val onClick: () -> Unit
+)
+
 @Composable
-private fun SearchSourcePillsGrid(
+private fun SearchSourceTilesGrid(
     settings: SearchSettings,
     onUpdate: ((SearchSettings) -> SearchSettings) -> Unit
 ) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        SearchSourcePill(
+    val options = listOf(
+        SearchSourceOption(
             label = "Filename",
             icon = Icons.Outlined.Folder,
             selected = settings.includeFilenameAndFolder,
             testTag = "search_source_filename",
             onClick = { onUpdate { it.copy(includeFilenameAndFolder = !it.includeFilenameAndFolder) } }
-        )
-        SearchSourcePill(
+        ),
+        SearchSourceOption(
             label = "OCR Text",
             icon = Icons.Filled.Description,
             selected = settings.includeOcrText,
             testTag = "search_source_ocr",
             onClick = { onUpdate { it.copy(includeOcrText = !it.includeOcrText) } }
-        )
-        SearchSourcePill(
+        ),
+        SearchSourceOption(
             label = "AI Metadata",
             icon = Icons.Outlined.AutoAwesome,
             selected = settings.includeAiMetadata,
             testTag = "search_source_ai",
             onClick = { onUpdate { it.copy(includeAiMetadata = !it.includeAiMetadata) } }
-        )
-        SearchSourcePill(
+        ),
+        SearchSourceOption(
             label = "Visual Semantic",
             icon = Icons.Filled.Image,
             selected = settings.includeVisualSemantic,
             testTag = "search_source_semantic",
             onClick = { onUpdate { it.copy(includeVisualSemantic = !it.includeVisualSemantic) } }
-        )
-        SearchSourcePill(
+        ),
+        SearchSourceOption(
             label = "Knowledge",
             icon = Icons.Filled.Layers,
             selected = settings.includeKnowledgeSemantic,
             testTag = "search_source_knowledge",
             onClick = { onUpdate { it.copy(includeKnowledgeSemantic = !it.includeKnowledgeSemantic) } }
-        )
-        SearchSourcePill(
+        ),
+        SearchSourceOption(
             label = "People",
             icon = Icons.Outlined.Person,
             selected = settings.includePeopleAndFaces,
             testTag = "search_source_people",
             onClick = { onUpdate { it.copy(includePeopleAndFaces = !it.includePeopleAndFaces) } }
-        )
-        SearchSourcePill(
+        ),
+        SearchSourceOption(
             label = "Places",
             icon = Icons.Outlined.LocationOn,
             selected = settings.includePlaces,
             testTag = "search_source_places",
             onClick = { onUpdate { it.copy(includePlaces = !it.includePlaces) } }
-        )
-        SearchSourcePill(
+        ),
+        SearchSourceOption(
             label = "Notes",
             icon = Icons.Filled.Notes,
             selected = settings.includeNotes,
             testTag = "search_source_notes",
             onClick = { onUpdate { it.copy(includeNotes = !it.includeNotes) } }
-        )
-        SearchSourcePill(
+        ),
+        SearchSourceOption(
             label = "Colors",
             icon = Icons.Filled.Palette,
             selected = settings.includeColors,
             testTag = "search_source_colors",
             onClick = { onUpdate { it.copy(includeColors = !it.includeColors) } }
-        )
-        SearchSourcePill(
+        ),
+        SearchSourceOption(
             label = "Albums & Tags",
             icon = Icons.Filled.LocalOffer,
             selected = settings.includeAlbumsAndTags,
             testTag = "search_source_albums_tags",
             onClick = { onUpdate { it.copy(includeAlbumsAndTags = !it.includeAlbumsAndTags) } }
         )
+    )
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        options.chunked(3).forEach { rowOptions ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rowOptions.forEach { option ->
+                    SearchSourceTile(
+                        label = option.label,
+                        icon = option.icon,
+                        selected = option.selected,
+                        testTag = option.testTag,
+                        modifier = Modifier.weight(1f),
+                        onClick = option.onClick
+                    )
+                }
+                repeat(3 - rowOptions.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun SearchSourcePill(
+private fun SearchSourceTile(
     label: String,
     icon: ImageVector,
     selected: Boolean,
     testTag: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val container = if (selected) {
-        MaterialTheme.colorScheme.inverseSurface
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
-    }
-    val content = if (selected) {
-        MaterialTheme.colorScheme.inverseOnSurface
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
     Surface(
         onClick = onClick,
-        shape = CircleShape,
-        color = container,
-        contentColor = content,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.testTag(testTag)
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = if (selected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
+        } else {
+            null
+        },
+        modifier = modifier
+            .height(64.dp)
+            .testTag(testTag)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = content,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(21.dp)
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = content,
-                maxLines = 1
-            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = label,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+                if (selected) {
+                    Spacer(Modifier.width(3.dp))
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = "Enabled",
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
         }
     }
 }

@@ -419,44 +419,23 @@ private fun SearchSourcePill(
     testTag: String,
     onClick: () -> Unit
 ) {
-    val container = if (selected) {
-        MaterialTheme.colorScheme.inverseSurface
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
-    }
-    val content = if (selected) {
-        MaterialTheme.colorScheme.inverseOnSurface
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = container,
-        contentColor = content,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = content,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = content,
-                maxLines = 1
-            )
-        }
-    }
+    // Use the exact same pill component and selected/unselected treatment as
+    // the Search results filter row. This is shared by the View Options sheet
+    // and the dedicated Search settings screen.
+    SearchFilterPill(
+        label = label,
+        isSelected = selected,
+        onToggle = onClick,
+        icon = icon,
+        contentDescription = label,
+        showLabel = true,
+        testTag = testTag,
+        textColor = searchPrimaryTextColor(isDark = false),
+        secondaryText = searchSecondaryTextColor(isDark = false),
+        cardSurface = searchCardSurfaceColor(isDark = false),
+        selectedSurface = searchSelectedSurfaceColor(isDark = false),
+        dividerCol = searchDividerColor(isDark = false)
+    )
 }
 
 @Composable

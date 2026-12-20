@@ -122,7 +122,7 @@ object KnowledgeFileWatcher {
                 } else if (target.isFile) {
                     val ctx = appContext
                     val resolvedIsVault = if (ctx != null) {
-                        val vaultPath = KnowledgeVaultManager.getVaultDirectory(ctx).absolutePath
+                        val vaultPath = KnowledgeVaultManager.resolveVaultRoot(ctx).absolutePath
                         UnifiedKnowledgeIndexer.isPathInsideRoot(target.absolutePath, vaultPath)
                     } else {
                         isVault

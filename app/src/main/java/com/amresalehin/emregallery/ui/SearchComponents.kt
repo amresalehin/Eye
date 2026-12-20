@@ -79,8 +79,8 @@ fun searchDividerColor(@Suppress("UNUSED_PARAMETER") isDark: Boolean): Color =
 
 /**
  * Compact, single-row rounded capsule search bar.
- * Contains: Back button inside leading edge, Search icon, text input with visible caret,
- * Clear button (when query is non-empty), and Filter funnel button inside the trailing edge.
+ * Contains: Back button, Search icon, text input, optional Clear button, and an always-visible
+ * Search options button. Search options remain accessible in Discovery, Typing, and Results states.
  */
 @Composable
 fun SearchBarCapsule(
@@ -89,6 +89,8 @@ fun SearchBarCapsule(
     onSearchSubmit: (String) -> Unit,
     onClearQuery: () -> Unit,
     onBack: () -> Unit,
+    // Retained for source compatibility; Search options are now available in every search stage.
+    @Suppress("UNUSED_PARAMETER")
     showResultActions: Boolean = false,
     onOpenViewOptionsSheet: () -> Unit = {},
     focusRequester: FocusRequester,
@@ -200,21 +202,20 @@ fun SearchBarCapsule(
             }
 
 
-            // Open the same View, Sort and Group settings sheet used by Home.
-            if (showResultActions) {
-                IconButton(
-                    onClick = onOpenViewOptionsSheet,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("search_view_options_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = "View and sort options",
-                        tint = textColor,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+            // Keep Search options reachable before a query is submitted as well as in results.
+            // This opens the existing options sheet without changing or submitting the query.
+            IconButton(
+                onClick = onOpenViewOptionsSheet,
+                modifier = Modifier
+                    .size(40.dp)
+                    .testTag("search_view_options_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Tune,
+                    contentDescription = "Search options",
+                    tint = textColor,
+                    modifier = Modifier.size(20.dp)
+                )
             }
 
 

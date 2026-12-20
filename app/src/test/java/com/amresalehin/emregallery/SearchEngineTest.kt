@@ -111,6 +111,7 @@ class SearchEngineTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        SearchSettingsStore.reset(context)
         context.deleteDatabase("emre_ai_metadata.db")
         context.deleteDatabase("ocr_search.db")
         context.deleteDatabase("photo_map_locations.db")
@@ -432,8 +433,26 @@ class SearchEngineTest {
             favourites = emptySet(),
             faceEngineId = EnteFaceConstants.ENGINE_ID
         )
-        assertEquals(setOf(photoOne.uri, photoTwo.uri), filtered.items.map { it.uri }.toSet())
-        assertTrue(filtered.items.none { it.isVideo })
+        // Video Face Matches is enabled by default, so the indexed video face is
+        // included while discovery's subtitle remains a photo-only count.
+        assertEquals(setOf(photoOne.uri, photoTwo.uri, video.uri), filtered.items.map { it.uri }.toSet())
+        assertEquals(1, filtered.items.count { it.isVideo })
+
+        // Disabling the source removes video detections without changing photo matches.
+        SearchSettingsStore.update(context) { it.copy(includeVideoFaces = false) }
+        val photoOnlyFiltered = searchEngine.searchMedia(
+            query = "",
+            media = sampleMedia,
+            filter = SearchFilterState(selectedPersonId = entePerson.id),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet(),
+            faceEngineId = EnteFaceConstants.ENGINE_ID
+        )
+        assertEquals(setOf(photoOne.uri, photoTwo.uri), photoOnlyFiltered.items.map { it.uri }.toSet())
+        assertTrue(photoOnlyFiltered.items.none { it.isVideo })
     }
 
     @Test

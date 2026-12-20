@@ -137,27 +137,28 @@ object NaturalLanguageQueryParser {
             true
         }
         val mediaSortNouns = "(?:photos?|pictures?|pics?|images?|videos?|clips?|files?|shots?|items?|recordings?)"
+        val mediaSortQualifiers = "(?:(?:favorite|favourite|starred|liked)\\s+)*"
         consume(Regex("""\b(?:most\s+recent|newest|latest)\b""", RegexOption.IGNORE_CASE)) {
             clauses.add(clause(SearchOperatorKey.SORT, "newest"))
             true
         }
-        consume(Regex("""\b(?:oldest|earliest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
+        consume(Regex("""\b(?:oldest|earliest)(?=\s+$mediaSortQualifiers$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
             clauses.add(clause(SearchOperatorKey.SORT, "oldest"))
             true
         }
-        consume(Regex("""\b(?:largest|biggest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
+        consume(Regex("""\b(?:largest|biggest)(?=\s+$mediaSortQualifiers$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
             clauses.add(clause(SearchOperatorKey.SORT, "largest"))
             true
         }
-        consume(Regex("""\b(?:smallest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
+        consume(Regex("""\b(?:smallest)(?=\s+$mediaSortQualifiers$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
             clauses.add(clause(SearchOperatorKey.SORT, "smallest"))
             true
         }
-        consume(Regex("""\b(?:longest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
+        consume(Regex("""\b(?:longest)(?=\s+$mediaSortQualifiers$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
             clauses.add(clause(SearchOperatorKey.SORT, "longest"))
             true
         }
-        consume(Regex("""\b(?:shortest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
+        consume(Regex("""\b(?:shortest)(?=\s+$mediaSortQualifiers$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
             clauses.add(clause(SearchOperatorKey.SORT, "shortest"))
             true
         }

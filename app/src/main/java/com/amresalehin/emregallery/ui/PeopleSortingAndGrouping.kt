@@ -14,7 +14,7 @@ internal fun peopleInitialKey(person: PersonSummary): String {
     if (!Character.isLetterOrDigit(firstCp)) return "#"
     val rawChar = String(Character.toChars(firstCp))
     val folded = Normalizer.normalize(rawChar, Normalizer.Form.NFD)
-        .replace(Regex("\p{Mn}+"), "")
+        .replace(Regex("\\p{Mn}+"), "")
         .ifEmpty { rawChar }
     return folded.uppercase(Locale.getDefault())
 }

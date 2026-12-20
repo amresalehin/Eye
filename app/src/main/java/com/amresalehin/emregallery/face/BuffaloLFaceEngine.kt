@@ -523,15 +523,17 @@ class BuffaloLFaceEngine private constructor(
         return if (union <= 0f) 0f else area / union
     }
 
-    override fun close() = sessionLock.write {
-        if (closed) return@write
-        closed = true
-        synchronized(this) {
-            cachedDecoded?.second?.bitmap?.let { if (!it.isRecycled) it.recycle() }
-            cachedDecoded = null
+    override fun close() {
+        sessionLock.write {
+            if (closed) return@write
+            closed = true
+            synchronized(this) {
+                cachedDecoded?.second?.bitmap?.let { if (!it.isRecycled) it.recycle() }
+                cachedDecoded = null
+            }
+            runCatching { detectorSession.close() }
+            runCatching { recognitionSession.close() }
         }
-        runCatching { detectorSession.close() }
-        runCatching { recognitionSession.close() }
     }
 
     companion object {

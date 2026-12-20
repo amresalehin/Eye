@@ -227,18 +227,20 @@ class EnteFaceEngine private constructor(
         return DecodedImage(result.bitmap, result.originalWidth, result.originalHeight)
     }
 
-    override fun close() = sessionLock.write {
-        if (closed) return@write
-        closed = true
-        synchronized(decodedCache) {
-            val snapshot = decodedCache.snapshot()
-            decodedCache.evictAll()
-            for ((_, img) in snapshot) {
-                if (!img.bitmap.isRecycled) img.bitmap.recycle()
+    override fun close() {
+        sessionLock.write {
+            if (closed) return@write
+            closed = true
+            synchronized(decodedCache) {
+                val snapshot = decodedCache.snapshot()
+                decodedCache.evictAll()
+                for ((_, img) in snapshot) {
+                    if (!img.bitmap.isRecycled) img.bitmap.recycle()
+                }
             }
+            runCatching { detectorSession.close() }
+            runCatching { embedderSession.close() }
         }
-        runCatching { detectorSession.close() }
-        runCatching { embedderSession.close() }
     }
 
     companion object {

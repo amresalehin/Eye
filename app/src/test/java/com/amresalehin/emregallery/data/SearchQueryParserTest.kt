@@ -153,7 +153,7 @@ class SearchQueryParserTest {
 
     @Test
     fun inspectCompletionIgnoresColonsInsideQuotedValues() {
-        val ctx = SearchQueryParser.inspectCompletion("album:"Trip: 2026"")
+        val ctx = SearchQueryParser.inspectCompletion("album:\"Trip: 2026\"")
         assertNotNull(ctx)
         assertEquals(SearchOperatorKey.ALBUM, ctx!!.canonicalKey)
         assertEquals("Trip: 2026", ctx.partialValue)

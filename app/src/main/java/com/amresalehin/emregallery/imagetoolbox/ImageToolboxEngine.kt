@@ -11,8 +11,6 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
@@ -372,40 +370,58 @@ object ImageToolboxEngine {
         try {
             val w = soft.width
             val h = soft.height
-            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(out)
-            val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
-            val maskPath = Path().apply {
-                when (shape) {
-                    CropShape.RECTANGLE -> addRect(rect, Path.Direction.CW)
-                    CropShape.ROUNDED -> {
-                        val r = min(w, h) * cornerRadiusFraction.coerceIn(0.02f, 0.5f)
-                        addRoundRect(rect, r, r, Path.Direction.CW)
+            val pixels = IntArray(w * h)
+            soft.getPixels(pixels, 0, w, 0, 0, w, h)
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+            val rx = (w * 0.5f).coerceAtLeast(1f)
+            val ry = (h * 0.5f).coerceAtLeast(1f)
+            val minR = min(rx, ry)
+            val cornerR = (min(w, h) * cornerRadiusFraction.coerceIn(0.02f, 0.5f)).coerceAtMost(minR)
+
+            for (y in 0 until h) {
+                val py = y + 0.5f - cy
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    val px = x + 0.5f - cx
+                    val cov = when (shape) {
+                        CropShape.RECTANGLE -> 1f
+                        CropShape.CIRCLE -> {
+                            val nx = px / rx
+                            val ny = py / ry
+                            val d = sqrt(nx * nx + ny * ny)
+                            ((1f - d) * minR + 0.5f).coerceIn(0f, 1f)
+                        }
+                        CropShape.ROUNDED -> {
+                            val qx = abs(px) - (rx - cornerR)
+                            val qy = abs(py) - (ry - cornerR)
+                            val ox = max(qx, 0f)
+                            val oy = max(qy, 0f)
+                            val sdf = sqrt(ox * ox + oy * oy) + min(max(qx, qy), 0f) - cornerR
+                            (0.5f - sdf).coerceIn(0f, 1f)
+                        }
+                        CropShape.SQUIRCLE -> {
+                            val nx = abs(px / rx)
+                            val ny = abs(py / ry)
+                            val nx2 = nx * nx
+                            val ny2 = ny * ny
+                            val d = (nx2 * nx2 + ny2 * ny2).toDouble().pow(0.25).toFloat()
+                            ((1f - d) * minR + 0.5f).coerceIn(0f, 1f)
+                        }
                     }
-                    CropShape.CIRCLE -> {
-                        addOval(rect, Path.Direction.CW)
-                    }
-                    CropShape.SQUIRCLE -> {
-                        val fw = w.toFloat()
-                        val fh = h.toFloat()
-                        val cx = fw * 0.5f
-                        val cy = fh * 0.5f
-                        val k = 0.08f
-                        moveTo(cx, 0f)
-                        cubicTo(fw * (1f - k), 0f, fw, fh * k, fw, cy)
-                        cubicTo(fw, fh * (1f - k), fw * (1f - k), fh, cx, fh)
-                        cubicTo(fw * k, fh, 0f, fh * (1f - k), 0f, cy)
-                        cubicTo(0f, fh * k, fw * k, 0f, cx, 0f)
-                        close()
+                    val idx = rowOff + x
+                    if (cov <= 0f) {
+                        pixels[idx] = 0
+                    } else if (cov < 1f) {
+                        val c = pixels[idx]
+                        val a = (((c ushr 24) and 0xFF) * cov).roundToInt().coerceIn(0, 255)
+                        pixels[idx] = (a shl 24) or (c and 0x00FFFFFF)
                     }
                 }
             }
-            val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-            canvas.drawPath(maskPath, maskPaint)
-            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-            }
-            canvas.drawBitmap(soft, 0f, 0f, imgPaint)
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            out.setHasAlpha(true)
+            out.setPixels(pixels, 0, w, 0, 0, w, h)
             return out
         } finally {
             if (soft !== source) soft.recycle()
@@ -1394,9 +1410,7 @@ object ImageToolboxEngine {
                 val logoScale = targetMax / max(softLogo.width, softLogo.height).coerceAtLeast(1).toFloat()
                 val logoW = (softLogo.width * logoScale).coerceAtLeast(8f)
                 val logoH = (softLogo.height * logoScale).coerceAtLeast(8f)
-                val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                    alpha = alphaInt
-                }
+                val opacityF = options.opacity.coerceIn(0.05f, 1f)
                 if (options.tiled) {
                     val stepX = (logoW * 2.2f).coerceAtLeast(minDim * 0.28f)
                     val stepY = (logoH * 2.2f).coerceAtLeast(minDim * 0.24f)
@@ -1405,15 +1419,7 @@ object ImageToolboxEngine {
                     while (y < h * 1.2f) {
                         var x = -w * 0.2f + if (rowIdx % 2 == 1) stepX * 0.5f else 0f
                         while (x < w * 1.2f) {
-                            canvas.save()
-                            canvas.rotate(options.rotationDegrees, x, y)
-                            canvas.drawBitmap(
-                                softLogo,
-                                null,
-                                RectF(x - logoW * 0.5f, y - logoH * 0.5f, x + logoW * 0.5f, y + logoH * 0.5f),
-                                logoPaint
-                            )
-                            canvas.restore()
+                            compositeBitmapOnto(output, softLogo, x, y, logoW, logoH, options.rotationDegrees, opacityF)
                             x += stepX
                         }
                         y += stepY
@@ -1431,15 +1437,7 @@ object ImageToolboxEngine {
                         WatermarkAnchor.CENTER_LEFT, WatermarkAnchor.CENTER, WatermarkAnchor.CENTER_RIGHT -> h * 0.5f
                         WatermarkAnchor.BOTTOM_LEFT, WatermarkAnchor.BOTTOM_CENTER, WatermarkAnchor.BOTTOM_RIGHT -> h - margin - logoH * 0.5f
                     }
-                    canvas.save()
-                    canvas.rotate(options.rotationDegrees, cx, cy)
-                    canvas.drawBitmap(
-                        softLogo,
-                        null,
-                        RectF(cx - logoW * 0.5f, cy - logoH * 0.5f, cx + logoW * 0.5f, cy + logoH * 0.5f),
-                        logoPaint
-                    )
-                    canvas.restore()
+                    compositeBitmapOnto(output, softLogo, cx, cy, logoW, logoH, options.rotationDegrees, opacityF)
                 }
             } finally {
                 if (softLogo !== watermarkBitmap) softLogo.recycle()
@@ -1514,6 +1512,75 @@ object ImageToolboxEngine {
         canvas.drawText(options.text, cx - textW * 0.5f, cy + textH * 0.36f, textPaint)
         canvas.restore()
         return output
+    }
+
+    private fun compositeBitmapOnto(
+        dest: Bitmap,
+        src: Bitmap,
+        cx: Float,
+        cy: Float,
+        drawW: Float,
+        drawH: Float,
+        rotationDegrees: Float,
+        opacity: Float
+    ) {
+        val dstW = dest.width
+        val dstH = dest.height
+        val srcW = src.width
+        val srcH = src.height
+        if (dstW <= 0 || dstH <= 0 || srcW <= 0 || srcH <= 0 || drawW < 1f || drawH < 1f) return
+
+        val rad = Math.toRadians(rotationDegrees.toDouble())
+        val cosA = cos(rad).toFloat()
+        val sinA = sin(rad).toFloat()
+        val halfW = drawW * 0.5f
+        val halfH = drawH * 0.5f
+        val boundW = abs(halfW * cosA) + abs(halfH * sinA)
+        val boundH = abs(halfW * sinA) + abs(halfH * cosA)
+
+        val l = (cx - boundW).toInt().coerceIn(0, dstW - 1)
+        val t = (cy - boundH).toInt().coerceIn(0, dstH - 1)
+        val r = (cx + boundW + 1f).toInt().coerceIn(l + 1, dstW)
+        val b = (cy + boundH + 1f).toInt().coerceIn(t + 1, dstH)
+        val rw = r - l
+        val rh = b - t
+
+        val dstPixels = IntArray(rw * rh)
+        dest.getPixels(dstPixels, 0, rw, l, t, rw, rh)
+        val srcPixels = IntArray(srcW * srcH)
+        src.getPixels(srcPixels, 0, srcW, 0, 0, srcW, srcH)
+
+        val scaleX = srcW.toFloat() / drawW
+        val scaleY = srcH.toFloat() / drawH
+
+        for (yy in 0 until rh) {
+            val dy = (t + yy + 0.5f) - cy
+            val rowOff = yy * rw
+            for (xx in 0 until rw) {
+                val dx = (l + xx + 0.5f) - cx
+                val localX = dx * cosA + dy * sinA + halfW
+                val localY = -dx * sinA + dy * cosA + halfH
+                if (localX < 0f || localX >= drawW || localY < 0f || localY >= drawH) continue
+                val sx = (localX * scaleX).toInt().coerceIn(0, srcW - 1)
+                val sy = (localY * scaleY).toInt().coerceIn(0, srcH - 1)
+                val sc = srcPixels[sy * srcW + sx]
+                val sa = (((sc ushr 24) and 0xFF) * opacity).roundToInt().coerceIn(0, 255)
+                if (sa == 0) continue
+                val idx = rowOff + xx
+                if (sa == 255) {
+                    dstPixels[idx] = (0xFF shl 24) or (sc and 0x00FFFFFF)
+                } else {
+                    val dc = dstPixels[idx]
+                    val inv = 255 - sa
+                    val outR = (((sc ushr 16) and 0xFF) * sa + ((dc ushr 16) and 0xFF) * inv + 127) / 255
+                    val outG = (((sc ushr 8) and 0xFF) * sa + ((dc ushr 8) and 0xFF) * inv + 127) / 255
+                    val outB = ((sc and 0xFF) * sa + (dc and 0xFF) * inv + 127) / 255
+                    val outA = max((dc ushr 24) and 0xFF, sa)
+                    dstPixels[idx] = (outA shl 24) or (outR shl 16) or (outG shl 8) or outB
+                }
+            }
+        }
+        dest.setPixels(dstPixels, 0, rw, l, t, rw, rh)
     }
 
     // -------------------------------------------------------------------------
@@ -1685,11 +1752,31 @@ object ImageToolboxEngine {
         val soft = ensureSoftware(bitmap)
         var flattened: Bitmap? = null
         try {
-            val toCompress = if (format == OutputImageFormat.JPEG && soft.hasAlpha()) {
-                Bitmap.createBitmap(soft.width, soft.height, Bitmap.Config.ARGB_8888).also { flat ->
-                    val canvas = Canvas(flat)
-                    canvas.drawColor(alphaBackgroundArgb or (0xFF shl 24))
-                    canvas.drawBitmap(soft, 0f, 0f, null)
+            val toCompress = if (format == OutputImageFormat.JPEG && (soft.hasAlpha() || soft.config == Bitmap.Config.ARGB_8888)) {
+                val w = soft.width
+                val h = soft.height
+                val pixels = IntArray(w * h)
+                soft.getPixels(pixels, 0, w, 0, 0, w, h)
+                val bgR = (alphaBackgroundArgb ushr 16) and 0xFF
+                val bgG = (alphaBackgroundArgb ushr 8) and 0xFF
+                val bgB = alphaBackgroundArgb and 0xFF
+                for (i in pixels.indices) {
+                    val c = pixels[i]
+                    val a = (c ushr 24) and 0xFF
+                    if (a == 255) continue
+                    if (a == 0) {
+                        pixels[i] = (0xFF shl 24) or (bgR shl 16) or (bgG shl 8) or bgB
+                    } else {
+                        val inv = 255 - a
+                        val r = (((c ushr 16) and 0xFF) * a + bgR * inv + 127) / 255
+                        val g = (((c ushr 8) and 0xFF) * a + bgG * inv + 127) / 255
+                        val b = ((c and 0xFF) * a + bgB * inv + 127) / 255
+                        pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                }
+                Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { flat ->
+                    flat.setPixels(pixels, 0, w, 0, 0, w, h)
+                    flat.setHasAlpha(false)
                     flattened = flat
                 }
             } else {
@@ -2518,7 +2605,8 @@ object ImageToolboxEngine {
                 onProgress(BatchEditProgress(idx + 1, items.size, item.name))
                 val decoded = runCatching {
                     val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    openUriStream(context, Uri.parse(item.uri))?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+                    val itemUri = Uri.parse(item.uri)
+                    openUriStream(context, itemUri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
                     val longest = max(boundsOpts.outWidth, boundsOpts.outHeight)
                     var sample = 1
                     while (longest > 0 && (longest / (sample * 2)) >= 4096) sample *= 2
@@ -2526,7 +2614,7 @@ object ImageToolboxEngine {
                         inSampleSize = sample
                         inPreferredConfig = Bitmap.Config.ARGB_8888
                     }
-                    openUriStream(context, Uri.parse(item.uri))?.use { BitmapFactory.decodeStream(it, null, opts) }
+                    openUriStream(context, itemUri)?.use { BitmapFactory.decodeStream(it, null, opts) }
                 }.getOrNull()
                 if (decoded == null) {
                     failedCount++

@@ -3,7 +3,6 @@ package com.amresalehin.emregallery.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -449,19 +448,26 @@ private fun SearchSourceTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.inverseSurface
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.inverseOnSurface
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        color = container,
+        contentColor = content,
         border = if (selected) {
-            BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
-        } else {
             null
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         },
         modifier = modifier
             .height(72.dp)
@@ -477,6 +483,7 @@ private fun SearchSourceTile(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
+                tint = content,
                 modifier = Modifier.size(20.dp)
             )
             Spacer(Modifier.height(3.dp))
@@ -489,19 +496,12 @@ private fun SearchSourceTile(
                     text = label,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     fontSize = 11.sp,
+                    color = content,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
-                if (selected) {
-                    Spacer(Modifier.width(3.dp))
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = "Enabled",
-                        modifier = Modifier.size(13.dp)
-                    )
-                }
             }
         }
     }

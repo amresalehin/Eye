@@ -304,7 +304,7 @@ fun FaceRecognitionCard(
                                 !isModelInstalled -> {
                                     Icon(
                                         Icons.Default.CloudDownload,
-                                        contentDescription = null,
+                                        contentDescription = "Download face model",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(15.dp)
                                     )
@@ -445,6 +445,22 @@ fun FaceRecognitionCard(
                                 }
                             )
                         }
+                        if (!isModelInstalled && !isDownloading) {
+                            DropdownMenuItem(
+                                text = { Text("Download Model") },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.CloudDownload,
+                                        contentDescription = "Download face model",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showActionMenu = false
+                                    onDownloadModel(true, selectedEngineId)
+                                }
+                            )
+                        }
                         if (currentFindingState.isRunning) {
                             DropdownMenuItem(
                                 text = { Text("Stop Face Scan") },
@@ -474,7 +490,8 @@ fun FaceRecognitionCard(
                         }
                         DropdownMenuItem(
                             text = { Text("Re-cluster Faces") },
-                            enabled = isModelInstalled && !isClusteringActive && !currentFindingState.isRunning,
+                            enabled = (isModelInstalled || currentFindingState.processed > 0 || currentFindingState.totalDetected > 0) &&
+                                !isClusteringActive && !currentFindingState.isRunning,
                             onClick = {
                                 showActionMenu = false
                                 onClusterFaces(FaceRecognitionSettings.recognitionDistance(context, selectedEngineId), selectedEngineId)

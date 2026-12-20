@@ -9,6 +9,7 @@ import android.os.Build
 import android.provider.MediaStore
 import com.amresalehin.emregallery.face.FaceImageDecoder
 import com.amresalehin.emregallery.ocr.OcrLanguageResult
+import com.amresalehin.emregallery.ocr.OcrOrientationHelper
 import com.amresalehin.emregallery.ocr.OcrResultStatus
 import java.io.File
 import kotlin.math.roundToInt
@@ -135,10 +136,11 @@ object DeepReadOcrEngine {
         val prompt = DeepReadModelManager.resolveOcrPrompt(context, model)
         var tempImage: File? = null
         var ownedScaled: Bitmap? = null
+        var ownedRotated: Bitmap? = null
 
         try {
             val longest = maxOf(bitmap.width, bitmap.height)
-            val workingBitmap = if (longest > MAX_VLM_IMAGE_DIMENSION && longest > 0) {
+            val scaledBitmap = if (longest > MAX_VLM_IMAGE_DIMENSION && longest > 0) {
                 val scale = MAX_VLM_IMAGE_DIMENSION.toFloat() / longest.toFloat()
                 val targetW = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
                 val targetH = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
@@ -147,6 +149,18 @@ object DeepReadOcrEngine {
                 }
             } else {
                 bitmap
+            }
+            val uprightRotation = if (backend === LlamaCppBridge && LlamaCppBridge.customBackend == null) {
+                OcrOrientationHelper.detectUprightRotationDegreesForVlm(scaledBitmap)
+            } else {
+                0
+            }
+            val workingBitmap = if (uprightRotation != 0) {
+                OcrOrientationHelper.rotateClockwise(scaledBitmap, uprightRotation).also {
+                    if (it !== scaledBitmap) ownedRotated = it
+                }
+            } else {
+                scaledBitmap
             }
 
             val markdown = if (backend === LlamaCppBridge && LlamaCppBridge.customBackend == null) {
@@ -198,6 +212,7 @@ object DeepReadOcrEngine {
                 modelId = model.id
             )
         } finally {
+            ownedRotated?.let { rotated -> if (!rotated.isRecycled) rotated.recycle() }
             ownedScaled?.let { scaled -> if (!scaled.isRecycled) scaled.recycle() }
             tempImage?.let { file -> runCatching { file.delete() } }
         }

@@ -6,7 +6,9 @@ import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.net.Uri
 import com.amresalehin.emregallery.face.FaceImageDecoder
 import java.io.File
@@ -14,7 +16,9 @@ import java.nio.FloatBuffer
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -186,37 +190,93 @@ object PpOcrV5Engine {
         val readLock = sessionRwLock.readLock()
         readLock.lock()
         try {
-            val detectedPolygons = try {
-                detectTextPolygons(context, bitmap)
-            } catch (error: Exception) {
-                if (error is kotlinx.coroutines.CancellationException) throw error
-                val message = error.localizedMessage ?: error.message ?: "PP-OCRv5 detection failed."
-                return selectedLanguages.map { language ->
-                    OcrLanguageResult(
-                        languageCode = language.code,
-                        languageName = language.title,
-                        engine = ENGINE_ID,
-                        status = OcrResultStatus.FAILED,
-                        errorMessage = message,
-                        modelId = MODEL_ID
-                    )
+            val (basePolygons, baseResults) = recognizeSingleOrientation(context, bitmap, selectedLanguages)
+            val verticalCount = basePolygons.count { poly ->
+                val w = (poly.maxOf { it.x } - poly.minOf { it.x }) * bitmap.width
+                val h = (poly.maxOf { it.y } - poly.minOf { it.y }) * bitmap.height
+                h > w * 1.25f
+            }
+            val mostlyVerticalPolygons = basePolygons.isNotEmpty() && verticalCount * 2 > basePolygons.size
+            val likelySideways = mostlyVerticalPolygons || OcrOrientationHelper.isLikelySideways(bitmap)
+
+            if (!mostlyVerticalPolygons && !OcrOrientationHelper.needsOrientationFallback(baseResults, likelySideways)) {
+                return baseResults
+            }
+
+            val baseScore = OcrOrientationHelper.scoreOrientationResults(baseResults)
+            var bestResults = baseResults
+            var bestScore = baseScore
+            var bestDegrees = 0
+
+            for (deg in OcrOrientationHelper.prioritizeCandidateRotations(likelySideways)) {
+                val rotated = OcrOrientationHelper.rotateClockwise(bitmap, deg)
+                val (_, candidateResults) = try {
+                    recognizeSingleOrientation(context, rotated, selectedLanguages)
+                } finally {
+                    if (rotated !== bitmap && !rotated.isRecycled) rotated.recycle()
+                }
+                val candidateScore = OcrOrientationHelper.scoreOrientationResults(candidateResults)
+                // If 0° had mostly vertical lines (sideways page), a 90°/270° pass with comparable or better
+                // score also fixes reading order and short rotated words.
+                val wins = if (mostlyVerticalPolygons && (deg == 90 || deg == 270)) {
+                    candidateScore > bestScore && candidateScore >= baseScore * 0.92f && candidateScore > 0.5f
+                } else {
+                    candidateScore > bestScore && OcrOrientationHelper.isBetterOrientation(candidateScore, baseScore)
+                }
+                if (wins) {
+                    bestScore = candidateScore
+                    bestResults = candidateResults
+                    bestDegrees = deg
+                    if (candidateScore >= OcrOrientationHelper.STRONG_ORIENTATION_SCORE) break
                 }
             }
 
-            if (detectedPolygons.isEmpty()) {
-                return selectedLanguages.map { language ->
-                    OcrLanguageResult(
-                        languageCode = language.code,
-                        languageName = language.title,
-                        engine = ENGINE_ID,
-                        status = OcrResultStatus.EMPTY,
-                        text = "",
-                        modelId = MODEL_ID
-                    )
-                }
+            return if (bestDegrees != 0) {
+                OcrOrientationHelper.unrotateResults(bestResults, bestDegrees)
+            } else {
+                bestResults
             }
+        } finally {
+            readLock.unlock()
+        }
+    }
 
-            val cls = getOrCreateClsSession(context)
+    private fun recognizeSingleOrientation(
+        context: Context,
+        bitmap: Bitmap,
+        selectedLanguages: List<PpOcrV5ScriptPack>
+    ): Pair<List<List<OcrPoint>>, List<OcrLanguageResult>> {
+        val detectedPolygons = try {
+            detectTextPolygons(context, bitmap)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            val message = error.localizedMessage ?: error.message ?: "PP-OCRv5 detection failed."
+            return emptyList<List<OcrPoint>>() to selectedLanguages.map { language ->
+                OcrLanguageResult(
+                    languageCode = language.code,
+                    languageName = language.title,
+                    engine = ENGINE_ID,
+                    status = OcrResultStatus.FAILED,
+                    errorMessage = message,
+                    modelId = MODEL_ID
+                )
+            }
+        }
+
+        if (detectedPolygons.isEmpty()) {
+            return emptyList<List<OcrPoint>>() to selectedLanguages.map { language ->
+                OcrLanguageResult(
+                    languageCode = language.code,
+                    languageName = language.title,
+                    engine = ENGINE_ID,
+                    status = OcrResultStatus.EMPTY,
+                    text = "",
+                    modelId = MODEL_ID
+                )
+            }
+        }
+
+        val cls = getOrCreateClsSession(context)
             val orientedCrops = ArrayList<Pair<List<OcrPoint>, Bitmap>>(detectedPolygons.size)
             try {
                 for (polygon in detectedPolygons) {
@@ -326,7 +386,7 @@ object PpOcrV5Engine {
                 }
 
                 // Preserve one cacheable, independently selectable result for every official language.
-                return selectedLanguages.map { language ->
+                return detectedPolygons to selectedLanguages.map { language ->
                     familyResults.getValue(language.modelFamily).copy(
                         languageCode = language.code,
                         languageName = language.title
@@ -335,9 +395,6 @@ object PpOcrV5Engine {
             } finally {
                 orientedCrops.forEach { (_, bmp) -> bmp.recycle() }
             }
-        } finally {
-            readLock.unlock()
-        }
     }
 
     private fun detectTextPolygons(context: Context, bitmap: Bitmap): List<List<OcrPoint>> {
@@ -582,38 +639,34 @@ object PpOcrV5Engine {
                 val meanScore = scoreSum / max(1, pixelCount)
                 if (meanScore < boxThresh) continue
 
-                // Standard DBNet unclip expansion proportional to area/perimeter
-                val area = (boxW * boxH).toFloat()
-                val perimeter = 2f * (boxW + boxH).toFloat()
-                val distance = area * unclipRatio / max(1f, perimeter)
-
-                val left = ((minX - distance) / mapWidth.toFloat()).coerceIn(0f, 1f)
-                val top = ((minY - distance) / mapHeight.toFloat()).coerceIn(0f, 1f)
-                val right = ((maxX + 1 + distance) / mapWidth.toFloat()).coerceIn(0f, 1f)
-                val bottom = ((maxY + 1 + distance) / mapHeight.toFloat()).coerceIn(0f, 1f)
-                if (right <= left || bottom <= top) continue
-
-                rawBoxes.add(
-                    listOf(
-                        OcrPoint(left, top),
-                        OcrPoint(right, top),
-                        OcrPoint(right, bottom),
-                        OcrPoint(left, bottom)
-                    )
-                )
+                // Compute oriented quadrilateral for tilted text lines (or crisp axis-aligned quad)
+                // using the exact component pixels already recorded in queue[0 until tail].
+                val quad = OcrOrientationHelper.computeOrientedQuadFromIndices(
+                    pixelIndices = queue,
+                    count = tail,
+                    minX = minX,
+                    maxX = maxX,
+                    minY = minY,
+                    maxY = maxY,
+                    mapWidth = mapWidth,
+                    mapHeight = mapHeight,
+                    unclipRatio = unclipRatio
+                ) ?: continue
+                rawBoxes.add(quad)
             }
         }
         return sortPolygonsReadingOrder(rawBoxes)
     }
 
+    private data class BoxMetric(
+        val polygon: List<OcrPoint>,
+        val top: Float,
+        val left: Float,
+        val height: Float
+    )
+
     internal fun sortPolygonsReadingOrder(polygons: List<List<OcrPoint>>): List<List<OcrPoint>> {
         if (polygons.size <= 1) return polygons
-        data class BoxMetric(
-            val polygon: List<OcrPoint>,
-            val top: Float,
-            val left: Float,
-            val height: Float
-        )
         val metrics = polygons.map { poly ->
             val top = poly.minOf { it.y }
             val bottom = poly.maxOf { it.y }
@@ -668,6 +721,42 @@ object PpOcrV5Engine {
     private fun cropPolygonRegion(bitmap: Bitmap, polygon: List<OcrPoint>): Bitmap? {
         val w = bitmap.width
         val h = bitmap.height
+        if (polygon.size == 4) {
+            val x0 = polygon[0].x * w
+            val y0 = polygon[0].y * h
+            val x1 = polygon[1].x * w
+            val y1 = polygon[1].y * h
+            val x2 = polygon[2].x * w
+            val y2 = polygon[2].y * h
+            val x3 = polygon[3].x * w
+            val y3 = polygon[3].y * h
+            val isTilted = abs(y1 - y0) > 2f && abs(x1 - x0) > 2f
+            if (isTilted) {
+                val topW = hypot((x1 - x0).toDouble(), (y1 - y0).toDouble())
+                val bottomW = hypot((x2 - x3).toDouble(), (y2 - y3).toDouble())
+                val leftH = hypot((x3 - x0).toDouble(), (y3 - y0).toDouble())
+                val rightH = hypot((x2 - x1).toDouble(), (y2 - y1).toDouble())
+                val targetW = max(topW, bottomW).roundToInt().coerceIn(2, max(w, h) * 2)
+                val targetH = max(leftH, rightH).roundToInt().coerceIn(2, max(w, h) * 2)
+                val warped = runCatching {
+                    val src = floatArrayOf(x0, y0, x1, y1, x2, y2, x3, y3)
+                    val dst = floatArrayOf(
+                        0f, 0f,
+                        targetW.toFloat(), 0f,
+                        targetW.toFloat(), targetH.toFloat(),
+                        0f, targetH.toFloat()
+                    )
+                    val matrix = Matrix()
+                    if (!matrix.setPolyToPoly(src, 0, dst, 0, 4)) return@runCatching null
+                    val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(out)
+                    val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+                    canvas.drawBitmap(bitmap, matrix, paint)
+                    out
+                }.getOrNull()
+                if (warped != null) return warped
+            }
+        }
         val left = (polygon.minOf { it.x } * w).toInt().coerceIn(0, w - 1)
         val top = (polygon.minOf { it.y } * h).toInt().coerceIn(0, h - 1)
         val right = (polygon.maxOf { it.x } * w).roundToInt().coerceIn(left + 1, w)

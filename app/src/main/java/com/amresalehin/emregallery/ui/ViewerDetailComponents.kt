@@ -102,7 +102,8 @@ data class ViewerFaceUiState(
     val errorMessage: String? = null,
     val engineName: String = "",
     val engineId: String = "",
-    val groupingFailure: Boolean = false
+    val groupingFailure: Boolean = false,
+    val isModelInstalled: Boolean = true
 )
 
 internal fun viewerOverlayShadowColor(contentColor: Color, alpha: Float): Color =
@@ -529,18 +530,52 @@ fun ViewerFaceContainer(
                     Text(
                         text = faceUiState.progressPhase ?: "Faces found · waiting to be grouped",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
                     )
+                    if (!faceUiState.isModelInstalled) {
+                        IconButton(
+                            onClick = onInstallModel,
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("install_model_icon_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Download,
+                                contentDescription = "Download face model",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
             }
         }
         ViewerFaceState.GROUPING_INCOMPLETE -> {
             DetailCard(modifier = modifier) {
-                Text(
-                    text = faceUiState.progressPhase ?: "Faces found, waiting for a person group.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = faceUiState.progressPhase ?: "Faces found, waiting for a person group.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!faceUiState.isModelInstalled) {
+                        IconButton(
+                            onClick = onInstallModel,
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("install_model_icon_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Download,
+                                contentDescription = "Download face model",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
             }
         }
         ViewerFaceState.COMPLETED_FACES_FOUND -> {
@@ -570,6 +605,25 @@ fun ViewerFaceContainer(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                if (!faceUiState.isModelInstalled) {
+                    TextButton(
+                        onClick = onInstallModel,
+                        enabled = !isBusy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("install_model_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = "Download face model",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Download ${faceUiState.engineName.ifBlank { "face" }} model",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
             }
         }
         ViewerFaceState.COMPLETED_NO_FACES -> {
@@ -581,21 +635,38 @@ fun ViewerFaceContainer(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = onRescanLowThreshold,
-                            enabled = !isBusy,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.testTag("rescan_low_threshold_button")
-                        ) {
-                            Text("Low-threshold scan", style = MaterialTheme.typography.labelMedium)
-                        }
-                        TextButton(
-                            onClick = onRescanPhoto,
-                            enabled = !isBusy,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.testTag("rescan_photo_button")
-                        ) {
-                            Text("Re-scan", style = MaterialTheme.typography.labelMedium)
+                        if (!faceUiState.isModelInstalled) {
+                            TextButton(
+                                onClick = onInstallModel,
+                                enabled = !isBusy,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("install_model_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = "Download face model",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Download model", style = MaterialTheme.typography.labelMedium)
+                            }
+                        } else {
+                            TextButton(
+                                onClick = onRescanLowThreshold,
+                                enabled = !isBusy,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("rescan_low_threshold_button")
+                            ) {
+                                Text("Low-threshold scan", style = MaterialTheme.typography.labelMedium)
+                            }
+                            TextButton(
+                                onClick = onRescanPhoto,
+                                enabled = !isBusy,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("rescan_photo_button")
+                            ) {
+                                Text("Re-scan", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                 }
@@ -610,7 +681,7 @@ fun ViewerFaceContainer(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Download,
-                        contentDescription = null,
+                        contentDescription = "Download face model",
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )

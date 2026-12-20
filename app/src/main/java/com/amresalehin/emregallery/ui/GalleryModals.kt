@@ -1,7 +1,7 @@
 package com.amresalehin.emregallery.ui
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -85,7 +85,7 @@ fun GalleryModalsHost(
     if (modalState.showLockedFolderSetupPrompt) {
         AlertDialog(
             onDismissRequest = { modalState.showLockedFolderSetupPrompt = false },
-            icon = { Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            icon = { Icon(Icons.Outlined.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
             title = {
                 Text(
                     "Locked folder not configured",

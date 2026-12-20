@@ -25,15 +25,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Face
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -444,7 +444,7 @@ fun WelcomeScreen(
                                 if (allPermissionsGranted) {
                                     Spacer(Modifier.width(8.dp))
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp),
                                         tint = Color(0xFF14171B)
@@ -778,7 +778,7 @@ private fun PersonalizeOcrCard(
                 )
 
                 Icon(
-                    imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.ChevronRight,
+                    imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Default.ChevronRight,
                     contentDescription = if (isExpanded) "Collapse" else "Expand",
                     modifier = Modifier.size(22.dp),
                     tint = Color(0xFF38404A)
@@ -1040,7 +1040,7 @@ private fun PersonalizeFaceRecognitionCard(
                 )
 
                 Icon(
-                    imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.ChevronRight,
+                    imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Default.ChevronRight,
                     contentDescription = if (isExpanded) "Collapse" else "Expand",
                     modifier = Modifier.size(22.dp),
                     tint = Color(0xFF38404A)
@@ -1197,7 +1197,7 @@ private fun PersonalizeAiConfigCard(
                 )
 
                 Icon(
-                    imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.ChevronRight,
+                    imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Default.ChevronRight,
                     contentDescription = if (isExpanded) "Collapse" else "Expand",
                     modifier = Modifier.size(22.dp),
                     tint = Color(0xFF38404A)
@@ -1678,7 +1678,7 @@ private fun AiConfigurationIcon(modifier: Modifier = Modifier, tint: Color = Col
             drawLine(tint, androidx.compose.ui.geometry.Offset(w, h), androidx.compose.ui.geometry.Offset(w, h - cornerLength), strokeWidth)
         }
         Icon(
-            imageVector = Icons.Default.Settings,
+            imageVector = Icons.Outlined.Settings,
             contentDescription = null,
             modifier = Modifier.size(14.dp),
             tint = tint
@@ -1715,7 +1715,7 @@ private fun FaceRecognitionIcon(modifier: Modifier = Modifier, tint: Color = Col
             drawLine(tint, androidx.compose.ui.geometry.Offset(w, h), androidx.compose.ui.geometry.Offset(w, h - cornerLength), strokeWidth)
         }
         Icon(
-            imageVector = Icons.Default.Face,
+            imageVector = Icons.Outlined.Face,
             contentDescription = null,
             modifier = Modifier.size(14.dp),
             tint = tint
@@ -1775,7 +1775,7 @@ private fun PermissionCard(
 
             if (isGranted) {
                 Icon(
-                    imageVector = Icons.Default.Check,
+                    imageVector = Icons.Outlined.Check,
                     contentDescription = "Permission granted",
                     modifier = Modifier.size(22.dp),
                     tint = Color(0xFF14171A)

@@ -43,21 +43,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterCenterFocus
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.HighQuality
@@ -68,11 +60,19 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -1111,7 +1111,7 @@ fun ImageToolboxScreen(
                                             ToolboxPillChip(
                                                 label = if (showOriginalCompare) "Original" else "Compare",
                                                 selected = showOriginalCompare,
-                                                icon = Icons.Default.Visibility,
+                                                icon = Icons.Outlined.Visibility,
                                                 onClick = { showOriginalCompare = !showOriginalCompare },
                                                 modifier = Modifier
                                                     .align(Alignment.BottomEnd)
@@ -1570,7 +1570,7 @@ fun ImageToolboxScreen(
                                 .testTag("image_toolbox_back_button")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = "Back",
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
@@ -1628,7 +1628,7 @@ fun ImageToolboxScreen(
                                     modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Delete,
+                                        imageVector = Icons.Outlined.Delete,
                                         contentDescription = "Clear selected images",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(19.dp)
@@ -1655,7 +1655,7 @@ fun ImageToolboxScreen(
                                     modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
                                         contentDescription = "Undo",
                                         tint = if (undoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                                         modifier = Modifier.size(21.dp)
@@ -1667,7 +1667,7 @@ fun ImageToolboxScreen(
                                     modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                                         contentDescription = "Redo",
                                         tint = if (redoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                                         modifier = Modifier.size(21.dp)
@@ -1720,7 +1720,7 @@ fun ImageToolboxScreen(
                                         else -> "Save"
                                     },
                                     selected = true,
-                                    icon = Icons.Default.Check,
+                                    icon = Icons.Outlined.Check,
                                     onClick = { triggerSaveAction() },
                                     modifier = Modifier.testTag("image_toolbox_save_button")
                                 )
@@ -2212,10 +2212,10 @@ private fun studioHistoryIcon(label: String): ImageVector {
     return when {
         "crop" in normalized || "rotate" in normalized || "straighten" in normalized || "flip" in normalized ->
             Icons.Default.FilterCenterFocus
-        "filter" in normalized -> Icons.Default.AutoAwesome
-        "draw" in normalized || "markup" in normalized -> Icons.Default.Edit
+        "filter" in normalized -> Icons.Outlined.AutoAwesome
+        "draw" in normalized || "markup" in normalized -> Icons.Outlined.Edit
         "watermark" in normalized -> Icons.Default.TextFields
-        else -> Icons.Default.Tune
+        else -> Icons.Outlined.Tune
     }
 }
 
@@ -2257,7 +2257,7 @@ private fun CropTransformControls(
             ToolboxPillChip(
                 label = "Rotate 90°",
                 selected = false,
-                icon = Icons.Default.ScreenRotation,
+                icon = Icons.Outlined.ScreenRotation,
                 onClick = {
                     onUpdate(
                         snapshot.copy(
@@ -2510,7 +2510,7 @@ private fun DrawMarkupControls(
             ToolboxPillChip(
                 label = "Clear Markup ($strokeCount)",
                 selected = false,
-                icon = Icons.Default.Delete,
+                icon = Icons.Outlined.Delete,
                 onClick = onClearStrokes,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -2549,7 +2549,7 @@ private fun WatermarkControls(
                 ToolboxPillChip(
                     label = "Remove Logo",
                     selected = false,
-                    icon = Icons.Default.Close,
+                    icon = Icons.Outlined.Close,
                     onClick = onClearLogo,
                     modifier = Modifier.weight(1f)
                 )
@@ -2818,12 +2818,12 @@ private fun CollageStitchControls(
 }
 
 private fun iconForTool(tool: ImageToolboxTool): ImageVector = when (tool) {
-    ImageToolboxTool.SINGLE_EDIT -> Icons.Default.Tune
+    ImageToolboxTool.SINGLE_EDIT -> Icons.Outlined.Tune
     ImageToolboxTool.CROP_ROTATE -> Icons.Default.FilterCenterFocus
-    ImageToolboxTool.FILTERS_ADJUST -> Icons.Default.AutoAwesome
+    ImageToolboxTool.FILTERS_ADJUST -> Icons.Outlined.AutoAwesome
     ImageToolboxTool.RESIZE_COMPRESS -> Icons.Default.HighQuality
     ImageToolboxTool.WEIGHT_RESIZE -> Icons.Default.Download
-    ImageToolboxTool.DRAW_MARKUP -> Icons.Default.Edit
+    ImageToolboxTool.DRAW_MARKUP -> Icons.Outlined.Edit
     ImageToolboxTool.WATERMARK -> Icons.Default.TextFields
     ImageToolboxTool.COLLAGE_STITCH -> Icons.Default.AutoAwesomeMosaic
     ImageToolboxTool.COMPARE -> Icons.Default.CompareArrows
@@ -2925,18 +2925,18 @@ private fun ToolboxBottomNavItem(
 
 private fun iconForCategory(category: ImageToolboxCategory): ImageVector = when (category) {
     ImageToolboxCategory.ALL -> Icons.Default.GridView
-    ImageToolboxCategory.EDIT -> Icons.Default.Edit
+    ImageToolboxCategory.EDIT -> Icons.Outlined.Edit
     ImageToolboxCategory.TRANSFORM -> Icons.Default.HighQuality
-    ImageToolboxCategory.FILTERS -> Icons.Default.AutoAwesome
+    ImageToolboxCategory.FILTERS -> Icons.Outlined.AutoAwesome
     ImageToolboxCategory.COMPOSE -> Icons.Default.AutoAwesomeMosaic
-    ImageToolboxCategory.UTILITIES -> Icons.Default.Tune
+    ImageToolboxCategory.UTILITIES -> Icons.Outlined.Tune
 }
 
 private fun iconForStudioSubTab(tab: StudioSubTab): ImageVector = when (tab) {
     StudioSubTab.CROP -> Icons.Default.FilterCenterFocus
-    StudioSubTab.FILTERS -> Icons.Default.AutoAwesome
-    StudioSubTab.ADJUST -> Icons.Default.Tune
-    StudioSubTab.DRAW -> Icons.Default.Edit
+    StudioSubTab.FILTERS -> Icons.Outlined.AutoAwesome
+    StudioSubTab.ADJUST -> Icons.Outlined.Tune
+    StudioSubTab.DRAW -> Icons.Outlined.Edit
     StudioSubTab.WATERMARK -> Icons.Default.TextFields
     StudioSubTab.RESIZE -> Icons.Default.HighQuality
     StudioSubTab.SPLIT -> Icons.Default.GridView

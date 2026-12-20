@@ -31,6 +31,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -2317,7 +2321,7 @@ fun HomeGroupHeader(
                 ) {
                     if (allSelected) {
                         Icon(
-                            imageVector = Icons.Default.Check,
+                            imageVector = Icons.Outlined.Check,
                             contentDescription = "Deselect all in ${group.dayLabel}",
                             modifier = Modifier.padding(3.dp)
                         )
@@ -2348,7 +2352,7 @@ fun HomeGroupHeader(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp)
@@ -3084,7 +3088,7 @@ fun MosaicMediaItem(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
-                        Icons.Default.PlayArrow,
+                        Icons.Outlined.PlayArrow,
                         contentDescription = "Video preview unavailable",
                         tint = Color.White.copy(alpha = 0.88f),
                         modifier = Modifier.size(32.dp)
@@ -3108,7 +3112,7 @@ fun MosaicMediaItem(
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.9f))
             ) {
-                Icon(Icons.Default.Check, contentDescription = "Selected", modifier = Modifier.padding(4.dp))
+                Icon(Icons.Outlined.Check, contentDescription = "Selected", modifier = Modifier.padding(4.dp))
             }
         }
         val stackCount = LocalPhotoStackCounts.current[item.uri] ?: 0
@@ -3154,7 +3158,7 @@ fun MosaicMediaItem(
                     .padding(3.dp)
             ) {
                 Icon(
-                    Icons.Default.PlayArrow,
+                    Icons.Outlined.PlayArrow,
                     contentDescription = "Video",
                     modifier = Modifier.size(16.dp),
                     tint = Color.White

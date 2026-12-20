@@ -13,10 +13,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -166,7 +166,7 @@ fun AboutScreen(onBack: () -> Unit) {
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (copiedVersion) Icons.Default.Check else Icons.Default.ContentCopy,
+                                    imageVector = if (copiedVersion) Icons.Outlined.Check else Icons.Default.ContentCopy,
                                     contentDescription = "Copy version",
                                     modifier = Modifier.size(14.dp),
                                     tint = if (copiedVersion) {
@@ -195,7 +195,7 @@ fun AboutScreen(onBack: () -> Unit) {
             item(key = "about_creator") {
                 AboutInfoCard(
                     title = "Hello, World!",
-                    icon = Icons.Default.Person
+                    icon = Icons.Outlined.Person
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
@@ -269,7 +269,7 @@ fun AboutScreen(onBack: () -> Unit) {
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "Back to settings",
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(22.dp)

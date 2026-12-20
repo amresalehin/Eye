@@ -24,6 +24,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -1449,10 +1457,10 @@ fun HomeScreen(
                     "Favourites" -> Icons.Default.Favorite
                     "Videos" -> Icons.Default.PlayCircle
                     "Recently added" -> Icons.Default.Schedule
-                    "Locked folder" -> Icons.Default.Lock
-                    "Bin" -> Icons.Default.Delete
-                    "Archive" -> Icons.Default.Archive
-                    else -> Icons.Default.Folder
+                    "Locked folder" -> Icons.Outlined.Lock
+                    "Bin" -> Icons.Outlined.Delete
+                    "Archive" -> Icons.Outlined.Archive
+                    else -> Icons.Outlined.Folder
                 }
                 item {
                     val returnProgress = LocalViewerCoordinatedProgress.current
@@ -1480,14 +1488,14 @@ fun HomeScreen(
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier.height(34.dp)
                                 ) {
-                                    Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Outlined.Add, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Add photos", style = MaterialTheme.typography.labelMedium)
                                 }
                                 Spacer(Modifier.width(6.dp))
                             }
                             IconButton(onClick = onClearAlbumFilter, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.Close, "Clear filter", tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                                Icon(Icons.Outlined.Close, "Clear filter", tint = MaterialTheme.colorScheme.onSecondaryContainer)
                             }
                         }
                     }
@@ -1518,7 +1526,7 @@ fun HomeScreen(
                         if (onRefresh != null) {
                             Spacer(Modifier.height(14.dp))
                             OutlinedButton(onClick = { onRefresh.invoke() }) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Try again")
                             }
@@ -1560,7 +1568,7 @@ fun HomeScreen(
                                 } else if (onAddPhotosToAlbum != null) {
                                     Spacer(Modifier.height(16.dp))
                                     Button(onClick = onAddPhotosToAlbum) {
-                                        Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Outlined.Add, null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text("Add photos")
                                     }
@@ -1700,7 +1708,7 @@ fun HomeScreen(
                 contentColor = MaterialTheme.colorScheme.onSurface
             ) {
                 Icon(
-                    imageVector = Icons.Default.KeyboardArrowUp,
+                    imageVector = Icons.Outlined.KeyboardArrowUp,
                     contentDescription = "Back to top"
                 )
             }

@@ -18,9 +18,17 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -111,7 +119,7 @@ fun PhotoMapTopBar(
                 .size(42.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface)
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface)
             }
         }
 
@@ -186,13 +194,13 @@ fun PhotoMapTopBar(
                         DropdownMenuItem(
                             text = { Text("Standard map") },
                             leadingIcon = { Icon(Icons.Default.Map, contentDescription = null) },
-                            trailingIcon = { if (mapLayer == "Standard") Icon(Icons.Default.Check, contentDescription = "Selected") },
+                            trailingIcon = { if (mapLayer == "Standard") Icon(Icons.Outlined.Check, contentDescription = "Selected") },
                             onClick = { onSelectLayer("Standard") }
                         )
                         DropdownMenuItem(
                             text = { Text("Satellite") },
                             leadingIcon = { Icon(Icons.Default.SatelliteAlt, contentDescription = null) },
-                            trailingIcon = { if (mapLayer == "Satellite") Icon(Icons.Default.Check, contentDescription = "Selected") },
+                            trailingIcon = { if (mapLayer == "Satellite") Icon(Icons.Outlined.Check, contentDescription = "Selected") },
                             onClick = { onSelectLayer("Satellite") }
                         )
                     }
@@ -368,7 +376,7 @@ fun PhotoMapViewContainer(
                         modifier = Modifier.size(38.dp).testTag("map_zoom_in_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Add,
+                            imageVector = Icons.Outlined.Add,
                             contentDescription = "Zoom in",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
@@ -657,7 +665,7 @@ fun PhotoMapDetailsCard(
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
-                                                    Icons.Default.PlayArrow,
+                                                    Icons.Outlined.PlayArrow,
                                                     contentDescription = "Video",
                                                     tint = Color.White,
                                                     modifier = Modifier.size(22.dp)
@@ -831,7 +839,7 @@ fun PhotoMapPlacesTabContent(
                     },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Default.Search,
+                            imageVector = Icons.Outlined.Search,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
@@ -841,7 +849,7 @@ fun PhotoMapPlacesTabContent(
                         {
                             IconButton(onClick = { searchQuery = "" }) {
                                 Icon(
-                                    imageVector = Icons.Default.Close,
+                                    imageVector = Icons.Outlined.Close,
                                     contentDescription = "Clear search",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
@@ -902,7 +910,7 @@ fun PhotoMapPlacesTabContent(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Default.LocationOn,
+                                    imageVector = Icons.Outlined.LocationOn,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(30.dp)
@@ -1076,7 +1084,7 @@ private fun MapPlaceCoverCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.LocationOn,
+                        imageVector = Icons.Outlined.LocationOn,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
                         modifier = Modifier.size(34.dp)
@@ -1115,7 +1123,7 @@ private fun MapPlaceCoverCard(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Default.MoreVert,
+                                imageVector = Icons.Outlined.MoreVert,
                                 contentDescription = "Options for ${place.name}",
                                 tint = Color.White,
                                 modifier = Modifier.size(16.dp)
@@ -1128,7 +1136,7 @@ private fun MapPlaceCoverCard(
                     ) {
                         DropdownMenuItem(
                             text = { Text("Edit place") },
-                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false
                                 onEdit()
@@ -1138,7 +1146,7 @@ private fun MapPlaceCoverCard(
                             text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
                             leadingIcon = {
                                 Icon(
-                                    Icons.Default.DeleteOutline,
+                                    Icons.Outlined.DeleteOutline,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.error
                                 )

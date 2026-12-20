@@ -12,6 +12,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -170,7 +177,7 @@ fun OcrSettingsScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -210,7 +217,7 @@ fun OcrSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                if (actionMessageIsError) Icons.Default.ErrorOutline else Icons.Default.Info,
+                                if (actionMessageIsError) Icons.Default.ErrorOutline else Icons.Outlined.Info,
                                 contentDescription = null,
                                 tint = bannerContentColor,
                                 modifier = Modifier.size(20.dp)
@@ -230,7 +237,7 @@ fun OcrSettingsScreen(
                                 modifier = Modifier.size(28.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.Close,
+                                    Icons.Outlined.Close,
                                     contentDescription = "Dismiss",
                                     tint = bannerContentColor,
                                     modifier = Modifier.size(16.dp)
@@ -372,11 +379,11 @@ fun OcrSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         label = { Text("Search languages") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                         trailingIcon = {
                             if (ppOcrLanguageQuery.isNotEmpty()) {
                                 IconButton(onClick = { ppOcrLanguageQuery = "" }) {
-                                    Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                    Icon(Icons.Outlined.Close, contentDescription = "Clear search")
                                 }
                             }
                         }
@@ -462,7 +469,7 @@ fun OcrSettingsScreen(
                             Spacer(Modifier.width(8.dp))
                             when {
                                 isInstalling -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                isInstalled -> Icon(Icons.Default.CheckCircle, contentDescription = "Recognizer installed", tint = MaterialTheme.colorScheme.primary)
+                                isInstalled -> Icon(Icons.Outlined.CheckCircle, contentDescription = "Recognizer installed", tint = MaterialTheme.colorScheme.primary)
                                 else -> Icon(Icons.Default.Download, contentDescription = "Download recognizer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -490,7 +497,7 @@ fun OcrSettingsScreen(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            Icons.Default.AutoAwesome,
+                                            Icons.Outlined.AutoAwesome,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(20.dp)
@@ -998,7 +1005,7 @@ fun OcrSettingsScreen(
                                     contentColor = MaterialTheme.colorScheme.onSurface
                                 )
                             ) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Clear")
                             }
@@ -1077,7 +1084,7 @@ fun OcrSettingsScreen(
                                     }
                                 }
                             ) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete Deep Read model")
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete Deep Read model")
                             }
                             else -> IconButton(
                                 enabled = downloadingDeepReadModel == null,

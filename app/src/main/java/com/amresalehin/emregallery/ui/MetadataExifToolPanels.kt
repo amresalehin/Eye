@@ -21,6 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -536,7 +541,7 @@ private fun ExifToolCommandRunnerCard(
                     enabled = canRun,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Run on ${selectedItems.size}")
                 }
@@ -1180,7 +1185,7 @@ private fun ExifToolPresetsManagerCard(
                     onClick = { showCreateDialog = true },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("New")
                 }
@@ -1242,7 +1247,7 @@ private fun ExifToolPresetsManagerCard(
                                     },
                                     modifier = Modifier.size(34.dp)
                                 ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete preset", modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Outlined.Delete, contentDescription = "Delete preset", modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1422,11 +1427,11 @@ internal fun MetadataMediaPickerSheet(
                 value = search,
                 onValueChange = { search = it },
                 placeholder = { Text("Search filename or folder…") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     if (search.isNotEmpty()) {
                         IconButton(onClick = { search = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear")
+                            Icon(Icons.Outlined.Close, contentDescription = "Clear")
                         }
                     }
                 },
@@ -1522,7 +1527,7 @@ internal fun MetadataMediaPickerSheet(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        Icons.Default.Check,
+                                        Icons.Outlined.Check,
                                         contentDescription = "Selected",
                                         tint = MaterialTheme.colorScheme.inverseOnSurface,
                                         modifier = Modifier.size(14.dp)

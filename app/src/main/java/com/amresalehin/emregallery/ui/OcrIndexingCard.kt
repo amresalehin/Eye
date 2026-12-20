@@ -10,9 +10,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -39,11 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import kotlin.math.roundToInt
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.runtime.saveable.rememberSaveable
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -262,7 +262,7 @@ fun OcrIndexingCard(
                             .testTag("ocr_stop_button")
                     ) {
                         Icon(
-                            Icons.Default.Close,
+                            Icons.Outlined.Close,
                             contentDescription = "Cancel",
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(18.dp)
@@ -324,7 +324,7 @@ fun OcrIndexingCard(
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Icon(
-                                        Icons.Default.Pause,
+                                        Icons.Outlined.Pause,
                                         contentDescription = "Pause",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(14.dp)
@@ -332,7 +332,7 @@ fun OcrIndexingCard(
                                 }
                                 isPaused -> {
                                     Icon(
-                                        Icons.Default.PlayArrow,
+                                        Icons.Outlined.PlayArrow,
                                         contentDescription = "Resume",
                                         tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(15.dp)
@@ -348,7 +348,7 @@ fun OcrIndexingCard(
                                 }
                                 isCompleted -> {
                                     Icon(
-                                        Icons.Default.Refresh,
+                                        Icons.Outlined.Refresh,
                                         contentDescription = "Rerun",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(15.dp)
@@ -364,7 +364,7 @@ fun OcrIndexingCard(
                                 }
                                 else -> {
                                     Icon(
-                                        Icons.Default.PlayArrow,
+                                        Icons.Outlined.PlayArrow,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(15.dp)
@@ -391,7 +391,7 @@ fun OcrIndexingCard(
                     modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
-                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
                         contentDescription = if (expanded) "Collapse" else "Expand",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)

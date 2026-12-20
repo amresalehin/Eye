@@ -14,6 +14,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,7 +41,7 @@ import com.amresalehin.emregallery.face.PersonSummary
 internal fun PeopleFloatingTopBar(
     title: String,
     onBack: () -> Unit,
-    leadingIcon: ImageVector = Icons.Default.ArrowBack,
+    leadingIcon: ImageVector = Icons.Outlined.ArrowBack,
     leadingContentDescription: String = "Back",
     actions: @Composable RowScope.() -> Unit = {},
     modifier: Modifier = Modifier
@@ -101,7 +107,7 @@ internal fun PeopleSheetSearchField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    leadingIcon: ImageVector = Icons.Default.Search,
+    leadingIcon: ImageVector = Icons.Outlined.Search,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -157,7 +163,7 @@ internal fun PeopleSheetSearchField(
                     modifier = Modifier.size(28.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = Icons.Outlined.Close,
                         contentDescription = "Clear",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
@@ -230,7 +236,7 @@ internal fun PeopleMinimalPill(
             )
             if (onClear != null) {
                 Icon(
-                    imageVector = Icons.Default.Close,
+                    imageVector = Icons.Outlined.Close,
                     contentDescription = "Clear",
                     tint = contentColor,
                     modifier = Modifier
@@ -303,7 +309,7 @@ internal fun PeopleSearchFilterRow(
             PeopleMinimalPill(
                 label = selectedLocation?.takeIf { it.isNotBlank() } ?: "Location",
                 selected = !selectedLocation.isNullOrBlank(),
-                leadingIcon = Icons.Default.LocationOn,
+                leadingIcon = Icons.Outlined.LocationOn,
                 onClick = onOpenLocationPicker,
                 onClear = if (!selectedLocation.isNullOrBlank()) onClearLocation else null
             )
@@ -313,7 +319,7 @@ internal fun PeopleSearchFilterRow(
             PeopleMinimalPill(
                 label = selectedDateRangeLabel?.takeIf { it.isNotBlank() } ?: "Date",
                 selected = !selectedDateRangeLabel.isNullOrBlank(),
-                leadingIcon = Icons.Default.DateRange,
+                leadingIcon = Icons.Outlined.DateRange,
                 onClick = onOpenDateRangePicker,
                 onClear = if (!selectedDateRangeLabel.isNullOrBlank()) onClearDateRange else null
             )
@@ -323,7 +329,7 @@ internal fun PeopleSearchFilterRow(
             item(key = "chip_clear_all") {
                 PeopleMinimalPill(
                     label = "Clear",
-                    leadingIcon = Icons.Default.Close,
+                    leadingIcon = Icons.Outlined.Close,
                     onClick = onClearAll
                 )
             }
@@ -429,7 +435,7 @@ internal fun PeopleSearchResultsHeader(
                 modifier = Modifier.size(32.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Close,
+                    imageVector = Icons.Outlined.Close,
                     contentDescription = "Clear",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
@@ -618,7 +624,7 @@ internal fun PeopleMultiSelectSheet(
                             )
                             if (isSelected) {
                                 Icon(
-                                    imageVector = Icons.Default.Check,
+                                    imageVector = Icons.Outlined.Check,
                                     contentDescription = "Selected",
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.size(18.dp)
@@ -705,7 +711,7 @@ internal fun PeopleLocationPickerSheet(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = "Place or folder",
-                leadingIcon = Icons.Default.LocationOn
+                leadingIcon = Icons.Outlined.LocationOn
             )
 
             if (isLoadingLocations && locations.isEmpty()) {
@@ -738,7 +744,7 @@ internal fun PeopleLocationPickerSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Search,
+                            imageVector = Icons.Outlined.Search,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(18.dp)
@@ -798,7 +804,7 @@ internal fun PeopleLocationPickerSheet(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.LocationOn,
+                                    imageVector = Icons.Outlined.LocationOn,
                                     contentDescription = null,
                                     tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -820,7 +826,7 @@ internal fun PeopleLocationPickerSheet(
                                 )
                                 if (isSelected) {
                                     Icon(
-                                        imageVector = Icons.Default.Check,
+                                        imageVector = Icons.Outlined.Check,
                                         contentDescription = "Selected",
                                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                         modifier = Modifier.size(18.dp)
@@ -916,7 +922,7 @@ internal fun PeopleDateRangePickerSheet(
                         )
                         if (isSelected) {
                             Icon(
-                                imageVector = Icons.Default.Check,
+                                imageVector = Icons.Outlined.Check,
                                 contentDescription = "Selected",
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.size(18.dp)

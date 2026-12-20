@@ -16,13 +16,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -498,7 +498,7 @@ fun ViewerTextSelectionPillBar(
                         modifier = Modifier.size(32.dp).testTag("viewer_share_selected_text")
                     ) {
                         Icon(
-                            Icons.Default.Share,
+                            Icons.Outlined.Share,
                             contentDescription = "Share text",
                             tint = Color.White,
                             modifier = Modifier.size(16.dp)
@@ -523,7 +523,7 @@ fun ViewerTextSelectionPillBar(
                     modifier = Modifier.size(32.dp).testTag("viewer_exit_text_selection")
                 ) {
                     Icon(
-                        Icons.Default.Close,
+                        Icons.Outlined.Close,
                         contentDescription = "Done selecting text",
                         tint = Color.White,
                         modifier = Modifier.size(17.dp)

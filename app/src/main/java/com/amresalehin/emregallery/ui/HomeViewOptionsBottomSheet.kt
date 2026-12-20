@@ -11,6 +11,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.launch
@@ -251,7 +255,7 @@ fun HomeViewOptionsBottomSheet(
 
             val sortFields = buildList {
                 if (showRelevanceSortOption) {
-                    add(Triple("relevance", "Relevance", Icons.Default.AutoAwesome))
+                    add(Triple("relevance", "Relevance", Icons.Outlined.AutoAwesome))
                 }
                 add(Triple("date_taken", "Date Taken", Icons.Default.CalendarMonth))
                 add(Triple("date_added", "Date Added", Icons.Default.EventAvailable))
@@ -441,8 +445,8 @@ fun HomeViewOptionsBottomSheet(
                 Triple("none", "None", Icons.Default.Block),
                 Triple("day", "Day", Icons.Default.CalendarToday),
                 Triple("month", "Month", Icons.Default.CalendarMonth),
-                Triple("year", "Year", Icons.Default.DateRange),
-                Triple("folder", "Folder", Icons.Default.Folder),
+                Triple("year", "Year", Icons.Outlined.DateRange),
+                Triple("folder", "Folder", Icons.Outlined.Folder),
                 Triple("initial", "Initial", Icons.Default.TextFields)
             ).filterNot { (key, _, _) ->
                 (hideDayAndYearGroupOptions && key in setOf("day", "year")) ||
@@ -512,7 +516,7 @@ fun HomeViewOptionsBottomSheet(
                     else -> "desc"
                 }
                 val folderSortFields = listOf(
-                    Triple("name", "${catalogueSortLabel} Name", Icons.Default.Folder),
+                    Triple("name", "${catalogueSortLabel} Name", Icons.Outlined.Folder),
                     Triple("date", "Item Date", Icons.Default.CalendarMonth),
                     Triple("count", "Item Count", Icons.Default.Collections)
                 )
@@ -858,7 +862,7 @@ private fun ViewModeOptionTile(
                     if (selected) {
                         Spacer(Modifier.width(3.dp))
                         Icon(
-                            imageVector = Icons.Default.Check,
+                            imageVector = Icons.Outlined.Check,
                             contentDescription = "Selected",
                             modifier = Modifier.size(13.dp)
                         )
@@ -887,7 +891,7 @@ private fun ViewModeOptionTile(
                 if (selected) {
                     Spacer(Modifier.width(6.dp))
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = Icons.Outlined.Check,
                         contentDescription = "Selected",
                         modifier = Modifier.size(18.dp)
                     )

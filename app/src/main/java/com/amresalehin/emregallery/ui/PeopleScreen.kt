@@ -26,6 +26,14 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -1115,7 +1123,7 @@ fun PeopleScreen(
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
-                                Icons.Default.ArrowBack,
+                                Icons.Outlined.ArrowBack,
                                 contentDescription = "Back",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
@@ -1164,7 +1172,7 @@ fun PeopleScreen(
                                 modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.Close,
+                                    Icons.Outlined.Close,
                                     contentDescription = "Clear",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(17.dp)
@@ -1177,7 +1185,7 @@ fun PeopleScreen(
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.MoreVert,
+                                imageVector = Icons.Outlined.MoreVert,
                                 contentDescription = "View options",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
@@ -1278,7 +1286,7 @@ fun PeopleScreen(
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
-                                Icons.Default.ArrowBack,
+                                Icons.Outlined.ArrowBack,
                                 contentDescription = "Back",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
@@ -1327,7 +1335,7 @@ fun PeopleScreen(
                                 modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.Close,
+                                    Icons.Outlined.Close,
                                     contentDescription = "Clear",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(17.dp)
@@ -1342,7 +1350,7 @@ fun PeopleScreen(
                                 .testTag("person_detail_view_options_button")
                         ) {
                             Icon(
-                                Icons.Default.Tune,
+                                Icons.Outlined.Tune,
                                 contentDescription = "View options",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
@@ -1355,7 +1363,7 @@ fun PeopleScreen(
                                 modifier = Modifier.size(38.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.MoreVert,
+                                    Icons.Outlined.MoreVert,
                                     contentDescription = "Options",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp)
@@ -1367,7 +1375,7 @@ fun PeopleScreen(
                     ) {
                         DropdownMenuItem(
                             text = { Text("Profile") },
-                            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
                             onClick = {
                                 personMenuExpanded = false
                                 showPersonProfileSheet = true
@@ -1424,7 +1432,7 @@ fun PeopleScreen(
                             text = { Text(if (selectedPerson?.isHidden == true) "Restore person" else "Hide person") },
                             leadingIcon = {
                                 Icon(
-                                    if (selectedPerson?.isHidden == true) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                    if (selectedPerson?.isHidden == true) Icons.Outlined.Visibility else Icons.Default.VisibilityOff,
                                     contentDescription = null
                                 )
                             },
@@ -1486,7 +1494,7 @@ fun PeopleScreen(
                                 PeopleMinimalPill(
                                     label = "Highlights",
                                     selected = isHighlights,
-                                    leadingIcon = Icons.Default.AutoAwesome,
+                                    leadingIcon = Icons.Outlined.AutoAwesome,
                                     onClick = {
                                         personDetailTab = if (isHighlights) PersonDetailTab.ALL else PersonDetailTab.HIGHLIGHTS
                                         selectedDetailYear = null
@@ -1721,7 +1729,7 @@ fun PeopleScreen(
                                             modifier = Modifier.size(32.dp)
                                         ) {
                                             Icon(
-                                                Icons.Default.Edit,
+                                                Icons.Outlined.Edit,
                                                 contentDescription = "Edit name",
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp)

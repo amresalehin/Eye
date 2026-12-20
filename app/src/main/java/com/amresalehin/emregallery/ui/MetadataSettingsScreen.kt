@@ -21,8 +21,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -413,7 +420,7 @@ fun MetadataSettingsScreen(
                                             )
                                         } else {
                                             Icon(
-                                                Icons.Default.Restore,
+                                                Icons.Outlined.Restore,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(16.dp)
                                             )
@@ -651,7 +658,7 @@ fun MetadataSettingsScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                            Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = "Back",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(22.dp)
@@ -708,7 +715,7 @@ fun MetadataSettingsScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    Icons.Default.Refresh,
+                                    Icons.Outlined.Refresh,
                                     contentDescription = if (activeTab == 2) "Refresh history" else "Refresh metadata audit",
                                     tint = if (!isAuditing) {
                                         MaterialTheme.colorScheme.onSurface
@@ -1063,7 +1070,7 @@ private fun TargetMediaSelectionCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (selectedItems.isNotEmpty()) {
                         IconButton(onClick = onClearClick, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear selection", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Close, contentDescription = "Clear selection", modifier = Modifier.size(18.dp))
                         }
                     }
                     FilledTonalButton(
@@ -1426,7 +1433,7 @@ private fun RawTagInspectorCard(
                         onClick = onAddTagClick,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Tag")
                     }
@@ -1437,11 +1444,11 @@ private fun RawTagInspectorCard(
                 value = search,
                 onValueChange = { search = it },
                 placeholder = { Text("Filter EXIF, XMP, IPTC, GPS, MakerNotes…") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     if (search.isNotEmpty()) {
                         IconButton(onClick = { search = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear")
+                            Icon(Icons.Outlined.Close, contentDescription = "Clear")
                         }
                     }
                 },
@@ -1524,7 +1531,7 @@ private fun RawTagInspectorCard(
                                 modifier = Modifier.size(30.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.Edit,
+                                    Icons.Outlined.Edit,
                                     contentDescription = "Edit ${entry.key}",
                                     modifier = Modifier.size(16.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1594,10 +1601,10 @@ private fun MetadataBottomNavigationBar(
     modifier: Modifier = Modifier
 ) {
     val items = listOf(
-        Triple(0, "Edit", Icons.Default.Edit),
+        Triple(0, "Edit", Icons.Outlined.Edit),
         Triple(1, "CLI", Icons.Default.DesktopWindows),
         Triple(2, "History", Icons.Default.History),
-        Triple(3, "Settings", Icons.Default.Settings)
+        Triple(3, "Settings", Icons.Outlined.Settings)
     )
     Surface(
         shape = RoundedCornerShape(28.dp),

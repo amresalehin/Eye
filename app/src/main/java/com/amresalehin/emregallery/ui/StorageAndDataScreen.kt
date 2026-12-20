@@ -9,17 +9,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -271,7 +271,7 @@ fun StorageAndDataScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                Icons.Default.Warning,
+                                Icons.Outlined.Warning,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(18.dp)
@@ -423,7 +423,7 @@ fun StorageAndDataScreen(
             item {
                 val summary = breakdown?.tempAndJunk
                 StorageCleanupItemCard(
-                    icon = Icons.Default.DeleteOutline,
+                    icon = Icons.Outlined.DeleteOutline,
                     title = "Temporary & Junk",
                     sizeText = formatCategorySummary(context, summary?.bytes, summary?.fileCount, isScanning),
                     isBusy = busyKey == StorageCleanupCategory.TEMP_AND_JUNK.name,
@@ -513,7 +513,7 @@ fun StorageAndDataScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        Icons.Default.AutoAwesome,
+                                        Icons.Outlined.AutoAwesome,
                                         contentDescription = null,
                                         modifier = Modifier.size(20.dp),
                                         tint = MaterialTheme.colorScheme.error
@@ -609,7 +609,7 @@ fun StorageAndDataScreen(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        Icons.Default.ArrowBack,
+                        Icons.Outlined.ArrowBack,
                         contentDescription = "Back",
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(22.dp)
@@ -644,7 +644,7 @@ fun StorageAndDataScreen(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        Icons.Default.Refresh,
+                        Icons.Outlined.Refresh,
                         contentDescription = "Refresh",
                         tint = if (!isScanning && busyKey == null) {
                             MaterialTheme.colorScheme.onSurface

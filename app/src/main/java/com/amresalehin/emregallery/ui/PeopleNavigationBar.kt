@@ -27,8 +27,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -66,7 +66,7 @@ internal fun formatPeopleNavBadge(count: Int): String? = when {
 }
 
 private fun PeopleTab.icon(): ImageVector = when (this) {
-    PeopleTab.HOME -> Icons.Default.Home
+    PeopleTab.HOME -> Icons.Outlined.Home
     PeopleTab.HIDDEN -> Icons.Default.VisibilityOff
     PeopleTab.HISTORY -> Icons.Default.History
 }

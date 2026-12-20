@@ -46,27 +46,24 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -137,12 +134,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class VideoStudioTab(val label: String, val icon: ImageVector) {
-    TRIM("Trim", Icons.Filled.Tune),
-    TRANSFORM("Crop", Icons.Filled.ScreenRotation),
+    TRIM("Trim", Icons.Outlined.Tune),
+    TRANSFORM("Crop", Icons.Outlined.ScreenRotation),
     TEXT("Text", Icons.Filled.TextFields),
     AUDIO("Audio", Icons.Filled.Audiotrack),
     COLOR("Color", Icons.Filled.Palette),
-    EXPORT("Export", Icons.Filled.AutoAwesome),
+    EXPORT("Export", Icons.Outlined.AutoAwesome),
 }
 
 private val SPEED_OPTIONS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 4f)
@@ -269,7 +266,7 @@ private fun VideoPickerHub(
                         ToolboxPillChip(
                             label = "Choose Video",
                             selected = true,
-                            icon = Icons.Default.Add,
+                            icon = Icons.Outlined.Add,
                             onClick = {
                                 systemPicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
@@ -427,7 +424,7 @@ private fun VideoPickerHub(
                 galleryVideos.isEmpty() -> "Search videos…"
                 else -> "Search videos or folders…"
             },
-            leadingIcon = Icons.AutoMirrored.Filled.ArrowBack,
+            leadingIcon = Icons.AutoMirrored.Outlined.ArrowBack,
             leadingContentDescription = "Back",
             onLeadingClick = onBack,
             searchEnabled = galleryVideos.isNotEmpty(),
@@ -440,14 +437,14 @@ private fun VideoPickerHub(
                     PickerBarActionPill(
                         label = if (selectedUris.size > 1) "Merge (${selectedUris.size})" else "Edit",
                         highlighted = true,
-                        icon = Icons.Default.Check,
+                        icon = Icons.Outlined.Check,
                         onClick = { onSelectUris(selectedUris.map(Uri::parse)) },
                     )
                 } else {
                     PickerBarActionPill(
                         label = "Pick",
                         highlighted = false,
-                        icon = Icons.Default.Add,
+                        icon = Icons.Outlined.Add,
                         onClick = {
                             systemPicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
@@ -925,7 +922,7 @@ private fun VideoEditorStudio(
                         ToolboxPillChip(
                             label = if (showOriginalCompare) "Original" else "Compare",
                             selected = showOriginalCompare,
-                            icon = Icons.Filled.Visibility,
+                            icon = Icons.Outlined.Visibility,
                             onClick = { showOriginalCompare = !showOriginalCompare },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -1058,7 +1055,7 @@ private fun VideoEditorStudio(
                                 ToolboxPillChip(
                                     label = "Save PNG",
                                     selected = true,
-                                    icon = Icons.Default.Check,
+                                    icon = Icons.Outlined.Check,
                                     onClick = {
                                         scope.launch {
                                             runCatching {
@@ -1076,7 +1073,7 @@ private fun VideoEditorStudio(
                                 ToolboxPillChip(
                                     label = "Close",
                                     selected = false,
-                                    icon = Icons.Default.Close,
+                                    icon = Icons.Outlined.Close,
                                     onClick = {
                                         cutoutPreviewBitmap?.recycle()
                                         cutoutPreviewBitmap = null
@@ -1123,7 +1120,7 @@ private fun VideoEditorStudio(
                                     ToolboxPillChip(
                                         label = "Cancel",
                                         selected = false,
-                                        icon = Icons.Default.Close,
+                                        icon = Icons.Outlined.Close,
                                         onClick = {
                                             activeJob?.cancel()
                                             isProcessing = false
@@ -1195,7 +1192,7 @@ private fun VideoEditorStudio(
                                     modifier = Modifier.size(24.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Close,
+                                        imageVector = Icons.Outlined.Close,
                                         contentDescription = "Dismiss",
                                         tint = colors.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp),
@@ -1383,7 +1380,7 @@ private fun VideoEditorStudio(
                                 ToolboxPillChip(
                                     label = "${spec.rotationDegrees}°",
                                     selected = spec.rotationDegrees % 360 != 0,
-                                    icon = Icons.Filled.ScreenRotation,
+                                    icon = Icons.Outlined.ScreenRotation,
                                     onClick = { spec = spec.copy(rotationDegrees = (spec.rotationDegrees + 90) % 360) },
                                     modifier = Modifier.weight(1f),
                                 )
@@ -1430,7 +1427,7 @@ private fun VideoEditorStudio(
                                 trailingIcon = {
                                     if (spec.overlayText.isNotEmpty()) {
                                         IconButton(onClick = { spec = spec.copy(overlayText = "") }) {
-                                            Icon(Icons.Default.Close, contentDescription = "Clear text")
+                                            Icon(Icons.Outlined.Close, contentDescription = "Clear text")
                                         }
                                     }
                                 },
@@ -1539,7 +1536,7 @@ private fun VideoEditorStudio(
                                     ToolboxPillChip(
                                         label = "Remove",
                                         selected = false,
-                                        icon = Icons.Default.Close,
+                                        icon = Icons.Outlined.Close,
                                         onClick = {
                                             spec = spec.copy(backgroundAudioUri = null, backgroundAudioName = null)
                                             statusMessage = "Background music removed"
@@ -1674,7 +1671,7 @@ private fun VideoEditorStudio(
                                 ToolboxPillChip(
                                     label = if (isRunningAiCutout) "Cutting…" else "AI Cutout",
                                     selected = isRunningAiCutout || cutoutPreviewBitmap != null,
-                                    icon = Icons.Filled.AutoAwesome,
+                                    icon = Icons.Outlined.AutoAwesome,
                                     onClick = {
                                         if (!isProcessing && !isRunningAiCutout) {
                                             exoPlayer.pause()
@@ -1785,7 +1782,7 @@ private fun VideoEditorStudio(
                             modifier = Modifier.size(40.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = "Back",
                                 tint = colors.onSurface,
                             )
@@ -1838,7 +1835,7 @@ private fun VideoEditorStudio(
                                 modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Refresh,
+                                    imageVector = Icons.Outlined.Refresh,
                                     contentDescription = "Reset edits",
                                     tint = colors.onSurface,
                                     modifier = Modifier.size(19.dp),
@@ -1872,7 +1869,7 @@ private fun VideoEditorStudio(
                             ToolboxPillChip(
                                 label = "Export",
                                 selected = true,
-                                icon = Icons.Default.Check,
+                                icon = Icons.Outlined.Check,
                                 onClick = ::triggerExport,
                             )
                         }

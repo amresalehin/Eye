@@ -31,6 +31,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -89,7 +103,7 @@ fun FloatingSearchPill(
                     modifier = Modifier.size(44.dp).testTag("open_side_panel")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Menu,
+                        imageVector = Icons.Outlined.Menu,
                         contentDescription = "Open navigation menu",
                         tint = MaterialTheme.colorScheme.onSurface
                     )
@@ -103,7 +117,7 @@ fun FloatingSearchPill(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Search,
+                        imageVector = Icons.Outlined.Search,
                         contentDescription = "Search",
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
@@ -125,7 +139,7 @@ fun FloatingSearchPill(
                             .testTag("home_options_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.MoreVert,
+                            imageVector = Icons.Outlined.MoreVert,
                             contentDescription = "View options",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -163,9 +177,9 @@ fun FloatingNavigationBar(
             val items = listOf(
                 Destination.HOME to ("Gallery" to Icons.Default.PhotoLibrary),
                 Destination.ALBUMS to ("Discover" to Icons.Default.Explore),
-                Destination.FILES to ("Files" to Icons.Default.Folder),
+                Destination.FILES to ("Files" to Icons.Outlined.Folder),
                 Destination.MEDIA_INBOX to ("Inbox" to Icons.Default.Inbox),
-                Destination.SETTINGS to ("Settings" to Icons.Default.Settings)
+                Destination.SETTINGS to ("Settings" to Icons.Outlined.Settings)
             )
 
             items.forEach { (dest, pair) ->
@@ -365,7 +379,7 @@ fun SideNavigationDrawer(
                             Text("Your media library", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = onClose) {
-                            Icon(Icons.Default.Close, contentDescription = "Close navigation menu")
+                            Icon(Icons.Outlined.Close, contentDescription = "Close navigation menu")
                         }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
@@ -374,25 +388,25 @@ fun SideNavigationDrawer(
                         listOf(
                             Triple(Destination.HOME, "Gallery", Icons.Default.PhotoLibrary),
                             Triple(Destination.ALBUMS, "Discover", Icons.Default.Explore),
-                            Triple(Destination.FILES, "Files", Icons.Default.Folder),
+                            Triple(Destination.FILES, "Files", Icons.Outlined.Folder),
                             Triple(Destination.FAVOURITES, "Favourites", Icons.Default.Favorite)
                         ),
                         listOf(
-                            Triple(Destination.PEOPLE, "People & pets", Icons.Default.Face),
+                            Triple(Destination.PEOPLE, "People & pets", Icons.Outlined.Face),
                             Triple(Destination.MAP, "Map & Places", Icons.Default.Map),
-                            Triple(Destination.CONSTELLATION, "Constellation", Icons.Default.AutoAwesome),
-                            Triple(Destination.IMAGE_TOOLBOX, "Image Toolbox", Icons.Default.Tune),
+                            Triple(Destination.CONSTELLATION, "Constellation", Icons.Outlined.AutoAwesome),
+                            Triple(Destination.IMAGE_TOOLBOX, "Image Toolbox", Icons.Outlined.Tune),
                             Triple(Destination.VIDEO_EDITOR, "Video Editor", Icons.Default.VideoLibrary)
                         ),
                         listOf(
-                            Triple(Destination.LOCKED_FOLDER, "Locked folder", Icons.Default.Lock),
-                            Triple(Destination.ARCHIVE, "Archive", Icons.Default.Archive),
-                            Triple(Destination.BIN, "Bin", Icons.Default.Delete)
+                            Triple(Destination.LOCKED_FOLDER, "Locked folder", Icons.Outlined.Lock),
+                            Triple(Destination.ARCHIVE, "Archive", Icons.Outlined.Archive),
+                            Triple(Destination.BIN, "Bin", Icons.Outlined.Delete)
                         ),
                         listOf(
                             Triple(Destination.MEDIA_INBOX, "Inbox", Icons.Default.Inbox),
                             Triple(null, "Browser", Icons.Default.Language),
-                            Triple(Destination.SETTINGS, "Settings", Icons.Default.Settings),
+                            Triple(Destination.SETTINGS, "Settings", Icons.Outlined.Settings),
                             Triple(Destination.INDEXING_STATUS, "Indexing Status", Icons.Default.Storage)
                         )
                     )
@@ -485,7 +499,7 @@ fun HomeSelectionToolbar(
                     modifier = Modifier.size(40.dp).testTag("selection_close_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = Icons.Outlined.Close,
                         contentDescription = "Exit selection",
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurface
@@ -522,7 +536,7 @@ fun HomeSelectionToolbar(
                         modifier = Modifier.size(40.dp).testTag("selection_image_toolbox_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Tune,
+                            imageVector = Icons.Outlined.Tune,
                             contentDescription = "Edit in Image Toolbox",
                             modifier = Modifier.size(20.dp),
                             tint = MaterialTheme.colorScheme.onSurface
@@ -548,7 +562,7 @@ fun HomeSelectionToolbar(
                         modifier = Modifier.size(40.dp).testTag("selection_edit_metadata_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Edit,
+                            imageVector = Icons.Outlined.Edit,
                             contentDescription = "Bulk edit metadata",
                             modifier = Modifier.size(20.dp),
                             tint = MaterialTheme.colorScheme.onSurface
@@ -560,7 +574,7 @@ fun HomeSelectionToolbar(
                     modifier = Modifier.size(40.dp).testTag("selection_share_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Share,
+                        imageVector = Icons.Outlined.Share,
                         contentDescription = "Share selected",
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurface
@@ -571,7 +585,7 @@ fun HomeSelectionToolbar(
                     modifier = Modifier.size(40.dp).testTag("selection_lock_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Lock,
+                        imageVector = Icons.Outlined.Lock,
                         contentDescription = "Lock selected",
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurface
@@ -582,7 +596,7 @@ fun HomeSelectionToolbar(
                     modifier = Modifier.size(40.dp).testTag("selection_bin_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Delete,
+                        imageVector = Icons.Outlined.Delete,
                         contentDescription = "Move to Bin",
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.error
@@ -737,7 +751,7 @@ fun GalleryFloatingSnackbarHost(
                         .testTag("gallery_floating_snackbar_dismiss")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = Icons.Outlined.Close,
                         contentDescription = "Dismiss",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)

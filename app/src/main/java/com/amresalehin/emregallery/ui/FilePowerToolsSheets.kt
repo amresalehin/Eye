@@ -15,7 +15,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.ChevronRight
@@ -24,18 +23,19 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -132,7 +132,7 @@ fun BatchRenameDialog(
                                 .padding(end = 4.dp)
                                 .height(36.dp)
                         ) {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Rename", style = MaterialTheme.typography.labelMedium)
                         }
@@ -267,7 +267,7 @@ fun BatchRenameDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                Icons.Default.Warning,
+                                Icons.Outlined.Warning,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.size(18.dp)
@@ -336,7 +336,7 @@ fun BatchRenameDialog(
                                     )
                                     if (item.hasConflict) {
                                         Icon(
-                                            Icons.Default.Warning,
+                                            Icons.Outlined.Warning,
                                             contentDescription = "Conflict",
                                             tint = MaterialTheme.colorScheme.error,
                                             modifier = Modifier.size(16.dp)
@@ -373,7 +373,7 @@ fun MultiHashPropertiesDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Info, contentDescription = null) },
+        icon = { Icon(Icons.Outlined.Info, contentDescription = null) },
         title = {
             Text(
                 text = properties?.entry?.name ?: "Properties",
@@ -488,7 +488,7 @@ fun MultiHashPropertiesDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
-                            imageVector = if (copiedLabel == "File path") Icons.Default.Check else Icons.Default.ContentCopy,
+                            imageVector = if (copiedLabel == "File path") Icons.Outlined.Check else Icons.Default.ContentCopy,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
@@ -561,7 +561,7 @@ private fun CopyableHashRow(
             }
             IconButton(onClick = onCopy) {
                 Icon(
-                    imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                    imageVector = if (copied) Icons.Outlined.Check else Icons.Default.ContentCopy,
                     contentDescription = "Copy $label",
                     tint = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)

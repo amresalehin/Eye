@@ -12,6 +12,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -66,13 +73,13 @@ fun SettingsScreen(
             SettingsTileEntry(
                 title = "Folders",
                 routeKey = "Folders",
-                icon = Icons.Default.Folder,
+                icon = Icons.Outlined.Folder,
                 keywords = listOf("Folders", "Hidden Folders", "Device Folders", "Individual Folders", "Visibility")
             ),
             SettingsTileEntry(
                 title = "People",
                 routeKey = "People",
-                icon = Icons.Default.Person,
+                icon = Icons.Outlined.Person,
                 keywords = listOf("People", "Faces", "Persons", "Clusters")
             ),
             SettingsTileEntry(
@@ -96,7 +103,7 @@ fun SettingsScreen(
             SettingsTileEntry(
                 title = "Metadata",
                 routeKey = "Metadata & Sidecars",
-                icon = Icons.Default.Tune,
+                icon = Icons.Outlined.Tune,
                 keywords = listOf("Metadata & Sidecars", "EXIF", "XMP", "IPTC", "C2PA", "Sidecar", "GPS", "ExifTool")
             ),
             SettingsTileEntry(
@@ -108,13 +115,13 @@ fun SettingsScreen(
             SettingsTileEntry(
                 title = "Backup",
                 routeKey = "Backup & Restore",
-                icon = Icons.Default.Restore,
+                icon = Icons.Outlined.Restore,
                 keywords = listOf("Backup & Restore", "Export", "Import", "Migration")
             ),
             SettingsTileEntry(
                 title = "About",
                 routeKey = "About",
-                icon = Icons.Default.Info,
+                icon = Icons.Outlined.Info,
                 keywords = listOf("Version", "GitHub", "Creator", "Amre", "Emre Gallery")
             )
         )
@@ -363,7 +370,7 @@ fun SettingsScreen(
                 ) {
                     IconButton(onClick = onMenuClick, modifier = Modifier.size(44.dp)) {
                         Icon(
-                            Icons.Default.Menu,
+                            Icons.Outlined.Menu,
                             contentDescription = "Open navigation menu",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -376,7 +383,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            Icons.Default.Search,
+                            Icons.Outlined.Search,
                             contentDescription = "Search settings",
                             modifier = Modifier.size(22.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -403,7 +410,7 @@ fun SettingsScreen(
                         if (query.isNotEmpty()) {
                             IconButton(onClick = { query = "" }, modifier = Modifier.size(36.dp)) {
                                 Icon(
-                                    Icons.Default.Close,
+                                    Icons.Outlined.Close,
                                     contentDescription = "Clear search",
                                     modifier = Modifier.size(18.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant

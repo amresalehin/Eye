@@ -15,6 +15,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -90,7 +96,7 @@ fun RenameFileItemDialog(
     var newName by remember(entry.path) { mutableStateOf(entry.name) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Edit, contentDescription = null) },
+        icon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
         title = { Text("Rename") },
         text = {
             OutlinedTextField(
@@ -125,7 +131,7 @@ fun CompressZipDialog(
     var archiveName by remember(defaultArchiveName) { mutableStateOf(defaultArchiveName) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Archive, contentDescription = null) },
+        icon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
         title = { Text("Compress to ZIP") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -178,7 +184,7 @@ fun DeleteFilesConfirmDialog(
         onDismissRequest = onDismiss,
         icon = {
             Icon(
-                Icons.Default.DeleteForever,
+                Icons.Outlined.DeleteForever,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.error
             )
@@ -516,7 +522,7 @@ fun FileSortAndViewSheet(
 
             val groupOptions = listOf(
                 Triple(FileGroupBy.NONE, "None", Icons.Default.Block),
-                Triple(FileGroupBy.FOLDER, "Folder", Icons.Default.Folder),
+                Triple(FileGroupBy.FOLDER, "Folder", Icons.Outlined.Folder),
                 Triple(FileGroupBy.TYPE, "Type", Icons.Default.Apps),
                 Triple(FileGroupBy.DATE, "Date", Icons.Default.CalendarMonth),
                 Triple(FileGroupBy.SIZE, "Size", Icons.Default.Storage),
@@ -590,7 +596,7 @@ fun FileSortAndViewSheet(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Folder,
+                                imageVector = Icons.Outlined.Folder,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
@@ -629,7 +635,7 @@ fun FileSortAndViewSheet(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = if (showHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                imageVector = if (showHidden) Icons.Outlined.Visibility else Icons.Default.VisibilityOff,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
@@ -787,7 +793,7 @@ private fun FileViewModeOptionTile(
                 if (selected) {
                     Spacer(Modifier.width(3.dp))
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = Icons.Outlined.Check,
                         contentDescription = "Selected",
                         modifier = Modifier.size(14.dp)
                     )

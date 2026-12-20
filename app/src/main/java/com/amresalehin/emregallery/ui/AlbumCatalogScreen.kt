@@ -11,6 +11,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -263,7 +268,7 @@ fun AlbumCatalogScreen(
             onBack = onBack,
             onOpenViewOptions = onOpenViewOptions,
             focusRequester = searchFocusRequester,
-            optionsIcon = Icons.Default.MoreVert,
+            optionsIcon = Icons.Outlined.MoreVert,
             onAdd = { onCreateAlbum("") },
             addDescription = "New album",
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -292,7 +297,7 @@ fun AlbumCatalogScreen(
             if (sortedAlbums.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(modifier = Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.PhotoAlbum, contentDescription = null, modifier = Modifier.size(52.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Outlined.PhotoAlbum, contentDescription = null, modifier = Modifier.size(52.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(14.dp))
                         Text(
                             if (albums.isEmpty()) "No albums yet" else "No matching albums",
@@ -312,7 +317,7 @@ fun AlbumCatalogScreen(
                         )
                         Spacer(Modifier.height(18.dp))
                         Button(onClick = { onCreateAlbum("") }) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Create album")
                         }
@@ -498,7 +503,7 @@ private fun AlbumCatalogOverflowMenu(
             modifier = Modifier.size(32.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.MoreVert,
+                imageVector = Icons.Outlined.MoreVert,
                 contentDescription = "Album options",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
@@ -524,7 +529,7 @@ private fun AlbumCatalogOverflowMenu(
                             menuOpen = false
                             onAddPhotos()
                         },
-                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) }
+                        leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null) }
                     )
                 }
                 if (onRename != null) {
@@ -534,7 +539,7 @@ private fun AlbumCatalogOverflowMenu(
                             menuOpen = false
                             onRename()
                         },
-                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) }
+                        leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) }
                     )
                 }
                 if (onDelete != null) {
@@ -544,7 +549,7 @@ private fun AlbumCatalogOverflowMenu(
                             menuOpen = false
                             onDelete()
                         },
-                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) }
+                        leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) }
                     )
                 }
             }
@@ -651,7 +656,7 @@ private fun AlbumCatalogCover(cover: MediaItem?, modifier: Modifier = Modifier) 
                 contentScale = ContentScale.Crop
             )
         } else {
-            Icon(Icons.Default.PhotoAlbum, contentDescription = null, modifier = Modifier.size(28.dp))
+            Icon(Icons.Outlined.PhotoAlbum, contentDescription = null, modifier = Modifier.size(28.dp))
         }
     }
 }

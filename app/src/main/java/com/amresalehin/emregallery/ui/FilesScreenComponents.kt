@@ -28,10 +28,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
@@ -39,33 +36,36 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.DriveFileMove
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -167,14 +167,14 @@ fun FilesFloatingTopBar(
                         .testTag("files_search_close_button")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "Back",
                         tint = textColor,
                         modifier = Modifier.size(20.dp)
                     )
                 }
                 Icon(
-                    imageVector = Icons.Default.Search,
+                    imageVector = Icons.Outlined.Search,
                     contentDescription = null,
                     tint = secondaryColor,
                     modifier = Modifier
@@ -229,7 +229,7 @@ fun FilesFloatingTopBar(
                             .testTag("files_search_clear_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            imageVector = Icons.Outlined.Close,
                             contentDescription = "Clear search",
                             modifier = Modifier.size(18.dp),
                             tint = secondaryColor
@@ -243,7 +243,7 @@ fun FilesFloatingTopBar(
                         .testTag("files_search_view_options")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Tune,
+                        imageVector = Icons.Outlined.Tune,
                         contentDescription = "View, sort and group options",
                         modifier = Modifier.size(20.dp),
                         tint = textColor
@@ -280,7 +280,7 @@ fun FilesFloatingTopBar(
                             .testTag(if (canNavigateUp) "files_up_button" else "open_side_panel")
                     ) {
                         Icon(
-                            imageVector = if (canNavigateUp) Icons.Default.ArrowUpward else Icons.Default.Menu,
+                            imageVector = if (canNavigateUp) Icons.Default.ArrowUpward else Icons.Outlined.Menu,
                             contentDescription = if (canNavigateUp) "Up folder" else "Open navigation menu",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -296,7 +296,7 @@ fun FilesFloatingTopBar(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Search,
+                            imageVector = Icons.Outlined.Search,
                             contentDescription = "Search files",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(22.dp)
@@ -331,7 +331,7 @@ fun FilesFloatingTopBar(
                             .testTag("files_view_options_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Tune,
+                            imageVector = Icons.Outlined.Tune,
                             contentDescription = "View, sort and group options",
                             modifier = Modifier.size(20.dp),
                             tint = MaterialTheme.colorScheme.onSurface
@@ -374,7 +374,7 @@ fun FilesFloatingTopBar(
                                 .testTag("files_overflow_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.MoreVert,
+                                imageVector = Icons.Outlined.MoreVert,
                                 contentDescription = "More options",
                                 modifier = Modifier.size(20.dp),
                                 tint = MaterialTheme.colorScheme.onSurface
@@ -403,7 +403,7 @@ fun FilesFloatingTopBar(
                             if (onNewTab != null) {
                                 DropdownMenuItem(
                                     text = { Text("New tab") },
-                                    leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null) },
                                     onClick = {
                                         onOverflowChange(false)
                                         onNewTab()
@@ -427,7 +427,7 @@ fun FilesFloatingTopBar(
                                 text = { Text(if (showHidden) "Hide dotfiles" else "Show hidden files") },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (showHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        imageVector = if (showHidden) Icons.Default.VisibilityOff else Icons.Outlined.Visibility,
                                         contentDescription = null
                                     )
                                 },
@@ -438,7 +438,7 @@ fun FilesFloatingTopBar(
                             )
                             DropdownMenuItem(
                                 text = { Text("Refresh") },
-                                leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
                                 onClick = {
                                     onOverflowChange(false)
                                     onRefresh()
@@ -495,7 +495,7 @@ fun FilesTabSwitcherSheet(
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close tabs overview")
+                    Icon(Icons.Outlined.Close, contentDescription = "Close tabs overview")
                 }
             }
 
@@ -506,7 +506,7 @@ fun FilesTabSwitcherSheet(
                     .padding(bottom = 12.dp)
                     .testTag("files_new_tab_button")
             ) {
-                Icon(Icons.Default.Add, contentDescription = null)
+                Icon(Icons.Outlined.Add, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text("New tab")
             }
@@ -528,14 +528,14 @@ fun FilesTabSwitcherSheet(
                         FileCategory.VIDEOS -> Icons.Default.Videocam
                         FileCategory.AUDIO -> Icons.Default.Audiotrack
                         FileCategory.DOCUMENTS -> Icons.Default.Description
-                        FileCategory.ARCHIVES -> Icons.Default.Archive
+                        FileCategory.ARCHIVES -> Icons.Outlined.Archive
                         FileCategory.APKS -> Icons.Default.Apps
                         FileCategory.LARGE_FILES -> Icons.Default.Storage
                         FileCategory.RECENT -> Icons.Default.History
                         else -> if (tab.isOnLanding || tab.currentPath == tab.volumeRoot) {
                             Icons.Default.Storage
                         } else {
-                            Icons.Default.Folder
+                            Icons.Outlined.Folder
                         }
                     }
                     val tabSubtitle = when {
@@ -599,7 +599,7 @@ fun FilesTabSwitcherSheet(
                                         .testTag("files_close_tab_${tab.id}")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Close,
+                                        imageVector = Icons.Outlined.Close,
                                         contentDescription = "Close ${tab.displayTitle} tab",
                                         modifier = Modifier.size(17.dp)
                                     )
@@ -731,7 +731,7 @@ fun FilesSelectionFloatingBar(
                         .testTag("files_selection_close_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = Icons.Outlined.Close,
                         contentDescription = "Exit selection",
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurface
@@ -813,7 +813,7 @@ fun FilesSelectionFloatingBar(
                         .testTag("files_selection_rename_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Edit,
+                        imageVector = Icons.Outlined.Edit,
                         contentDescription = "Batch rename",
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurface
@@ -826,7 +826,7 @@ fun FilesSelectionFloatingBar(
                         .testTag("files_selection_compress_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Archive,
+                        imageVector = Icons.Outlined.Archive,
                         contentDescription = "Compress to ZIP",
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurface
@@ -840,7 +840,7 @@ fun FilesSelectionFloatingBar(
                             .testTag("files_selection_properties_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Info,
+                            imageVector = Icons.Outlined.Info,
                             contentDescription = "Selection properties",
                             modifier = Modifier.size(20.dp),
                             tint = MaterialTheme.colorScheme.onSurface
@@ -854,7 +854,7 @@ fun FilesSelectionFloatingBar(
                         .testTag("files_selection_share_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Share,
+                        imageVector = Icons.Outlined.Share,
                         contentDescription = "Share selected",
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurface
@@ -867,7 +867,7 @@ fun FilesSelectionFloatingBar(
                         .testTag("files_selection_delete_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Delete,
+                        imageVector = Icons.Outlined.Delete,
                         contentDescription = "Delete selected",
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.error

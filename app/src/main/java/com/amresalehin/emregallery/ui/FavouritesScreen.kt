@@ -23,6 +23,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -285,7 +290,7 @@ fun FavouritesScreen(
                         modifier = Modifier.size(40.dp).testTag("favourites_back_button")
                     ) {
                         Icon(
-                            Icons.Default.ArrowBack,
+                            Icons.Outlined.ArrowBack,
                             contentDescription = if (selectionMode) "Exit selection" else "Back to Albums",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -332,7 +337,7 @@ fun FavouritesScreen(
                             modifier = Modifier.size(32.dp).testTag("favourites_search_clear_button")
                         ) {
                             Icon(
-                                Icons.Default.Close,
+                                Icons.Outlined.Close,
                                 contentDescription = "Clear search",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(17.dp)
@@ -345,7 +350,7 @@ fun FavouritesScreen(
                         modifier = Modifier.size(36.dp).testTag("favourites_view_options_button")
                     ) {
                         Icon(
-                            Icons.Default.MoreVert,
+                            Icons.Outlined.MoreVert,
                             contentDescription = "Sort, group and view options",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -373,7 +378,7 @@ fun FavouritesScreen(
                         onClick = { selectedUris = emptySet() },
                         modifier = Modifier.testTag("favourites_selection_close")
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Exit selection")
+                        Icon(Icons.Outlined.Close, contentDescription = "Exit selection")
                     }
                     Text(
                         "${selectedUris.size} selected",
@@ -405,7 +410,7 @@ fun FavouritesScreen(
                         modifier = Modifier.testTag("favourites_remove_selected"),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Icon(Icons.Default.FavoriteBorder, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Remove")
                     }
@@ -436,7 +441,7 @@ fun FavouritesScreen(
                     Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(
-                                Icons.Default.FavoriteBorder,
+                                Icons.Outlined.FavoriteBorder,
                                 contentDescription = null,
                                 modifier = Modifier.size(76.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
@@ -749,7 +754,7 @@ private fun FavouriteItemThumbnail(
                 color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f)
             ) {
                 Icon(
-                    imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                    imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Default.RadioButtonUnchecked,
                     contentDescription = if (isSelected) "Selected" else "Not selected",
                     modifier = Modifier.padding(4.dp).size(18.dp),
                     tint = Color.White
@@ -786,7 +791,7 @@ private fun FavouriteItemDetails(
             modifier = Modifier.fillMaxWidth().height(36.dp),
             contentPadding = PaddingValues(horizontal = 8.dp)
         ) {
-            Icon(Icons.Default.FavoriteBorder, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Remove", style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }

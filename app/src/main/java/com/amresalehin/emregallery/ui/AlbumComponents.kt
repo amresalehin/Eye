@@ -12,6 +12,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -183,7 +187,7 @@ fun AddToAlbumBottomSheet(
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.PhotoAlbum,
+                        imageVector = Icons.Outlined.PhotoAlbum,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp)
@@ -203,7 +207,7 @@ fun AddToAlbumBottomSheet(
                         onCreateNewAlbum()
                     }
                 ) {
-                    Icon(Icons.Default.PhotoAlbum, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.PhotoAlbum, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("New Album")
                 }
@@ -220,7 +224,7 @@ fun AddToAlbumBottomSheet(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
-                            imageVector = Icons.Default.PhotoAlbum,
+                            imageVector = Icons.Outlined.PhotoAlbum,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(40.dp)
@@ -280,7 +284,7 @@ fun AddToAlbumBottomSheet(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.PhotoAlbum,
+                                            imageVector = Icons.Outlined.PhotoAlbum,
                                             contentDescription = null,
                                             tint = if (contains) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(22.dp)
@@ -386,12 +390,12 @@ fun AddPhotosToAlbumDialog(
                         placeholder = { Text("Filter by name or folder…") },
                         singleLine = true,
                         leadingIcon = {
-                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                         },
                         trailingIcon = if (searchQuery.isNotEmpty()) {
                             {
                                 IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Default.Close, contentDescription = "Clear filter", modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Outlined.Close, contentDescription = "Clear filter", modifier = Modifier.size(18.dp))
                                 }
                             }
                         } else null,
@@ -460,7 +464,7 @@ fun AddPhotosToAlbumDialog(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Default.CheckCircle,
+                                                    imageVector = Icons.Outlined.CheckCircle,
                                                     contentDescription = null,
                                                     tint = Color.White,
                                                     modifier = Modifier.size(28.dp)

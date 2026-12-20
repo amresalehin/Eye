@@ -34,17 +34,17 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Done
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -1047,7 +1047,7 @@ internal fun PickerFloatingSearchBar(
                 )
             }
             Icon(
-                imageVector = Icons.Default.Search,
+                imageVector = Icons.Outlined.Search,
                 contentDescription = null,
                 tint = colors.onSurfaceVariant,
                 modifier = Modifier
@@ -1090,7 +1090,7 @@ internal fun PickerFloatingSearchBar(
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = Icons.Outlined.Close,
                         contentDescription = "Clear search",
                         tint = colors.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
@@ -1248,7 +1248,7 @@ internal fun ToolboxMediaPickerSheet(
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                imageVector = Icons.Default.Check,
+                                                imageVector = Icons.Outlined.Check,
                                                 contentDescription = "Selected",
                                                 tint = MaterialTheme.colorScheme.inverseOnSurface,
                                                 modifier = Modifier.size(14.dp)
@@ -1280,7 +1280,7 @@ internal fun ToolboxMediaPickerSheet(
                 } else {
                     "Search images or folders…"
                 },
-                leadingIcon = Icons.Default.Close,
+                leadingIcon = Icons.Outlined.Close,
                 leadingContentDescription = "Close picker",
                 onLeadingClick = onDismiss,
                 modifier = Modifier
@@ -1291,7 +1291,7 @@ internal fun ToolboxMediaPickerSheet(
                         PickerBarActionPill(
                             label = if (selectedUris.isNotEmpty()) "Use (${selectedUris.size})" else "Use",
                             highlighted = selectedUris.isNotEmpty(),
-                            icon = Icons.Default.Done,
+                            icon = Icons.Outlined.Done,
                             onClick = {
                                 val chosen = allImages.filter { it.uri in selectedUris }
                                 if (chosen.isNotEmpty()) onConfirm(chosen) else onDismiss()

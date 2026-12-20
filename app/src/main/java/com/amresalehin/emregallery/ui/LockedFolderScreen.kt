@@ -27,11 +27,18 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -327,7 +334,7 @@ fun LockedFolderScreen(
                             modifier = Modifier.size(40.dp).testTag("locked_folder_back_button")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = "Back to Albums",
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
@@ -372,7 +379,7 @@ fun LockedFolderScreen(
                                 modifier = Modifier.size(32.dp).testTag("locked_folder_search_clear_button")
                             ) {
                                 Icon(
-                                    Icons.Default.Close,
+                                    Icons.Outlined.Close,
                                     contentDescription = "Clear search",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(17.dp)
@@ -385,7 +392,7 @@ fun LockedFolderScreen(
                             modifier = Modifier.size(36.dp).testTag("locked_folder_view_options_button")
                         ) {
                             Icon(
-                                Icons.Default.MoreVert,
+                                Icons.Outlined.MoreVert,
                                 contentDescription = "Sort, group and view options",
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
@@ -396,7 +403,7 @@ fun LockedFolderScreen(
                             modifier = Modifier.size(36.dp).testTag("locked_folder_add_photos_button")
                         ) {
                             Icon(
-                                Icons.Default.Add,
+                                Icons.Outlined.Add,
                                 contentDescription = "Add photos to Locked folder",
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
@@ -414,7 +421,7 @@ fun LockedFolderScreen(
                             modifier = Modifier.size(36.dp).testTag("locked_folder_lock_now_button")
                         ) {
                             Icon(
-                                Icons.Default.Lock,
+                                Icons.Outlined.Lock,
                                 contentDescription = "Lock folder now",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -439,7 +446,7 @@ fun LockedFolderScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = { selectedUris = emptySet() }) {
-                            Icon(Icons.Default.Close, contentDescription = "Exit selection")
+                            Icon(Icons.Outlined.Close, contentDescription = "Exit selection")
                         }
                         Text(
                             "${selectedUris.size} selected",
@@ -468,7 +475,7 @@ fun LockedFolderScreen(
                             },
                             modifier = Modifier.padding(end = 6.dp)
                         ) {
-                            Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Move out")
                         }
@@ -479,7 +486,7 @@ fun LockedFolderScreen(
                                 onDeleteBatchToBin(targets)
                             }
                         ) {
-                            Icon(Icons.Default.Delete, contentDescription = "Move to Bin", tint = MaterialTheme.colorScheme.onSurface)
+                            Icon(Icons.Outlined.Delete, contentDescription = "Move to Bin", tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
@@ -497,7 +504,7 @@ fun LockedFolderScreen(
                             modifier = Modifier.size(88.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                             }
                         }
                         Spacer(Modifier.height(20.dp))
@@ -514,7 +521,7 @@ fun LockedFolderScreen(
                             onClick = { showAddPhotosSheet = true },
                             modifier = Modifier.testTag("locked_folder_empty_add_button")
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Add photos to Locked folder")
                         }
@@ -815,7 +822,7 @@ private fun LockedMediaThumbnail(
             color = Color.Black.copy(alpha = 0.65f)
         ) {
             Icon(
-                Icons.Default.Lock,
+                Icons.Outlined.Lock,
                 contentDescription = "In locked folder",
                 modifier = Modifier.padding(6.dp).size(14.dp),
                 tint = Color.White
@@ -828,7 +835,7 @@ private fun LockedMediaThumbnail(
                 color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f)
             ) {
                 Icon(
-                    imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                    imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Default.RadioButtonUnchecked,
                     contentDescription = if (isSelected) "Selected" else "Not selected",
                     tint = Color.White,
                     modifier = Modifier.padding(4.dp).size(18.dp)
@@ -865,7 +872,7 @@ private fun LockedMediaDetails(
             modifier = Modifier.fillMaxWidth().height(34.dp),
             contentPadding = PaddingValues(horizontal = 8.dp)
         ) {
-            Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+            Icon(Icons.Outlined.LockOpen, contentDescription = null, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(6.dp))
             Text("Move out", style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
@@ -1038,7 +1045,7 @@ private fun LockedFolderAuthView(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
             }
             Text(
                 "Locked folder",
@@ -1230,7 +1237,7 @@ private fun PinKeypad(
                                         Box(contentAlignment = Alignment.Center) {
                                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                                 Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
                                                     contentDescription = "Re-enter",
                                                     modifier = Modifier.size(20.dp),
                                                     tint = MaterialTheme.colorScheme.onPrimary
@@ -1257,7 +1264,7 @@ private fun PinKeypad(
                                         Box(contentAlignment = Alignment.Center) {
                                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                                 Icon(
-                                                    imageVector = Icons.Default.Check,
+                                                    imageVector = Icons.Outlined.Check,
                                                     contentDescription = "Confirm",
                                                     modifier = Modifier.size(20.dp),
                                                     tint = MaterialTheme.colorScheme.onPrimary
@@ -1407,7 +1414,7 @@ private fun AddPhotosToLockedSheet(
                                 color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f)
                             ) {
                                 Icon(
-                                    imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                    imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Default.RadioButtonUnchecked,
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier

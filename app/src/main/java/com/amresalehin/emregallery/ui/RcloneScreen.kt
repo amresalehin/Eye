@@ -47,20 +47,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
@@ -71,9 +66,7 @@ import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
@@ -81,21 +74,28 @@ import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ViewAgenda
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -191,7 +191,7 @@ private enum class RcloneTab(val label: String, val icon: ImageVector) {
     REMOTES("Remotes", RcloneIcons.RcloneLogo),
     TRANSFERS("Tasks", Icons.Default.CompareArrows),
     CONFIG("Config", Icons.Default.Description),
-    RPC("RPC", Icons.Default.Tune)
+    RPC("RPC", Icons.Outlined.Tune)
 }
 
 private enum class RcloneSortOrder(val label: String) {
@@ -924,7 +924,7 @@ internal fun RcloneScreen(
                                 Icon(Icons.Default.Download, contentDescription = "Download selected", tint = MaterialTheme.colorScheme.onSurface)
                             }
                             IconButton(onClick = { pendingBatchDelete = true }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.onSurface)
+                                Icon(Icons.Outlined.Delete, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.onSurface)
                             }
                         }
 
@@ -948,7 +948,7 @@ internal fun RcloneScreen(
                                         DropdownMenuItem(
                                             text = { Text(order.label) },
                                             trailingIcon = if (sortOrder == order) {
-                                                { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                                { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
                                             } else null,
                                             onClick = {
                                                 sortOrder = order
@@ -972,13 +972,13 @@ internal fun RcloneScreen(
                                 )
                             }
                             IconButton(onClick = { loadRemoteDirectory(activeRemote, currentRemotePath, forceRefresh = true) }) {
-                                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.onSurface)
+                                Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.onSurface)
                             }
                         }
 
                         else -> {
                             IconButton(onClick = { loadRemotes() }) {
-                                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.onSurface)
+                                Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }
@@ -1056,7 +1056,7 @@ internal fun RcloneScreen(
                             contentColor = MaterialTheme.colorScheme.inverseOnSurface
                         ) {
                             Icon(
-                                imageVector = if (browserFabExpanded) Icons.Default.Close else Icons.Default.Add,
+                                imageVector = if (browserFabExpanded) Icons.Outlined.Close else Icons.Outlined.Add,
                                 contentDescription = "Folder actions"
                             )
                         }
@@ -1071,7 +1071,7 @@ internal fun RcloneScreen(
                         contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                         modifier = Modifier.testTag("rclone_add_remote_button")
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "Add remote")
+                        Icon(Icons.Outlined.Add, contentDescription = "Add remote")
                     }
                 }
 
@@ -1089,7 +1089,7 @@ internal fun RcloneScreen(
                         contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                         modifier = Modifier.testTag("rclone_add_task_button")
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "New sync task")
+                        Icon(Icons.Outlined.Add, contentDescription = "New sync task")
                     }
                 }
             }
@@ -1193,7 +1193,7 @@ internal fun RcloneScreen(
                                 modifier = Modifier.size(28.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Close,
+                                    imageVector = Icons.Outlined.Close,
                                     contentDescription = "Cancel opening",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
@@ -1237,7 +1237,7 @@ internal fun RcloneScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Folder,
+                                    imageVector = Icons.Outlined.Folder,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(36.dp)
@@ -1436,7 +1436,7 @@ internal fun RcloneScreen(
                                         contentColor = MaterialTheme.colorScheme.inverseOnSurface
                                     )
                                 ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Add Remote")
                                 }
@@ -1541,7 +1541,7 @@ internal fun RcloneScreen(
                                     contentColor = MaterialTheme.colorScheme.inverseOnSurface
                                 )
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Create Task")
                             }
@@ -1696,7 +1696,7 @@ internal fun RcloneScreen(
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(8.dp))
                                     Text("Import rclone.conf / .zip")
                                 }
@@ -1718,7 +1718,7 @@ internal fun RcloneScreen(
                                         onClick = { exportZipLauncher.launch("emre-rclone-backup.zip") },
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Outlined.Archive, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text("Export .zip")
                                     }
@@ -1892,7 +1892,7 @@ internal fun RcloneScreen(
                                         color = MaterialTheme.colorScheme.inverseOnSurface
                                     )
                                 } else {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 }
                                 Spacer(Modifier.width(6.dp))
                                 Text(
@@ -2012,7 +2012,7 @@ internal fun RcloneScreen(
                     if (!entry.isDir) {
                         RcloneSheetActionRow(
                             label = if (entry.isStreamableMedia) "Stream in viewer" else "Open directly",
-                            icon = if (entry.isStreamableMedia) Icons.Default.PlayCircle else Icons.Default.Visibility
+                            icon = if (entry.isStreamableMedia) Icons.Default.PlayCircle else Icons.Outlined.Visibility
                         ) {
                             propertiesSheetEntry = null
                             openRemoteFile(remote, entry, forceExternal = false)
@@ -2039,12 +2039,12 @@ internal fun RcloneScreen(
                             )
                             onMessage("Downloading ${entry.name}…")
                         }
-                        RcloneSheetActionRow("Rename", Icons.Default.Edit) {
+                        RcloneSheetActionRow("Rename", Icons.Outlined.Edit) {
                             propertiesSheetEntry = null
                             renameTargetEntry = entry
                         }
                     }
-                    RcloneSheetActionRow("Create public link", Icons.Default.Share) {
+                    RcloneSheetActionRow("Create public link", Icons.Outlined.Share) {
                         propertiesSheetEntry = null
                         scope.launch {
                             RcloneEngine.publicLink(context, remote.name, entry.path)
@@ -2052,7 +2052,7 @@ internal fun RcloneScreen(
                                 .onFailure { err -> onMessage(err.message ?: "Public link unsupported on this remote") }
                         }
                     }
-                    RcloneSheetActionRow("Delete", Icons.Default.Delete) {
+                    RcloneSheetActionRow("Delete", Icons.Outlined.Delete) {
                         propertiesSheetEntry = null
                         pendingDeleteEntry = entry
                     }
@@ -2528,7 +2528,7 @@ private fun RcloneRemoteCard(
             Box {
                 IconButton(onClick = { menuExpanded = true }) {
                     Icon(
-                        imageVector = Icons.Default.MoreVert,
+                        imageVector = Icons.Outlined.MoreVert,
                         contentDescription = "Remote actions",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2628,14 +2628,14 @@ private fun RcloneSavedTaskCard(
             }
             IconButton(enabled = !isBusy, onClick = onRun) {
                 Icon(
-                    imageVector = Icons.Default.PlayArrow,
+                    imageVector = Icons.Outlined.PlayArrow,
                     contentDescription = "Run task",
                     tint = if (isBusy) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f) else MaterialTheme.colorScheme.onSurface
                 )
             }
             Box {
                 IconButton(onClick = { menuExpanded = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Task options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "Task options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                     DropdownMenuItem(text = { Text("Run now") }, enabled = !isBusy, onClick = { menuExpanded = false; onRun() })
@@ -2859,7 +2859,7 @@ private fun RcloneEntryRow(
                     }
                 }
                 IconButton(onClick = onMore, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Properties", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "Properties", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -2959,7 +2959,7 @@ private fun RcloneEntryGridCard(
                         ) {
                             IconButton(onClick = onMore, modifier = Modifier.fillMaxSize()) {
                                 Icon(
-                                    Icons.Default.MoreVert,
+                                    Icons.Outlined.MoreVert,
                                     contentDescription = "Properties",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(16.dp)
@@ -3022,7 +3022,7 @@ private fun RcloneEntryGridCard(
                     }
                     if (!inSelectionMode) {
                         IconButton(onClick = onMore, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Properties", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.MoreVert, contentDescription = "Properties", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -3204,7 +3204,7 @@ private fun RcloneRemoteDetailsScreen(
                                 modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.Refresh,
+                                    Icons.Outlined.Refresh,
                                     contentDescription = "Refresh quota",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
@@ -3304,10 +3304,10 @@ private fun RcloneRemoteDetailsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(8.dp)) {
-                    RcloneSheetActionRow("Browse files", Icons.Default.Folder, onBrowse)
-                    RcloneSheetActionRow("Edit remote configuration", Icons.Default.Edit, onEdit)
+                    RcloneSheetActionRow("Browse files", Icons.Outlined.Folder, onBrowse)
+                    RcloneSheetActionRow("Edit remote configuration", Icons.Outlined.Edit, onEdit)
                     RcloneSheetActionRow("Create sync task", Icons.Default.CompareArrows, onNewTask)
-                    RcloneSheetActionRow("Delete remote", Icons.Default.Delete, onDelete)
+                    RcloneSheetActionRow("Delete remote", Icons.Outlined.Delete, onDelete)
                 }
             }
         }
@@ -3452,7 +3452,7 @@ private fun RcloneEditTaskScreen(
                         ),
                         modifier = Modifier.weight(1f).height(50.dp)
                     ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
                             if (existingTask != null && !hasTaskChanges) "Run Task" else "Save & Run",
@@ -4273,7 +4273,7 @@ private fun RcloneConfigureProviderScreen(
                                 {
                                     IconButton(onClick = { secretVisibility[spec.key] = !showSecret }) {
                                         Icon(
-                                            imageVector = if (showSecret) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            imageVector = if (showSecret) Icons.Default.VisibilityOff else Icons.Outlined.Visibility,
                                             contentDescription = if (showSecret) "Hide" else "Show"
                                         )
                                     }
@@ -4326,7 +4326,7 @@ private fun RcloneConfigureProviderScreen(
                                                 {
                                                     IconButton(onClick = { secretVisibility[spec.key] = !showSecret }) {
                                                         Icon(
-                                                            imageVector = if (showSecret) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                            imageVector = if (showSecret) Icons.Default.VisibilityOff else Icons.Outlined.Visibility,
                                                             contentDescription = if (showSecret) "Hide" else "Show"
                                                         )
                                                     }
@@ -4356,7 +4356,7 @@ private fun RcloneConfigureProviderScreen(
                                                     },
                                                     modifier = Modifier.weight(1f)
                                                 ) {
-                                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(6.dp))
                                                     Text(
                                                         when {
@@ -4527,7 +4527,7 @@ private fun RcloneConfigureProviderScreen(
                                                 }
                                             }
                                             if (selected) {
-                                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.size(18.dp))
+                                                Icon(Icons.Outlined.Check, contentDescription = null, tint = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.size(18.dp))
                                             }
                                         }
                                     }

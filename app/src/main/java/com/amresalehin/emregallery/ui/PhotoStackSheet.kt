@@ -12,6 +12,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -143,7 +146,7 @@ fun PhotoStackSheet(
                         .padding(10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Fullscreen,
+                        imageVector = Icons.Outlined.Fullscreen,
                         contentDescription = "Open full screen",
                         tint = Color.White,
                         modifier = Modifier.padding(6.dp).size(18.dp)
@@ -223,7 +226,7 @@ fun PhotoStackSheet(
                         },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Default.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Open", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -241,7 +244,7 @@ fun PhotoStackSheet(
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Keep this only", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -379,7 +382,7 @@ fun ViewerPhotoStackStrip(
                             modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.MoreVert,
+                                imageVector = Icons.Outlined.MoreVert,
                                 contentDescription = "Stack options",
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp)
@@ -401,7 +404,7 @@ fun ViewerPhotoStackStrip(
                             }
                             DropdownMenuItem(
                                 text = { Text("Keep this photo only") },
-                                leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
                                 onClick = {
                                     showMenu = false
                                     confirmKeepOnly = true

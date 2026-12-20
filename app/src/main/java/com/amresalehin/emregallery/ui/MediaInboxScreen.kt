@@ -42,8 +42,16 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -255,7 +263,7 @@ fun MediaInboxScreen(
                                                 modifier = Modifier.size(38.dp).testTag("selection_close_button")
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Default.Close,
+                                                    imageVector = Icons.Outlined.Close,
                                                     contentDescription = "Exit selection",
                                                     tint = MaterialTheme.colorScheme.onSurface
                                                 )
@@ -294,7 +302,7 @@ fun MediaInboxScreen(
                                                 modifier = Modifier.size(38.dp).testTag("selection_delete_button")
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Default.Delete,
+                                                    imageVector = Icons.Outlined.Delete,
                                                     contentDescription = "Delete selected stacks",
                                                     tint = MaterialTheme.colorScheme.error
                                                 )
@@ -339,7 +347,7 @@ fun MediaInboxScreen(
                                                     .testTag("downloader_main_back_btn")
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                                     contentDescription = "Back",
                                                     tint = MaterialTheme.colorScheme.onSurface
                                                 )
@@ -394,7 +402,7 @@ fun MediaInboxScreen(
                                                         .testTag("inbox_search_clear_btn")
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Default.Close,
+                                                        imageVector = Icons.Outlined.Close,
                                                         contentDescription = "Clear search",
                                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         modifier = Modifier.size(18.dp)
@@ -418,7 +426,7 @@ fun MediaInboxScreen(
                                                         .testTag("inbox_tune_button")
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Default.Tune,
+                                                        imageVector = Icons.Outlined.Tune,
                                                         contentDescription = "Sort and filter inbox",
                                                         tint = MaterialTheme.colorScheme.onSurface,
                                                         modifier = Modifier.size(20.dp)
@@ -1069,7 +1077,7 @@ fun ImageStackCard(
                             Box(contentAlignment = Alignment.Center) {
                                 if (isSelected) {
                                     Icon(
-                                        imageVector = Icons.Default.Check,
+                                        imageVector = Icons.Outlined.Check,
                                         contentDescription = "Selected",
                                         tint = MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.size(16.dp)
@@ -1289,7 +1297,7 @@ fun MediaStackDetailTab(
                         modifier = Modifier.testTag("stack_detail_back_btn")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = "Back",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
@@ -1326,7 +1334,7 @@ fun MediaStackDetailTab(
                     ) {
                         DropdownMenuItem(
                             text = { Text("View in Gallery") },
-                            leadingIcon = { Icon(Icons.Default.Visibility, null) },
+                            leadingIcon = { Icon(Icons.Outlined.Visibility, null) },
                             onClick = {
                                 menuExpanded = false
                                 activeItem?.let { onOpenMedia(it.localUri) }
@@ -1335,7 +1343,7 @@ fun MediaStackDetailTab(
                         HorizontalDivider()
                         DropdownMenuItem(
                             text = { Text("Delete Stack", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) },
                             onClick = {
                                 menuExpanded = false
                                 showDeleteConfirmDialog = true
@@ -1783,7 +1791,7 @@ fun MediaStackDetailTab(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.Default.Add,
+                                            imageVector = Icons.Outlined.Add,
                                             contentDescription = "Actions",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(16.dp)
@@ -1961,10 +1969,10 @@ fun RealDeckMediaCard(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = when (item.mediaKind) {
-                                    MediaKind.VIDEO -> Icons.Default.PlayArrow
+                                    MediaKind.VIDEO -> Icons.Outlined.PlayArrow
                                     MediaKind.AUDIO -> Icons.Default.Audiotrack
                                     MediaKind.DOCUMENT -> Icons.Default.Description
-                                    MediaKind.ARCHIVE -> Icons.Default.Archive
+                                    MediaKind.ARCHIVE -> Icons.Outlined.Archive
                                     MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
                                     MediaKind.PLAYLIST -> Icons.Default.QueueMusic
                                     MediaKind.FONT -> Icons.Default.FontDownload

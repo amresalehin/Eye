@@ -20,6 +20,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -359,7 +370,7 @@ fun AlbumsScreen(
                 CollectionPill(
                     title = "Bin",
                     count = formatItemCount(binCount),
-                    icon = Icons.Default.Delete,
+                    icon = Icons.Outlined.Delete,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
                     onClick = { onFilter("Bin") },
@@ -377,7 +388,7 @@ fun AlbumsScreen(
                 CollectionTile(
                     title = "Locked folder",
                     count = if (hiddenCount > 0) formatItemCount(hiddenCount) else "Private",
-                    icon = Icons.Default.Lock,
+                    icon = Icons.Outlined.Lock,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
                     onClick = { onFilter("Hidden") },
@@ -413,7 +424,7 @@ fun AlbumsScreen(
                 CollectionTile(
                     title = "Archive",
                     count = formatItemCount(archiveCount),
-                    icon = Icons.Default.Archive,
+                    icon = Icons.Outlined.Archive,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
                     onClick = { onFilter("Archive") },
@@ -439,7 +450,7 @@ fun AlbumsScreen(
                 CollectionTile(
                     title = "Constellation",
                     count = "Visual graph",
-                    icon = Icons.Default.AutoAwesome,
+                    icon = Icons.Outlined.AutoAwesome,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
                     onClick = { onFilter("Constellation") },
@@ -456,7 +467,7 @@ fun AlbumsScreen(
                 CollectionTile(
                     title = "Image Toolbox",
                     count = "12 image tools",
-                    icon = Icons.Default.Tune,
+                    icon = Icons.Outlined.Tune,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
                     onClick = { onFilter("Image Toolbox") },
@@ -505,7 +516,7 @@ fun AlbumsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Face,
+                                imageVector = Icons.Outlined.Face,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(24.dp)
@@ -574,7 +585,7 @@ fun AlbumsScreen(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            Icons.Default.Face,
+                                            Icons.Outlined.Face,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
                                             modifier = Modifier.size(38.dp)
@@ -711,7 +722,7 @@ fun AlbumsScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Add,
+                                        imageVector = Icons.Outlined.Add,
                                         contentDescription = "New album",
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(18.dp)
@@ -815,7 +826,7 @@ fun AlbumsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Folder,
+                                imageVector = Icons.Outlined.Folder,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(24.dp)
@@ -955,7 +966,7 @@ fun AlbumsScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        Icons.Default.Place,
+                                        Icons.Outlined.Place,
                                         contentDescription = "Map and Places",
                                         modifier = Modifier.size(28.dp),
                                         tint = MaterialTheme.colorScheme.onSurface
@@ -1118,7 +1129,7 @@ private fun FolderCardItem(
                             modifier = Modifier.size(24.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.MoreVert,
+                                imageVector = Icons.Outlined.MoreVert,
                                 contentDescription = "Folder options",
                                 tint = palette.textColor,
                                 modifier = Modifier.size(18.dp)
@@ -1296,7 +1307,7 @@ private fun AlbumCardItem(
                             modifier = Modifier.size(24.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.MoreVert,
+                                imageVector = Icons.Outlined.MoreVert,
                                 contentDescription = "Album options",
                                 tint = palette.textColor,
                                 modifier = Modifier.size(18.dp)
@@ -1334,7 +1345,7 @@ private fun AlbumCardItem(
                                     onRename()
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Default.Edit, contentDescription = null)
+                                    Icon(Icons.Outlined.Edit, contentDescription = null)
                                 }
                             )
                             DropdownMenuItem(
@@ -1344,7 +1355,7 @@ private fun AlbumCardItem(
                                     onDelete()
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Default.Delete, contentDescription = null)
+                                    Icon(Icons.Outlined.Delete, contentDescription = null)
                                 }
                             )
                         }

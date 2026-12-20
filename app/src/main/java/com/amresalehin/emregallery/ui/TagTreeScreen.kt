@@ -17,6 +17,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -542,7 +551,7 @@ fun TagTreeScreen(
             onBack = ::handleBack,
             onOpenViewOptions = onOpenViewOptions,
             focusRequester = searchFocusRequester,
-            optionsIcon = Icons.Default.MoreVert,
+            optionsIcon = Icons.Outlined.MoreVert,
             onAdd = onAddPhotosToTag?.let { { createTagParentPath = "" } },
             addDescription = "New tag",
             modifier = Modifier
@@ -624,7 +633,7 @@ fun TagTreeScreen(
                             if (onAddPhotosToTag != null && searchQuery.isBlank() && sourceFilter != TagSourceFilter.AI) {
                                 Spacer(Modifier.height(18.dp))
                                 Button(onClick = { createTagParentPath = "" }) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Create tag")
                                 }
@@ -793,7 +802,7 @@ private fun TagTreeControlPillsRow(
             val icon = when (option) {
                 TagSourceFilter.ALL -> null
                 TagSourceFilter.CUSTOM -> Icons.Default.Tag
-                TagSourceFilter.AI -> Icons.Default.AutoAwesome
+                TagSourceFilter.AI -> Icons.Outlined.AutoAwesome
             }
             TagTreeFilterPill(
                 label = option.label,
@@ -806,7 +815,7 @@ private fun TagTreeControlPillsRow(
             TagTreeFilterPill(
                 label = if (allExpanded) "Collapse all" else "Expand all",
                 selected = allExpanded,
-                icon = if (allExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.ChevronRight,
+                icon = if (allExpanded) Icons.Outlined.KeyboardArrowDown else Icons.Default.ChevronRight,
                 onClick = onToggleExpandAll
             )
         }
@@ -882,7 +891,7 @@ private fun TagTreeOverflowMenu(
             modifier = Modifier.size(32.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.MoreVert,
+                imageVector = Icons.Outlined.MoreVert,
                 contentDescription = "Tag options",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
@@ -908,7 +917,7 @@ private fun TagTreeOverflowMenu(
                             menuOpen = false
                             onAddPhotos()
                         },
-                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) }
+                        leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null) }
                     )
                 }
                 if (onAddSubTag != null) {
@@ -928,7 +937,7 @@ private fun TagTreeOverflowMenu(
                             menuOpen = false
                             onRename()
                         },
-                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) }
+                        leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) }
                     )
                 }
                 if (onDelete != null) {
@@ -938,7 +947,7 @@ private fun TagTreeOverflowMenu(
                             menuOpen = false
                             onDelete()
                         },
-                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) }
+                        leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) }
                     )
                 }
             }
@@ -984,7 +993,7 @@ private fun TagTreeListCard(
                     modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
-                        imageVector = if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.ChevronRight,
+                        imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowDown else Icons.Default.ChevronRight,
                         contentDescription = if (isExpanded) "Collapse" else "Expand",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
@@ -996,7 +1005,7 @@ private fun TagTreeListCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (node.isAiTag) Icons.Default.AutoAwesome else Icons.Default.Tag,
+                        imageVector = if (node.isAiTag) Icons.Outlined.AutoAwesome else Icons.Default.Tag,
                         contentDescription = null,
                         tint = if (node.isAiTag) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
@@ -1028,7 +1037,7 @@ private fun TagTreeListCard(
                     )
                     if (node.isAiTag && hasChildren) {
                         Icon(
-                            imageVector = Icons.Default.AutoAwesome,
+                            imageVector = Icons.Outlined.AutoAwesome,
                             contentDescription = "AI tag",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(13.dp)
@@ -1114,7 +1123,7 @@ private fun TagTreeGridCard(
                             .padding(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.AutoAwesome,
+                            imageVector = Icons.Outlined.AutoAwesome,
                             contentDescription = "AI tag",
                             tint = MaterialTheme.colorScheme.inverseOnSurface,
                             modifier = Modifier
@@ -1143,7 +1152,7 @@ private fun TagTreeGridCard(
                                 color = MaterialTheme.colorScheme.inverseOnSurface
                             )
                             Icon(
-                                imageVector = if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.ChevronRight,
+                                imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowDown else Icons.Default.ChevronRight,
                                 contentDescription = if (isExpanded) "Collapse sub-tags" else "Expand sub-tags",
                                 tint = MaterialTheme.colorScheme.inverseOnSurface,
                                 modifier = Modifier.size(13.dp)
@@ -1217,7 +1226,7 @@ private fun TagTreeCover(
             )
         } else {
             Icon(
-                imageVector = if (isAiTag) Icons.Default.AutoAwesome else Icons.Default.Tag,
+                imageVector = if (isAiTag) Icons.Outlined.AutoAwesome else Icons.Default.Tag,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp)
@@ -1423,12 +1432,12 @@ private fun AddPhotosToTagDialog(
                         placeholder = { Text("Filter by name or folder…") },
                         singleLine = true,
                         leadingIcon = {
-                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                         },
                         trailingIcon = if (searchQuery.isNotEmpty()) {
                             {
                                 IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Default.Close, contentDescription = "Clear filter", modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Outlined.Close, contentDescription = "Clear filter", modifier = Modifier.size(18.dp))
                                 }
                             }
                         } else null,
@@ -1497,7 +1506,7 @@ private fun AddPhotosToTagDialog(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Default.CheckCircle,
+                                                    imageVector = Icons.Outlined.CheckCircle,
                                                     contentDescription = null,
                                                     tint = Color.White,
                                                     modifier = Modifier.size(28.dp)

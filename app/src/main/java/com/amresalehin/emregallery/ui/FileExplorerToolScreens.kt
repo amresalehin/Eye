@@ -25,25 +25,25 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -323,7 +323,7 @@ internal fun FileToolFloatingTopBar(
                     modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = if (activeSearch) "Close search" else "Back",
                         tint = MaterialTheme.colorScheme.onSurface
                     )
@@ -364,7 +364,7 @@ internal fun FileToolFloatingTopBar(
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Close,
+                                imageVector = Icons.Outlined.Close,
                                 contentDescription = "Clear search",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -408,7 +408,7 @@ internal fun FileToolFloatingTopBar(
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Search,
+                                imageVector = Icons.Outlined.Search,
                                 contentDescription = "Search",
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
@@ -541,7 +541,7 @@ fun FilesRecycleBinScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                Icons.Default.DeleteOutline,
+                                Icons.Outlined.DeleteOutline,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(44.dp)
@@ -586,7 +586,7 @@ fun FilesRecycleBinScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Icon(
-                                        imageVector = if (item.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                                        imageVector = if (item.isDirectory) Icons.Outlined.Folder else Icons.Default.InsertDriveFile,
                                         contentDescription = null,
                                         tint = if (item.isDirectory) {
                                             MaterialTheme.colorScheme.onSurface
@@ -627,7 +627,7 @@ fun FilesRecycleBinScreen(
                                         }
                                     ) {
                                         Icon(
-                                            Icons.Default.Restore,
+                                            Icons.Outlined.Restore,
                                             contentDescription = "Restore",
                                             tint = MaterialTheme.colorScheme.onSurface
                                         )
@@ -639,7 +639,7 @@ fun FilesRecycleBinScreen(
                                         }
                                     ) {
                                         Icon(
-                                            Icons.Default.DeleteForever,
+                                            Icons.Outlined.DeleteForever,
                                             contentDescription = "Delete forever",
                                             tint = MaterialTheme.colorScheme.error
                                         )
@@ -708,7 +708,7 @@ fun StorageAccessScreen(
                         onClick = onRequestMountSaf,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Mount SD Card / USB OTG / Folder (SAF)")
                     }

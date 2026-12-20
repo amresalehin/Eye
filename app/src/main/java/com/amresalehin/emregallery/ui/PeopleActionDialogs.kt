@@ -7,9 +7,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -140,7 +140,7 @@ internal fun PeopleSinglePhotoActionDialog(
                     onClick = onSetCover,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Default.Photo, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Photo, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Use as representative cover")
                 }
@@ -157,7 +157,7 @@ internal fun PeopleSinglePhotoActionDialog(
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
                 ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Remove face from this person")
                 }

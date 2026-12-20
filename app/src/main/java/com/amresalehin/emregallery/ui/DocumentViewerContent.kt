@@ -37,18 +37,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -250,7 +250,7 @@ internal fun DocumentViewerContent(
                     modifier = Modifier.size(38.dp)
                 ) {
                     Icon(
-                        Icons.Default.Edit,
+                        Icons.Outlined.Edit,
                         contentDescription = "View source / Edit",
                         modifier = Modifier.size(20.dp)
                     )
@@ -267,7 +267,7 @@ internal fun DocumentViewerContent(
                     },
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(Icons.Default.Search, contentDescription = "Search document", modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.Search, contentDescription = "Search document", modifier = Modifier.size(20.dp))
                 }
             }
             if (supportsNightMode && renderError == null) {
@@ -287,7 +287,7 @@ internal fun DocumentViewerContent(
                     onClick = { showContentsSheet = true },
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(Icons.Default.Menu, contentDescription = "Table of contents", modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.Menu, contentDescription = "Table of contents", modifier = Modifier.size(20.dp))
                 }
             }
             Box {
@@ -295,7 +295,7 @@ internal fun DocumentViewerContent(
                     onClick = { showOverflowMenu = true },
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "More options", modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "More options", modifier = Modifier.size(20.dp))
                 }
                 DropdownMenu(
                     expanded = showOverflowMenu,
@@ -325,7 +325,7 @@ internal fun DocumentViewerContent(
                     if (onOpenRawText != null) {
                         DropdownMenuItem(
                             text = { Text("View raw / Edit") },
-                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                             onClick = {
                                 showOverflowMenu = false
                                 onOpenRawText()
@@ -343,7 +343,7 @@ internal fun DocumentViewerContent(
                     )
                     DropdownMenuItem(
                         text = { Text("Share") },
-                        leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                        leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
                         onClick = {
                             showOverflowMenu = false
                             onShare()
@@ -480,10 +480,10 @@ internal fun DocumentViewerContent(
                                 modifier = Modifier.padding(horizontal = 4.dp)
                             )
                             IconButton(onClick = { controller.searchPrev() }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Previous match", modifier = Modifier.size(20.dp))
+                                Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = "Previous match", modifier = Modifier.size(20.dp))
                             }
                             IconButton(onClick = { controller.searchNext() }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Next match", modifier = Modifier.size(20.dp))
+                                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Next match", modifier = Modifier.size(20.dp))
                             }
                         }
                         IconButton(
@@ -494,7 +494,7 @@ internal fun DocumentViewerContent(
                             },
                             modifier = Modifier.size(34.dp)
                         ) {
-                            Icon(Icons.Default.Close, contentDescription = "Close search", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Close, contentDescription = "Close search", modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -578,7 +578,7 @@ internal fun DocumentViewerContent(
         }
         AlertDialog(
             onDismissRequest = { showGoToPageDialog = false },
-            icon = { Icon(Icons.Default.Menu, contentDescription = null) },
+            icon = { Icon(Icons.Outlined.Menu, contentDescription = null) },
             title = { Text("Go to page") },
             text = {
                 OutlinedTextField(

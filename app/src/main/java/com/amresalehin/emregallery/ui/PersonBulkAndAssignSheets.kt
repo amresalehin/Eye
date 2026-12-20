@@ -15,6 +15,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -56,7 +60,7 @@ internal fun PersonBulkFaceManagerView(
     Column(modifier = Modifier.fillMaxSize()) {
         PeopleFloatingTopBar(
             title = if (selectedKeys.isEmpty()) personName else "${selectedKeys.size} selected",
-            leadingIcon = Icons.Default.Close,
+            leadingIcon = Icons.Outlined.Close,
             leadingContentDescription = "Close",
             onBack = onExit,
             actions = {
@@ -161,7 +165,7 @@ internal fun PersonBulkFaceManagerView(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = if (isSelected) Icons.Default.Check else Icons.Default.CheckBoxOutlineBlank,
+                                imageVector = if (isSelected) Icons.Outlined.Check else Icons.Default.CheckBoxOutlineBlank,
                                 contentDescription = null,
                                 tint = if (isSelected) MaterialTheme.colorScheme.onPrimary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -302,7 +306,7 @@ internal fun AssignFacesSheet(
                     if (onDismissDetection != null) {
                         PeopleMinimalPill(
                             label = "Dismiss",
-                            leadingIcon = Icons.Default.DeleteOutline,
+                            leadingIcon = Icons.Outlined.DeleteOutline,
                             onClick = onDismissDetection
                         )
                     }
@@ -318,7 +322,7 @@ internal fun AssignFacesSheet(
                             PeopleMinimalPill(
                                 label = "${suggestion.displayName} · ${suggestion.similarityPercent}%",
                                 selected = true,
-                                leadingIcon = Icons.Default.AutoAwesome,
+                                leadingIcon = Icons.Outlined.AutoAwesome,
                                 onClick = { onAssignToExisting(person) }
                             )
                         }

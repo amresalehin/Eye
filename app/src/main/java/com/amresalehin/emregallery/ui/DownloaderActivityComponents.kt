@@ -20,9 +20,17 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -309,7 +317,7 @@ fun DownloaderActivityPage(
                             modifier = Modifier.size(40.dp).testTag("activity_back_btn")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = "Back",
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
@@ -335,7 +343,7 @@ fun DownloaderActivityPage(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Search,
+                                imageVector = Icons.Outlined.Search,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
@@ -380,7 +388,7 @@ fun DownloaderActivityPage(
                                         .testTag("activity_search_clear_btn")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Close,
+                                        imageVector = Icons.Outlined.Close,
                                         contentDescription = "Clear search",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
@@ -395,7 +403,7 @@ fun DownloaderActivityPage(
                                     .testTag("activity_controls_tune_btn")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Tune,
+                                    imageVector = Icons.Outlined.Tune,
                                     contentDescription = "Activity Controls",
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
@@ -610,7 +618,7 @@ fun DownloaderActivityPage(
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null)
+                        Icon(Icons.Outlined.Refresh, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("Retry All Failed (${failedItems.size})")
                     }
@@ -624,7 +632,7 @@ fun DownloaderActivityPage(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = null)
+                        Icon(Icons.Outlined.Close, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("Cancel All Active Downloads")
                     }
@@ -638,7 +646,7 @@ fun DownloaderActivityPage(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = null)
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("Clear Past Download History")
                     }
@@ -802,7 +810,7 @@ private fun DownloadActivityPreviewPlaceholder(item: DownloadActivityItem) {
                 MediaKind.VIDEO -> Icons.Default.VideoLibrary
                 MediaKind.AUDIO -> Icons.Default.Audiotrack
                 MediaKind.DOCUMENT -> Icons.Default.Description
-                MediaKind.ARCHIVE -> Icons.Default.Archive
+                MediaKind.ARCHIVE -> Icons.Outlined.Archive
                 MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
                 MediaKind.PLAYLIST -> Icons.Default.QueueMusic
                 MediaKind.FONT -> Icons.Default.FontDownload
@@ -875,7 +883,7 @@ private fun ActiveDownloadRow(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Default.PlayArrow,
+                            imageVector = Icons.Outlined.PlayArrow,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(14.dp)
@@ -952,7 +960,7 @@ private fun ActiveDownloadRow(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = if (item.isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                    imageVector = if (item.isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
                     contentDescription = if (item.isPaused) "Resume" else "Pause",
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(18.dp)
@@ -1109,7 +1117,7 @@ private fun FailedDownloadRow(
                 )
             } else {
                 Icon(
-                    imageVector = Icons.Default.Refresh,
+                    imageVector = Icons.Outlined.Refresh,
                     contentDescription = "Retry download",
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp)
@@ -1123,7 +1131,7 @@ private fun FailedDownloadRow(
             modifier = Modifier.size(36.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.DeleteOutline,
+                imageVector = Icons.Outlined.DeleteOutline,
                 contentDescription = "Delete",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
@@ -1208,7 +1216,7 @@ private fun FinishedDownloadRow(
 
         // Monochrome finished checkmark icon
         Icon(
-            imageVector = Icons.Default.CheckCircle,
+            imageVector = Icons.Outlined.CheckCircle,
             contentDescription = "Finished",
             tint = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.size(24.dp)

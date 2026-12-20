@@ -22,34 +22,34 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -204,7 +204,7 @@ fun FileConflictResolutionDialog(
 
     AlertDialog(
         onDismissRequest = onCancelTransfer,
-        icon = { Icon(Icons.Default.Warning, contentDescription = null) },
+        icon = { Icon(Icons.Outlined.Warning, contentDescription = null) },
         title = {
             Text(
                 text = if (bothDirs) "Folder already exists" else "File already exists",
@@ -353,7 +353,7 @@ private fun FileSearchFilterPill(
             )
             if (showClose) {
                 Icon(
-                    imageVector = Icons.Default.Close,
+                    imageVector = Icons.Outlined.Close,
                     contentDescription = "Clear $label",
                     tint = contentColor.copy(alpha = 0.85f),
                     modifier = Modifier
@@ -441,7 +441,7 @@ fun FileAdvancedSearchFilterBar(
                     )
                 )
             },
-            leadingIcon = Icons.Default.Folder,
+            leadingIcon = Icons.Outlined.Folder,
             showClearOnSelected = true,
             testTag = "files_search_pill_folders"
         )
@@ -450,7 +450,7 @@ fun FileAdvancedSearchFilterBar(
             Triple(FileCategory.VIDEOS, "Videos", Icons.Default.Videocam),
             Triple(FileCategory.DOCUMENTS, "Docs", Icons.Default.Description),
             Triple(FileCategory.AUDIO, "Audio", Icons.Default.Audiotrack),
-            Triple(FileCategory.ARCHIVES, "Archives", Icons.Default.Archive),
+            Triple(FileCategory.ARCHIVES, "Archives", Icons.Outlined.Archive),
             Triple(FileCategory.APKS, "APKs", Icons.Default.Apps)
         )
         for ((cat, label, icon) in categoryPills) {
@@ -511,7 +511,7 @@ fun FileAdvancedSearchFilterBar(
                 }
                 onFilterChange(filter.copy(modifiedAfterMillis = nextAfter))
             },
-            leadingIcon = Icons.Default.DateRange,
+            leadingIcon = Icons.Outlined.DateRange,
             onClear = if (hasDateFilter) {
                 { onFilterChange(filter.copy(modifiedAfterMillis = null, modifiedBeforeMillis = null)) }
             } else {
@@ -538,7 +538,7 @@ fun FileAdvancedSearchFilterBar(
                         )
                     )
                 },
-                leadingIcon = Icons.Default.Close,
+                leadingIcon = Icons.Outlined.Close,
                 testTag = "files_search_pill_reset"
             )
         }
@@ -609,7 +609,7 @@ fun FileSearchIdlePanel(
                 Triple("Large > 50 MB", Icons.Default.Storage) {
                     onApplyQuickPreset("", baseFilter.copy(minSizeBytes = 50L * 1024L * 1024L, maxSizeBytes = null, foldersOnly = false))
                 },
-                Triple("Last 7 days", Icons.Default.DateRange) {
+                Triple("Last 7 days", Icons.Outlined.DateRange) {
                     onApplyQuickPreset("", baseFilter.copy(modifiedAfterMillis = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L))
                 },
                 Triple("PDFs", Icons.Default.Description) {
@@ -618,7 +618,7 @@ fun FileSearchIdlePanel(
                 Triple("APKs", Icons.Default.Apps) {
                     onApplyQuickPreset("", baseFilter.copy(category = FileCategory.APKS, foldersOnly = false))
                 },
-                Triple("Folders", Icons.Default.Folder) {
+                Triple("Folders", Icons.Outlined.Folder) {
                     onApplyQuickPreset("", baseFilter.copy(foldersOnly = true, category = null))
                 }
             )
@@ -694,7 +694,7 @@ fun MultiItemPropertiesDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Info, contentDescription = null) },
+        icon = { Icon(Icons.Outlined.Info, contentDescription = null) },
         title = { Text("Selection properties") },
         text = {
             if (summary == null) {
@@ -737,7 +737,7 @@ fun FilePassphraseDialog(
         onDismissRequest = onDismiss,
         icon = {
             Icon(
-                imageVector = if (isDecrypt) Icons.Default.LockOpen else Icons.Default.Lock,
+                imageVector = if (isDecrypt) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
                 contentDescription = null
             )
         },

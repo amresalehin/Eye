@@ -55,14 +55,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ExitToApp
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExitToApp
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
@@ -99,7 +102,7 @@ fun ViewerTopAppBar(
         ViewerButton(Icons.Outlined.Share, "Share", onShare)
         if (showFavourite) {
             ViewerButton(
-                icon = if (isFavourite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                icon = if (isFavourite) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
                 label = "Favourite",
                 onClick = onToggleFavourite
             )
@@ -198,7 +201,7 @@ fun ViewerStoryTopBar(
             }
             ViewerButton(Icons.Outlined.Share, "Share", onShare)
             ViewerButton(
-                icon = if (isFavourite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                icon = if (isFavourite) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
                 label = "Favourite",
                 onClick = onToggleFavourite
             )
@@ -473,7 +476,7 @@ fun EndOfStoryOverlay(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.Refresh,
+                    imageVector = Icons.Outlined.Refresh,
                     contentDescription = "Replay memories",
                     tint = Color.White,
                     modifier = Modifier.size(24.dp)
@@ -499,7 +502,7 @@ fun EndOfStoryOverlay(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.Close,
+                    imageVector = Icons.Outlined.Close,
                     contentDescription = "Close memories",
                     tint = Color.White,
                     modifier = Modifier.size(24.dp)
@@ -671,13 +674,13 @@ fun ViewerMoreBottomSheet(
     val fileAndFolderTiles = buildList {
         if (!isBin) {
             if (onRename != null) {
-                add(ViewerMoreTile("Rename", "Change file name", Icons.Default.Edit) { onDismiss(); onRename() })
+                add(ViewerMoreTile("Rename", "Change file name", Icons.Outlined.Edit) { onDismiss(); onRename() })
             }
             if (onMoveToFolder != null) {
                 add(ViewerMoreTile("Move To Folder", "Device storage", Icons.Default.DriveFileMove) { onDismiss(); onMoveToFolder() })
             }
             if (onCopyToFolder != null) {
-                add(ViewerMoreTile("Copy To Folder", "Duplicate file", Icons.Default.Folder) { onDismiss(); onCopyToFolder() })
+                add(ViewerMoreTile("Copy To Folder", "Duplicate file", Icons.Outlined.Folder) { onDismiss(); onCopyToFolder() })
             }
         }
         if (onRevealInFiles != null) {
@@ -696,7 +699,7 @@ fun ViewerMoreBottomSheet(
             add(ViewerMoreTile("Print", "System print", Icons.Default.InsertDriveFile) { onDismiss(); onPrint() })
         }
         if (onOpenWith != null) {
-            add(ViewerMoreTile("Open With", "External app", Icons.Default.ExitToApp) { onDismiss(); onOpenWith() })
+            add(ViewerMoreTile("Open With", "External app", Icons.Outlined.ExitToApp) { onDismiss(); onOpenWith() })
         }
         if (onCopyMedia != null) {
             add(ViewerMoreTile("Copy Media", "To clipboard", Icons.Default.ContentCopy) { onDismiss(); onCopyMedia() })
@@ -791,7 +794,7 @@ internal fun ViewerRenameDialog(
     val trimmed = nameInput.trim()
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
+        icon = { Icon(Icons.Outlined.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
         title = { Text("Rename File") },
         text = {
             OutlinedTextField(
@@ -889,7 +892,7 @@ internal fun ViewerDeviceFolderPickerSheet(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Folder,
+                                    imageVector = Icons.Outlined.Folder,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp)

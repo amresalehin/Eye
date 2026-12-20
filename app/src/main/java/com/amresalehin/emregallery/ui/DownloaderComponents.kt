@@ -32,10 +32,22 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -296,7 +308,7 @@ fun DownloaderSearchMainPage(
                         .testTag("downloader_main_menu_btn")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Menu,
+                        imageVector = Icons.Outlined.Menu,
                         contentDescription = "Open navigation menu",
                         tint = MaterialTheme.colorScheme.onSurface
                     )
@@ -360,7 +372,7 @@ fun DownloaderSearchMainPage(
                                     .testTag("downloader_clear_btn")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Close,
+                                    imageVector = Icons.Outlined.Close,
                                     contentDescription = "Clear",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(17.dp)
@@ -460,7 +472,7 @@ fun DownloaderSearchMainPage(
                 CollectionTile(
                     title = "Saved",
                     count = "$savedStacksCount saved",
-                    icon = Icons.Default.Folder,
+                    icon = Icons.Outlined.Folder,
                     onClick = onViewSavedLibrary,
                     modifier = Modifier
                         .weight(1f)
@@ -649,7 +661,7 @@ fun DownloaderSearchHistoryPage(
                         modifier = Modifier.size(40.dp).testTag("search_history_back_btn")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = "Back",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -674,7 +686,7 @@ fun DownloaderSearchHistoryPage(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Search,
+                                imageVector = Icons.Outlined.Search,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
@@ -717,7 +729,7 @@ fun DownloaderSearchHistoryPage(
                                         .testTag("search_history_clear_btn")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Close,
+                                        imageVector = Icons.Outlined.Close,
                                         contentDescription = "Clear search",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
@@ -1061,7 +1073,7 @@ fun SavedStackPreviewCard(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Folder,
+                                imageVector = Icons.Outlined.Folder,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier.size(36.dp)
@@ -1333,7 +1345,7 @@ fun DownloaderResultsPage(
                             modifier = Modifier.size(40.dp).testTag("downloader_results_back_btn")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = "Back",
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
@@ -1418,7 +1430,7 @@ fun DownloaderResultsPage(
                                     modifier = Modifier.size(34.dp).testTag("downloader_clear_btn")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Close,
+                                        imageVector = Icons.Outlined.Close,
                                         contentDescription = if (urlTextFieldValue.text.isNotEmpty()) "Clear text" else "Cancel editing",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
@@ -1454,7 +1466,7 @@ fun DownloaderResultsPage(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                            imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
                                             contentDescription = "Fetch media",
                                             tint = MaterialTheme.colorScheme.onPrimary,
                                             modifier = Modifier.size(17.dp)
@@ -1490,7 +1502,7 @@ fun DownloaderResultsPage(
                                         modifier = Modifier.size(36.dp).testTag("downloader_refresh_btn")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Refresh,
+                                            imageVector = Icons.Outlined.Refresh,
                                             contentDescription = "Reload",
                                             tint = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(20.dp)
@@ -1507,7 +1519,7 @@ fun DownloaderResultsPage(
                                             .testTag("downloader_browser_menu_btn")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.MoreVert,
+                                            imageVector = Icons.Outlined.MoreVert,
                                             contentDescription = "More browser options",
                                             tint = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(20.dp)
@@ -1581,7 +1593,7 @@ fun DownloaderResultsPage(
                                             text = { Text("Share URL") },
                                             leadingIcon = {
                                                 Icon(
-                                                    imageVector = Icons.Default.Share,
+                                                    imageVector = Icons.Outlined.Share,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(20.dp)
                                                 )
@@ -1599,7 +1611,7 @@ fun DownloaderResultsPage(
                                             text = { Text("Reload & scan") },
                                             leadingIcon = {
                                                 Icon(
-                                                    imageVector = Icons.Default.Refresh,
+                                                    imageVector = Icons.Outlined.Refresh,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(20.dp)
                                                 )
@@ -1616,7 +1628,7 @@ fun DownloaderResultsPage(
                                             text = { Text("Saved library") },
                                             leadingIcon = {
                                                 Icon(
-                                                    imageVector = Icons.Default.Folder,
+                                                    imageVector = Icons.Outlined.Folder,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(20.dp)
                                                 )
@@ -1632,7 +1644,7 @@ fun DownloaderResultsPage(
                                             text = { Text("Downloader settings") },
                                             leadingIcon = {
                                                 Icon(
-                                                    imageVector = Icons.Default.Settings,
+                                                    imageVector = Icons.Outlined.Settings,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(20.dp)
                                                 )
@@ -1955,7 +1967,7 @@ fun DownloaderResultsContent(
             MediaKind.VIDEO -> Icons.Default.Videocam
             MediaKind.AUDIO -> Icons.Default.MusicNote
             MediaKind.DOCUMENT -> Icons.Default.Description
-            MediaKind.ARCHIVE -> Icons.Default.Archive
+            MediaKind.ARCHIVE -> Icons.Outlined.Archive
             MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
             MediaKind.PLAYLIST -> Icons.Default.QueueMusic
             MediaKind.FONT -> Icons.Default.FontDownload
@@ -2119,7 +2131,7 @@ fun DownloaderResultsContent(
                         DropdownMenuItem(
                             text = { Text("Downloader Settings…") },
                             leadingIcon = {
-                                Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                             },
                             onClick = {
                                 qualityMenuExpanded = false
@@ -2176,7 +2188,7 @@ fun DownloaderResultsContent(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Default.Tune,
+                            imageVector = Icons.Outlined.Tune,
                             contentDescription = "Filter dimensions & size",
                             tint = if (hasActiveDimensionFilter) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
@@ -2199,7 +2211,7 @@ fun DownloaderResultsContent(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (isAllSelected) Icons.Default.Check else Icons.Default.CheckBoxOutlineBlank,
+                            imageVector = if (isAllSelected) Icons.Outlined.Check else Icons.Default.CheckBoxOutlineBlank,
                             contentDescription = "Select All",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
@@ -2545,7 +2557,7 @@ fun DownloaderResultsContent(
                         )
                     } else if (isDownloaded) {
                         Icon(
-                            imageVector = Icons.Default.Check,
+                            imageVector = Icons.Outlined.Check,
                             contentDescription = "Downloaded",
                             tint = MaterialTheme.colorScheme.surface,
                             modifier = Modifier.size(20.dp)
@@ -2896,7 +2908,7 @@ private fun DownloaderMediaThumbnail(
                     MediaKind.VIDEO -> Icons.Default.VideoLibrary
                     MediaKind.AUDIO -> Icons.Default.Audiotrack
                     MediaKind.DOCUMENT -> Icons.Default.Description
-                    MediaKind.ARCHIVE -> Icons.Default.Archive
+                    MediaKind.ARCHIVE -> Icons.Outlined.Archive
                     MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
                     MediaKind.PLAYLIST -> Icons.Default.QueueMusic
                     MediaKind.FONT -> Icons.Default.FontDownload
@@ -3040,7 +3052,7 @@ fun DownloaderMediaCard(
                 ) {
                     if (isTicked) {
                         Icon(
-                            imageVector = Icons.Default.Check,
+                            imageVector = Icons.Outlined.Check,
                             contentDescription = if (isDownloaded) "Downloaded" else "Selected",
                             tint = MaterialTheme.colorScheme.surface,
                             modifier = Modifier.size(13.dp)
@@ -3066,7 +3078,7 @@ fun DownloaderMediaCard(
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Icon(
-                                imageVector = if (item.mediaKind == MediaKind.AUDIO) Icons.Default.Audiotrack else Icons.Default.PlayArrow,
+                                imageVector = if (item.mediaKind == MediaKind.AUDIO) Icons.Default.Audiotrack else Icons.Outlined.PlayArrow,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(10.dp)

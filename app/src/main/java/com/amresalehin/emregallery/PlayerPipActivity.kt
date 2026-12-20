@@ -31,8 +31,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -536,7 +536,7 @@ class PlayerPipActivity : FragmentActivity() {
                         .background(actionSurface, CircleShape)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.ArrowBack,
+                        imageVector = Icons.Outlined.ArrowBack,
                         contentDescription = "Close player",
                         tint = actionContent,
                         modifier = Modifier.size(24.dp)
@@ -561,7 +561,7 @@ class PlayerPipActivity : FragmentActivity() {
                         .background(actionSurface, CircleShape)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.ScreenRotation,
+                        imageVector = Icons.Outlined.ScreenRotation,
                         contentDescription = if (isPortraitOrientation) {
                             "Switch to landscape"
                         } else {

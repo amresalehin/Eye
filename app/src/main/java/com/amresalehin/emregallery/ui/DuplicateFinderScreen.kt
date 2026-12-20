@@ -33,40 +33,40 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -367,7 +367,7 @@ fun DuplicateFinderScreen(
                                 .testTag("duplicate_options_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Tune,
+                                imageVector = Icons.Outlined.Tune,
                                 contentDescription = "Scan options",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
@@ -395,7 +395,7 @@ fun DuplicateFinderScreen(
                                         DropdownMenuItem(
                                             text = { Text(opt.label) },
                                             trailingIcon = if (sortOption == opt) {
-                                                { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                                { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
                                             } else null,
                                             onClick = {
                                                 sortOption = opt
@@ -416,7 +416,7 @@ fun DuplicateFinderScreen(
                                 modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Refresh,
+                                    imageVector = Icons.Outlined.Refresh,
                                     contentDescription = "Rescan",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp)
@@ -495,7 +495,7 @@ fun DuplicateFinderScreen(
                                         ),
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                                     ) {
-                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text("Fix Ext", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                                     }
@@ -528,7 +528,7 @@ fun DuplicateFinderScreen(
                                         ),
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                                     ) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text("Bin", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                                     }
@@ -541,7 +541,7 @@ fun DuplicateFinderScreen(
                                         modifier = Modifier.size(40.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.MoreVert,
+                                            imageVector = Icons.Outlined.MoreVert,
                                             contentDescription = "More actions",
                                             tint = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(20.dp)
@@ -554,7 +554,7 @@ fun DuplicateFinderScreen(
                                         if (config.mode == KrokietScanMode.BAD_EXTENSIONS) {
                                             DropdownMenuItem(
                                                 text = { Text("Move to Bin") },
-                                                leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
+                                                leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
                                                 enabled = selectedPaths.isNotEmpty(),
                                                 onClick = {
                                                     showMoreActionsMenu = false
@@ -574,7 +574,7 @@ fun DuplicateFinderScreen(
                                         }
                                         DropdownMenuItem(
                                             text = { Text("Delete permanently") },
-                                            leadingIcon = { Icon(Icons.Default.DeleteForever, contentDescription = null) },
+                                            leadingIcon = { Icon(Icons.Outlined.DeleteForever, contentDescription = null) },
                                             enabled = selectedPaths.isNotEmpty(),
                                             onClick = {
                                                 showMoreActionsMenu = false
@@ -675,7 +675,7 @@ fun DuplicateFinderScreen(
                                     .height(52.dp)
                                     .testTag("duplicate_start_scan_button")
                             ) {
-                                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "Start Scan",
@@ -765,7 +765,7 @@ fun DuplicateFinderScreen(
 
                                         FolderScopeList(
                                             title = "Included",
-                                            icon = Icons.Default.Folder,
+                                            icon = Icons.Outlined.Folder,
                                             paths = config.includedDirectories,
                                             rootPath = rootPath,
                                             onAddClick = { pickerTarget = "included" },
@@ -852,7 +852,7 @@ fun DuplicateFinderScreen(
                                             )
                                             DuplicateActionPill(
                                                 label = if (activeFilterCount > 0) "Options · $activeFilterCount" else "Options",
-                                                icon = Icons.Default.Tune,
+                                                icon = Icons.Outlined.Tune,
                                                 onClick = { showConfigSheet = true }
                                             )
                                         }
@@ -1099,7 +1099,7 @@ fun DuplicateFinderScreen(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            Icons.Default.Check,
+                                            Icons.Outlined.Check,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(24.dp)
@@ -1121,7 +1121,7 @@ fun DuplicateFinderScreen(
                                 }
                                 DuplicateActionPill(
                                     label = "Adjust Filters",
-                                    icon = Icons.Default.Tune,
+                                    icon = Icons.Outlined.Tune,
                                     onClick = { showConfigSheet = true }
                                 )
                             }
@@ -1139,7 +1139,7 @@ fun DuplicateFinderScreen(
                                     DuplicateSelectionRule.entries.forEach { rule ->
                                         DuplicateActionPill(
                                             label = rule.label,
-                                            icon = Icons.Default.AutoAwesome,
+                                            icon = Icons.Outlined.AutoAwesome,
                                             onClick = {
                                                 selectedPaths = DuplicateFinderEngine.applySelectionRule(displayedGroups, rule)
                                             }
@@ -1448,7 +1448,7 @@ private fun modeIconFor(mode: KrokietScanMode): ImageVector = when (mode) {
     KrokietScanMode.BIG_FILES -> Icons.Default.Storage
     KrokietScanMode.EMPTY_FILES -> Icons.Default.InsertDriveFile
     KrokietScanMode.TEMPORARY_FILES -> Icons.Default.DeleteSweep
-    KrokietScanMode.BAD_EXTENSIONS -> Icons.Default.Warning
+    KrokietScanMode.BAD_EXTENSIONS -> Icons.Outlined.Warning
     KrokietScanMode.BROKEN_FILES -> Icons.Default.ErrorOutline
 }
 
@@ -1602,7 +1602,7 @@ private fun FolderScopeList(
             }
             DuplicateActionPill(
                 label = "Add",
-                icon = Icons.Default.Add,
+                icon = Icons.Outlined.Add,
                 onClick = onAddClick
             )
         }
@@ -1648,7 +1648,7 @@ private fun FolderScopeList(
                             modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Close,
+                                imageVector = Icons.Outlined.Close,
                                 contentDescription = "Remove folder",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
@@ -2342,7 +2342,7 @@ private fun DuplicateConfigBottomSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.DeleteOutline,
+                        imageVector = Icons.Outlined.DeleteOutline,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurface
@@ -2490,7 +2490,7 @@ private fun FolderPickerDialog(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.Folder,
+                                    Icons.Outlined.Folder,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(18.dp)

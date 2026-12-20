@@ -8,6 +8,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -79,7 +82,7 @@ internal fun PeopleViewOptionsBottomSheet(
             ) {
                 PeopleViewOptionCard(
                     label = "Buffalo-L",
-                    icon = Icons.Default.Face,
+                    icon = Icons.Outlined.Face,
                     selected = selectedEngineId == BuffaloLFaceEngine.ENGINE_ID,
                     testTag = "people_engine_buffalo_l",
                     enabled = engineSelectionEnabled,
@@ -88,7 +91,7 @@ internal fun PeopleViewOptionsBottomSheet(
                 )
                 PeopleViewOptionCard(
                     label = "YOLO5",
-                    icon = Icons.Default.AutoAwesome,
+                    icon = Icons.Outlined.AutoAwesome,
                     selected = selectedEngineId == EnteFaceConstants.ENGINE_ID,
                     testTag = "people_engine_ente",
                     enabled = engineSelectionEnabled,
@@ -293,7 +296,7 @@ private fun PeopleViewOptionCard(
                 ) {
                     if (selected && sortDirection == null) {
                         Icon(
-                            imageVector = Icons.Default.Check,
+                            imageVector = Icons.Outlined.Check,
                             contentDescription = "Selected",
                             modifier = Modifier.size(18.dp),
                             tint = MaterialTheme.colorScheme.onSecondaryContainer
@@ -477,7 +480,7 @@ internal fun PersonAvatar(
                         )
                     } else {
                         Icon(
-                            Icons.Default.Face,
+                            Icons.Outlined.Face,
                             contentDescription = null,
                             modifier = Modifier.size(size * 0.45f),
                             tint = MaterialTheme.colorScheme.onPrimaryContainer

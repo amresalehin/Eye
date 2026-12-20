@@ -11,6 +11,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -95,7 +97,7 @@ internal fun MergeMultiplePeopleSheet(
                         PeopleMinimalPill(
                             label = if (person.isNamed) person.displayName else "Unnamed · ${person.faceCount}",
                             selected = primaryTargetId == person.id,
-                            leadingIcon = if (primaryTargetId == person.id) Icons.Default.Check else null,
+                            leadingIcon = if (primaryTargetId == person.id) Icons.Outlined.Check else null,
                             onClick = { primaryTargetId = person.id }
                         )
                     }
@@ -152,7 +154,7 @@ internal fun MergeMultiplePeopleSheet(
                             )
                             if (isSelected) {
                                 Icon(
-                                    imageVector = Icons.Default.Check,
+                                    imageVector = Icons.Outlined.Check,
                                     contentDescription = "Selected",
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.size(18.dp)
@@ -329,7 +331,7 @@ internal fun SplitIntoNewPersonDialog(
                 value = name,
                 onValueChange = { name = it },
                 placeholder = "Name (optional)",
-                leadingIcon = Icons.Default.Person
+                leadingIcon = Icons.Outlined.Person
             )
         },
         confirmButton = {

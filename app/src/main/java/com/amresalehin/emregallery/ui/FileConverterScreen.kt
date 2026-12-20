@@ -27,31 +27,31 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -135,7 +135,7 @@ private val ConverterCategories = listOf(
     ConverterCategoryMeta(ConvertCategory.MEDIA, "Audio & Video converter", Icons.Default.Audiotrack),
     ConverterCategoryMeta(ConvertCategory.DOCUMENT, "Document converter", Icons.Default.Description),
     ConverterCategoryMeta(ConvertCategory.DATA, "Data converter", Icons.Default.Storage),
-    ConverterCategoryMeta(ConvertCategory.ARCHIVE, "Archive converter", Icons.Default.Archive)
+    ConverterCategoryMeta(ConvertCategory.ARCHIVE, "Archive converter", Icons.Outlined.Archive)
 )
 
 @Composable
@@ -347,7 +347,7 @@ fun FileConverterScreen(
                                     modifier = Modifier.size(38.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.DeleteOutline,
+                                        imageVector = Icons.Outlined.DeleteOutline,
                                         contentDescription = "Clear queue",
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(20.dp)
@@ -361,7 +361,7 @@ fun FileConverterScreen(
                                     .testTag("convert_options_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Settings,
+                                    imageVector = Icons.Outlined.Settings,
                                     contentDescription = "Settings",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp)
@@ -378,7 +378,7 @@ fun FileConverterScreen(
                                     modifier = Modifier.size(38.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.DeleteOutline,
+                                        imageVector = Icons.Outlined.DeleteOutline,
                                         contentDescription = "Clear all",
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(20.dp)
@@ -394,7 +394,7 @@ fun FileConverterScreen(
                                     modifier = Modifier.size(38.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Share,
+                                        imageVector = Icons.Outlined.Share,
                                         contentDescription = "Share outputs",
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(20.dp)
@@ -424,7 +424,7 @@ fun FileConverterScreen(
                         },
                         actionContent = {
                             ConverterBarCircleAction(
-                                icon = Icons.Default.Add,
+                                icon = Icons.Outlined.Add,
                                 contentDescription = "Add files",
                                 enabled = !isConverting,
                                 onClick = { activeSubScreen = ConverterSubScreen.FilePicker(screen) }
@@ -448,7 +448,7 @@ fun FileConverterScreen(
                         actionContent = {
                             if (queuedPaths.isEmpty()) {
                                 ConverterBarCircleAction(
-                                    icon = Icons.Default.Add,
+                                    icon = Icons.Outlined.Add,
                                     contentDescription = "Add files",
                                     enabled = !isConverting,
                                     onClick = { activeSubScreen = ConverterSubScreen.FilePicker(screen) }
@@ -476,7 +476,7 @@ fun FileConverterScreen(
                         onFileClick = {},
                         actionContent = {
                             ConverterBarPillAction(
-                                icon = Icons.Default.Check,
+                                icon = Icons.Outlined.Check,
                                 label = "Save",
                                 enabled = true,
                                 onClick = {
@@ -496,7 +496,7 @@ fun FileConverterScreen(
                         onFileClick = { activeSubScreen = ConverterSubScreen.FilePicker(screen) },
                         actionContent = {
                             ConverterBarCircleAction(
-                                icon = Icons.Default.Add,
+                                icon = Icons.Outlined.Add,
                                 contentDescription = "Add files",
                                 enabled = !isConverting,
                                 onClick = { activeSubScreen = ConverterSubScreen.FilePicker(screen) }
@@ -522,14 +522,14 @@ fun FileConverterScreen(
                         actionContent = {
                             if (outputs.isNotEmpty()) {
                                 ConverterBarPillAction(
-                                    icon = Icons.Default.Share,
+                                    icon = Icons.Outlined.Share,
                                     label = "Share",
                                     enabled = true,
                                     onClick = { shareOutputFiles(outputs) }
                                 )
                             } else {
                                 ConverterBarPillAction(
-                                    icon = Icons.Default.Check,
+                                    icon = Icons.Outlined.Check,
                                     label = "Done",
                                     enabled = true,
                                     onClick = { activeSubScreen = screen.returnTo }
@@ -555,7 +555,7 @@ fun FileConverterScreen(
                     summary?.let { completed ->
                         item(key = "hub_last_result") {
                             ConverterCategoryListCard(
-                                icon = Icons.Default.Check,
+                                icon = Icons.Outlined.Check,
                                 title = "Last conversion (${completed.successCount} file${if (completed.successCount == 1) "" else "s"})",
                                 badgeText = formatBytes(completed.totalOutputBytes),
                                 cardShape = cardShape,
@@ -636,7 +636,7 @@ fun FileConverterScreen(
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                imageVector = Icons.Default.Add,
+                                                imageVector = Icons.Outlined.Add,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.size(18.dp)
@@ -696,7 +696,7 @@ fun FileConverterScreen(
                                             modifier = Modifier.size(32.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.Close,
+                                                imageVector = Icons.Outlined.Close,
                                                 contentDescription = "Remove",
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp)
@@ -830,7 +830,7 @@ fun FileConverterScreen(
                     // Settings navigation card
                     item(key = "cat_settings_link") {
                         ConverterCategoryListCard(
-                            icon = Icons.Default.Tune,
+                            icon = Icons.Outlined.Tune,
                             title = "Conversion settings",
                             badgeText = "$quality%",
                             cardShape = cardShape,
@@ -876,7 +876,7 @@ fun FileConverterScreen(
                                             )
                                         }
                                         Icon(
-                                            imageVector = Icons.Default.Add,
+                                            imageVector = Icons.Outlined.Add,
                                             contentDescription = "Add",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp)
@@ -1396,7 +1396,7 @@ private fun ConverterQueuePage(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Add,
+                            imageVector = Icons.Outlined.Add,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
@@ -1486,7 +1486,7 @@ private fun ConverterQueuePage(
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Close,
+                                imageVector = Icons.Outlined.Close,
                                 contentDescription = "Remove",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
@@ -1534,7 +1534,7 @@ private fun ConverterQueuePage(
                                 )
                             }
                             Icon(
-                                imageVector = Icons.Default.Add,
+                                imageVector = Icons.Outlined.Add,
                                 contentDescription = "Add",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
@@ -1688,7 +1688,7 @@ private fun ConverterResultsPage(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = if (item.success) Icons.Default.Check else Icons.Default.ErrorOutline,
+                                        imageVector = if (item.success) Icons.Outlined.Check else Icons.Default.ErrorOutline,
                                         contentDescription = null,
                                         tint = if (item.success) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(22.dp)
@@ -1972,7 +1972,7 @@ private fun <T> ConverterDropdownRow(
                 )
             }
             Icon(
-                imageVector = Icons.Default.ArrowDropDown,
+                imageVector = Icons.Outlined.ArrowDropDown,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -2109,7 +2109,7 @@ private fun ConverterFilePickerSubScreen(
                             modifier = Modifier.size(38.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.DeleteOutline,
+                                imageVector = Icons.Outlined.DeleteOutline,
                                 contentDescription = "Clear selection",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
@@ -2121,7 +2121,7 @@ private fun ConverterFilePickerSubScreen(
                         modifier = Modifier.size(38.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Tune,
+                            imageVector = Icons.Outlined.Tune,
                             contentDescription = "View options",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
@@ -2140,7 +2140,7 @@ private fun ConverterFilePickerSubScreen(
                 onFileClick = {},
                 actionContent = {
                     ConverterBarPillAction(
-                        icon = Icons.Default.Check,
+                        icon = Icons.Outlined.Check,
                         label = if (picked.isEmpty()) "Done" else "Done (${picked.size})",
                         enabled = picked.isNotEmpty(),
                         onClick = { onConfirm(picked.toList()) }
@@ -2506,7 +2506,7 @@ private fun ConverterPickerListRow(
                     Box(contentAlignment = Alignment.Center) {
                         if (selected) {
                             Icon(
-                                imageVector = Icons.Default.Check,
+                                imageVector = Icons.Outlined.Check,
                                 contentDescription = "Selected",
                                 tint = MaterialTheme.colorScheme.inverseOnSurface,
                                 modifier = Modifier.size(if (compact) 12.dp else 14.dp)
@@ -2606,7 +2606,7 @@ private fun ConverterPickerGridCard(
                         Box(contentAlignment = Alignment.Center) {
                             if (selected) {
                                 Icon(
-                                    imageVector = Icons.Default.Check,
+                                    imageVector = Icons.Outlined.Check,
                                     contentDescription = "Selected",
                                     tint = MaterialTheme.colorScheme.inverseOnSurface,
                                     modifier = Modifier.size(if (gridColumns >= 5) 11.dp else 13.dp)
@@ -2704,7 +2704,7 @@ private fun ConverterFileThumbnail(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Default.PlayArrow,
+                            imageVector = Icons.Outlined.PlayArrow,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(badgeSize * 0.64f)
@@ -2727,7 +2727,7 @@ private fun ConverterFileThumbnail(
             Box(contentAlignment = Alignment.Center) {
                 if (!hasLoadedPreview) {
                     Icon(
-                        imageVector = if (isDirectory) Icons.Default.Folder else iconForExtension(extLower),
+                        imageVector = if (isDirectory) Icons.Outlined.Folder else iconForExtension(extLower),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(if (fillMaxSize) 32.dp else size * 0.5f)
@@ -2774,7 +2774,7 @@ private fun iconForExtension(ext: String) = when (ext.lowercase(Locale.ROOT)) {
     "jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "ico", "dng" -> Icons.Default.Image
     "mp4", "mkv", "mov", "webm", "avi", "3gp" -> Icons.Default.Videocam
     "mp3", "m4a", "flac", "wav", "ogg", "opus", "aac" -> Icons.Default.Audiotrack
-    "zip", "tar", "gz", "tgz", "tar.gz", "cbz" -> Icons.Default.Archive
+    "zip", "tar", "gz", "tgz", "tar.gz", "cbz" -> Icons.Outlined.Archive
     "pdf", "docx", "txt", "md", "html", "rtf", "csv", "json", "xml", "xlsx", "srt", "vtt" -> Icons.Default.Description
     else -> Icons.Default.InsertDriveFile
 }

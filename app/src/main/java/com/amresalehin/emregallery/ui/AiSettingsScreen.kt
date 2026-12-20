@@ -11,8 +11,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -279,7 +287,7 @@ fun AiSettingsScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Icon(
-                                    imageVector = Icons.Default.ArrowDropDown,
+                                    imageVector = Icons.Outlined.ArrowDropDown,
                                     contentDescription = "Choose default model",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -311,7 +319,7 @@ fun AiSettingsScreen(
                                     trailingIcon = if (provider.id == defaultProvider?.id) {
                                         {
                                             Icon(
-                                                Icons.Default.Check,
+                                                Icons.Outlined.Check,
                                                 contentDescription = "Default model",
                                                 tint = MaterialTheme.colorScheme.primary
                                             )
@@ -371,7 +379,7 @@ fun AiSettingsScreen(
                                 },
                                 modifier = Modifier.testTag("ai_add_provider_button")
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = "Add model")
+                                Icon(Icons.Outlined.Add, contentDescription = "Add model")
                             }
                         }
 
@@ -583,7 +591,7 @@ fun AiSettingsScreen(
                                                     }
                                                     isInstalled -> {
                                                         Icon(
-                                                            Icons.Default.Check,
+                                                            Icons.Outlined.Check,
                                                             contentDescription = null,
                                                             tint = MaterialTheme.colorScheme.primary,
                                                             modifier = Modifier.size(15.dp)
@@ -721,13 +729,13 @@ fun AiSettingsScreen(
                                             },
                                             modifier = Modifier.testTag("ai_edit_provider_${provider.id}")
                                         ) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Edit ${provider.name}")
+                                            Icon(Icons.Outlined.Edit, contentDescription = "Edit ${provider.name}")
                                         }
                                         IconButton(
                                             onClick = { providerToDelete = provider.id to provider.name },
                                             modifier = Modifier.testTag("ai_delete_provider_${provider.id}")
                                         ) {
-                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete ${provider.name}")
+                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete ${provider.name}")
                                         }
                                     }
                                 }
@@ -762,7 +770,7 @@ fun AiSettingsScreen(
                                             nameFocusRequester.requestFocus()
                                             keyboardController?.show()
                                         }) {
-                                                        Icon(Icons.Default.Close, contentDescription = "Clear name")
+                                                        Icon(Icons.Outlined.Close, contentDescription = "Clear name")
                                                     }
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
@@ -784,7 +792,7 @@ fun AiSettingsScreen(
                                                         baseUrlInput = ""
                                                         actionFeedback = null; saveError = null
                                                         baseUrlFocusRequester.requestFocus(); keyboardController?.show()
-                                                    }) { Icon(Icons.Default.Close, contentDescription = "Clear base URL") }
+                                                    }) { Icon(Icons.Outlined.Close, contentDescription = "Clear base URL") }
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth().focusRequester(baseUrlFocusRequester)
@@ -805,7 +813,7 @@ fun AiSettingsScreen(
                                                         apiKeyInput = ""
                                                         actionFeedback = null; saveError = null
                                                         apiKeyFocusRequester.requestFocus(); keyboardController?.show()
-                                                    }) { Icon(Icons.Default.Close, contentDescription = "Clear API key") }
+                                                    }) { Icon(Icons.Outlined.Close, contentDescription = "Clear API key") }
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth().focusRequester(apiKeyFocusRequester)
@@ -826,7 +834,7 @@ fun AiSettingsScreen(
                                                         modelInput = ""
                                                         actionFeedback = null; saveError = null
                                                         modelFocusRequester.requestFocus(); keyboardController?.show()
-                                                    }) { Icon(Icons.Default.Close, contentDescription = "Clear model") }
+                                                    }) { Icon(Icons.Outlined.Close, contentDescription = "Clear model") }
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth().focusRequester(modelFocusRequester)
@@ -930,7 +938,7 @@ fun AiSettingsScreen(
                                                             nameFocusRequester.requestFocus()
                                                             keyboardController?.show()
                                                         }) {
-                                            Icon(Icons.Default.Close, contentDescription = "Clear name")
+                                            Icon(Icons.Outlined.Close, contentDescription = "Clear name")
                                         }
                                     }
                                 },
@@ -965,7 +973,7 @@ fun AiSettingsScreen(
                                             modelFetchError = null
                                             actionFeedback = null
                                             saveError = null
-                                        }) { Icon(Icons.Default.Close, contentDescription = "Clear base URL") }
+                                        }) { Icon(Icons.Outlined.Close, contentDescription = "Clear base URL") }
                                     }
                                 },
                                 shape = RoundedCornerShape(14.dp),
@@ -999,7 +1007,7 @@ fun AiSettingsScreen(
                                             modelFetchError = null
                                             actionFeedback = null
                                             saveError = null
-                                        }) { Icon(Icons.Default.Close, contentDescription = "Clear API key") }
+                                        }) { Icon(Icons.Outlined.Close, contentDescription = "Clear API key") }
                                     }
                                 },
                                 shape = RoundedCornerShape(14.dp),
@@ -1031,7 +1039,7 @@ fun AiSettingsScreen(
                                                     actionFeedback = null
                                                     saveError = null
                                                 }) {
-                                                    Icon(Icons.Default.Close, contentDescription = "Clear model")
+                                                    Icon(Icons.Outlined.Close, contentDescription = "Clear model")
                                                 }
                                             }
                                             IconButton(
@@ -1073,7 +1081,7 @@ fun AiSettingsScreen(
                                                     )
                                                 } else {
                                                     Icon(
-                                                        imageVector = Icons.Default.Refresh,
+                                                        imageVector = Icons.Outlined.Refresh,
                                                         contentDescription = "Fetch models",
                                                         modifier = Modifier.size(18.dp)
                                                     )
@@ -1085,7 +1093,7 @@ fun AiSettingsScreen(
                                                 modifier = Modifier.testTag("ai_model_dropdown_button")
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Default.ArrowDropDown,
+                                                    imageVector = Icons.Outlined.ArrowDropDown,
                                                     contentDescription = "Show available models"
                                                 )
                                             }
@@ -1194,7 +1202,7 @@ fun AiSettingsScreen(
                                     ) {
                                         if (isProviderSavedState) {
                                             Icon(
-                                                imageVector = Icons.Default.CheckCircle,
+                                                imageVector = Icons.Outlined.CheckCircle,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -1442,7 +1450,7 @@ fun AiSettingsScreen(
                                 Spacer(Modifier.width(8.dp))
                             } else if (!hasPromptChanges) {
                                 Icon(
-                                    imageVector = Icons.Default.CheckCircle,
+                                    imageVector = Icons.Outlined.CheckCircle,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -1580,7 +1588,7 @@ fun AiSettingsScreen(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                     contentDescription = "Back",
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(22.dp)
@@ -1635,7 +1643,7 @@ private fun CapabilityResultRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(
-            imageVector = if (result.supported) Icons.Default.CheckCircle else Icons.Default.Cancel,
+            imageVector = if (result.supported) Icons.Outlined.CheckCircle else Icons.Default.Cancel,
             contentDescription = if (result.supported) "$label supported" else "$label failed",
             tint = if (result.supported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
             modifier = Modifier.size(16.dp)

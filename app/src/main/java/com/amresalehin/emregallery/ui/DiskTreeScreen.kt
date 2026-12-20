@@ -37,7 +37,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Audiotrack
@@ -45,29 +44,30 @@ import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Notes
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -365,7 +365,7 @@ fun DiskTreeScreen(
                                     DropdownMenuItem(
                                         text = { Text(vol.name) },
                                         trailingIcon = if (activeRootPath == vol.rootPath) {
-                                            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                            { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
                                         } else null,
                                         onClick = {
                                             activeRootPath = vol.rootPath
@@ -384,7 +384,7 @@ fun DiskTreeScreen(
                                 .testTag("disk_tree_view_options_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Tune,
+                                imageVector = Icons.Outlined.Tune,
                                 contentDescription = "View, sort and group options",
                                 modifier = Modifier.size(20.dp)
                             )
@@ -423,7 +423,7 @@ fun DiskTreeScreen(
                         modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Refresh,
+                            imageVector = Icons.Outlined.Refresh,
                             contentDescription = "Rescan",
                             modifier = Modifier.size(20.dp)
                         )
@@ -474,7 +474,7 @@ fun DiskTreeScreen(
                         TextButton(
                             onClick = { applyDeletion(selectedPaths.toList(), permanent = false) }
                         ) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Bin")
                         }
@@ -483,7 +483,7 @@ fun DiskTreeScreen(
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                Icons.Default.DeleteForever,
+                                Icons.Outlined.DeleteForever,
                                 contentDescription = "Delete permanently",
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(20.dp)
@@ -493,7 +493,7 @@ fun DiskTreeScreen(
                             onClick = { selectedPaths = emptySet() },
                             modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear selection", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Close, contentDescription = "Clear selection", modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -1169,7 +1169,7 @@ private fun DiskTreeRowItem(
     onInfoClick: () -> Unit
 ) {
     val barFraction = if (showParentPath) node.percentOfRoot else node.percentOfParent
-    val icon = if (node.isDirectory) Icons.Default.Folder else treeExtensionIcon(node.extension)
+    val icon = if (node.isDirectory) Icons.Outlined.Folder else treeExtensionIcon(node.extension)
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -1454,7 +1454,7 @@ private fun TreeBottomNavigationBar(
     modifier: Modifier = Modifier
 ) {
     val items = listOf(
-        Triple(DiskTreeViewMode.TREE, "Tree", Icons.Default.Folder),
+        Triple(DiskTreeViewMode.TREE, "Tree", Icons.Outlined.Folder),
         Triple(DiskTreeViewMode.FILES, "Files", Icons.Default.InsertDriveFile),
         Triple(DiskTreeViewMode.EXTENSIONS, "Types", Icons.Default.BarChart),
         Triple(DiskTreeViewMode.TREEMAP, "Map", Icons.Default.AutoAwesomeMosaic)
@@ -1568,7 +1568,7 @@ private fun treeExtensionIcon(extension: String) = when (extension.lowercase(Loc
     "mp4", "mkv", "mov", "webm", "avi", "3gp", "m4v" -> Icons.Default.Videocam
     "mp3", "m4a", "flac", "wav", "ogg", "opus", "aac" -> Icons.Default.Audiotrack
     "pdf", "docx", "doc", "txt", "md", "html", "rtf", "epub", "csv", "json", "xml", "xlsx" -> Icons.Default.Description
-    "zip", "tar", "gz", "tgz", "7z", "rar", "cbz" -> Icons.Default.Archive
+    "zip", "tar", "gz", "tgz", "7z", "rar", "cbz" -> Icons.Outlined.Archive
     "apk", "aab" -> Icons.Default.Apps
     else -> Icons.Default.InsertDriveFile
 }
@@ -1983,7 +1983,7 @@ private fun DiskTreeViewOptionsSheet(
                                     )
                                 }
                                 Icon(
-                                    imageVector = Icons.Default.Close,
+                                    imageVector = Icons.Outlined.Close,
                                     contentDescription = "Clear type filter",
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.size(18.dp)
@@ -2051,7 +2051,7 @@ private fun DiskTreeViewOptionsSheet(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Search,
+                                    imageVector = Icons.Outlined.Search,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp)
@@ -2164,7 +2164,7 @@ private fun DiskTreeViewModeOptionTile(
                 if (selected) {
                     Spacer(Modifier.width(3.dp))
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = Icons.Outlined.Check,
                         contentDescription = "Selected",
                         modifier = Modifier.size(14.dp)
                     )

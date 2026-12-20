@@ -24,27 +24,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -196,7 +196,7 @@ fun BraveShieldsPanelDialog(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = if (isSecure) Icons.Default.Lock else Icons.Default.LockOpen,
+                                imageVector = if (isSecure) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(12.dp)
@@ -489,7 +489,7 @@ fun BraveBrowserSettingsScreen(
                         }
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = "Back"
                         )
                     }
@@ -859,8 +859,8 @@ private fun BraveSettingsHubContent(
             BrowserSettingsCategorySection(
                 title = "General",
                 entries = listOf(
-                    BrowserSettingsGridEntry("Search", Icons.Default.Search, BraveSettingsRoute.SEARCH_ENGINES),
-                    BrowserSettingsGridEntry("Homepage", Icons.Default.Home, BraveSettingsRoute.HOMEPAGE),
+                    BrowserSettingsGridEntry("Search", Icons.Outlined.Search, BraveSettingsRoute.SEARCH_ENGINES),
+                    BrowserSettingsGridEntry("Homepage", Icons.Outlined.Home, BraveSettingsRoute.HOMEPAGE),
                     BrowserSettingsGridEntry("Tabs", Icons.Default.Layers, BraveSettingsRoute.TABS),
                     BrowserSettingsGridEntry("Downloads", Icons.Default.Download, BraveSettingsRoute.DOWNLOADS)
                 )
@@ -870,7 +870,7 @@ private fun BraveSettingsHubContent(
                 entries = listOf(
                     BrowserSettingsGridEntry("Shields", Icons.Default.Shield, BraveSettingsRoute.SHIELDS_AND_PRIVACY),
                     BrowserSettingsGridEntry("Filters", Icons.Default.FilterList, BraveSettingsRoute.CONTENT_FILTERING),
-                    BrowserSettingsGridEntry("Site settings", Icons.Default.Settings, BraveSettingsRoute.SITE_SETTINGS),
+                    BrowserSettingsGridEntry("Site settings", Icons.Outlined.Settings, BraveSettingsRoute.SITE_SETTINGS),
                     BrowserSettingsGridEntry("Clear data", Icons.Default.DeleteSweep, BraveSettingsRoute.CLEAR_BROWSING_DATA)
                 )
             ),
@@ -879,14 +879,14 @@ private fun BraveSettingsHubContent(
                 entries = listOf(
                     BrowserSettingsGridEntry("Appearance", Icons.Default.Palette, BraveSettingsRoute.APPEARANCE),
                     BrowserSettingsGridEntry("Media", Icons.Default.PlayCircle, BraveSettingsRoute.MEDIA),
-                    BrowserSettingsGridEntry("Accessibility", Icons.Default.Tune, BraveSettingsRoute.ACCESSIBILITY),
+                    BrowserSettingsGridEntry("Accessibility", Icons.Outlined.Tune, BraveSettingsRoute.ACCESSIBILITY),
                     BrowserSettingsGridEntry("Languages", Icons.Default.Language, BraveSettingsRoute.LANGUAGES)
                 )
             ),
             BrowserSettingsCategorySection(
                 title = "About",
                 entries = listOf(
-                    BrowserSettingsGridEntry("Engine", Icons.Default.Info, BraveSettingsRoute.ABOUT_ENGINE)
+                    BrowserSettingsGridEntry("Engine", Icons.Outlined.Info, BraveSettingsRoute.ABOUT_ENGINE)
                 )
             )
         )
@@ -1137,7 +1137,7 @@ private fun BraveShieldsAndPrivacyContent(
                         modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.DeleteOutline,
+                            imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = "Remove",
                             modifier = Modifier.size(18.dp)
                         )
@@ -1189,7 +1189,7 @@ private fun BraveContentFilteringContent(
             onClick = { onSaveAndRebuildCustomFilters(selectedLists, customRulesDraft) },
             modifier = Modifier.weight(1f).testTag("brave_apply_custom_filters")
         ) {
-            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text("Apply")
         }
@@ -1492,7 +1492,7 @@ private fun BraveAboutEngineContent(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp)
     ) {
-        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text("Rebuild cache")
     }

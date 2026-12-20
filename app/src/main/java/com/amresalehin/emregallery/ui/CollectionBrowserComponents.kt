@@ -15,14 +15,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SmallFloatingActionButton
@@ -60,7 +60,7 @@ fun CollectionBrowserSearchBar(
     onOpenViewOptions: () -> Unit,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
-    optionsIcon: ImageVector = Icons.Default.Tune,
+    optionsIcon: ImageVector = Icons.Outlined.Tune,
     onAdd: (() -> Unit)? = null,
     addDescription: String = "Add photos"
 ) {
@@ -77,10 +77,10 @@ fun CollectionBrowserSearchBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack, modifier = Modifier.size(44.dp).testTag("collection_media_back")) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = textColor, modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.ArrowBack, contentDescription = "Back", tint = textColor, modifier = Modifier.size(20.dp))
             }
             Icon(
-                Icons.Default.Search,
+                Icons.Outlined.Search,
                 contentDescription = null,
                 tint = secondaryColor,
                 modifier = Modifier.padding(start = 2.dp, end = 8.dp).size(20.dp)
@@ -108,7 +108,7 @@ fun CollectionBrowserSearchBar(
             }
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(40.dp).testTag("collection_media_clear")) {
-                    Icon(Icons.Default.Close, contentDescription = "Clear search", tint = secondaryColor, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Close, contentDescription = "Clear search", tint = secondaryColor, modifier = Modifier.size(18.dp))
                 }
             }
             IconButton(onClick = onOpenViewOptions, modifier = Modifier.size(40.dp).testTag("collection_media_view_options")) {
@@ -116,7 +116,7 @@ fun CollectionBrowserSearchBar(
             }
             if (onAdd != null) {
                 IconButton(onClick = onAdd, modifier = Modifier.size(40.dp).testTag("collection_media_add")) {
-                    Icon(Icons.Default.Add, contentDescription = addDescription, tint = textColor, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Outlined.Add, contentDescription = addDescription, tint = textColor, modifier = Modifier.size(22.dp))
                 }
             }
         }
@@ -171,9 +171,9 @@ fun CollectionMediaListRow(
                 )
             }
             if (selected) {
-                Icon(Icons.Default.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.onSurface)
+                Icon(Icons.Outlined.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.onSurface)
             } else if (item.isVideo) {
-                Icon(Icons.Default.PlayArrow, contentDescription = "Video", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Outlined.PlayArrow, contentDescription = "Video", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -207,7 +207,7 @@ fun BoxScope.CollectionBackToTopButton(
             contentColor = MaterialTheme.colorScheme.onSurface
         ) {
             Icon(
-                imageVector = Icons.Default.KeyboardArrowUp,
+                imageVector = Icons.Outlined.KeyboardArrowUp,
                 contentDescription = "Back to top"
             )
         }

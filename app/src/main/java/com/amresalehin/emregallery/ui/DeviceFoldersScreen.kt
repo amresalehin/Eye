@@ -15,6 +15,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -576,7 +579,7 @@ fun DeviceFoldersScreen(
             },
             onOpenViewOptions = onOpenViewOptions,
             focusRequester = searchFocusRequester,
-            optionsIcon = Icons.Default.MoreVert,
+            optionsIcon = Icons.Outlined.MoreVert,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 .testTag("device_folder_catalogue_search_bar")
         )
@@ -768,7 +771,7 @@ private fun DeviceFoldersFloatingNavigationBar(
         ) {
             DeviceFoldersNavigationItem(
                 label = "Folders",
-                icon = Icons.Default.Folder,
+                icon = Icons.Outlined.Folder,
                 selected = !hiddenSelected,
                 testTag = "device_folders_nav_folders",
                 modifier = Modifier.weight(1f),
@@ -933,7 +936,7 @@ private fun DeviceFolderGridCard(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (isVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                            imageVector = if (isVisible) Icons.Outlined.Visibility else Icons.Default.VisibilityOff,
                             contentDescription = if (isVisible) "Folder visible" else "Folder hidden",
                             tint = if (isVisible) {
                                 MaterialTheme.colorScheme.onPrimaryContainer
@@ -985,7 +988,7 @@ private fun DeviceFolderCover(
                 contentScale = ContentScale.Crop
             )
         } else {
-            Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(28.dp))
+            Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(28.dp))
         }
     }
 }

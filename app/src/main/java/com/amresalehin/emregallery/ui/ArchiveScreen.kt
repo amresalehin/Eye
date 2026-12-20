@@ -22,8 +22,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -283,7 +288,7 @@ fun ArchiveScreen(
                             .testTag("archive_back_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = if (selectionMode) "Exit selection" else "Back to Albums",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -336,7 +341,7 @@ fun ArchiveScreen(
                                 .testTag("archive_search_clear_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Close,
+                                imageVector = Icons.Outlined.Close,
                                 contentDescription = "Clear search",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(17.dp)
@@ -349,7 +354,7 @@ fun ArchiveScreen(
                         modifier = Modifier.size(36.dp).testTag("archive_view_options_button")
                     ) {
                         Icon(
-                            Icons.Default.MoreVert,
+                            Icons.Outlined.MoreVert,
                             contentDescription = "Sort, group and view options",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -377,7 +382,7 @@ fun ArchiveScreen(
                         onClick = { selectedUris = emptySet() },
                         modifier = Modifier.testTag("archive_selection_close")
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Exit selection")
+                        Icon(Icons.Outlined.Close, contentDescription = "Exit selection")
                     }
                     Text(
                         "${selectedUris.size} selected",
@@ -409,7 +414,7 @@ fun ArchiveScreen(
                         modifier = Modifier.testTag("archive_unarchive_selected"),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Icon(Icons.Default.Unarchive, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.Unarchive, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Unarchive")
                     }
@@ -444,7 +449,7 @@ fun ArchiveScreen(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(
-                                Icons.Default.Archive,
+                                Icons.Outlined.Archive,
                                 contentDescription = null,
                                 modifier = Modifier.size(76.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
@@ -753,7 +758,7 @@ private fun ArchiveMediaThumbnail(
             color = Color.Black.copy(alpha = 0.55f)
         ) {
             Icon(
-                Icons.Default.Archive,
+                Icons.Outlined.Archive,
                 contentDescription = "Archived",
                 modifier = Modifier.padding(6.dp).size(16.dp),
                 tint = Color.White
@@ -766,7 +771,7 @@ private fun ArchiveMediaThumbnail(
                 color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f)
             ) {
                 Icon(
-                    imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                    imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Default.RadioButtonUnchecked,
                     contentDescription = if (isSelected) "Selected" else "Not selected",
                     modifier = Modifier.padding(4.dp).size(18.dp),
                     tint = Color.White
@@ -803,7 +808,7 @@ private fun ArchiveMediaDetails(
             modifier = Modifier.fillMaxWidth().height(36.dp),
             contentPadding = PaddingValues(horizontal = 8.dp)
         ) {
-            Icon(Icons.Default.Unarchive, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(Icons.Outlined.Unarchive, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Unarchive", style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }

@@ -15,6 +15,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -93,7 +95,7 @@ internal fun PersonProfileSheet(
                 value = name,
                 onValueChange = { name = it },
                 placeholder = "Name",
-                leadingIcon = Icons.Default.Person
+                leadingIcon = Icons.Outlined.Person
             )
 
             PeopleSheetSearchField(
@@ -107,7 +109,7 @@ internal fun PersonProfileSheet(
                 value = aliases,
                 onValueChange = { aliases = it },
                 placeholder = "Aliases (comma-separated)",
-                leadingIcon = Icons.Default.Edit
+                leadingIcon = Icons.Outlined.Edit
             )
 
             PeopleSheetSearchField(

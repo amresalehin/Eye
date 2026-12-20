@@ -25,33 +25,33 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Unarchive
-import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -340,7 +340,7 @@ private fun FileViewerFloatingTopBar(
             ) {
                 IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "Back",
                         tint = MaterialTheme.colorScheme.onSurface
                     )
@@ -628,10 +628,10 @@ private fun PdfViewerContent(
         showChrome = showControls,
         topActions = {
             IconButton(onClick = onOpenInGander, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onShare, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Share, contentDescription = "Share PDF", modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Share, contentDescription = "Share PDF", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onOpenExternal, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open externally", modifier = Modifier.size(20.dp))
@@ -648,7 +648,7 @@ private fun PdfViewerContent(
                         enabled = currentPage > 0 && !loadingPage,
                         modifier = Modifier.size(40.dp)
                     ) {
-                        Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Previous page")
+                        Icon(Icons.Outlined.KeyboardArrowLeft, contentDescription = "Previous page")
                     }
                     Text(
                         text = "${currentPage + 1} / $pageCount",
@@ -661,7 +661,7 @@ private fun PdfViewerContent(
                         enabled = currentPage < pageCount - 1 && !loadingPage,
                         modifier = Modifier.size(40.dp)
                     ) {
-                        Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Next page")
+                        Icon(Icons.Outlined.KeyboardArrowRight, contentDescription = "Next page")
                     }
                 }
 
@@ -698,7 +698,7 @@ private fun PdfViewerContent(
                         enabled = zoom < 4f,
                         modifier = Modifier.size(40.dp)
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "Zoom in", modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.Add, contentDescription = "Zoom in", modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -869,7 +869,7 @@ private fun AudioPlayerContent(
         onBack = onBack,
         topActions = {
             IconButton(onClick = onShare, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Share, contentDescription = "Share audio", modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Share, contentDescription = "Share audio", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onOpenExternal, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open externally", modifier = Modifier.size(20.dp))
@@ -1027,7 +1027,7 @@ private fun AudioPlayerContent(
                         modifier = Modifier.size(56.dp)
                     ) {
                         Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play",
                             modifier = Modifier.size(30.dp)
                         )
@@ -1088,7 +1088,7 @@ private fun ZipBrowserContent(
         topActions = {
             FloatingPillActionButton(
                 label = "Extract",
-                icon = Icons.Default.Unarchive,
+                icon = Icons.Outlined.Unarchive,
                 enabled = !loading && !extracting && errorMessage == null,
                 onClick = {
                     extracting = true
@@ -1140,11 +1140,11 @@ private fun ZipBrowserContent(
                                 singleLine = true,
                                 shape = CircleShape,
                                 placeholder = { Text("Filter archive entries…") },
-                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                                 trailingIcon = {
                                     if (filterQuery.isNotEmpty()) {
                                         IconButton(onClick = { filterQuery = "" }) {
-                                            Icon(Icons.Default.Close, contentDescription = "Clear filter")
+                                            Icon(Icons.Outlined.Close, contentDescription = "Clear filter")
                                         }
                                     }
                                 },
@@ -1198,7 +1198,7 @@ private fun ZipBrowserContent(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (item.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                                    imageVector = if (item.isDirectory) Icons.Outlined.Folder else Icons.Default.InsertDriveFile,
                                     contentDescription = null,
                                     tint = if (item.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(22.dp)
@@ -1279,7 +1279,7 @@ private fun ApkInspectorContent(
         onBack = onBack,
         topActions = {
             IconButton(onClick = onShare, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Share, contentDescription = "Share APK", modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Share, contentDescription = "Share APK", modifier = Modifier.size(20.dp))
             }
             FloatingPillActionButton(
                 label = "Install",
@@ -1397,7 +1397,7 @@ private fun ApkInspectorContent(
                                     )
                                 }
                                 Icon(
-                                    imageVector = if (permissionsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    imageVector = if (permissionsExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
                                     contentDescription = if (permissionsExpanded) "Collapse" else "Expand"
                                 )
                             }
@@ -1474,10 +1474,10 @@ private fun HexViewerContent(
         onBack = onBack,
         topActions = {
             IconButton(onClick = onOpenInGander, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onShare, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Share, contentDescription = "Share file", modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Share, contentDescription = "Share file", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onOpenExternal, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open externally", modifier = Modifier.size(20.dp))
@@ -1488,7 +1488,7 @@ private fun HexViewerContent(
                 onClick = { offset = (offset - HEX_PAGE_SIZE).coerceAtLeast(0L) },
                 enabled = offset > 0L && !loading
             ) {
-                Icon(Icons.Default.KeyboardArrowLeft, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.KeyboardArrowLeft, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(2.dp))
                 Text("Prev 4 KB")
             }
@@ -1505,7 +1505,7 @@ private fun HexViewerContent(
             ) {
                 Text("Next 4 KB")
                 Spacer(Modifier.width(2.dp))
-                Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp))
             }
         }
     ) { contentPadding ->
@@ -1700,7 +1700,7 @@ private fun TextEditorContent(
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(
-                            Icons.Default.Visibility,
+                            Icons.Outlined.Visibility,
                             contentDescription = null,
                             modifier = Modifier.size(11.dp),
                             tint = MaterialTheme.colorScheme.onSecondaryContainer
@@ -1717,12 +1717,12 @@ private fun TextEditorContent(
         topActions = {
             if (!loading && loadError == null) {
                 IconButton(onClick = { showSearchBar = !showSearchBar }, modifier = Modifier.size(38.dp)) {
-                    Icon(Icons.Default.Search, contentDescription = "Find in file", modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.Search, contentDescription = "Find in file", modifier = Modifier.size(20.dp))
                 }
                 if (isCsv) {
                     IconButton(onClick = { showCsvTable = !showCsvTable }, modifier = Modifier.size(38.dp)) {
                         Icon(
-                            imageVector = if (showCsvTable) Icons.Default.Edit else Icons.Default.GridView,
+                            imageVector = if (showCsvTable) Icons.Outlined.Edit else Icons.Default.GridView,
                             contentDescription = if (showCsvTable) {
                                 if (canEditInline) "Edit raw text" else "View raw text"
                             } else {
@@ -1742,12 +1742,12 @@ private fun TextEditorContent(
                         },
                         modifier = Modifier.size(38.dp)
                     ) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = "Pretty format JSON", modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = "Pretty format JSON", modifier = Modifier.size(20.dp))
                     }
                 }
             }
             IconButton(onClick = onOpenInGander, modifier = Modifier.size(38.dp)) {
-                Icon(Icons.Default.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onOpenExternal, modifier = Modifier.size(38.dp)) {
                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open externally", modifier = Modifier.size(20.dp))
@@ -1755,7 +1755,7 @@ private fun TextEditorContent(
             if (!loading && loadError == null && canEditInline && hasChanges) {
                 FloatingPillActionButton(
                     label = "Save",
-                    icon = Icons.Default.Check,
+                    icon = Icons.Outlined.Check,
                     onClick = { onSave(content) { savedText = content } }
                 )
             }
@@ -1771,7 +1771,7 @@ private fun TextEditorContent(
                     enabled = pageIndex > 0,
                     onClick = { pageIndex = (pageIndex - 1).coerceAtLeast(0) }
                 ) {
-                    Icon(Icons.Default.KeyboardArrowLeft, contentDescription = null)
+                    Icon(Icons.Outlined.KeyboardArrowLeft, contentDescription = null)
                     Text("Prev")
                 }
                 Text(
@@ -1792,7 +1792,7 @@ private fun TextEditorContent(
                     }
                 ) {
                     Text("Next")
-                    Icon(Icons.Default.KeyboardArrowRight, contentDescription = null)
+                    Icon(Icons.Outlined.KeyboardArrowRight, contentDescription = null)
                 }
             }
         } else null
@@ -1836,11 +1836,11 @@ private fun TextEditorContent(
                                     placeholder = {
                                         Text(if (isLargePagedMode) "Find in current page…" else "Find in file…")
                                     },
-                                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                                     trailingIcon = {
                                         if (searchQuery.isNotEmpty()) {
                                             IconButton(onClick = { searchQuery = "" }) {
-                                                Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                                Icon(Icons.Outlined.Close, contentDescription = "Clear search")
                                             }
                                         }
                                     },
@@ -1883,7 +1883,7 @@ private fun TextEditorContent(
                                 )
                                 IconButton(onClick = { formatError = null }, modifier = Modifier.size(24.dp)) {
                                     Icon(
-                                        Icons.Default.Close,
+                                        Icons.Outlined.Close,
                                         contentDescription = "Dismiss error",
                                         tint = MaterialTheme.colorScheme.onErrorContainer,
                                         modifier = Modifier.size(16.dp)

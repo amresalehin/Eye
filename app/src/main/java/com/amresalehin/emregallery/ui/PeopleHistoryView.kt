@@ -20,17 +20,17 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterCenterFocus
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MergeType
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -95,7 +95,7 @@ internal fun historyActionLabel(actionType: CorrectionActionType): String = when
 
 private fun historyActionIcon(actionType: CorrectionActionType): ImageVector = when (actionType) {
     CorrectionActionType.MERGE_PEOPLE -> Icons.Default.MergeType
-    CorrectionActionType.RENAME_PERSON -> Icons.Default.Edit
+    CorrectionActionType.RENAME_PERSON -> Icons.Outlined.Edit
     CorrectionActionType.ASSIGN_FACES -> Icons.Default.PersonAdd
     CorrectionActionType.SPLIT_FACES -> Icons.Default.CompareArrows
     CorrectionActionType.DISMISS_FACES -> Icons.Default.VisibilityOff
@@ -594,7 +594,7 @@ private fun HistoryPersonBadge(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Default.Person,
+                        imageVector = Icons.Outlined.Person,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.size(18.dp)
@@ -619,7 +619,7 @@ private fun HistoryPersonBadge(
 @Composable
 private fun HistoryArrowIcon() {
     Icon(
-        imageVector = Icons.Default.ArrowForward,
+        imageVector = Icons.Outlined.ArrowForward,
         contentDescription = null,
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.size(15.dp)

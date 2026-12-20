@@ -36,10 +36,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -999,7 +1008,7 @@ fun DirectBrowserView(
                                     .testTag(if (isBrowserHomePage) "browser_app_menu_btn" else "browser_home_btn")
                             ) {
                                 Icon(
-                                    imageVector = if (isBrowserHomePage) Icons.Default.Menu else Icons.Default.Home,
+                                    imageVector = if (isBrowserHomePage) Icons.Outlined.Menu else Icons.Outlined.Home,
                                     contentDescription = if (isBrowserHomePage) {
                                         "Open app navigation menu"
                                     } else {
@@ -1017,7 +1026,7 @@ fun DirectBrowserView(
                         if (currentUrl.isNotBlank()) {
                             val isSecure = currentUrl.startsWith("https://", ignoreCase = true)
                             Icon(
-                                imageVector = if (isSecure) Icons.Default.Lock else Icons.Default.Language,
+                                imageVector = if (isSecure) Icons.Outlined.Lock else Icons.Default.Language,
                                 contentDescription = null,
                                 tint = if (isSecure) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1075,7 +1084,7 @@ fun DirectBrowserView(
                                 .testTag("browser_more_menu_btn")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.MoreVert,
+                                imageVector = Icons.Outlined.MoreVert,
                                 contentDescription = "More browser options",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
@@ -1105,7 +1114,7 @@ fun DirectBrowserView(
                                         .testTag("browser_menu_back")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                         contentDescription = "Back",
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -1122,7 +1131,7 @@ fun DirectBrowserView(
                                         .testTag("browser_menu_forward")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
                                         contentDescription = "Forward",
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -1140,7 +1149,7 @@ fun DirectBrowserView(
                                         .testTag("browser_menu_reload")
                                 ) {
                                     Icon(
-                                        imageVector = if (isLoading) Icons.Default.Close else Icons.Default.Refresh,
+                                        imageVector = if (isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh,
                                         contentDescription = if (isLoading) "Stop loading" else "Reload",
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -1153,7 +1162,7 @@ fun DirectBrowserView(
                                 text = { Text("Home") },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.Home,
+                                        imageVector = Icons.Outlined.Home,
                                         contentDescription = null,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -1216,7 +1225,7 @@ fun DirectBrowserView(
                                 text = { Text("Share URL") },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.Share,
+                                        imageVector = Icons.Outlined.Share,
                                         contentDescription = null,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -1384,7 +1393,7 @@ fun DirectBrowserView(
                                         .testTag("browser_menu_zoom_in")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Add,
+                                        imageVector = Icons.Outlined.Add,
                                         contentDescription = "Zoom in",
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -1413,7 +1422,7 @@ fun DirectBrowserView(
                                 text = { Text("Browser settings") },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.Settings,
+                                        imageVector = Icons.Outlined.Settings,
                                         contentDescription = null,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -1431,7 +1440,7 @@ fun DirectBrowserView(
                                     text = { Text("Close browser") },
                                     leadingIcon = {
                                         Icon(
-                                            Icons.Default.Close,
+                                            Icons.Outlined.Close,
                                             contentDescription = null,
                                             modifier = Modifier.size(20.dp)
                                         )
@@ -2285,7 +2294,7 @@ fun DirectBrowserView(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = Icons.Default.Refresh,
+                                    imageVector = Icons.Outlined.Refresh,
                                     contentDescription = "Pull to refresh",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier
@@ -2317,7 +2326,7 @@ fun DirectBrowserView(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Icon(
-                                Icons.Default.Refresh,
+                                Icons.Outlined.Refresh,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(28.dp)
@@ -2344,7 +2353,7 @@ fun DirectBrowserView(
                                 },
                                 modifier = Modifier.testTag("browser_renderer_retry")
                             ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null)
+                                Icon(Icons.Outlined.Refresh, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
                                 Text("Retry page")
                             }
@@ -2407,7 +2416,7 @@ fun DirectBrowserView(
                             )
                         }
                         IconButton(onClick = { showTabSwitcher = false }) {
-                            Icon(Icons.Default.Close, contentDescription = "Close tabs overview")
+                            Icon(Icons.Outlined.Close, contentDescription = "Close tabs overview")
                         }
                     }
 
@@ -2418,7 +2427,7 @@ fun DirectBrowserView(
                             .padding(bottom = 12.dp)
                             .testTag("browser_new_tab_button")
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
+                        Icon(Icons.Outlined.Add, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("New tab")
                     }
@@ -2501,7 +2510,7 @@ fun DirectBrowserView(
                                                 .testTag("browser_close_tab_${tab.id}")
                                         ) {
                                             Icon(
-                                                Icons.Default.Close,
+                                                Icons.Outlined.Close,
                                                 contentDescription = "Close ${displayTitle} tab",
                                                 modifier = Modifier.size(17.dp)
                                             )
@@ -3316,7 +3325,7 @@ fun BrowserEmptyHomePage(
                                     modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Close,
+                                        imageVector = Icons.Outlined.Close,
                                         contentDescription = "Remove from recently visited",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
@@ -3495,7 +3504,7 @@ private fun BrowserAddressInputSection(
                     .testTag("browser_address_clear_btn")
             ) {
                 Icon(
-                    imageVector = Icons.Default.Close,
+                    imageVector = Icons.Outlined.Close,
                     contentDescription = "Clear address",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(17.dp)
@@ -3511,7 +3520,7 @@ private fun BrowserAddressInputSection(
                     .testTag("browser_go_btn")
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
                     contentDescription = "Go",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)

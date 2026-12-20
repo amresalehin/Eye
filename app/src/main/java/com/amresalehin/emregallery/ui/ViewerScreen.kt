@@ -67,6 +67,7 @@ import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -1321,7 +1322,7 @@ fun ViewerScreen(
                                     "Faces"
                                 },
                                 selected = isFaceOverlayActive,
-                                leadingIcon = Icons.Default.Face,
+                                leadingIcon = Icons.Outlined.Face,
                                 onClick = {
                                     val next = !isFaceOverlayActive
                                     isFaceOverlayActive = next

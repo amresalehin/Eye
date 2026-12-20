@@ -8,6 +8,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -183,7 +188,7 @@ fun AiViewerInsightsCard(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Default.Refresh,
+                                imageVector = Icons.Outlined.Refresh,
                                 contentDescription = "Re-analyze photo",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
@@ -217,7 +222,7 @@ fun AiViewerInsightsCard(
                                     modifier = Modifier.widthIn(max = 132.dp)
                                 )
                                 Icon(
-                                    imageVector = Icons.Default.ArrowDropDown,
+                                    imageVector = Icons.Outlined.ArrowDropDown,
                                     contentDescription = "Switch AI provider",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
@@ -250,7 +255,7 @@ fun AiViewerInsightsCard(
                                     trailingIcon = if (provider.id == aiConfig.providerId) {
                                         {
                                             Icon(
-                                                Icons.Default.Check,
+                                                Icons.Outlined.Check,
                                                 contentDescription = "Active provider",
                                                 tint = MaterialTheme.colorScheme.primary
                                             )
@@ -388,9 +393,9 @@ fun AiViewerInsightsCard(
                                     )
                                     Icon(
                                         imageVector = if (descriptionExpanded) {
-                                            Icons.Default.KeyboardArrowUp
+                                            Icons.Outlined.KeyboardArrowUp
                                         } else {
-                                            Icons.Default.KeyboardArrowDown
+                                            Icons.Outlined.KeyboardArrowDown
                                         },
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,

@@ -24,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
@@ -35,6 +34,12 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -305,7 +310,7 @@ fun BinScreen(
                             .testTag("bin_back_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = if (selectionMode) "Exit selection" else "Back to Albums",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -358,7 +363,7 @@ fun BinScreen(
                                 .testTag("bin_search_clear_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Close,
+                                imageVector = Icons.Outlined.Close,
                                 contentDescription = "Clear search",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(17.dp)
@@ -373,7 +378,7 @@ fun BinScreen(
                             .testTag("bin_view_options_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.MoreVert,
+                            imageVector = Icons.Outlined.MoreVert,
                             contentDescription = "Sort, group and view options",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -387,7 +392,7 @@ fun BinScreen(
                             .testTag("bin_empty_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.DeleteForever,
+                            imageVector = Icons.Outlined.DeleteForever,
                             contentDescription = "Empty bin",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -413,7 +418,7 @@ fun BinScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { selectedUris = emptySet() }) {
-                        Icon(Icons.Default.Close, contentDescription = "Exit selection")
+                        Icon(Icons.Outlined.Close, contentDescription = "Exit selection")
                     }
                     Text(
                         "${selectedUris.size} selected",
@@ -442,7 +447,7 @@ fun BinScreen(
                         modifier = Modifier.padding(horizontal = 4.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Restore")
                     }
@@ -451,7 +456,7 @@ fun BinScreen(
                         modifier = Modifier.testTag("bin_delete_selected_permanently")
                     ) {
                         Icon(
-                            Icons.Default.DeleteForever,
+                            Icons.Outlined.DeleteForever,
                             contentDescription = "Delete selected permanently",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -704,7 +709,7 @@ fun BinScreen(
     if (confirmEmptyBin) {
         AlertDialog(
             onDismissRequest = { confirmEmptyBin = false },
-            icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
+            icon = { Icon(Icons.Outlined.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
             title = { Text("Empty Bin?") },
             text = { Text("Permanently delete all ${items.size} items in the Bin from this device? This action cannot be undone.") },
             confirmButton = {
@@ -731,7 +736,7 @@ fun BinScreen(
         val target = currentItemToDelete
         AlertDialog(
             onDismissRequest = { itemToPermanentlyDelete = null },
-            icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
+            icon = { Icon(Icons.Outlined.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
             title = { Text("Delete permanently?") },
             text = { Text("Permanently delete \"${target.name}\" from this device? This action cannot be undone.") },
             confirmButton = {
@@ -757,7 +762,7 @@ fun BinScreen(
     if (confirmBatchDeletePermanently) {
         AlertDialog(
             onDismissRequest = { confirmBatchDeletePermanently = false },
-            icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
+            icon = { Icon(Icons.Outlined.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
             title = { Text("Delete permanently?") },
             text = { Text("Permanently delete ${selectedUris.size} selected items from this device? This action cannot be undone.") },
             confirmButton = {
@@ -906,7 +911,7 @@ private fun BinItemThumbnail(
                 color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f)
             ) {
                 Icon(
-                    imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                    imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Default.RadioButtonUnchecked,
                     contentDescription = if (isSelected) "Selected" else "Not selected",
                     tint = Color.White,
                     modifier = Modifier.padding(4.dp).size(18.dp)
@@ -945,13 +950,13 @@ private fun BinItemDetails(
                 modifier = Modifier.weight(1f).height(36.dp),
                 contentPadding = PaddingValues(horizontal = 6.dp)
             ) {
-                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Restore", style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
             IconButton(onClick = onDeletePermanently, modifier = Modifier.size(36.dp)) {
                 Icon(
-                    Icons.Default.DeleteForever,
+                    Icons.Outlined.DeleteForever,
                     contentDescription = "Delete ${item.name} permanently",
                     tint = MaterialTheme.colorScheme.onSurface
                 )

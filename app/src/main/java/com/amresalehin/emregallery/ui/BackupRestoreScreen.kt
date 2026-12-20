@@ -20,8 +20,17 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -212,7 +221,7 @@ fun BackupRestoreScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = if (isError) Icons.Default.ErrorOutline else Icons.Default.Check,
+                                imageVector = if (isError) Icons.Default.ErrorOutline else Icons.Outlined.Check,
                                 contentDescription = null,
                                 tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(18.dp)
@@ -232,7 +241,7 @@ fun BackupRestoreScreen(
                                 modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Close,
+                                    imageVector = Icons.Outlined.Close,
                                     contentDescription = "Dismiss",
                                     tint = if (isError) {
                                         MaterialTheme.colorScheme.onErrorContainer
@@ -526,7 +535,7 @@ fun BackupRestoreScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = if (encryptBackup) Icons.Default.Shield else Icons.Default.LockOpen,
+                                        imageVector = if (encryptBackup) Icons.Default.Shield else Icons.Outlined.LockOpen,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)
@@ -589,7 +598,7 @@ fun BackupRestoreScreen(
                                     trailingIcon = {
                                         IconButton(onClick = { showExportPassphrase = !showExportPassphrase }) {
                                             Icon(
-                                                imageVector = if (showExportPassphrase) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                imageVector = if (showExportPassphrase) Icons.Default.VisibilityOff else Icons.Outlined.Visibility,
                                                 contentDescription = "Toggle passphrase visibility"
                                             )
                                         }
@@ -651,7 +660,7 @@ fun BackupRestoreScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Default.Restore,
+                                        imageVector = Icons.Outlined.Restore,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(22.dp)
@@ -762,7 +771,7 @@ fun BackupRestoreScreen(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "Back",
                         tint = if (!isBusy) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                         modifier = Modifier.size(22.dp)
@@ -807,7 +816,7 @@ fun BackupRestoreScreen(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Default.Refresh,
+                            imageVector = Icons.Outlined.Refresh,
                             contentDescription = "Refresh storage summary",
                             tint = if (!isBusy) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                             modifier = Modifier.size(20.dp)
@@ -874,7 +883,7 @@ fun BackupRestoreScreen(
                                 enabled = !isBusy
                             ) {
                                 Icon(
-                                    imageVector = if (showRestorePassphrase) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    imageVector = if (showRestorePassphrase) Icons.Default.VisibilityOff else Icons.Outlined.Visibility,
                                     contentDescription = "Toggle passphrase visibility"
                                 )
                             }
@@ -931,7 +940,7 @@ fun BackupRestoreScreen(
                     BackupRestoreUiController.dismissRestorePreview()
                 }
             },
-            icon = { Icon(Icons.Default.Restore, contentDescription = null) },
+            icon = { Icon(Icons.Outlined.Restore, contentDescription = null) },
             title = { Text("Restore Snapshot?") },
             text = {
                 Column(
@@ -1110,9 +1119,9 @@ private fun BackupSectionLabel(text: String) {
 
 private fun backupCategoryIcon(category: BackupCategory): ImageVector = when (category) {
     BackupCategory.COLLECTIONS -> Icons.Default.PhotoLibrary
-    BackupCategory.FACES -> Icons.Default.Face
-    BackupCategory.OCR -> Icons.Default.Search
-    BackupCategory.AI_METADATA -> Icons.Default.AutoAwesome
+    BackupCategory.FACES -> Icons.Outlined.Face
+    BackupCategory.OCR -> Icons.Outlined.Search
+    BackupCategory.AI_METADATA -> Icons.Outlined.AutoAwesome
     BackupCategory.SEMANTIC -> Icons.Default.Storage
     BackupCategory.EXIF_AND_MAP -> Icons.Default.Map
 }

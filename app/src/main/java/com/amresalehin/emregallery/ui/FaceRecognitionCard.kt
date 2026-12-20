@@ -4,13 +4,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.MoreVert
@@ -303,17 +301,17 @@ fun FaceRecognitionCard(
                                 }
                                 !isModelInstalled -> {
                                     Icon(
-                                        Icons.Default.CloudDownload,
+                                        Icons.Default.Download,
                                         contentDescription = "Download face model",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(15.dp)
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
                                     Text(
                                         text = "Download",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.primary
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     )
                                 }
@@ -450,7 +448,7 @@ fun FaceRecognitionCard(
                                 text = { Text("Download Model") },
                                 leadingIcon = {
                                     Icon(
-                                        Icons.Default.CloudDownload,
+                                        Icons.Default.Download,
                                         contentDescription = "Download face model",
                                         modifier = Modifier.size(18.dp)
                                     )

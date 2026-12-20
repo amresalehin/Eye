@@ -939,7 +939,7 @@ fun OcrSettingsScreen(
                                     modifier = Modifier.height(32.dp)
                                 ) {
                                     Icon(
-                                        Icons.Default.CloudDownload,
+                                        Icons.Default.Download,
                                         contentDescription = null,
                                         modifier = Modifier.size(14.dp)
                                     )

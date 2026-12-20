@@ -162,6 +162,13 @@ private enum class StudioSubTab(val label: String) {
     ADJUST("Adjust"),
     DRAW("Draw"),
     WATERMARK("Watermark"),
+    RESIZE("Resize"),
+    SPLIT("Split"),
+    COMPARE("Compare"),
+    PALETTE("Palette"),
+    PDF("PDF"),
+    ZIP("ZIP"),
+    BASE64("Base64"),
     HISTORY("History")
 }
 
@@ -527,7 +534,8 @@ fun ImageToolboxScreen(
         val snapshotToRender = snapshot
         val logoToRender = watermarkLogoBitmap
         val isResizePreview = activeTool == ImageToolboxTool.RESIZE_COMPRESS ||
-            activeTool == ImageToolboxTool.WEIGHT_RESIZE
+            activeTool == ImageToolboxTool.WEIGHT_RESIZE ||
+            (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.RESIZE)
 
         val rendered = withContext(Dispatchers.Default) {
             val edited = ImageToolboxEngine.renderStudioSnapshot(src, snapshotToRender, logoToRender)
@@ -623,12 +631,24 @@ fun ImageToolboxScreen(
 
     fun triggerSaveAction() {
         val tool = activeTool ?: return
+        val effectiveTool = if (tool == ImageToolboxTool.SINGLE_EDIT) {
+            when (studioSubTab) {
+                StudioSubTab.SPLIT -> ImageToolboxTool.IMAGE_SPLITTER
+                StudioSubTab.PDF -> ImageToolboxTool.PDF_EXPORT
+                StudioSubTab.ZIP -> ImageToolboxTool.ZIP_EXPORT
+                StudioSubTab.BASE64 -> ImageToolboxTool.BASE64_UTILS
+                StudioSubTab.RESIZE -> ImageToolboxTool.RESIZE_COMPRESS
+                else -> tool
+            }
+        } else {
+            tool
+        }
         if (isSaving) return
         scope.launch {
             isSaving = true
             batchProgress = null
             try {
-                val result = when (tool) {
+                val result = when (effectiveTool) {
                     ImageToolboxTool.COLLAGE_STITCH -> {
                         if (selectedItems.isEmpty()) error("Select at least one image")
                         val fullBitmaps = withContext(Dispatchers.IO) {
@@ -715,8 +735,10 @@ fun ImageToolboxScreen(
 
                     else -> {
                         if (selectedItems.isEmpty()) error("Select at least one image")
-                        val effectiveResizeOptions = when (tool) {
-                            ImageToolboxTool.RESIZE_COMPRESS, ImageToolboxTool.WEIGHT_RESIZE -> resizeOptions
+                        val effectiveResizeOptions = when (effectiveTool) {
+                            ImageToolboxTool.SINGLE_EDIT,
+                            ImageToolboxTool.RESIZE_COMPRESS,
+                            ImageToolboxTool.WEIGHT_RESIZE -> resizeOptions
                             else -> ResizeConvertOptions(preserveExif = resizeOptions.preserveExif)
                         }
                         ImageToolboxEngine.runBatchEdit(
@@ -733,7 +755,7 @@ fun ImageToolboxScreen(
                     result,
                     request.returnToViewerOnSave &&
                         selectedItems.size == 1 &&
-                        tool !in setOf(ImageToolboxTool.PDF_EXPORT, ImageToolboxTool.PDF_TO_IMAGES, ImageToolboxTool.ZIP_EXPORT, ImageToolboxTool.IMAGE_SPLITTER)
+                        effectiveTool !in setOf(ImageToolboxTool.PDF_EXPORT, ImageToolboxTool.PDF_TO_IMAGES, ImageToolboxTool.ZIP_EXPORT, ImageToolboxTool.IMAGE_SPLITTER)
                 )
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -746,11 +768,11 @@ fun ImageToolboxScreen(
         }
     }
 
-    val canSaveCurrentTool = when (activeTool) {
-        null, ImageToolboxTool.COMPARE, ImageToolboxTool.COLOR_PALETTE -> false
-        ImageToolboxTool.BASE64_UTILS -> decodedBase64Bitmap != null
-        ImageToolboxTool.PDF_TO_IMAGES -> selectedPdfUri != null && pdfPageCount > 0
-        ImageToolboxTool.COLLAGE_STITCH -> selectedItems.size >= 2
+    val canSaveCurrentTool = when {
+        activeTool == null || activeTool == ImageToolboxTool.COMPARE || activeTool == ImageToolboxTool.COLOR_PALETTE -> false
+        activeTool == ImageToolboxTool.BASE64_UTILS || (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.BASE64) -> decodedBase64Bitmap != null
+        activeTool == ImageToolboxTool.PDF_TO_IMAGES -> selectedPdfUri != null && pdfPageCount > 0
+        activeTool == ImageToolboxTool.COLLAGE_STITCH -> selectedItems.size >= 2
         else -> selectedItems.isNotEmpty() && !(selectedItems.size == 1 && primaryLoadFailed)
     }
 
@@ -1054,6 +1076,28 @@ fun ImageToolboxScreen(
                                                 flipHorizontal = flipHorizontalDelta,
                                                 flipVertical = flipVerticalDelta
                                             )
+                                        } else if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.COMPARE && primarySourceBitmap != null) {
+                                            SplitComparePreview(
+                                                leftBitmap = primarySourceBitmap!!,
+                                                rightBitmap = renderedPreviewBitmap ?: primarySourceBitmap!!
+                                            )
+                                        } else if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.PALETTE) {
+                                            EyedropperPreview(
+                                                bitmap = displayBmp,
+                                                samplePoint = sampledPoint,
+                                                onSample = { pt ->
+                                                    sampledPoint = pt
+                                                    sampledSwatch = ImageToolboxEngine.samplePixelColor(displayBmp, pt.x, pt.y)
+                                                }
+                                            )
+                                        } else if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.SPLIT) {
+                                            GridSplitPreview(
+                                                bitmap = displayBmp,
+                                                rows = gridSplitOptions.rows,
+                                                cols = gridSplitOptions.cols
+                                            )
+                                        } else if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.BASE64) {
+                                            BitmapPreviewCard(bitmap = decodedBase64Bitmap ?: displayBmp)
                                         } else {
                                             BitmapPreviewCard(
                                                 bitmap = displayBmp,
@@ -1063,7 +1107,7 @@ fun ImageToolboxScreen(
                                             )
                                         }
 
-                                        if (snapshot.hasChanges && !(activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab in setOf(StudioSubTab.CROP, StudioSubTab.DRAW))) {
+                                        if (snapshot.hasChanges && !(activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab in setOf(StudioSubTab.CROP, StudioSubTab.DRAW, StudioSubTab.COMPARE, StudioSubTab.PALETTE, StudioSubTab.SPLIT, StudioSubTab.BASE64))) {
                                             ToolboxPillChip(
                                                 label = if (showOriginalCompare) "Original" else "Compare",
                                                 selected = showOriginalCompare,
@@ -1197,7 +1241,8 @@ fun ImageToolboxScreen(
                             }
 
                             activeTool == ImageToolboxTool.RESIZE_COMPRESS ||
-                                activeTool == ImageToolboxTool.WEIGHT_RESIZE -> {
+                                activeTool == ImageToolboxTool.WEIGHT_RESIZE ||
+                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.RESIZE) -> {
                                 ResizeConvertControls(
                                     options = resizeOptions,
                                     widthInput = widthInput,
@@ -1246,7 +1291,8 @@ fun ImageToolboxScreen(
                                 )
                             }
 
-                            activeTool == ImageToolboxTool.COLOR_PALETTE -> {
+                            activeTool == ImageToolboxTool.COLOR_PALETTE ||
+                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.PALETTE) -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (sampledSwatch != null) {
                                         Text(
@@ -1275,7 +1321,8 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            activeTool == ImageToolboxTool.PDF_EXPORT -> {
+                            activeTool == ImageToolboxTool.PDF_EXPORT ||
+                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.PDF) -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(
                                         text = "Page Size",
@@ -1300,7 +1347,8 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            activeTool == ImageToolboxTool.IMAGE_SPLITTER -> {
+                            activeTool == ImageToolboxTool.IMAGE_SPLITTER ||
+                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.SPLIT) -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(
                                         text = "Grid Presets (${gridSplitOptions.rows} × ${gridSplitOptions.cols} = ${gridSplitOptions.rows * gridSplitOptions.cols} tiles)",
@@ -1372,7 +1420,8 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            activeTool == ImageToolboxTool.ZIP_EXPORT -> {
+                            activeTool == ImageToolboxTool.ZIP_EXPORT ||
+                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.ZIP) -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(
                                         text = "Archive ${selectedItems.size} ${if (selectedItems.size == 1) "image" else "images"} into a ZIP in Documents/EmreGallery",
@@ -1398,7 +1447,8 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            activeTool == ImageToolboxTool.BASE64_UTILS -> {
+                            activeTool == ImageToolboxTool.BASE64_UTILS ||
+                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.BASE64) -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1463,7 +1513,8 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            activeTool == ImageToolboxTool.COMPARE -> {
+                            activeTool == ImageToolboxTool.COMPARE ||
+                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.COMPARE) -> {
                                 Text(
                                     text = "Drag horizontally across the preview to compare.",
                                     style = MaterialTheme.typography.bodySmall,
@@ -2887,5 +2938,12 @@ private fun iconForStudioSubTab(tab: StudioSubTab): ImageVector = when (tab) {
     StudioSubTab.ADJUST -> Icons.Default.Tune
     StudioSubTab.DRAW -> Icons.Default.Edit
     StudioSubTab.WATERMARK -> Icons.Default.TextFields
+    StudioSubTab.RESIZE -> Icons.Default.HighQuality
+    StudioSubTab.SPLIT -> Icons.Default.GridView
+    StudioSubTab.COMPARE -> Icons.Default.CompareArrows
+    StudioSubTab.PALETTE -> Icons.Default.Palette
+    StudioSubTab.PDF -> Icons.Default.PictureAsPdf
+    StudioSubTab.ZIP -> Icons.Default.Download
+    StudioSubTab.BASE64 -> Icons.Default.Code
     StudioSubTab.HISTORY -> Icons.Default.History
 }

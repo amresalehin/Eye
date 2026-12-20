@@ -453,17 +453,14 @@ fun BraveBrowserSettingsScreen(
     onRebuildFilterEngine: () -> Unit,
     onResetAllSettings: () -> Unit,
     onBack: () -> Unit,
+    isVisible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var currentRoute by remember(initialRoute) { mutableStateOf(initialRoute) }
     var showResetConfirmation by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = true) {
-        if (currentRoute != BraveSettingsRoute.MAIN) {
-            currentRoute = BraveSettingsRoute.MAIN
-        } else {
-            onBack()
-        }
+    BackHandler(enabled = isVisible && currentRoute != BraveSettingsRoute.MAIN) {
+        currentRoute = BraveSettingsRoute.MAIN
     }
 
     Scaffold(

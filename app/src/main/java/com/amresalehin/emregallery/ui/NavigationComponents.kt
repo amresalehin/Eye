@@ -1,6 +1,9 @@
 package com.amresalehin.emregallery.ui
 
-import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.CancellationException
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.BackEventCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -252,16 +255,45 @@ fun SideNavigationDrawer(
     onOpenBrowser: () -> Unit,
     onClose: () -> Unit
 ) {
+    val drawerScope = rememberCoroutineScope()
+    val drawerBackProgress = remember { Animatable(0f) }
+
+    PredictiveBackHandler(enabled = visible) { progress: Flow<BackEventCompat> ->
+        var cancelled = false
+        try {
+            progress.collect { backEvent ->
+                drawerBackProgress.snapTo(backEvent.progress)
+            }
+            onClose()
+        } catch (e: CancellationException) {
+            cancelled = true
+            drawerScope.launch {
+                drawerBackProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f)
+                )
+            }
+            throw e
+        } finally {
+            if (!cancelled) {
+                drawerScope.launch { drawerBackProgress.snapTo(0f) }
+            }
+        }
+    }
+
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(animationSpec = tween(200)),
         exit = fadeOut(animationSpec = tween(180)),
         modifier = Modifier.fillMaxSize().zIndex(200f)
     ) {
-        BackHandler(enabled = visible) { onClose() }
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    val p = drawerBackProgress.value.coerceIn(0f, 1f)
+                    alpha = (1f - p * 0.65f).coerceIn(0f, 1f)
+                }
                 .background(Color.Black.copy(alpha = 0.45f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -274,6 +306,10 @@ fun SideNavigationDrawer(
                     .align(Alignment.CenterStart)
                     .fillMaxHeight()
                     .width(304.dp)
+                    .graphicsLayer {
+                        val p = drawerBackProgress.value.coerceIn(0f, 1f)
+                        translationX = -size.width * p
+                    }
                     .animateEnterExit(
                         enter = slideInHorizontally(
                             initialOffsetX = { -it },

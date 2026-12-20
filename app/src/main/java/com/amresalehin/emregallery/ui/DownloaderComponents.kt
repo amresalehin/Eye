@@ -1284,15 +1284,11 @@ fun DownloaderResultsPage(
         MediaClassifier.deduplicateScrapedItems(extractorState.items + sessionItems)
     }
 
-    BackHandler {
-        if (isEditingUrl) {
-            isEditingUrl = false
-            urlTextFieldValue = TextFieldValue(cleanDisplayUrl, selection = TextRange(cleanDisplayUrl.length))
-            focusManager.clearFocus()
-            keyboardController?.hide()
-        } else {
-            onBack()
-        }
+    BackHandler(enabled = isEditingUrl) {
+        isEditingUrl = false
+        urlTextFieldValue = TextFieldValue(cleanDisplayUrl, selection = TextRange(cleanDisplayUrl.length))
+        focusManager.clearFocus()
+        keyboardController?.hide()
     }
 
     Surface(

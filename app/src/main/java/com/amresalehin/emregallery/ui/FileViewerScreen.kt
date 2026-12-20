@@ -4,7 +4,6 @@ import com.amresalehin.emregallery.ui.theme.LocalEmreGalleryDarkTheme
 
 import android.graphics.Bitmap
 import android.media.MediaPlayer
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -124,8 +123,6 @@ fun FileViewerScreen(
     val entry = request.entry
     val isRclonePreviewCache = remember(entry.path) { RcloneEngine.isPreviewCachePath(context, entry.path) }
     var activeMode by remember(request) { mutableStateOf(request.mode) }
-
-    BackHandler(onBack = onBack)
 
     val openExternal: () -> Unit = {
         if (!FileExplorerEngine.openWithSystemApp(context, entry)) {

@@ -143,6 +143,7 @@ fun FileConverterScreen(
     rootPath: String,
     initialPaths: List<String>,
     showHidden: Boolean,
+    isVisible: Boolean = true,
     onOpenEntry: (FileEntry) -> Unit,
     onJumpToFolder: (String) -> Unit,
     onRefreshExplorer: (List<String>) -> Unit,
@@ -224,7 +225,8 @@ fun FileConverterScreen(
         }
     }
 
-    BackHandler(enabled = activeSubScreen !is ConverterSubScreen.Hub) {
+    val isBackActive = isVisible && LocalScreenBackActive.current
+    BackHandler(enabled = isBackActive && activeSubScreen !is ConverterSubScreen.Hub) {
         navigateBack()
     }
 
@@ -2084,7 +2086,8 @@ private fun ConverterFilePickerSubScreen(
         }
     }
 
-    BackHandler {
+    val isPickerBackActive = LocalScreenBackActive.current
+    BackHandler(enabled = isPickerBackActive) {
         navigatePickerBack()
     }
 

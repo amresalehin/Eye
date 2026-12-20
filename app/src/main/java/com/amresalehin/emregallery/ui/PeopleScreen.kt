@@ -957,14 +957,18 @@ fun PeopleScreen(
     }
 
     BackHandler(
-        enabled = isVisible && (
-            isBulkManagingPersonFaces ||
-                selectedPersonId != null ||
-                activeTab != PeopleTab.HOME ||
-                isMainSearchFocused ||
-                searchQuery.isNotEmpty() ||
-                isMainPhotoSearchActive
-            )
+        enabled = shouldInterceptPeopleBack(
+            isVisible = isVisible,
+            isBulkManagingPersonFaces = isBulkManagingPersonFaces,
+            selectedPersonId = selectedPersonId,
+            initialPersonId = initialPersonId,
+            isDetailSearchFocused = isDetailSearchFocused,
+            hasActiveDetailFilters = hasActiveDetailFilters,
+            activeTab = activeTab,
+            isMainSearchFocused = isMainSearchFocused,
+            searchQuery = searchQuery,
+            isMainPhotoSearchActive = isMainPhotoSearchActive
+        )
     ) {
         focusManager.clearFocus()
         keyboardController?.hide()

@@ -2561,6 +2561,7 @@ fun DirectBrowserView(
 
         if (showBrowserSettings) {
             BraveBrowserSettingsScreen(
+                isVisible = isActive,
                 settings = browserSettings,
                 downloadsSettings = downloadsSettingsSnapshot,
                 stats = shieldsStats,

@@ -17,7 +17,6 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.util.Rational
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -488,10 +487,6 @@ class PlayerPipActivity : FragmentActivity() {
             onDispose {
                 insetsController.show(WindowInsetsCompat.Type.systemBars())
             }
-        }
-
-        BackHandler(enabled = !isInPipMode) {
-            onClose()
         }
 
         Box(

@@ -1717,6 +1717,7 @@ fun FilesScreen(
                     .background(MaterialTheme.colorScheme.background)
                     .zIndex(5f)
             ) {
+        CompositionLocalProvider(LocalScreenBackActive provides isBackActive) {
         when (activeToolScreen) {
             FileExplorerToolScreen.DUPLICATES,
             FileExplorerToolScreen.ALIKE,
@@ -1882,6 +1883,7 @@ fun FilesScreen(
                     rootPath = toolScanRoot,
                     initialPaths = convertInitialPaths,
                     showHidden = showHidden,
+                    isVisible = isBackActive,
                     onOpenEntry = { entry ->
                         activeToolScreen = null
                         openEntry(entry)
@@ -1909,6 +1911,7 @@ fun FilesScreen(
                 )
             }
             null -> Unit
+        }
         }
             }
         }

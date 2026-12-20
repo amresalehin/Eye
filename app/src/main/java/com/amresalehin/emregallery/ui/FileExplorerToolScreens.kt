@@ -279,8 +279,9 @@ internal fun FileToolFloatingTopBar(
         }
     }
 
+    val isBackActive = LocalScreenBackActive.current
     val activeSearch = canSearch && (isSearching || !searchQuery.isNullOrEmpty())
-    BackHandler(enabled = activeSearch) {
+    BackHandler(enabled = isBackActive && activeSearch) {
         onSearchQueryChange?.invoke("")
         isSearching = false
     }

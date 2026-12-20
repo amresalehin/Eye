@@ -153,7 +153,16 @@ fun MediaInboxScreen(
         onDispose { onGlobalNavigationVisibilityChanged(true) }
     }
     var activeFetchUrl by remember { mutableStateOf("") }
-    BackHandler {
+    val shouldInterceptInboxBack = shouldInterceptMediaInboxBack(
+        isSelectionMode = isSelectionMode,
+        isSearchFocused = isSearchFocused,
+        searchQuery = searchQuery,
+        hasSelectedStackDetail = selectedStackForDetail != null,
+        showFilterSheet = showFilterSheet,
+        currentViewMode = currentViewMode,
+        initialViewMode = initialViewMode
+    )
+    BackHandler(enabled = shouldInterceptInboxBack) {
         if (isSelectionMode) {
             selectedStackIds = emptySet()
         } else if (isSearchFocused || searchQuery.isNotEmpty()) {
@@ -163,22 +172,16 @@ fun MediaInboxScreen(
             keyboardController?.hide()
         } else if (selectedStackForDetail != null) {
             selectedStackForDetail = null
+        } else if (showFilterSheet) {
+            showFilterSheet = false
         } else if (currentViewMode == DownloaderViewMode.DOWNLOADER_PAGE) {
             currentViewMode = if (initialViewMode == DownloaderViewMode.SAVED_LIBRARY) DownloaderViewMode.SAVED_LIBRARY else DownloaderViewMode.SEARCH_PAGE
         } else if (currentViewMode == DownloaderViewMode.ACTIVITY_PAGE ||
             currentViewMode == DownloaderViewMode.SEARCH_HISTORY_PAGE
         ) {
             currentViewMode = if (initialViewMode == DownloaderViewMode.SAVED_LIBRARY) DownloaderViewMode.SAVED_LIBRARY else DownloaderViewMode.SEARCH_PAGE
-        } else if (showFilterSheet) {
-            showFilterSheet = false
-        } else if (currentViewMode == DownloaderViewMode.SAVED_LIBRARY) {
-            if (initialViewMode == DownloaderViewMode.SAVED_LIBRARY) {
-                onBack()
-            } else {
-                currentViewMode = DownloaderViewMode.SEARCH_PAGE
-            }
-        } else {
-            onBack()
+        } else if (currentViewMode == DownloaderViewMode.SAVED_LIBRARY && initialViewMode != DownloaderViewMode.SAVED_LIBRARY) {
+            currentViewMode = DownloaderViewMode.SEARCH_PAGE
         }
     }
 

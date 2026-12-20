@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -87,13 +88,26 @@ fun GalleryApp(
     val viewerTransitionProgress = remember { Animatable(0f) }
     val viewerSaveableStateHolder = rememberSaveableStateHolder()
 
-    LaunchedEffect(externalBrowserOpenRequest?.requestId) {
+    val hasCompletedWelcome = generalPrefs.hasCompletedWelcomeFlow ||
+        isWelcomeCompletedInit == true ||
+        LaunchState.welcomeCompleted
+    val hasMediaPerm = remember(context, permissionCheckVersion) { hasMediaPermission(context) }
+    val hasNotifPerm = remember(context, permissionCheckVersion) { hasNotificationPermission(context) }
+    val hasAllFilesPerm = remember(permissionCheckVersion) { hasAllFilesAccess() }
+    val allRequiredPermissions = hasMediaPerm &&
+        (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasNotifPerm) &&
+        hasAllFilesPerm
+    val isAppReady = hasCompletedWelcome && allRequiredPermissions
+
+    LaunchedEffect(externalBrowserOpenRequest?.requestId, isAppReady) {
+        if (!isAppReady) return@LaunchedEffect
         val request = externalBrowserOpenRequest ?: return@LaunchedEffect
         viewModel.navigation.openBrowser(request.url)
         onExternalBrowserOpenRequestConsumed?.invoke(request.requestId)
     }
 
-    LaunchedEffect(externalNotificationTargetRequest?.requestId) {
+    LaunchedEffect(externalNotificationTargetRequest?.requestId, isAppReady) {
+        if (!isAppReady) return@LaunchedEffect
         val request = externalNotificationTargetRequest ?: return@LaunchedEffect
         when (request.target) {
             AppNotifications.TARGET_INDEXING_STATUS -> {
@@ -156,31 +170,47 @@ fun GalleryApp(
     }
 
     var isPredictiveBackActive by remember { mutableStateOf(false) }
-    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+    val predictiveBackProgress = remember { Animatable(0f) }
     var predictiveBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
     PredictiveBackHandler(
-        enabled = navState.canGoBack && !navState.isAlbumBrowserVisible && navState.destination != Destination.VIEWER
+        enabled = shouldEnableRootPredictiveBack(
+            hasCompletedWelcome = hasCompletedWelcome,
+            allRequiredPermissions = allRequiredPermissions,
+            canGoBack = navState.canGoBack,
+            isAlbumBrowserVisible = navState.isAlbumBrowserVisible,
+            showSidePanel = navState.showSidePanel,
+            destination = navState.destination
+        )
     ) { progress: Flow<BackEventCompat> ->
+        var cancelled = false
         try {
             isPredictiveBackActive = true
             progress.collect { backEvent ->
-                predictiveBackProgress = backEvent.progress
                 predictiveBackEdge = backEvent.swipeEdge
+                predictiveBackProgress.snapTo(backEvent.progress)
             }
             handleBackNavigation()
         } catch (e: CancellationException) {
-            predictiveBackProgress = 0f
+            cancelled = true
+            scope.launch {
+                try {
+                    predictiveBackProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f)
+                    )
+                } finally {
+                    isPredictiveBackActive = false
+                }
+            }
             throw e
         } finally {
-            isPredictiveBackActive = false
-            predictiveBackProgress = 0f
+            if (!cancelled) {
+                isPredictiveBackActive = false
+                scope.launch { predictiveBackProgress.snapTo(0f) }
+            }
         }
     }
-
-    val hasCompletedWelcome = generalPrefs.hasCompletedWelcomeFlow ||
-        isWelcomeCompletedInit == true ||
-        LaunchState.welcomeCompleted
 
     if (isWelcomeCompletedInit == null && !generalPrefs.hasCompletedWelcomeFlow && !LaunchState.welcomeCompleted) {
         Surface(
@@ -194,12 +224,6 @@ fun GalleryApp(
         return
     }
 
-    val hasMediaPerm = remember(context, permissionCheckVersion) { hasMediaPermission(context) }
-    val hasNotifPerm = remember(context, permissionCheckVersion) { hasNotificationPermission(context) }
-    val hasAllFilesPerm = remember(permissionCheckVersion) { hasAllFilesAccess() }
-    val allRequiredPermissions = hasMediaPerm &&
-        (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasNotifPerm) &&
-        hasAllFilesPerm
     if (!hasCompletedWelcome || !allRequiredPermissions) {
         WelcomeScreen(
             initialStep = if (hasCompletedWelcome) 2 else 0,
@@ -273,32 +297,17 @@ fun GalleryApp(
                 )
             }
 
+            val predictivePeekDestination = resolvePredictivePeekDestination(
+                navState = navState,
+                isPredictiveBackActive = isPredictiveBackActive
+            )
+
             CompositionLocalProvider(
                 LocalViewerCoordinatedProgress provides {
                     if (navState.destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
                 }
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            if (isPredictiveBackActive && predictiveBackProgress > 0f) {
-                                val p = predictiveBackProgress
-                                val scale = 1f - (p * 0.12f)
-                                scaleX = scale
-                                scaleY = scale
-                                val maxShift = 48.dp.toPx()
-                                translationX = if (predictiveBackEdge == BackEventCompat.EDGE_LEFT) {
-                                    p * maxShift
-                                } else {
-                                    -p * maxShift
-                                }
-                                shape = RoundedCornerShape((p * 28).dp)
-                                clip = true
-                                shadowElevation = (p * 20).dp.toPx()
-                            }
-                        }
-                ) {
+                Box(modifier = Modifier.fillMaxSize()) {
                     GalleryDestinationHost(
                         navState = navState,
                         mediaState = mediaState,
@@ -315,7 +324,11 @@ fun GalleryApp(
                         actions = actions,
                         modalState = modalState,
                         onOpenInViewer = ::openMediaInViewer,
-                        onBack = ::handleBackNavigation
+                        onBack = ::handleBackNavigation,
+                        isPredictiveBackActive = isPredictiveBackActive,
+                        predictiveBackProgress = { predictiveBackProgress.value },
+                        predictiveBackEdge = { predictiveBackEdge },
+                        predictivePeekDestination = predictivePeekDestination
                     )
                 }
             }
@@ -337,6 +350,7 @@ fun GalleryApp(
                 visibleMediaForCurrentFilter = visibleMediaState.visibleMediaForCurrentFilter,
                 bottomContentPadding = bottomContentPadding,
                 viewerTransitionProgress = viewerTransitionProgress,
+                predictiveBackProgress = { if (isPredictiveBackActive) predictiveBackProgress.value else 0f },
                 snackbarHostState = snackbarHostState,
                 onOpenSidePanel = { viewModel.navigation.setSidePanelVisible(true) },
                 onCloseSidePanel = { viewModel.navigation.setSidePanelVisible(false) },

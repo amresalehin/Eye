@@ -47,6 +47,7 @@ fun BoxScope.GalleryChromeAndOverlays(
     visibleMediaForCurrentFilter: List<MediaItem>,
     bottomContentPadding: Dp,
     viewerTransitionProgress: Animatable<Float, AnimationVector1D>,
+    predictiveBackProgress: () -> Float = { 0f },
     snackbarHostState: SnackbarHostState,
     onOpenSidePanel: () -> Unit,
     onCloseSidePanel: () -> Unit,
@@ -85,7 +86,8 @@ fun BoxScope.GalleryChromeAndOverlays(
                 .fillMaxHeight(0.045f)
                 .graphicsLayer {
                     val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
-                    alpha = (1f - cp).coerceIn(0f, 1f)
+                    val pp = maxOf(cp, predictiveBackProgress().coerceIn(0f, 1f))
+                    alpha = (1f - pp).coerceIn(0f, 1f)
                 }
                 .background(
                     Brush.verticalGradient(
@@ -105,7 +107,8 @@ fun BoxScope.GalleryChromeAndOverlays(
                 .fillMaxHeight(0.045f)
                 .graphicsLayer {
                     val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
-                    alpha = (1f - cp).coerceIn(0f, 1f)
+                    val pp = maxOf(cp, predictiveBackProgress().coerceIn(0f, 1f))
+                    alpha = (1f - pp).coerceIn(0f, 1f)
                 }
                 .background(
                     Brush.verticalGradient(
@@ -136,8 +139,9 @@ fun BoxScope.GalleryChromeAndOverlays(
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .graphicsLayer {
                         val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
-                        translationY = -(size.height + 60.dp.toPx()) * cp
-                        alpha = (1f - cp * 1.15f).coerceIn(0f, 1f)
+                        val pp = maxOf(cp, predictiveBackProgress().coerceIn(0f, 1f))
+                        translationY = -(size.height + 60.dp.toPx()) * pp
+                        alpha = (1f - pp * 1.15f).coerceIn(0f, 1f)
                     }
             ) {
                 FloatingSearchPill(
@@ -181,8 +185,9 @@ fun BoxScope.GalleryChromeAndOverlays(
                     .padding(horizontal = 16.dp, vertical = 12.dp)
                     .graphicsLayer {
                         val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
-                        translationY = (size.height + 60.dp.toPx()) * cp
-                        alpha = (1f - cp * 1.15f).coerceIn(0f, 1f)
+                        val pp = maxOf(cp, predictiveBackProgress().coerceIn(0f, 1f))
+                        translationY = (size.height + 60.dp.toPx()) * pp
+                        alpha = (1f - pp * 1.15f).coerceIn(0f, 1f)
                     }
             ) {
                 if (navState.albumFilter == null && shouldShowMainNavigation) {

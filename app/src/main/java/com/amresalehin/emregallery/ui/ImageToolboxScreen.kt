@@ -518,12 +518,8 @@ fun ImageToolboxScreen(
         }
     }
 
-    BackHandler {
-        if (activeTool != null && request.initialTool == null) {
-            activeTool = null
-        } else {
-            onBack()
-        }
+    BackHandler(enabled = activeTool != null && request.initialTool == null) {
+        activeTool = null
     }
 
     fun copyToClipboard(label: String, text: String) {

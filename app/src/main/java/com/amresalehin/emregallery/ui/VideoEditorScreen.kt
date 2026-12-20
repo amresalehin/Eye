@@ -202,7 +202,6 @@ private fun VideoPickerHub(
     onBack: () -> Unit,
     onSelectUris: (List<Uri>) -> Unit,
 ) {
-    BackHandler(onBack = onBack)
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -716,7 +715,7 @@ private fun VideoEditorStudio(
         }
     }
 
-    BackHandler {
+    BackHandler(enabled = cutoutPreviewBitmap != null || isProcessing) {
         when {
             cutoutPreviewBitmap != null -> {
                 cutoutPreviewBitmap?.recycle()
@@ -726,7 +725,6 @@ private fun VideoEditorStudio(
                 activeJob?.cancel()
                 isProcessing = false
             }
-            else -> onBack()
         }
     }
 

@@ -270,7 +270,14 @@ fun LockedFolderScreen(
         }
     }
 
-    BackHandler {
+    BackHandler(
+        enabled = shouldInterceptLockedFolderBack(
+            isUnlocked = isUnlocked,
+            hasSelection = selectedUris.isNotEmpty(),
+            isSearchFocused = isSearchFocused,
+            searchQuery = searchQuery
+        )
+    ) {
         handleBack()
     }
 

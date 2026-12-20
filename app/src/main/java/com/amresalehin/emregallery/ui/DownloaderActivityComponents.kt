@@ -1,6 +1,5 @@
 package com.amresalehin.emregallery.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -264,8 +263,6 @@ fun DownloaderActivityPage(
             }
         }
     }
-
-    BackHandler { onBack() }
 
     val matchingActivities = remember(activities, activitySearchQuery) {
         filterDownloadActivityItems(activities, activitySearchQuery)

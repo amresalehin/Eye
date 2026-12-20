@@ -487,33 +487,23 @@ fun SearchScreen(
         }
     }
 
-    // Handle Back Press navigation cleanly
-    BackHandler {
+    // Handle internal search back steps only; let GalleryApp's PredictiveBackHandler handle exiting Search.
+    val shouldInterceptSearchBack = shouldInterceptSearchBack(
+        returnToOriginOnActiveFilter = returnToOriginOnActiveFilterBack,
+        hasActiveFilter = !filterState.isDefault,
+        stage = stage,
+        query = query
+    )
+    BackHandler(enabled = shouldInterceptSearchBack) {
         when {
-            shouldExitSearchToOriginOnBack(
-                returnToOriginOnActiveFilter = returnToOriginOnActiveFilterBack,
-                hasActiveFilter = !filterState.isDefault
-            ) -> onBack()
             !filterState.isDefault -> {
                 clearFilterAndReturnToDiscoveryIfNeeded()
             }
-            stage == SearchStage.RESULTS -> {
-                // If in results, go back to typing/discovery
-                if (query.isNotBlank()) {
-                    onQueryChange(query)
-                } else {
-                    onBack()
-                }
+            stage == SearchStage.RESULTS && query.isNotBlank() -> {
+                onQueryChange(query)
             }
-            stage == SearchStage.TYPING -> {
-                if (query.isNotEmpty()) {
-                    onQueryChange("")
-                } else {
-                    onBack()
-                }
-            }
-            stage == SearchStage.DISCOVERY -> {
-                onBack()
+            stage == SearchStage.TYPING && query.isNotEmpty() -> {
+                onQueryChange("")
             }
         }
     }

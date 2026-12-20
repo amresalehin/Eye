@@ -11,7 +11,13 @@ import android.provider.OpenableColumns
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.flow.Flow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -265,12 +271,39 @@ private fun ShareReceiverScreen(
     onDownloadComplete: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val backProgress = remember { Animatable(0f) }
 
-    BackHandler { onDismiss() }
+    PredictiveBackHandler { progress: Flow<BackEventCompat> ->
+        var cancelled = false
+        try {
+            progress.collect { backEvent ->
+                backProgress.snapTo(backEvent.progress)
+            }
+            onDismiss()
+        } catch (e: CancellationException) {
+            cancelled = true
+            scope.launch {
+                backProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f)
+                )
+            }
+            throw e
+        } finally {
+            if (!cancelled) {
+                scope.launch { backProgress.snapTo(0f) }
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                val p = backProgress.value.coerceIn(0f, 1f)
+                alpha = (1f - p * 0.7f).coerceIn(0f, 1f)
+            }
             .background(Color.Black.copy(alpha = 0.45f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -291,6 +324,13 @@ private fun ShareReceiverScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = androidx.compose.ui.unit.Dp(96f))
+                .graphicsLayer {
+                    val p = backProgress.value.coerceIn(0f, 1f)
+                    translationY = size.height * 0.25f * p
+                    val s = 1f - (p * 0.06f)
+                    scaleX = s
+                    scaleY = s
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,

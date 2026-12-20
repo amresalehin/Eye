@@ -3872,8 +3872,12 @@ private fun RcloneConfigureProviderScreen(
     }
 
     fun handleBack() {
-        stopActiveOAuth()
-        if (wizardStep != null) wizardStep = null else onBack()
+        if (wizardStep != null) {
+            wizardStep = null
+        } else {
+            stopActiveOAuth()
+            onBack()
+        }
     }
 
     fun handleStep(step: RcloneConfigStep) {

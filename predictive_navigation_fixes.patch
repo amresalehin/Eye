@@ -1,0 +1,1551 @@
+diff --git a/app/src/main/java/com/amresalehin/emregallery/PlayerPipActivity.kt b/app/src/main/java/com/amresalehin/emregallery/PlayerPipActivity.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/PlayerPipActivity.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/PlayerPipActivity.kt
+@@ -17,7 +17,6 @@
+ import android.os.Bundle
+ import android.util.Log
+ import android.util.Rational
+-import androidx.activity.compose.BackHandler
+ import androidx.activity.compose.setContent
+ import androidx.activity.enableEdgeToEdge
+ import androidx.compose.foundation.background
+@@ -490,10 +489,6 @@
+             }
+         }
+ 
+-        BackHandler(enabled = !isInPipMode) {
+-            onClose()
+-        }
+-
+         Box(
+             modifier = Modifier
+                 .fillMaxSize()
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ShareReceiverActivity.kt b/app/src/main/java/com/amresalehin/emregallery/ShareReceiverActivity.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ShareReceiverActivity.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ShareReceiverActivity.kt
+@@ -11,7 +11,13 @@
+ import android.util.Log
+ import android.widget.Toast
+ import androidx.activity.ComponentActivity
+-import androidx.activity.compose.BackHandler
++import kotlinx.coroutines.flow.Flow
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.animation.core.spring
++import androidx.compose.animation.core.Animatable
++import androidx.activity.compose.PredictiveBackHandler
++import androidx.activity.BackEventCompat
+ import androidx.activity.compose.setContent
+ import androidx.activity.enableEdgeToEdge
+ import androidx.compose.foundation.background
+@@ -265,12 +271,39 @@
+     onDownloadComplete: () -> Unit
+ ) {
+     val context = LocalContext.current
++    val scope = rememberCoroutineScope()
++    val backProgress = remember { Animatable(0f) }
+ 
+-    BackHandler { onDismiss() }
++    PredictiveBackHandler { progress: Flow<BackEventCompat> ->
++        var cancelled = false
++        try {
++            progress.collect { backEvent ->
++                backProgress.snapTo(backEvent.progress)
++            }
++            onDismiss()
++        } catch (e: CancellationException) {
++            cancelled = true
++            scope.launch {
++                backProgress.animateTo(
++                    targetValue = 0f,
++                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f)
++                )
++            }
++            throw e
++        } finally {
++            if (!cancelled) {
++                scope.launch { backProgress.snapTo(0f) }
++            }
++        }
++    }
+ 
+     Box(
+         modifier = Modifier
+             .fillMaxSize()
++            .graphicsLayer {
++                val p = backProgress.value.coerceIn(0f, 1f)
++                alpha = (1f - p * 0.7f).coerceIn(0f, 1f)
++            }
+             .background(Color.Black.copy(alpha = 0.45f))
+             .clickable(
+                 interactionSource = remember { MutableInteractionSource() },
+@@ -291,6 +324,13 @@
+             modifier = Modifier
+                 .fillMaxSize()
+                 .padding(top = androidx.compose.ui.unit.Dp(96f))
++                .graphicsLayer {
++                    val p = backProgress.value.coerceIn(0f, 1f)
++                    translationY = size.height * 0.25f * p
++                    val s = 1f - (p * 0.06f)
++                    scaleX = s
++                    scaleY = s
++                }
+                 .clickable(
+                     interactionSource = remember { MutableInteractionSource() },
+                     indication = null,
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/BraveBrowserSettingsScreen.kt b/app/src/main/java/com/amresalehin/emregallery/ui/BraveBrowserSettingsScreen.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/BraveBrowserSettingsScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/BraveBrowserSettingsScreen.kt
+@@ -453,17 +453,14 @@
+     onRebuildFilterEngine: () -> Unit,
+     onResetAllSettings: () -> Unit,
+     onBack: () -> Unit,
++    isVisible: Boolean = true,
+     modifier: Modifier = Modifier
+ ) {
+     var currentRoute by remember(initialRoute) { mutableStateOf(initialRoute) }
+     var showResetConfirmation by remember { mutableStateOf(false) }
+ 
+-    BackHandler(enabled = true) {
+-        if (currentRoute != BraveSettingsRoute.MAIN) {
+-            currentRoute = BraveSettingsRoute.MAIN
+-        } else {
+-            onBack()
+-        }
++    BackHandler(enabled = isVisible && currentRoute != BraveSettingsRoute.MAIN) {
++        currentRoute = BraveSettingsRoute.MAIN
+     }
+ 
+     Scaffold(
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/DirectBrowserView.kt b/app/src/main/java/com/amresalehin/emregallery/ui/DirectBrowserView.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/DirectBrowserView.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/DirectBrowserView.kt
+@@ -2561,6 +2561,7 @@
+ 
+         if (showBrowserSettings) {
+             BraveBrowserSettingsScreen(
++                isVisible = isActive,
+                 settings = browserSettings,
+                 downloadsSettings = downloadsSettingsSnapshot,
+                 stats = shieldsStats,
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/DownloaderActivityComponents.kt b/app/src/main/java/com/amresalehin/emregallery/ui/DownloaderActivityComponents.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/DownloaderActivityComponents.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/DownloaderActivityComponents.kt
+@@ -1,6 +1,5 @@
+ package com.amresalehin.emregallery.ui
+ 
+-import androidx.activity.compose.BackHandler
+ import androidx.compose.animation.*
+ import androidx.compose.foundation.BorderStroke
+ import androidx.compose.foundation.background
+@@ -265,8 +264,6 @@
+         }
+     }
+ 
+-    BackHandler { onBack() }
+-
+     val matchingActivities = remember(activities, activitySearchQuery) {
+         filterDownloadActivityItems(activities, activitySearchQuery)
+     }
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/DownloaderComponents.kt b/app/src/main/java/com/amresalehin/emregallery/ui/DownloaderComponents.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/DownloaderComponents.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/DownloaderComponents.kt
+@@ -1284,15 +1284,11 @@
+         MediaClassifier.deduplicateScrapedItems(extractorState.items + sessionItems)
+     }
+ 
+-    BackHandler {
+-        if (isEditingUrl) {
+-            isEditingUrl = false
+-            urlTextFieldValue = TextFieldValue(cleanDisplayUrl, selection = TextRange(cleanDisplayUrl.length))
+-            focusManager.clearFocus()
+-            keyboardController?.hide()
+-        } else {
+-            onBack()
+-        }
++    BackHandler(enabled = isEditingUrl) {
++        isEditingUrl = false
++        urlTextFieldValue = TextFieldValue(cleanDisplayUrl, selection = TextRange(cleanDisplayUrl.length))
++        focusManager.clearFocus()
++        keyboardController?.hide()
+     }
+ 
+     Surface(
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/FileConverterScreen.kt b/app/src/main/java/com/amresalehin/emregallery/ui/FileConverterScreen.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/FileConverterScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/FileConverterScreen.kt
+@@ -143,6 +143,7 @@
+     rootPath: String,
+     initialPaths: List<String>,
+     showHidden: Boolean,
++    isVisible: Boolean = true,
+     onOpenEntry: (FileEntry) -> Unit,
+     onJumpToFolder: (String) -> Unit,
+     onRefreshExplorer: (List<String>) -> Unit,
+@@ -224,7 +225,8 @@
+         }
+     }
+ 
+-    BackHandler(enabled = activeSubScreen !is ConverterSubScreen.Hub) {
++    val isBackActive = isVisible && LocalScreenBackActive.current
++    BackHandler(enabled = isBackActive && activeSubScreen !is ConverterSubScreen.Hub) {
+         navigateBack()
+     }
+ 
+@@ -2084,7 +2086,8 @@
+         }
+     }
+ 
+-    BackHandler {
++    val isPickerBackActive = LocalScreenBackActive.current
++    BackHandler(enabled = isPickerBackActive) {
+         navigatePickerBack()
+     }
+ 
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/FileExplorerToolScreens.kt b/app/src/main/java/com/amresalehin/emregallery/ui/FileExplorerToolScreens.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/FileExplorerToolScreens.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/FileExplorerToolScreens.kt
+@@ -279,8 +279,9 @@
+         }
+     }
+ 
++    val isBackActive = LocalScreenBackActive.current
+     val activeSearch = canSearch && (isSearching || !searchQuery.isNullOrEmpty())
+-    BackHandler(enabled = activeSearch) {
++    BackHandler(enabled = isBackActive && activeSearch) {
+         onSearchQueryChange?.invoke("")
+         isSearching = false
+     }
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/FileViewerScreen.kt b/app/src/main/java/com/amresalehin/emregallery/ui/FileViewerScreen.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/FileViewerScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/FileViewerScreen.kt
+@@ -4,7 +4,6 @@
+ 
+ import android.graphics.Bitmap
+ import android.media.MediaPlayer
+-import androidx.activity.compose.BackHandler
+ import androidx.compose.animation.AnimatedVisibility
+ import androidx.compose.animation.fadeIn
+ import androidx.compose.animation.fadeOut
+@@ -125,8 +124,6 @@
+     val isRclonePreviewCache = remember(entry.path) { RcloneEngine.isPreviewCachePath(context, entry.path) }
+     var activeMode by remember(request) { mutableStateOf(request.mode) }
+ 
+-    BackHandler(onBack = onBack)
+-
+     val openExternal: () -> Unit = {
+         if (!FileExplorerEngine.openWithSystemApp(context, entry)) {
+             onShowMessage("No app found to open ${entry.name}")
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/FilesScreen.kt b/app/src/main/java/com/amresalehin/emregallery/ui/FilesScreen.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/FilesScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/FilesScreen.kt
+@@ -1717,6 +1717,7 @@
+                     .background(MaterialTheme.colorScheme.background)
+                     .zIndex(5f)
+             ) {
++        CompositionLocalProvider(LocalScreenBackActive provides isBackActive) {
+         when (activeToolScreen) {
+             FileExplorerToolScreen.DUPLICATES,
+             FileExplorerToolScreen.ALIKE,
+@@ -1882,6 +1883,7 @@
+                     rootPath = toolScanRoot,
+                     initialPaths = convertInitialPaths,
+                     showHidden = showHidden,
++                    isVisible = isBackActive,
+                     onOpenEntry = { entry ->
+                         activeToolScreen = null
+                         openEntry(entry)
+@@ -1910,6 +1912,7 @@
+             }
+             null -> Unit
+         }
++        }
+             }
+         }
+ 
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/GalleryApp.kt b/app/src/main/java/com/amresalehin/emregallery/ui/GalleryApp.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/GalleryApp.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/GalleryApp.kt
+@@ -5,6 +5,7 @@
+ import androidx.activity.BackEventCompat
+ import androidx.activity.compose.PredictiveBackHandler
+ import androidx.compose.animation.core.Animatable
++import androidx.compose.animation.core.spring
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.WindowInsets
+@@ -87,13 +88,26 @@
+     val viewerTransitionProgress = remember { Animatable(0f) }
+     val viewerSaveableStateHolder = rememberSaveableStateHolder()
+ 
+-    LaunchedEffect(externalBrowserOpenRequest?.requestId) {
++    val hasCompletedWelcome = generalPrefs.hasCompletedWelcomeFlow ||
++        isWelcomeCompletedInit == true ||
++        LaunchState.welcomeCompleted
++    val hasMediaPerm = remember(context, permissionCheckVersion) { hasMediaPermission(context) }
++    val hasNotifPerm = remember(context, permissionCheckVersion) { hasNotificationPermission(context) }
++    val hasAllFilesPerm = remember(permissionCheckVersion) { hasAllFilesAccess() }
++    val allRequiredPermissions = hasMediaPerm &&
++        (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasNotifPerm) &&
++        hasAllFilesPerm
++    val isAppReady = hasCompletedWelcome && allRequiredPermissions
++
++    LaunchedEffect(externalBrowserOpenRequest?.requestId, isAppReady) {
++        if (!isAppReady) return@LaunchedEffect
+         val request = externalBrowserOpenRequest ?: return@LaunchedEffect
+         viewModel.navigation.openBrowser(request.url)
+         onExternalBrowserOpenRequestConsumed?.invoke(request.requestId)
+     }
+ 
+-    LaunchedEffect(externalNotificationTargetRequest?.requestId) {
++    LaunchedEffect(externalNotificationTargetRequest?.requestId, isAppReady) {
++        if (!isAppReady) return@LaunchedEffect
+         val request = externalNotificationTargetRequest ?: return@LaunchedEffect
+         when (request.target) {
+             AppNotifications.TARGET_INDEXING_STATUS -> {
+@@ -156,32 +170,48 @@
+     }
+ 
+     var isPredictiveBackActive by remember { mutableStateOf(false) }
+-    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
++    val predictiveBackProgress = remember { Animatable(0f) }
+     var predictiveBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+ 
+     PredictiveBackHandler(
+-        enabled = navState.canGoBack && !navState.isAlbumBrowserVisible && navState.destination != Destination.VIEWER
++        enabled = shouldEnableRootPredictiveBack(
++            hasCompletedWelcome = hasCompletedWelcome,
++            allRequiredPermissions = allRequiredPermissions,
++            canGoBack = navState.canGoBack,
++            isAlbumBrowserVisible = navState.isAlbumBrowserVisible,
++            showSidePanel = navState.showSidePanel,
++            destination = navState.destination
++        )
+     ) { progress: Flow<BackEventCompat> ->
++        var cancelled = false
+         try {
+             isPredictiveBackActive = true
+             progress.collect { backEvent ->
+-                predictiveBackProgress = backEvent.progress
+                 predictiveBackEdge = backEvent.swipeEdge
++                predictiveBackProgress.snapTo(backEvent.progress)
+             }
+             handleBackNavigation()
+         } catch (e: CancellationException) {
+-            predictiveBackProgress = 0f
++            cancelled = true
++            scope.launch {
++                try {
++                    predictiveBackProgress.animateTo(
++                        targetValue = 0f,
++                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f)
++                    )
++                } finally {
++                    isPredictiveBackActive = false
++                }
++            }
+             throw e
+         } finally {
+-            isPredictiveBackActive = false
+-            predictiveBackProgress = 0f
++            if (!cancelled) {
++                isPredictiveBackActive = false
++                scope.launch { predictiveBackProgress.snapTo(0f) }
++            }
+         }
+     }
+ 
+-    val hasCompletedWelcome = generalPrefs.hasCompletedWelcomeFlow ||
+-        isWelcomeCompletedInit == true ||
+-        LaunchState.welcomeCompleted
+-
+     if (isWelcomeCompletedInit == null && !generalPrefs.hasCompletedWelcomeFlow && !LaunchState.welcomeCompleted) {
+         Surface(
+             modifier = Modifier.fillMaxSize(),
+@@ -194,12 +224,6 @@
+         return
+     }
+ 
+-    val hasMediaPerm = remember(context, permissionCheckVersion) { hasMediaPermission(context) }
+-    val hasNotifPerm = remember(context, permissionCheckVersion) { hasNotificationPermission(context) }
+-    val hasAllFilesPerm = remember(permissionCheckVersion) { hasAllFilesAccess() }
+-    val allRequiredPermissions = hasMediaPerm &&
+-        (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasNotifPerm) &&
+-        hasAllFilesPerm
+     if (!hasCompletedWelcome || !allRequiredPermissions) {
+         WelcomeScreen(
+             initialStep = if (hasCompletedWelcome) 2 else 0,
+@@ -273,32 +297,17 @@
+                 )
+             }
+ 
++            val predictivePeekDestination = resolvePredictivePeekDestination(
++                navState = navState,
++                isPredictiveBackActive = isPredictiveBackActive
++            )
++
+             CompositionLocalProvider(
+                 LocalViewerCoordinatedProgress provides {
+                     if (navState.destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
+                 }
+             ) {
+-                Box(
+-                    modifier = Modifier
+-                        .fillMaxSize()
+-                        .graphicsLayer {
+-                            if (isPredictiveBackActive && predictiveBackProgress > 0f) {
+-                                val p = predictiveBackProgress
+-                                val scale = 1f - (p * 0.12f)
+-                                scaleX = scale
+-                                scaleY = scale
+-                                val maxShift = 48.dp.toPx()
+-                                translationX = if (predictiveBackEdge == BackEventCompat.EDGE_LEFT) {
+-                                    p * maxShift
+-                                } else {
+-                                    -p * maxShift
+-                                }
+-                                shape = RoundedCornerShape((p * 28).dp)
+-                                clip = true
+-                                shadowElevation = (p * 20).dp.toPx()
+-                            }
+-                        }
+-                ) {
++                Box(modifier = Modifier.fillMaxSize()) {
+                     GalleryDestinationHost(
+                         navState = navState,
+                         mediaState = mediaState,
+@@ -315,7 +324,11 @@
+                         actions = actions,
+                         modalState = modalState,
+                         onOpenInViewer = ::openMediaInViewer,
+-                        onBack = ::handleBackNavigation
++                        onBack = ::handleBackNavigation,
++                        isPredictiveBackActive = isPredictiveBackActive,
++                        predictiveBackProgress = { predictiveBackProgress.value },
++                        predictiveBackEdge = { predictiveBackEdge },
++                        predictivePeekDestination = predictivePeekDestination
+                     )
+                 }
+             }
+@@ -337,6 +350,7 @@
+                 visibleMediaForCurrentFilter = visibleMediaState.visibleMediaForCurrentFilter,
+                 bottomContentPadding = bottomContentPadding,
+                 viewerTransitionProgress = viewerTransitionProgress,
++                predictiveBackProgress = { if (isPredictiveBackActive) predictiveBackProgress.value else 0f },
+                 snackbarHostState = snackbarHostState,
+                 onOpenSidePanel = { viewModel.navigation.setSidePanelVisible(true) },
+                 onCloseSidePanel = { viewModel.navigation.setSidePanelVisible(false) },
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/GalleryChromeAndOverlays.kt b/app/src/main/java/com/amresalehin/emregallery/ui/GalleryChromeAndOverlays.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/GalleryChromeAndOverlays.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/GalleryChromeAndOverlays.kt
+@@ -47,6 +47,7 @@
+     visibleMediaForCurrentFilter: List<MediaItem>,
+     bottomContentPadding: Dp,
+     viewerTransitionProgress: Animatable<Float, AnimationVector1D>,
++    predictiveBackProgress: () -> Float = { 0f },
+     snackbarHostState: SnackbarHostState,
+     onOpenSidePanel: () -> Unit,
+     onCloseSidePanel: () -> Unit,
+@@ -85,7 +86,8 @@
+                 .fillMaxHeight(0.045f)
+                 .graphicsLayer {
+                     val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
+-                    alpha = (1f - cp).coerceIn(0f, 1f)
++                    val pp = maxOf(cp, predictiveBackProgress().coerceIn(0f, 1f))
++                    alpha = (1f - pp).coerceIn(0f, 1f)
+                 }
+                 .background(
+                     Brush.verticalGradient(
+@@ -105,7 +107,8 @@
+                 .fillMaxHeight(0.045f)
+                 .graphicsLayer {
+                     val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
+-                    alpha = (1f - cp).coerceIn(0f, 1f)
++                    val pp = maxOf(cp, predictiveBackProgress().coerceIn(0f, 1f))
++                    alpha = (1f - pp).coerceIn(0f, 1f)
+                 }
+                 .background(
+                     Brush.verticalGradient(
+@@ -136,8 +139,9 @@
+                     .padding(horizontal = 16.dp, vertical = 8.dp)
+                     .graphicsLayer {
+                         val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
+-                        translationY = -(size.height + 60.dp.toPx()) * cp
+-                        alpha = (1f - cp * 1.15f).coerceIn(0f, 1f)
++                        val pp = maxOf(cp, predictiveBackProgress().coerceIn(0f, 1f))
++                        translationY = -(size.height + 60.dp.toPx()) * pp
++                        alpha = (1f - pp * 1.15f).coerceIn(0f, 1f)
+                     }
+             ) {
+                 FloatingSearchPill(
+@@ -181,8 +185,9 @@
+                     .padding(horizontal = 16.dp, vertical = 12.dp)
+                     .graphicsLayer {
+                         val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
+-                        translationY = (size.height + 60.dp.toPx()) * cp
+-                        alpha = (1f - cp * 1.15f).coerceIn(0f, 1f)
++                        val pp = maxOf(cp, predictiveBackProgress().coerceIn(0f, 1f))
++                        translationY = (size.height + 60.dp.toPx()) * pp
++                        alpha = (1f - pp * 1.15f).coerceIn(0f, 1f)
+                     }
+             ) {
+                 if (navState.albumFilter == null && shouldShowMainNavigation) {
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/GalleryDestinationHost.kt b/app/src/main/java/com/amresalehin/emregallery/ui/GalleryDestinationHost.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/GalleryDestinationHost.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/GalleryDestinationHost.kt
+@@ -20,6 +20,7 @@
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.withContext
+ import androidx.compose.ui.Modifier
++import androidx.activity.BackEventCompat
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.zIndex
+@@ -54,7 +55,11 @@
+     actions: MediaActionsController,
+     modalState: GalleryModalState,
+     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
+-    onBack: () -> Unit
++    onBack: () -> Unit,
++    isPredictiveBackActive: Boolean = false,
++    predictiveBackProgress: () -> Float = { 0f },
++    predictiveBackEdge: () -> Int = { BackEventCompat.EDGE_LEFT },
++    predictivePeekDestination: Destination? = null
+ ) {
+     val baseDestination = navState.baseDestination
+     val media = mediaState.media
+@@ -94,10 +99,20 @@
+         }
+     }
+ 
++    val isHomeCollectionOverlay = baseDestination == Destination.HOME && navState.albumFilter != null
++    val albumsActive = baseDestination == Destination.ALBUMS
++    val filesActive = baseDestination == Destination.FILES
++    val peopleActive = baseDestination == Destination.PEOPLE
++    val homeActive = baseDestination == Destination.HOME && !isHomeCollectionOverlay
++
+     // Retain AlbumsScreen off-screen once visited to preserve scroll and remembered UI state.
+-    if (navState.hasOpenedAlbumsScreen || baseDestination == Destination.ALBUMS) {
++    if (navState.hasOpenedAlbumsScreen || albumsActive) {
+         PersistentAlbumsHost(
+-            albumsVisible = baseDestination == Destination.ALBUMS,
++            albumsVisible = albumsActive,
++            isPeekUnderlay = !albumsActive && predictivePeekDestination == Destination.ALBUMS,
++            isPredictiveForeground = albumsActive && isPredictiveBackActive,
++            predictiveBackProgress = predictiveBackProgress,
++            predictiveBackEdge = predictiveBackEdge,
+             media = media,
+             lockedVaultCount = mediaState.lockedVaultItems.size,
+             isRefreshing = mediaState.isRefreshing,
+@@ -111,12 +126,16 @@
+     }
+ 
+     // Retain FilesScreen off-screen once visited to preserve directory path, clipboard, and scroll state.
+-    if (navState.hasOpenedFilesScreen || baseDestination == Destination.FILES) {
++    if (navState.hasOpenedFilesScreen || filesActive) {
+         val filesBackEnabled = navState.destination == Destination.FILES &&
+             !navState.showSidePanel &&
+             !navState.isAlbumBrowserVisible
+         PersistentFilesHost(
+-            filesVisible = baseDestination == Destination.FILES,
++            filesVisible = filesActive,
++            isPeekUnderlay = !filesActive && predictivePeekDestination == Destination.FILES,
++            isPredictiveForeground = filesActive && isPredictiveBackActive,
++            predictiveBackProgress = predictiveBackProgress,
++            predictiveBackEdge = predictiveBackEdge,
+             filesBackEnabled = filesBackEnabled,
+             externalRefreshNonce = navState.filesRefreshNonce,
+             scrollToTopNonce = filesScrollToTopNonce,
+@@ -132,9 +151,13 @@
+     }
+ 
+     // Retain face-index and People UI state after the first visit.
+-    if (navState.hasOpenedPeopleScreen || baseDestination == Destination.PEOPLE) {
++    if (navState.hasOpenedPeopleScreen || peopleActive) {
+         PersistentPeopleHost(
+-            peopleVisible = baseDestination == Destination.PEOPLE,
++            peopleVisible = peopleActive,
++            isPeekUnderlay = !peopleActive && predictivePeekDestination == Destination.PEOPLE,
++            isPredictiveForeground = peopleActive && isPredictiveBackActive,
++            predictiveBackProgress = predictiveBackProgress,
++            predictiveBackEdge = predictiveBackEdge,
+             peopleMedia = visibleMediaState.peopleMedia.ifEmpty { visibleMediaState.homeVisibleMedia },
+             isMediaCatalogReady = visibleMediaState.peopleMediaReady,
+             activePersonId = navState.activePersonId,
+@@ -144,11 +167,14 @@
+         )
+     }
+ 
+-    val isHomeCollectionOverlay = baseDestination == Destination.HOME && navState.albumFilter != null
+     // Keep the main Home grid permanently mounted and untouched by folder/album filters so
+     // navigating away and back preserves its exact LazyListState index and pixel offset.
+     PersistentHomeHost(
+-        homeVisible = baseDestination == Destination.HOME && !isHomeCollectionOverlay,
++        homeVisible = homeActive,
++        isPeekUnderlay = !homeActive && predictivePeekDestination == Destination.HOME,
++        isPredictiveForeground = homeActive && isPredictiveBackActive,
++        predictiveBackProgress = predictiveBackProgress,
++        predictiveBackEdge = predictiveBackEdge,
+         navState = navState,
+         mediaState = mediaState,
+         visibleMediaState = visibleMediaState,
+@@ -176,7 +202,10 @@
+             actions = actions,
+             modalState = modalState,
+             onOpenInViewer = onOpenInViewer,
+-            onBack = onBack
++            onBack = onBack,
++            isPredictiveForeground = isPredictiveBackActive,
++            predictiveBackProgress = predictiveBackProgress,
++            predictiveBackEdge = predictiveBackEdge
+         )
+     }
+ 
+@@ -184,8 +213,13 @@
+         Box(
+             modifier = Modifier
+                 .fillMaxSize()
++                .zIndex(if (isPredictiveBackActive) 3f else 2f)
++                .predictiveBackForegroundLayer(
++                    active = isPredictiveBackActive,
++                    progressProvider = predictiveBackProgress,
++                    edgeProvider = predictiveBackEdge
++                )
+                 .background(MaterialTheme.colorScheme.background)
+-                .zIndex(2f)
+         ) {
+     when (baseDestination) {
+         Destination.HOME,
+@@ -637,6 +671,10 @@
+ @Composable
+ private fun PersistentAlbumsHost(
+     albumsVisible: Boolean,
++    isPeekUnderlay: Boolean = false,
++    isPredictiveForeground: Boolean = false,
++    predictiveBackProgress: () -> Float = { 0f },
++    predictiveBackEdge: () -> Int = { BackEventCompat.EDGE_LEFT },
+     media: List<MediaItem>,
+     lockedVaultCount: Int,
+     isRefreshing: Boolean,
+@@ -649,14 +687,26 @@
+ ) {
+     val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
+     val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
++    val showLayer = albumsVisible || isPeekUnderlay
+     Box(
+         modifier = Modifier
+             .fillMaxSize()
++            .zIndex(when {
++                isPredictiveForeground -> 3f
++                albumsVisible -> 1f
++                isPeekUnderlay -> 0.5f
++                else -> -1f
++            })
+             .graphicsLayer {
+-                alpha = if (albumsVisible) 1f else 0f
+-                translationX = if (albumsVisible) 0f else size.width * 2f
++                alpha = if (showLayer) 1f else 0f
++                translationX = if (showLayer) 0f else size.width * 2f
+             }
+-            .zIndex(if (albumsVisible) 1f else -1f)
++            .predictiveBackForegroundLayer(
++                active = isPredictiveForeground,
++                progressProvider = predictiveBackProgress,
++                edgeProvider = predictiveBackEdge
++            )
++            .background(MaterialTheme.colorScheme.background)
+     ) {
+         AlbumsScreen(
+             media = media,
+@@ -695,6 +745,10 @@
+ @Composable
+ private fun PersistentFilesHost(
+     filesVisible: Boolean,
++    isPeekUnderlay: Boolean = false,
++    isPredictiveForeground: Boolean = false,
++    predictiveBackProgress: () -> Float = { 0f },
++    predictiveBackEdge: () -> Int = { BackEventCompat.EDGE_LEFT },
+     filesBackEnabled: Boolean,
+     externalRefreshNonce: Int,
+     scrollToTopNonce: Int,
+@@ -707,14 +761,26 @@
+     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
+     onBack: () -> Unit
+ ) {
++    val showLayer = filesVisible || isPeekUnderlay
+     Box(
+         modifier = Modifier
+             .fillMaxSize()
++            .zIndex(when {
++                isPredictiveForeground -> 3f
++                filesVisible -> 1f
++                isPeekUnderlay -> 0.5f
++                else -> -1f
++            })
+             .graphicsLayer {
+-                alpha = if (filesVisible) 1f else 0f
+-                translationX = if (filesVisible) 0f else size.width * 2f
++                alpha = if (showLayer) 1f else 0f
++                translationX = if (showLayer) 0f else size.width * 2f
+             }
+-            .zIndex(if (filesVisible) 1f else -1f)
++            .predictiveBackForegroundLayer(
++                active = isPredictiveForeground,
++                progressProvider = predictiveBackProgress,
++                edgeProvider = predictiveBackEdge
++            )
++            .background(MaterialTheme.colorScheme.background)
+     ) {
+         FilesScreen(
+             isVisible = filesVisible,
+@@ -739,6 +805,10 @@
+ @Composable
+ private fun PersistentPeopleHost(
+     peopleVisible: Boolean,
++    isPeekUnderlay: Boolean = false,
++    isPredictiveForeground: Boolean = false,
++    predictiveBackProgress: () -> Float = { 0f },
++    predictiveBackEdge: () -> Int = { BackEventCompat.EDGE_LEFT },
+     peopleMedia: List<MediaItem>,
+     isMediaCatalogReady: Boolean,
+     activePersonId: String?,
+@@ -747,14 +817,26 @@
+     onBack: () -> Unit
+ ) {
+     val homeAndCollections by viewModel.prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
++    val showLayer = peopleVisible || isPeekUnderlay
+     Box(
+         modifier = Modifier
+             .fillMaxSize()
++            .zIndex(when {
++                isPredictiveForeground -> 3f
++                peopleVisible -> 1f
++                isPeekUnderlay -> 0.5f
++                else -> -1f
++            })
+             .graphicsLayer {
+-                alpha = if (peopleVisible) 1f else 0f
+-                translationX = if (peopleVisible) 0f else size.width * 2f
++                alpha = if (showLayer) 1f else 0f
++                translationX = if (showLayer) 0f else size.width * 2f
+             }
+-            .zIndex(if (peopleVisible) 1f else -1f)
++            .predictiveBackForegroundLayer(
++                active = isPredictiveForeground,
++                progressProvider = predictiveBackProgress,
++                edgeProvider = predictiveBackEdge
++            )
++            .background(MaterialTheme.colorScheme.background)
+     ) {
+         PeopleScreen(
+             media = peopleMedia,
+@@ -777,6 +859,10 @@
+ @Composable
+ private fun PersistentHomeHost(
+     homeVisible: Boolean,
++    isPeekUnderlay: Boolean = false,
++    isPredictiveForeground: Boolean = false,
++    predictiveBackProgress: () -> Float = { 0f },
++    predictiveBackEdge: () -> Int = { BackEventCompat.EDGE_LEFT },
+     navState: GalleryNavigationState,
+     mediaState: MediaLibraryState,
+     visibleMediaState: VisibleMediaUiState,
+@@ -791,14 +877,26 @@
+     val homeAndCollections by viewModel.prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
+     val media = mediaState.media
+     val homePresentation = homeAndCollections.home
++    val showLayer = homeVisible || isPeekUnderlay
+     Box(
+         modifier = Modifier
+             .fillMaxSize()
++            .zIndex(when {
++                isPredictiveForeground -> 3f
++                homeVisible -> 1f
++                isPeekUnderlay -> 0.5f
++                else -> -1f
++            })
+             .graphicsLayer {
+-                alpha = if (homeVisible) 1f else 0f
+-                translationX = if (homeVisible) 0f else size.width * 2f
++                alpha = if (showLayer) 1f else 0f
++                translationX = if (showLayer) 0f else size.width * 2f
+             }
+-            .zIndex(if (homeVisible) 1f else -1f)
++            .predictiveBackForegroundLayer(
++                active = isPredictiveForeground,
++                progressProvider = predictiveBackProgress,
++                edgeProvider = predictiveBackEdge
++            )
++            .background(MaterialTheme.colorScheme.background)
+     ) {
+         HomeScreen(
+             isVisible = homeVisible,
+@@ -869,15 +967,23 @@
+     actions: MediaActionsController,
+     modalState: GalleryModalState,
+     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
+-    onBack: () -> Unit
++    onBack: () -> Unit,
++    isPredictiveForeground: Boolean = false,
++    predictiveBackProgress: () -> Float = { 0f },
++    predictiveBackEdge: () -> Int = { BackEventCompat.EDGE_LEFT }
+ ) {
+     val homeAndCollections by viewModel.prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
+     val media = mediaState.media
+     Box(
+         modifier = Modifier
+             .fillMaxSize()
++            .zIndex(if (isPredictiveForeground) 3f else 2f)
++            .predictiveBackForegroundLayer(
++                active = isPredictiveForeground,
++                progressProvider = predictiveBackProgress,
++                edgeProvider = predictiveBackEdge
++            )
+             .background(MaterialTheme.colorScheme.background)
+-            .zIndex(2f)
+     ) {
+         key(
+             activeCollectionMediaType ?: "collection-grid",
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/ImageToolboxScreen.kt b/app/src/main/java/com/amresalehin/emregallery/ui/ImageToolboxScreen.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/ImageToolboxScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/ImageToolboxScreen.kt
+@@ -518,12 +518,8 @@
+         }
+     }
+ 
+-    BackHandler {
+-        if (activeTool != null && request.initialTool == null) {
+-            activeTool = null
+-        } else {
+-            onBack()
+-        }
++    BackHandler(enabled = activeTool != null && request.initialTool == null) {
++        activeTool = null
+     }
+ 
+     fun copyToClipboard(label: String, text: String) {
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/LockedFolderScreen.kt b/app/src/main/java/com/amresalehin/emregallery/ui/LockedFolderScreen.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/LockedFolderScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/LockedFolderScreen.kt
+@@ -270,7 +270,14 @@
+         }
+     }
+ 
+-    BackHandler {
++    BackHandler(
++        enabled = shouldInterceptLockedFolderBack(
++            isUnlocked = isUnlocked,
++            hasSelection = selectedUris.isNotEmpty(),
++            isSearchFocused = isSearchFocused,
++            searchQuery = searchQuery
++        )
++    ) {
+         handleBack()
+     }
+ 
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/MediaInboxScreen.kt b/app/src/main/java/com/amresalehin/emregallery/ui/MediaInboxScreen.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/MediaInboxScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/MediaInboxScreen.kt
+@@ -153,7 +153,16 @@
+         onDispose { onGlobalNavigationVisibilityChanged(true) }
+     }
+     var activeFetchUrl by remember { mutableStateOf("") }
+-    BackHandler {
++    val shouldInterceptInboxBack = shouldInterceptMediaInboxBack(
++        isSelectionMode = isSelectionMode,
++        isSearchFocused = isSearchFocused,
++        searchQuery = searchQuery,
++        hasSelectedStackDetail = selectedStackForDetail != null,
++        showFilterSheet = showFilterSheet,
++        currentViewMode = currentViewMode,
++        initialViewMode = initialViewMode
++    )
++    BackHandler(enabled = shouldInterceptInboxBack) {
+         if (isSelectionMode) {
+             selectedStackIds = emptySet()
+         } else if (isSearchFocused || searchQuery.isNotEmpty()) {
+@@ -163,22 +172,16 @@
+             keyboardController?.hide()
+         } else if (selectedStackForDetail != null) {
+             selectedStackForDetail = null
++        } else if (showFilterSheet) {
++            showFilterSheet = false
+         } else if (currentViewMode == DownloaderViewMode.DOWNLOADER_PAGE) {
+             currentViewMode = if (initialViewMode == DownloaderViewMode.SAVED_LIBRARY) DownloaderViewMode.SAVED_LIBRARY else DownloaderViewMode.SEARCH_PAGE
+         } else if (currentViewMode == DownloaderViewMode.ACTIVITY_PAGE ||
+             currentViewMode == DownloaderViewMode.SEARCH_HISTORY_PAGE
+         ) {
+             currentViewMode = if (initialViewMode == DownloaderViewMode.SAVED_LIBRARY) DownloaderViewMode.SAVED_LIBRARY else DownloaderViewMode.SEARCH_PAGE
+-        } else if (showFilterSheet) {
+-            showFilterSheet = false
+-        } else if (currentViewMode == DownloaderViewMode.SAVED_LIBRARY) {
+-            if (initialViewMode == DownloaderViewMode.SAVED_LIBRARY) {
+-                onBack()
+-            } else {
+-                currentViewMode = DownloaderViewMode.SEARCH_PAGE
+-            }
+-        } else {
+-            onBack()
++        } else if (currentViewMode == DownloaderViewMode.SAVED_LIBRARY && initialViewMode != DownloaderViewMode.SAVED_LIBRARY) {
++            currentViewMode = DownloaderViewMode.SEARCH_PAGE
+         }
+     }
+ 
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/NavigationComponents.kt b/app/src/main/java/com/amresalehin/emregallery/ui/NavigationComponents.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/NavigationComponents.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/NavigationComponents.kt
+@@ -1,6 +1,9 @@
+ package com.amresalehin.emregallery.ui
+ 
+-import androidx.activity.compose.BackHandler
++import kotlinx.coroutines.flow.Flow
++import kotlinx.coroutines.CancellationException
++import androidx.activity.compose.PredictiveBackHandler
++import androidx.activity.BackEventCompat
+ import androidx.compose.animation.AnimatedVisibility
+ import androidx.compose.animation.animateColorAsState
+ import androidx.compose.animation.core.Animatable
+@@ -252,16 +255,45 @@
+     onOpenBrowser: () -> Unit,
+     onClose: () -> Unit
+ ) {
++    val drawerScope = rememberCoroutineScope()
++    val drawerBackProgress = remember { Animatable(0f) }
++
++    PredictiveBackHandler(enabled = visible) { progress: Flow<BackEventCompat> ->
++        var cancelled = false
++        try {
++            progress.collect { backEvent ->
++                drawerBackProgress.snapTo(backEvent.progress)
++            }
++            onClose()
++        } catch (e: CancellationException) {
++            cancelled = true
++            drawerScope.launch {
++                drawerBackProgress.animateTo(
++                    targetValue = 0f,
++                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f)
++                )
++            }
++            throw e
++        } finally {
++            if (!cancelled) {
++                drawerScope.launch { drawerBackProgress.snapTo(0f) }
++            }
++        }
++    }
++
+     AnimatedVisibility(
+         visible = visible,
+         enter = fadeIn(animationSpec = tween(200)),
+         exit = fadeOut(animationSpec = tween(180)),
+         modifier = Modifier.fillMaxSize().zIndex(200f)
+     ) {
+-        BackHandler(enabled = visible) { onClose() }
+         Box(
+             modifier = Modifier
+                 .fillMaxSize()
++                .graphicsLayer {
++                    val p = drawerBackProgress.value.coerceIn(0f, 1f)
++                    alpha = (1f - p * 0.65f).coerceIn(0f, 1f)
++                }
+                 .background(Color.Black.copy(alpha = 0.45f))
+                 .clickable(
+                     interactionSource = remember { MutableInteractionSource() },
+@@ -274,6 +306,10 @@
+                     .align(Alignment.CenterStart)
+                     .fillMaxHeight()
+                     .width(304.dp)
++                    .graphicsLayer {
++                        val p = drawerBackProgress.value.coerceIn(0f, 1f)
++                        translationX = -size.width * p
++                    }
+                     .animateEnterExit(
+                         enter = slideInHorizontally(
+                             initialOffsetX = { -it },
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/PeopleScreen.kt b/app/src/main/java/com/amresalehin/emregallery/ui/PeopleScreen.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/PeopleScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/PeopleScreen.kt
+@@ -957,14 +957,18 @@
+     }
+ 
+     BackHandler(
+-        enabled = isVisible && (
+-            isBulkManagingPersonFaces ||
+-                selectedPersonId != null ||
+-                activeTab != PeopleTab.HOME ||
+-                isMainSearchFocused ||
+-                searchQuery.isNotEmpty() ||
+-                isMainPhotoSearchActive
+-            )
++        enabled = shouldInterceptPeopleBack(
++            isVisible = isVisible,
++            isBulkManagingPersonFaces = isBulkManagingPersonFaces,
++            selectedPersonId = selectedPersonId,
++            initialPersonId = initialPersonId,
++            isDetailSearchFocused = isDetailSearchFocused,
++            hasActiveDetailFilters = hasActiveDetailFilters,
++            activeTab = activeTab,
++            isMainSearchFocused = isMainSearchFocused,
++            searchQuery = searchQuery,
++            isMainPhotoSearchActive = isMainPhotoSearchActive
++        )
+     ) {
+         focusManager.clearFocus()
+         keyboardController?.hide()
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/PredictiveBackSupport.kt b/app/src/main/java/com/amresalehin/emregallery/ui/PredictiveBackSupport.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/PredictiveBackSupport.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/PredictiveBackSupport.kt
+@@ -0,0 +1,188 @@
++package com.amresalehin.emregallery.ui
++
++import androidx.activity.BackEventCompat
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.runtime.compositionLocalOf
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.unit.dp
++import kotlin.math.roundToInt
++
++/**
++ * Propagates whether the enclosing persistent screen host is currently eligible to
++ * intercept back gestures (false when retained off-screen behind another destination).
++ */
++internal val LocalScreenBackActive = compositionLocalOf { true }
++
++internal data class PredictiveBackTransform(
++    val scale: Float,
++    val translationX: Float,
++    val cornerRadiusDp: Float,
++    val shadowElevationDp: Float
++)
++
++/**
++ * Pure gating predicate for the root [GalleryApp] PredictiveBackHandler.
++ * Keeps Android 14+ predictive back-to-home intact during onboarding / permission gates
++ * and avoids racing with side-drawer, album-browser, or viewer handlers.
++ */
++internal fun shouldEnableRootPredictiveBack(
++    hasCompletedWelcome: Boolean,
++    allRequiredPermissions: Boolean,
++    canGoBack: Boolean,
++    isAlbumBrowserVisible: Boolean,
++    showSidePanel: Boolean,
++    destination: Destination
++): Boolean {
++    if (!hasCompletedWelcome || !allRequiredPermissions) return false
++    if (!canGoBack) return false
++    if (isAlbumBrowserVisible || showSidePanel) return false
++    return destination != Destination.VIEWER
++}
++
++/**
++ * Resolves the underlying destination that should peek behind the foreground screen
++ * while a root predictive back gesture is in progress.
++ */
++internal fun resolvePredictivePeekDestination(
++    navState: GalleryNavigationState,
++    isPredictiveBackActive: Boolean
++): Destination? {
++    if (!isPredictiveBackActive) return null
++    val base = navState.baseDestination
++    if (base == Destination.HOME && navState.albumFilter != null) {
++        return navState.albumFilterReturnDestination
++    }
++    val candidate = navState.backStack.lastOrNull()?.destination ?: Destination.HOME
++    return candidate.takeIf { it != base }
++}
++
++/**
++ * Pure transform calculation for predictive back foreground motion.
++ */
++internal fun computePredictiveBackTransform(
++    progress: Float,
++    swipeEdge: Int,
++    maxShiftPx: Float
++): PredictiveBackTransform {
++    val p = progress.coerceIn(0f, 1f)
++    val scale = 1f - (p * 0.12f)
++    val shift = if (swipeEdge == BackEventCompat.EDGE_LEFT) {
++        p * maxShiftPx
++    } else {
++        -p * maxShiftPx
++    }
++    return PredictiveBackTransform(
++        scale = scale,
++        translationX = shift,
++        cornerRadiusDp = p * 28f,
++        shadowElevationDp = p * 20f
++    )
++}
++
++/**
++ * Quantized shape cache (0..28 dp) so predictive back ticks do not allocate a new
++ * [RoundedCornerShape] object on every gesture frame.
++ */
++private val PredictiveCornerShapeCache: Array<RoundedCornerShape> = Array(29) { dpVal ->
++    RoundedCornerShape(dpVal.dp)
++}
++
++internal fun predictiveRoundedShapeForDp(cornerRadiusDp: Float): RoundedCornerShape {
++    val idx = cornerRadiusDp.roundToInt().coerceIn(0, PredictiveCornerShapeCache.lastIndex)
++    return PredictiveCornerShapeCache[idx]
++}
++
++internal fun Modifier.predictiveBackForegroundLayer(
++    active: Boolean,
++    progressProvider: () -> Float,
++    edgeProvider: () -> Int
++): Modifier = this.graphicsLayer {
++    if (!active) return@graphicsLayer
++    val p = progressProvider().coerceIn(0f, 1f)
++    if (p <= 0.001f) return@graphicsLayer
++    val t = computePredictiveBackTransform(
++        progress = p,
++        swipeEdge = edgeProvider(),
++        maxShiftPx = 48.dp.toPx()
++    )
++    scaleX = t.scale
++    scaleY = t.scale
++    translationX = t.translationX
++    shape = predictiveRoundedShapeForDp(t.cornerRadiusDp)
++    clip = true
++    shadowElevation = t.shadowElevationDp.dp.toPx()
++}
++
++/** Pure gating predicate for SearchScreen's internal BackHandler. */
++internal fun shouldInterceptSearchBack(
++    returnToOriginOnActiveFilter: Boolean,
++    hasActiveFilter: Boolean,
++    stage: SearchStage,
++    query: String
++): Boolean {
++    val exitsToOrigin = shouldExitSearchToOriginOnBack(
++        returnToOriginOnActiveFilter = returnToOriginOnActiveFilter,
++        hasActiveFilter = hasActiveFilter
++    )
++    if (exitsToOrigin) return false
++    return hasActiveFilter ||
++        (stage == SearchStage.RESULTS && query.isNotBlank()) ||
++        (stage == SearchStage.TYPING && query.isNotEmpty())
++}
++
++/** Pure gating predicate for LockedFolderScreen's internal BackHandler. */
++internal fun shouldInterceptLockedFolderBack(
++    isUnlocked: Boolean,
++    hasSelection: Boolean,
++    isSearchFocused: Boolean,
++    searchQuery: String
++): Boolean = isUnlocked && (hasSelection || isSearchFocused || searchQuery.isNotEmpty())
++
++/** Pure gating predicate for MediaInboxScreen's internal BackHandler. */
++internal fun shouldInterceptMediaInboxBack(
++    isSelectionMode: Boolean,
++    isSearchFocused: Boolean,
++    searchQuery: String,
++    hasSelectedStackDetail: Boolean,
++    showFilterSheet: Boolean,
++    currentViewMode: DownloaderViewMode,
++    initialViewMode: DownloaderViewMode
++): Boolean = isSelectionMode ||
++    isSearchFocused ||
++    searchQuery.isNotEmpty() ||
++    hasSelectedStackDetail ||
++    showFilterSheet ||
++    currentViewMode == DownloaderViewMode.DOWNLOADER_PAGE ||
++    currentViewMode == DownloaderViewMode.ACTIVITY_PAGE ||
++    currentViewMode == DownloaderViewMode.SEARCH_HISTORY_PAGE ||
++    (currentViewMode == DownloaderViewMode.SAVED_LIBRARY && initialViewMode != DownloaderViewMode.SAVED_LIBRARY)
++
++/** Pure gating predicate for PeopleScreen's internal BackHandler. */
++internal fun shouldInterceptPeopleBack(
++    isVisible: Boolean,
++    isBulkManagingPersonFaces: Boolean,
++    selectedPersonId: String?,
++    initialPersonId: String?,
++    isDetailSearchFocused: Boolean,
++    hasActiveDetailFilters: Boolean,
++    activeTab: PeopleTab,
++    isMainSearchFocused: Boolean,
++    searchQuery: String,
++    isMainPhotoSearchActive: Boolean
++): Boolean {
++    if (!isVisible) return false
++    val exitsDirectlyFromDetail = selectedPersonId != null &&
++        initialPersonId != null &&
++        selectedPersonId == initialPersonId &&
++        !isBulkManagingPersonFaces &&
++        !isDetailSearchFocused &&
++        !hasActiveDetailFilters
++    if (exitsDirectlyFromDetail) return false
++    return isBulkManagingPersonFaces ||
++        selectedPersonId != null ||
++        activeTab != PeopleTab.HOME ||
++        isMainSearchFocused ||
++        searchQuery.isNotEmpty() ||
++        isMainPhotoSearchActive
++}
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/RcloneScreen.kt b/app/src/main/java/com/amresalehin/emregallery/ui/RcloneScreen.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/RcloneScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/RcloneScreen.kt
+@@ -3872,8 +3872,12 @@
+     }
+ 
+     fun handleBack() {
+-        stopActiveOAuth()
+-        if (wizardStep != null) wizardStep = null else onBack()
++        if (wizardStep != null) {
++            wizardStep = null
++        } else {
++            stopActiveOAuth()
++            onBack()
++        }
+     }
+ 
+     fun handleStep(step: RcloneConfigStep) {
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/SearchScreen.kt b/app/src/main/java/com/amresalehin/emregallery/ui/SearchScreen.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/SearchScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/SearchScreen.kt
+@@ -487,33 +487,23 @@
+         }
+     }
+ 
+-    // Handle Back Press navigation cleanly
+-    BackHandler {
++    // Handle internal search back steps only; let GalleryApp's PredictiveBackHandler handle exiting Search.
++    val shouldInterceptSearchBack = shouldInterceptSearchBack(
++        returnToOriginOnActiveFilter = returnToOriginOnActiveFilterBack,
++        hasActiveFilter = !filterState.isDefault,
++        stage = stage,
++        query = query
++    )
++    BackHandler(enabled = shouldInterceptSearchBack) {
+         when {
+-            shouldExitSearchToOriginOnBack(
+-                returnToOriginOnActiveFilter = returnToOriginOnActiveFilterBack,
+-                hasActiveFilter = !filterState.isDefault
+-            ) -> onBack()
+             !filterState.isDefault -> {
+                 clearFilterAndReturnToDiscoveryIfNeeded()
+             }
+-            stage == SearchStage.RESULTS -> {
+-                // If in results, go back to typing/discovery
+-                if (query.isNotBlank()) {
+-                    onQueryChange(query)
+-                } else {
+-                    onBack()
+-                }
++            stage == SearchStage.RESULTS && query.isNotBlank() -> {
++                onQueryChange(query)
+             }
+-            stage == SearchStage.TYPING -> {
+-                if (query.isNotEmpty()) {
+-                    onQueryChange("")
+-                } else {
+-                    onBack()
+-                }
+-            }
+-            stage == SearchStage.DISCOVERY -> {
+-                onBack()
++            stage == SearchStage.TYPING && query.isNotEmpty() -> {
++                onQueryChange("")
+             }
+         }
+     }
+diff --git a/app/src/main/java/com/amresalehin/emregallery/ui/VideoEditorScreen.kt b/app/src/main/java/com/amresalehin/emregallery/ui/VideoEditorScreen.kt
+--- a/app/src/main/java/com/amresalehin/emregallery/ui/VideoEditorScreen.kt
++++ b/app/src/main/java/com/amresalehin/emregallery/ui/VideoEditorScreen.kt
+@@ -202,7 +202,6 @@
+     onBack: () -> Unit,
+     onSelectUris: (List<Uri>) -> Unit,
+ ) {
+-    BackHandler(onBack = onBack)
+     val colors = MaterialTheme.colorScheme
+     val context = LocalContext.current
+     val scope = rememberCoroutineScope()
+@@ -716,7 +715,7 @@
+         }
+     }
+ 
+-    BackHandler {
++    BackHandler(enabled = cutoutPreviewBitmap != null || isProcessing) {
+         when {
+             cutoutPreviewBitmap != null -> {
+                 cutoutPreviewBitmap?.recycle()
+@@ -726,7 +725,6 @@
+                 activeJob?.cancel()
+                 isProcessing = false
+             }
+-            else -> onBack()
+         }
+     }
+ 
+diff --git a/app/src/test/java/com/amresalehin/emregallery/data/SearchQueryParserTest.kt b/app/src/test/java/com/amresalehin/emregallery/data/SearchQueryParserTest.kt
+--- a/app/src/test/java/com/amresalehin/emregallery/data/SearchQueryParserTest.kt
++++ b/app/src/test/java/com/amresalehin/emregallery/data/SearchQueryParserTest.kt
+@@ -153,7 +153,7 @@
+ 
+     @Test
+     fun inspectCompletionIgnoresColonsInsideQuotedValues() {
+-        val ctx = SearchQueryParser.inspectCompletion("album:"Trip: 2026"")
++        val ctx = SearchQueryParser.inspectCompletion("album:\"Trip: 2026\"")
+         assertNotNull(ctx)
+         assertEquals(SearchOperatorKey.ALBUM, ctx!!.canonicalKey)
+         assertEquals("Trip: 2026", ctx.partialValue)
+diff --git a/app/src/test/java/com/amresalehin/emregallery/ui/PredictiveNavigationFixesTest.kt b/app/src/test/java/com/amresalehin/emregallery/ui/PredictiveNavigationFixesTest.kt
+--- a/app/src/test/java/com/amresalehin/emregallery/ui/PredictiveNavigationFixesTest.kt
++++ b/app/src/test/java/com/amresalehin/emregallery/ui/PredictiveNavigationFixesTest.kt
+@@ -0,0 +1,253 @@
++package com.amresalehin.emregallery.ui
++
++import androidx.activity.BackEventCompat
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class PredictiveNavigationFixesTest {
++
++    @Test
++    fun rootPredictiveBack_disabledDuringOnboardingOrMissingPermissions() {
++        assertFalse(
++            shouldEnableRootPredictiveBack(
++                hasCompletedWelcome = false,
++                allRequiredPermissions = true,
++                canGoBack = true,
++                isAlbumBrowserVisible = false,
++                showSidePanel = false,
++                destination = Destination.SETTINGS
++            )
++        )
++        assertFalse(
++            shouldEnableRootPredictiveBack(
++                hasCompletedWelcome = true,
++                allRequiredPermissions = false,
++                canGoBack = true,
++                isAlbumBrowserVisible = false,
++                showSidePanel = false,
++                destination = Destination.SETTINGS
++            )
++        )
++    }
++
++    @Test
++    fun rootPredictiveBack_disabledWhenSidePanelBrowserOrViewerActive() {
++        assertFalse(
++            shouldEnableRootPredictiveBack(
++                hasCompletedWelcome = true,
++                allRequiredPermissions = true,
++                canGoBack = true,
++                isAlbumBrowserVisible = false,
++                showSidePanel = true,
++                destination = Destination.HOME
++            )
++        )
++        assertFalse(
++            shouldEnableRootPredictiveBack(
++                hasCompletedWelcome = true,
++                allRequiredPermissions = true,
++                canGoBack = true,
++                isAlbumBrowserVisible = true,
++                showSidePanel = false,
++                destination = Destination.ALBUMS
++            )
++        )
++        assertFalse(
++            shouldEnableRootPredictiveBack(
++                hasCompletedWelcome = true,
++                allRequiredPermissions = true,
++                canGoBack = true,
++                isAlbumBrowserVisible = false,
++                showSidePanel = false,
++                destination = Destination.VIEWER
++            )
++        )
++        assertTrue(
++            shouldEnableRootPredictiveBack(
++                hasCompletedWelcome = true,
++                allRequiredPermissions = true,
++                canGoBack = true,
++                isAlbumBrowserVisible = false,
++                showSidePanel = false,
++                destination = Destination.ALBUMS
++            )
++        )
++    }
++
++    @Test
++    fun resolvePredictivePeekDestination_returnsPreviousOrHomeUnderlay() {
++        val settingsState = GalleryNavigationState(
++            destination = Destination.SETTINGS,
++            backStack = listOf(NavBackStackEntry(destination = Destination.ALBUMS))
++        )
++        assertNull(resolvePredictivePeekDestination(settingsState, isPredictiveBackActive = false))
++        assertEquals(
++            Destination.ALBUMS,
++            resolvePredictivePeekDestination(settingsState, isPredictiveBackActive = true)
++        )
++
++        val collectionOverlayState = GalleryNavigationState(
++            destination = Destination.HOME,
++            albumFilter = "vacation",
++            albumFilterReturnDestination = Destination.ALBUMS
++        )
++        assertEquals(
++            Destination.ALBUMS,
++            resolvePredictivePeekDestination(collectionOverlayState, isPredictiveBackActive = true)
++        )
++    }
++
++    @Test
++    fun computePredictiveBackTransform_respectsSwipeEdgeAndClampsProgress() {
++        val left = computePredictiveBackTransform(progress = 0.5f, swipeEdge = BackEventCompat.EDGE_LEFT, maxShiftPx = 100f)
++        assertEquals(0.94f, left.scale, 1e-4f)
++        assertEquals(50f, left.translationX, 1e-4f)
++        assertEquals(14f, left.cornerRadiusDp, 1e-4f)
++
++        val right = computePredictiveBackTransform(progress = 1.5f, swipeEdge = BackEventCompat.EDGE_RIGHT, maxShiftPx = 100f)
++        assertEquals(0.88f, right.scale, 1e-4f)
++        assertEquals(-100f, right.translationX, 1e-4f)
++        assertEquals(28f, right.cornerRadiusDp, 1e-4f)
++    }
++
++    @Test
++    fun searchBackGating_defersToParentPredictiveBackAtRootAndOriginExit() {
++        assertFalse(
++            shouldInterceptSearchBack(
++                returnToOriginOnActiveFilter = false,
++                hasActiveFilter = false,
++                stage = SearchStage.DISCOVERY,
++                query = ""
++            )
++        )
++        assertFalse(
++            shouldInterceptSearchBack(
++                returnToOriginOnActiveFilter = true,
++                hasActiveFilter = true,
++                stage = SearchStage.RESULTS,
++                query = "beach"
++            )
++        )
++        assertTrue(
++            shouldInterceptSearchBack(
++                returnToOriginOnActiveFilter = false,
++                hasActiveFilter = false,
++                stage = SearchStage.RESULTS,
++                query = "beach"
++            )
++        )
++        assertTrue(
++            shouldInterceptSearchBack(
++                returnToOriginOnActiveFilter = false,
++                hasActiveFilter = false,
++                stage = SearchStage.TYPING,
++                query = "b"
++            )
++        )
++    }
++
++    @Test
++    fun lockedFolderBackGating_onlyInterceptsUnlockedSubStates() {
++        assertFalse(shouldInterceptLockedFolderBack(isUnlocked = false, hasSelection = true, isSearchFocused = true, searchQuery = "a"))
++        assertFalse(shouldInterceptLockedFolderBack(isUnlocked = true, hasSelection = false, isSearchFocused = false, searchQuery = ""))
++        assertTrue(shouldInterceptLockedFolderBack(isUnlocked = true, hasSelection = true, isSearchFocused = false, searchQuery = ""))
++        assertTrue(shouldInterceptLockedFolderBack(isUnlocked = true, hasSelection = false, isSearchFocused = true, searchQuery = ""))
++    }
++
++    @Test
++    fun mediaInboxBackGating_defersAtRootAndInterceptsSubModesAndSheets() {
++        assertFalse(
++            shouldInterceptMediaInboxBack(
++                isSelectionMode = false,
++                isSearchFocused = false,
++                searchQuery = "",
++                hasSelectedStackDetail = false,
++                showFilterSheet = false,
++                currentViewMode = DownloaderViewMode.SEARCH_PAGE,
++                initialViewMode = DownloaderViewMode.SEARCH_PAGE
++            )
++        )
++        assertFalse(
++            shouldInterceptMediaInboxBack(
++                isSelectionMode = false,
++                isSearchFocused = false,
++                searchQuery = "",
++                hasSelectedStackDetail = false,
++                showFilterSheet = false,
++                currentViewMode = DownloaderViewMode.SAVED_LIBRARY,
++                initialViewMode = DownloaderViewMode.SAVED_LIBRARY
++            )
++        )
++        assertTrue(
++            shouldInterceptMediaInboxBack(
++                isSelectionMode = false,
++                isSearchFocused = false,
++                searchQuery = "",
++                hasSelectedStackDetail = false,
++                showFilterSheet = true,
++                currentViewMode = DownloaderViewMode.SEARCH_PAGE,
++                initialViewMode = DownloaderViewMode.SEARCH_PAGE
++            )
++        )
++        assertTrue(
++            shouldInterceptMediaInboxBack(
++                isSelectionMode = false,
++                isSearchFocused = false,
++                searchQuery = "",
++                hasSelectedStackDetail = false,
++                showFilterSheet = false,
++                currentViewMode = DownloaderViewMode.ACTIVITY_PAGE,
++                initialViewMode = DownloaderViewMode.SEARCH_PAGE
++            )
++        )
++    }
++
++    @Test
++    fun peopleBackGating_allowsPredictiveExitFromDirectInitialPersonDetail() {
++        assertFalse(
++            shouldInterceptPeopleBack(
++                isVisible = true,
++                isBulkManagingPersonFaces = false,
++                selectedPersonId = "p1",
++                initialPersonId = "p1",
++                isDetailSearchFocused = false,
++                hasActiveDetailFilters = false,
++                activeTab = PeopleTab.HOME,
++                isMainSearchFocused = false,
++                searchQuery = "",
++                isMainPhotoSearchActive = false
++            )
++        )
++        assertTrue(
++            shouldInterceptPeopleBack(
++                isVisible = true,
++                isBulkManagingPersonFaces = false,
++                selectedPersonId = "p1",
++                initialPersonId = "p1",
++                isDetailSearchFocused = true,
++                hasActiveDetailFilters = false,
++                activeTab = PeopleTab.HOME,
++                isMainSearchFocused = false,
++                searchQuery = "",
++                isMainPhotoSearchActive = false
++            )
++        )
++        assertTrue(
++            shouldInterceptPeopleBack(
++                isVisible = true,
++                isBulkManagingPersonFaces = false,
++                selectedPersonId = "p2",
++                initialPersonId = "p1",
++                isDetailSearchFocused = false,
++                hasActiveDetailFilters = false,
++                activeTab = PeopleTab.HOME,
++                isMainSearchFocused = false,
++                searchQuery = "",
++                isMainPhotoSearchActive = false
++            )
++        )
++    }
++}

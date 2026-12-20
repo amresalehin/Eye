@@ -16,11 +16,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.*
@@ -29,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +79,7 @@ private fun VisionIcon(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun AiIndexingCard(
     totalPhotos: Int,
@@ -123,7 +121,6 @@ fun AiIndexingCard(
     val isPaused = aiState.isRunning && aiState.isPaused
     val isCompleted = aiState.hasApiKey && aiTotalPhotos > 0 && aiState.processed >= aiTotalPhotos
 
-    var showActionMenu by remember { mutableStateOf(false) }
 
     Card(
         shape = RoundedCornerShape(26.dp),
@@ -327,72 +324,6 @@ fun AiIndexingCard(
                 }
 
                 Spacer(Modifier.width(4.dp))
-
-                Box {
-                    IconButton(
-                        onClick = { showActionMenu = true },
-                        modifier = Modifier
-                            .size(34.dp)
-                            .testTag("ai_more_actions_button")
-                    ) {
-                        Icon(
-                            Icons.Default.MoreVert,
-                            contentDescription = "More Vision options",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = showActionMenu,
-                        onDismissRequest = { showActionMenu = false }
-                    ) {
-                        if (aiState.isRunning) {
-                            DropdownMenuItem(
-                                text = { Text("Stop Indexing") },
-                                onClick = {
-                                    showActionMenu = false
-                                    onStopAi()
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text(if (aiState.isAllFolders) "Re-analyze All Photos" else "Re-analyze Selected Folders") },
-                            enabled = aiState.hasApiKey && aiTotalPhotos > 0,
-                            onClick = {
-                                showActionMenu = false
-                                onReindexAi()
-                            }
-                        )
-                        if (aiState.failedCount > 0) {
-                            DropdownMenuItem(
-                                text = { Text("Retry Failed (${aiState.failedCount})") },
-                                enabled = !aiState.isRunning,
-                                onClick = {
-                                    showActionMenu = false
-                                    onRetryFailedAi()
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Clear AI Cache") },
-                            enabled = !aiState.isRunning,
-                            onClick = {
-                                showActionMenu = false
-                                onClearCache()
-                            }
-                        )
-                        if (onOpenAiSettings != null) {
-                            DropdownMenuItem(
-                                text = { Text("AI & Model Settings") },
-                                onClick = {
-                                    showActionMenu = false
-                                    onOpenAiSettings()
-                                }
-                            )
-                        }
-                    }
-                }
 
                 IconButton(
                     onClick = { expanded = !expanded },
@@ -716,6 +647,49 @@ fun AiIndexingCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (aiState.isRunning) {
+                        IndexingCardActionButton(
+                            label = "Stop Indexing",
+                            isDestructive = true,
+                            onClick = onStopAi,
+                            testTag = "ai_action_stop"
+                        )
+                    }
+                    IndexingCardActionButton(
+                        label = if (aiState.isAllFolders) "Re-analyze All" else "Re-analyze Selected",
+                        enabled = aiState.hasApiKey && aiTotalPhotos > 0,
+                        onClick = onReindexAi,
+                        testTag = "ai_action_reindex"
+                    )
+                    if (aiState.failedCount > 0) {
+                        IndexingCardActionButton(
+                            label = "Retry Failed (${aiState.failedCount})",
+                            enabled = !aiState.isRunning,
+                            onClick = onRetryFailedAi,
+                            testTag = "ai_action_retry_failed"
+                        )
+                    }
+                    IndexingCardActionButton(
+                        label = "Clear AI Cache",
+                        enabled = !aiState.isRunning,
+                        isDestructive = true,
+                        onClick = onClearCache,
+                        testTag = "ai_action_clear_cache"
+                    )
+                    if (onOpenAiSettings != null) {
+                        IndexingCardActionButton(
+                            label = "AI & Model Settings",
+                            onClick = onOpenAiSettings,
+                            testTag = "ai_action_settings"
+                        )
+                    }
                 }
             }
             }

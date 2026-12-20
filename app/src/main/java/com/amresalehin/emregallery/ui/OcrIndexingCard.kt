@@ -10,10 +10,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -103,7 +101,6 @@ fun OcrIndexingCard(
         PpOcrV5ScriptPack.normalizeSelection(ocrState.ppOcrScriptPacks)
     }
 
-    var showActionMenu by remember { mutableStateOf(false) }
     var downloadingLanguageCode by remember { mutableStateOf<String?>(null) }
     var downloadError by remember { mutableStateOf<String?>(null) }
     var readyTesseractLanguages by remember(context, activeTesseractModel) {
@@ -388,53 +385,6 @@ fun OcrIndexingCard(
                 }
 
                 Spacer(Modifier.width(4.dp))
-
-                Box {
-                    IconButton(
-                        onClick = { showActionMenu = true },
-                        modifier = Modifier
-                            .size(34.dp)
-                            .testTag("ocr_more_actions_button")
-                    ) {
-                        Icon(
-                            Icons.Default.MoreVert,
-                            contentDescription = "More OCR options",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = showActionMenu,
-                        onDismissRequest = { showActionMenu = false }
-                    ) {
-                        if (ocrState.isRunning) {
-                            DropdownMenuItem(
-                                text = { Text("Stop Indexing") },
-                                onClick = {
-                                    showActionMenu = false
-                                    onStopOcr()
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text(if (ocrState.isAllFolders) "Re-index All Photos" else "Re-index Selected Folders") },
-                            enabled = indexingPhotoCount > 0,
-                            onClick = {
-                                showActionMenu = false
-                                onReindexOcr()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Clear OCR Cache") },
-                            enabled = !ocrState.isRunning,
-                            onClick = {
-                                showActionMenu = false
-                                onClearCache()
-                            }
-                        )
-                    }
-                }
 
                 IconButton(
                     onClick = { expanded = !expanded },
@@ -808,6 +758,36 @@ fun OcrIndexingCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.testTag("ocr_error_text")
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (ocrState.isRunning) {
+                        IndexingCardActionButton(
+                            label = "Stop Indexing",
+                            isDestructive = true,
+                            onClick = onStopOcr,
+                            testTag = "ocr_action_stop"
+                        )
+                    }
+                    IndexingCardActionButton(
+                        label = if (ocrState.isAllFolders) "Re-index All Photos" else "Re-index Selected",
+                        enabled = indexingPhotoCount > 0,
+                        onClick = onReindexOcr,
+                        testTag = "ocr_action_reindex"
+                    )
+                    IndexingCardActionButton(
+                        label = "Clear OCR Cache",
+                        enabled = !ocrState.isRunning,
+                        isDestructive = true,
+                        onClick = onClearCache,
+                        testTag = "ocr_action_clear_cache"
                     )
                 }
 

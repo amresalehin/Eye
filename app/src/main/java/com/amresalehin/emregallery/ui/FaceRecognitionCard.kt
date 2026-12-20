@@ -11,12 +11,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.runtime.saveable.rememberSaveable
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun FaceRecognitionCard(
     totalPhotos: Int,
@@ -131,7 +132,6 @@ fun FaceRecognitionCard(
 
     val isCompleted = isModelInstalled && !currentFindingState.isRunning && !isClusteringActive && effectiveTotalPhotos > 0 && currentFindingState.processed >= effectiveTotalPhotos && currentFindingState.failedCount == 0
 
-    var showActionMenu by remember { mutableStateOf(false) }
     var showTuningDialog by remember { mutableStateOf(false) }
 
     fun selectOption(option: String) {
@@ -240,20 +240,15 @@ fun FaceRecognitionCard(
                         enabled = selectedOption != "disable" && !isClusteringActive,
                         shape = RoundedCornerShape(14.dp),
                         color = when {
-                            isDownloading -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                            isScanningRunning || isClusteringActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            isDownloading || isScanningRunning || isClusteringActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                             isScanningPaused -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                            !isModelInstalled && selectedOption != "disable" -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                            isCompleted -> MaterialTheme.colorScheme.surfaceContainerHigh
                             else -> MaterialTheme.colorScheme.surfaceContainerHigh
                         },
                         border = BorderStroke(
                             1.dp,
                             when {
-                                isDownloading -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
-                                isScanningRunning || isClusteringActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                isDownloading || isScanningRunning || isClusteringActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
                                 isScanningPaused -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
-                                !isModelInstalled && selectedOption != "disable" -> MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
                                 else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                             }
                         ),
@@ -281,21 +276,21 @@ fun FaceRecognitionCard(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(13.dp),
                                         strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.secondary
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                     Spacer(Modifier.width(5.dp))
                                     Text(
                                         text = "$downloadPercent%",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.secondary
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Icon(
                                         Icons.Default.Close,
                                         contentDescription = "Cancel download",
-                                        tint = MaterialTheme.colorScheme.secondary,
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(14.dp)
                                     )
                                 }
@@ -414,113 +409,6 @@ fun FaceRecognitionCard(
                 }
 
                 Spacer(Modifier.width(4.dp))
-
-                Box {
-                    IconButton(
-                        onClick = { showActionMenu = true },
-                        modifier = Modifier
-                            .size(34.dp)
-                            .testTag("face_more_actions_button")
-                    ) {
-                        Icon(
-                            Icons.Default.MoreVert,
-                            contentDescription = "More Face Recognition options",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = showActionMenu,
-                        onDismissRequest = { showActionMenu = false }
-                    ) {
-                        if (isDownloading) {
-                            DropdownMenuItem(
-                                text = { Text("Cancel Download") },
-                                onClick = {
-                                    showActionMenu = false
-                                    onCancelDownload(selectedEngineId)
-                                }
-                            )
-                        }
-                        if (!isModelInstalled && !isDownloading) {
-                            DropdownMenuItem(
-                                text = { Text("Download Model") },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Default.Download,
-                                        contentDescription = "Download face model",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showActionMenu = false
-                                    onDownloadModel(true, selectedEngineId)
-                                }
-                            )
-                        }
-                        if (currentFindingState.isRunning) {
-                            DropdownMenuItem(
-                                text = { Text("Stop Face Scan") },
-                                onClick = {
-                                    showActionMenu = false
-                                    onStopFaceFinding(selectedEngineId)
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Rescan Photos…") },
-                            enabled = isModelInstalled && !isDownloading,
-                            onClick = {
-                                showActionMenu = false
-                                onRescanRequested(selectedEngineId)
-                            }
-                        )
-                        if (currentFindingState.failedCount > 0 && onRetryFailedFaces != null) {
-                            DropdownMenuItem(
-                                text = { Text("Retry Failed (${currentFindingState.failedCount})") },
-                                enabled = !currentFindingState.isRunning && !isDownloading,
-                                onClick = {
-                                    showActionMenu = false
-                                    onRetryFailedFaces.invoke(selectedEngineId)
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Re-cluster Faces") },
-                            enabled = (isModelInstalled || currentFindingState.processed > 0 || currentFindingState.totalDetected > 0) &&
-                                !isClusteringActive && !currentFindingState.isRunning,
-                            onClick = {
-                                showActionMenu = false
-                                onClusterFaces(FaceRecognitionSettings.recognitionDistance(context, selectedEngineId), selectedEngineId)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Reset Clusters") },
-                            enabled = !isClusteringActive && !currentFindingState.isRunning,
-                            onClick = {
-                                showActionMenu = false
-                                onResetClusters(selectedEngineId)
-                            }
-                        )
-                        if (onComparePipelines != null) {
-                            DropdownMenuItem(
-                                text = { Text("Compare Pipelines") },
-                                onClick = {
-                                    showActionMenu = false
-                                    onComparePipelines()
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Detection & Clustering Tuning…") },
-                            onClick = {
-                                showActionMenu = false
-                                showTuningDialog = true
-                            }
-                        )
-                    }
-                }
 
                 IconButton(
                     onClick = { expanded = !expanded },
@@ -697,6 +585,85 @@ fun FaceRecognitionCard(
                     }
                 }
 
+                Spacer(Modifier.height(14.dp))
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isDownloading) {
+                        IndexingCardActionButton(
+                            label = "Cancel Download",
+                            isDestructive = true,
+                            onClick = { onCancelDownload(selectedEngineId) },
+                            testTag = "face_action_cancel_download"
+                        )
+                    }
+                    if (!isModelInstalled && !isDownloading) {
+                        IndexingCardActionButton(
+                            label = "Download Model",
+                            leadingIcon = Icons.Default.Download,
+                            iconContentDescription = "Download face model",
+                            onClick = { onDownloadModel(true, selectedEngineId) },
+                            testTag = "face_action_download_model"
+                        )
+                    }
+                    if (currentFindingState.isRunning) {
+                        IndexingCardActionButton(
+                            label = "Stop Scan",
+                            isDestructive = true,
+                            onClick = { onStopFaceFinding(selectedEngineId) },
+                            testTag = "face_action_stop_scan"
+                        )
+                    }
+                    IndexingCardActionButton(
+                        label = "Rescan Photos",
+                        enabled = isModelInstalled && !isDownloading,
+                        onClick = { onRescanRequested(selectedEngineId) },
+                        testTag = "face_action_rescan"
+                    )
+                    if (currentFindingState.failedCount > 0 && onRetryFailedFaces != null) {
+                        IndexingCardActionButton(
+                            label = "Retry Failed (${currentFindingState.failedCount})",
+                            enabled = !currentFindingState.isRunning && !isDownloading,
+                            onClick = { onRetryFailedFaces.invoke(selectedEngineId) },
+                            testTag = "face_action_retry_failed"
+                        )
+                    }
+                    IndexingCardActionButton(
+                        label = "Re-cluster Faces",
+                        enabled = (isModelInstalled || currentFindingState.processed > 0 || currentFindingState.totalDetected > 0) &&
+                            !isClusteringActive && !currentFindingState.isRunning,
+                        onClick = {
+                            onClusterFaces(
+                                FaceRecognitionSettings.recognitionDistance(context, selectedEngineId),
+                                selectedEngineId
+                            )
+                        },
+                        testTag = "face_action_recluster"
+                    )
+                    IndexingCardActionButton(
+                        label = "Reset Clusters",
+                        enabled = !isClusteringActive && !currentFindingState.isRunning,
+                        isDestructive = true,
+                        onClick = { onResetClusters(selectedEngineId) },
+                        testTag = "face_action_reset_clusters"
+                    )
+                    if (onComparePipelines != null) {
+                        IndexingCardActionButton(
+                            label = "Compare Pipelines",
+                            onClick = onComparePipelines,
+                            testTag = "face_action_compare_pipelines"
+                        )
+                    }
+                    IndexingCardActionButton(
+                        label = "Tuning",
+                        onClick = { showTuningDialog = true },
+                        testTag = "face_action_tuning"
+                    )
+                }
+
                 Spacer(Modifier.height(6.dp))
             }
             }
@@ -837,7 +804,7 @@ private fun FaceSegmentOption(
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.inverseOnSurface
                     )
                 )
             }
@@ -896,5 +863,61 @@ private fun FaceRecognitionIcon(modifier: Modifier = Modifier, tint: Color = Col
             modifier = Modifier.size(14.dp),
             tint = tint
         )
+    }
+}
+
+@Composable
+internal fun IndexingCardActionButton(
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    isDestructive: Boolean = false,
+    leadingIcon: ImageVector? = null,
+    iconContentDescription: String? = null,
+    testTag: String? = null
+) {
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        isDestructive -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val borderColor = when {
+        !enabled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+        isDestructive -> MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .height(36.dp)
+            .let { mod -> if (testTag != null) mod.testTag(testTag) else mod }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = iconContentDescription,
+                    tint = contentColor,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    color = contentColor
+                ),
+                maxLines = 1
+            )
+        }
     }
 }

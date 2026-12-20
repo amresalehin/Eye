@@ -101,8 +101,7 @@ class ViewerDetailsState(
             )
         }
     val selectedOcrResult: OcrLanguageResult?
-        get() = selectedOcrResults.lastOrNull { it.hasText }
-            ?: selectedOcrResults.lastOrNull()
+        get() = com.amresalehin.emregallery.ocr.OcrMultilingualMerger.mergeMultilingualResults(selectedOcrResults)
     val ocrText: String
         get() = selectedOcrResult?.text.orEmpty()
     var ocrError by mutableStateOf<String?>(null)

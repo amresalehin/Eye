@@ -2211,12 +2211,37 @@ fun ActionsTabContent(
                     )
                 }
 
-                detailsState.selectedOcrResults.forEach { result ->
-                    ExtractedTextCard(
-                        result = result,
-                        onCopy = { detailsState.copyOcrText(result) },
+                val successfulSelected = detailsState.selectedOcrResults.filter { it.hasText }
+                val mergedSelected = detailsState.selectedOcrResult
+                if (successfulSelected.size >= 2 && mergedSelected != null && mergedSelected.hasText) {
+                    Text(
+                        text = "Combined · ${mergedSelected.languageName}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(top = 2.dp)
                     )
+                    ExtractedTextCard(
+                        result = mergedSelected,
+                        onCopy = { detailsState.copyOcrText(mergedSelected) },
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                    detailsState.selectedOcrResults
+                        .filter { it.status == com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED }
+                        .forEach { failedResult ->
+                            ExtractedTextCard(
+                                result = failedResult,
+                                onCopy = { detailsState.copyOcrText(failedResult) },
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+                } else {
+                    detailsState.selectedOcrResults.forEach { result ->
+                        ExtractedTextCard(
+                            result = result,
+                            onCopy = { detailsState.copyOcrText(result) },
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
                 }
 
                 val sourceOcrText = detailsState.ocrText

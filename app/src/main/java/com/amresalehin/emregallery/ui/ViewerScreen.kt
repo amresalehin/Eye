@@ -477,13 +477,33 @@ fun ViewerScreen(
         if (!isPlayableMedia) {
             val cachedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val results = com.amresalehin.emregallery.ocr.TesseractOcr.readCachedResults(context, android.net.Uri.parse(item.uri))
-                val preferredEngine = com.amresalehin.emregallery.ocr.OcrEngine.fromId(defaultOcrEngine).id
-                val preferred = results.filter { it.engine.equals(preferredEngine, ignoreCase = true) && it.hasBoxes }
-                    .maxByOrNull { it.boxes.size }
-                    ?: results.filter { it.engine == com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID && it.hasBoxes }
-                        .maxByOrNull { it.boxes.size }
-                    ?: results.filter { it.hasBoxes }.maxByOrNull { it.boxes.size }
-                preferred?.boxes.orEmpty()
+                val resolvedEngine = com.amresalehin.emregallery.ocr.OcrEngine.fromId(defaultOcrEngine)
+                val preferredEngine = resolvedEngine.id
+                val activeLanguages = when (resolvedEngine) {
+                    com.amresalehin.emregallery.ocr.OcrEngine.PP_OCRV5 -> defaultPpOcrScriptPacks
+                    com.amresalehin.emregallery.ocr.OcrEngine.GOOGLE_ML_KIT -> defaultMlKitLanguages
+                    com.amresalehin.emregallery.ocr.OcrEngine.TESSERACT -> defaultOcrLanguages
+                    com.amresalehin.emregallery.ocr.OcrEngine.DEEP_READ_VLM -> emptySet()
+                }
+                val engineMatches = results.filter { it.engine.equals(preferredEngine, ignoreCase = true) && it.hasBoxes }
+                val activeMatches = if (activeLanguages.isNotEmpty()) {
+                    engineMatches.filter { res ->
+                        val modelMatches = resolvedEngine != com.amresalehin.emregallery.ocr.OcrEngine.TESSERACT ||
+                            res.modelId.equals(defaultOcrModel, ignoreCase = true)
+                        modelMatches && activeLanguages.any { it.equals(res.languageCode, ignoreCase = true) }
+                    }
+                } else {
+                    emptyList()
+                }
+                val boxPool = when {
+                    activeMatches.isNotEmpty() -> activeMatches
+                    engineMatches.isNotEmpty() -> engineMatches
+                    else -> {
+                        val ppMatches = results.filter { it.engine == com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID && it.hasBoxes }
+                        if (ppMatches.isNotEmpty()) ppMatches else results.filter { it.hasBoxes }
+                    }
+                }
+                com.amresalehin.emregallery.ocr.OcrMultilingualMerger.mergeMultilingualBoxes(boxPool)
             }
             viewerTextBoxes = cachedBoxes
             if (cachedBoxes.isEmpty()) {
@@ -525,21 +545,23 @@ fun ViewerScreen(
                     val (detectedBoxes, fellBackToMlKit) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         try {
                             val uri = android.net.Uri.parse(targetUri)
-                            val wantsPpOcr = defaultOcrEngine.equals(com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID, ignoreCase = true)
+                            val resolvedEngine = com.amresalehin.emregallery.ocr.OcrEngine.fromId(defaultOcrEngine)
+                            val wantsPpOcr = resolvedEngine == com.amresalehin.emregallery.ocr.OcrEngine.PP_OCRV5
                             val usePpOcr = wantsPpOcr &&
                                 com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack.resolveSelection(defaultPpOcrScriptPacks)
                                     .all { com.amresalehin.emregallery.ocr.PpOcrV5ModelManager.isPackReady(context, it) }
-                            val recognized = if (usePpOcr) {
-                                com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(context, uri, defaultPpOcrScriptPacks)
-                            } else {
-                                com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(context, uri, defaultMlKitLanguages)
+                            val recognized = when {
+                                usePpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(context, uri, defaultPpOcrScriptPacks)
+                                resolvedEngine == com.amresalehin.emregallery.ocr.OcrEngine.TESSERACT -> {
+                                    val tessModel = com.amresalehin.emregallery.ocr.TesseractModel.fromId(defaultOcrModel)
+                                    val tessLangs = defaultOcrLanguages.toList().ifEmpty { listOf("eng") }
+                                    com.amresalehin.emregallery.ocr.TesseractOcr.recognizeResults(context, uri, tessLangs, tessModel)
+                                }
+                                else -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(context, uri, defaultMlKitLanguages)
                             }
                             com.amresalehin.emregallery.ocr.TesseractOcr.saveCachedResults(context, uri, recognized)
-                            val bestBoxes = recognized.filter { it.hasBoxes }
-                                .maxByOrNull { it.boxes.size }
-                                ?.boxes
-                                .orEmpty()
-                            bestBoxes to (wantsPpOcr && !usePpOcr)
+                            val mergedBoxes = com.amresalehin.emregallery.ocr.OcrMultilingualMerger.mergeMultilingualBoxes(recognized)
+                            mergedBoxes to (wantsPpOcr && !usePpOcr)
                         } catch (e: Exception) {
                             if (e is kotlinx.coroutines.CancellationException) throw e
                             emptyList<com.amresalehin.emregallery.ocr.OcrTextBox>() to false

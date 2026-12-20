@@ -513,7 +513,24 @@ object TesseractOcr {
         }
         val workingBitmap = ownedCopy ?: bitmap
         return try {
-            validCodes.map { code ->
+            // When 2+ languages are selected, run Tesseract's native joint multi-language LSTM
+            // mode ("eng+ben+hin") in a single pass so mixed-script lines are decoded accurately
+            // instead of forcing each single-language LSTM over foreign scripts.
+            if (validCodes.size > 1) {
+                val jointResult = runJointMultilingualPass(
+                    context = context,
+                    workingBitmap = workingBitmap,
+                    validCodes = validCodes,
+                    baseDir = baseDir,
+                    tessdataDir = tessdataDir,
+                    model = model
+                )
+                if (jointResult != null) {
+                    return jointResult
+                }
+            }
+
+            val sequentialResults = validCodes.map { code ->
                 var engine: TessBaseAPI? = null
                 try {
                     val dataFile = File(tessdataDir, "$code.traineddata")
@@ -554,8 +571,74 @@ object TesseractOcr {
                     engine?.recycle()
                 }
             }
+            if (validCodes.size > 1) {
+                OcrMultilingualMerger.deduplicateCompetingResults(sequentialResults)
+            } else {
+                sequentialResults
+            }
         } finally {
             ownedCopy?.recycle()
+        }
+    }
+
+    private fun runJointMultilingualPass(
+        context: Context,
+        workingBitmap: Bitmap,
+        validCodes: List<String>,
+        baseDir: File,
+        tessdataDir: File,
+        model: TesseractModel
+    ): List<OcrLanguageResult>? {
+        // Prepare all selected traineddata files; if any fails to download/copy, fall back
+        // to per-language execution so working languages still succeed independently.
+        for (code in validCodes) {
+            val dataFile = File(tessdataDir, "$code.traineddata")
+            if (!dataFile.isFile || dataFile.length() < 1024) {
+                try {
+                    copyBundledTrainedData(context, code, model, dataFile)
+                } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    return null
+                }
+            }
+        }
+
+        val combinedSpec = validCodes.joinToString("+")
+        var engine: TessBaseAPI? = null
+        return try {
+            val candidate = TessBaseAPI()
+            engine = candidate
+            val initialized = candidate.init(baseDir.absolutePath, combinedSpec, TessBaseAPI.OEM_LSTM_ONLY)
+            if (!initialized) {
+                return null
+            }
+            candidate.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
+            candidate.setImage(workingBitmap)
+            val fullText = candidate.getUTF8Text().orEmpty().trim()
+            val boxes = extractTesseractLineBoxes(candidate, workingBitmap.width, workingBitmap.height)
+            val partitioned = OcrMultilingualMerger.partitionJointBoxesByLanguage(
+                boxes = boxes,
+                languageCodes = validCodes,
+                fullTextFallback = fullText
+            )
+            validCodes.map { code ->
+                val (langText, langBoxes) = partitioned[code] ?: ("" to emptyList())
+                OcrLanguageResult(
+                    languageCode = code,
+                    languageName = supportedLanguages.entries.firstOrNull { it.value == code }?.key ?: code,
+                    engine = "tesseract",
+                    status = if (langText.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
+                    text = langText,
+                    modelId = model.id,
+                    boxes = langBoxes
+                )
+            }
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            runCatching { android.util.Log.w("TesseractOcr", "Joint multilingual init ($combinedSpec) failed, falling back: ${error.message}", error) }
+            null
+        } finally {
+            engine?.recycle()
         }
     }
 
@@ -566,9 +649,10 @@ object TesseractOcr {
         languageCodes: List<String>,
         model: TesseractModel = TesseractModel.FAST
     ): String =
-        recognizeResults(context, uri, languageCodes, model)
-            .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
-            .joinToString("\n\n") { it.text }
+        OcrMultilingualMerger.mergeMultilingualResults(recognizeResults(context, uri, languageCodes, model))
+            ?.takeIf { it.hasText }
+            ?.text
+            .orEmpty()
 
     private fun extractTesseractLineBoxes(
         api: TessBaseAPI,

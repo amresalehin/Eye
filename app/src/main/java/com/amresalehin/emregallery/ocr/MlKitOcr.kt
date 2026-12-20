@@ -109,9 +109,10 @@ object MlKitOcr {
         uri: Uri,
         languageCodes: Collection<String> = listOf("latin")
     ): String =
-        recognizeResults(context, uri, languageCodes)
-            .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
-            .joinToString("\n\n") { it.text }
+        OcrMultilingualMerger.mergeMultilingualResults(recognizeResults(context, uri, languageCodes))
+            ?.takeIf { it.hasText }
+            ?.text
+            .orEmpty()
 
     private fun recognizeImageResults(
         inputImage: InputImage,
@@ -130,7 +131,7 @@ object MlKitOcr {
         val readLock = recognizerRwLock.readLock()
         readLock.lock()
         return try {
-            languages.map { language ->
+            val rawResults = languages.map { language ->
                 try {
                     val recognizer = getRecognizer(language)
                     val result = Tasks.await(recognizer.process(inputImage), 45, TimeUnit.SECONDS)
@@ -158,6 +159,11 @@ object MlKitOcr {
                         errorMessage = error.localizedMessage ?: error.message ?: "ML Kit recognition failed."
                     )
                 }
+            }
+            if (languages.size > 1) {
+                OcrMultilingualMerger.deduplicateCompetingResults(rawResults)
+            } else {
+                rawResults
             }
         } finally {
             readLock.unlock()

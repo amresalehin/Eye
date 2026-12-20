@@ -238,20 +238,82 @@ object PpOcrV5Engine {
 
                 // A language is a distinct user selection/result, but PaddleOCR explicitly assigns
                 // several languages to the same recognition model. Run each family only once.
-                val familyResults = LinkedHashMap<PpOcrV5ModelFamily, OcrLanguageResult>()
-                for (family in selectedLanguages.map { it.modelFamily }.distinct()) {
-                    familyResults[family] = try {
+                val distinctFamilies = selectedLanguages.map { it.modelFamily }.distinct()
+                val familyCropOutputs = LinkedHashMap<PpOcrV5ModelFamily, List<OcrTextBox?>>()
+                val familyFailures = LinkedHashMap<PpOcrV5ModelFamily, OcrLanguageResult>()
+
+                for (family in distinctFamilies) {
+                    try {
                         val recSession = getOrCreateRecSession(context, family)
                         val dict = getOrLoadDictionary(context, family)
-                        val boxes = ArrayList<OcrTextBox>(orientedCrops.size)
+                        val perCropBoxes = ArrayList<OcrTextBox?>(orientedCrops.size)
                         for ((polygon, crop) in orientedCrops) {
                             val (lineText, confidence) = recognizeLine(recSession, dict, crop)
-                            if (lineText.isNotBlank()) {
-                                boxes.add(OcrTextBox(text = lineText, points = polygon, confidence = confidence))
+                            val box = if (lineText.isNotBlank()) {
+                                OcrTextBox(text = lineText, points = polygon, confidence = confidence)
+                            } else {
+                                null
+                            }
+                            perCropBoxes.add(box)
+                        }
+                        familyCropOutputs[family] = perCropBoxes
+                    } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        familyFailures[family] = OcrLanguageResult(
+                            languageCode = family.code,
+                            languageName = family.modelName,
+                            engine = ENGINE_ID,
+                            status = OcrResultStatus.FAILED,
+                            errorMessage = error.localizedMessage ?: error.message ?: "PP-OCRv5 recognition failed.",
+                            modelId = MODEL_ID
+                        )
+                    }
+                }
+
+                // When multiple distinct script families run on the same detected polygons,
+                // award each line polygon to the single family with the highest script-aware
+                // quality score so foreign-script gibberish is excluded from losing families.
+                val winningBoxesByFamily = LinkedHashMap<PpOcrV5ModelFamily, MutableList<OcrTextBox>>()
+                for (family in familyCropOutputs.keys) {
+                    winningBoxesByFamily[family] = ArrayList()
+                }
+                if (familyCropOutputs.size <= 1) {
+                    for ((family, perCrop) in familyCropOutputs) {
+                        perCrop.filterNotNull().forEach { winningBoxesByFamily.getValue(family).add(it) }
+                    }
+                } else {
+                    for (cropIdx in orientedCrops.indices) {
+                        var bestFamily: PpOcrV5ModelFamily? = null
+                        var bestBox: OcrTextBox? = null
+                        var bestScore = -1f
+                        for ((family, perCrop) in familyCropOutputs) {
+                            val candidate = perCrop.getOrNull(cropIdx) ?: continue
+                            val score = OcrMultilingualMerger.scriptQualityScore(
+                                text = candidate.text,
+                                languageCode = family.code,
+                                confidence = candidate.confidence
+                            )
+                            if (score > bestScore || (score == bestScore && (bestBox == null || candidate.confidence > bestBox.confidence))) {
+                                bestScore = score
+                                bestFamily = family
+                                bestBox = candidate
                             }
                         }
+                        if (bestFamily != null && bestBox != null) {
+                            winningBoxesByFamily.getValue(bestFamily).add(bestBox)
+                        }
+                    }
+                }
+
+                val familyResults = LinkedHashMap<PpOcrV5ModelFamily, OcrLanguageResult>()
+                for (family in distinctFamilies) {
+                    val failure = familyFailures[family]
+                    if (failure != null) {
+                        familyResults[family] = failure
+                    } else {
+                        val boxes = winningBoxesByFamily[family].orEmpty()
                         val fullText = boxes.joinToString("\n") { it.text }.trim()
-                        OcrLanguageResult(
+                        familyResults[family] = OcrLanguageResult(
                             languageCode = family.code,
                             languageName = family.modelName,
                             engine = ENGINE_ID,
@@ -259,16 +321,6 @@ object PpOcrV5Engine {
                             text = fullText,
                             modelId = MODEL_ID,
                             boxes = boxes
-                        )
-                    } catch (error: Exception) {
-                        if (error is kotlinx.coroutines.CancellationException) throw error
-                        OcrLanguageResult(
-                            languageCode = family.code,
-                            languageName = family.modelName,
-                            engine = ENGINE_ID,
-                            status = OcrResultStatus.FAILED,
-                            errorMessage = error.localizedMessage ?: error.message ?: "PP-OCRv5 recognition failed.",
-                            modelId = MODEL_ID
                         )
                     }
                 }

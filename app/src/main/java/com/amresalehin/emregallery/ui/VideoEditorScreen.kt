@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.filled.SwapVert
@@ -1836,7 +1837,7 @@ private fun VideoEditorStudio(
                                 modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Refresh,
+                                    imageVector = Icons.Filled.Refresh,
                                     contentDescription = "Reset edits",
                                     tint = colors.onSurface,
                                     modifier = Modifier.size(19.dp),

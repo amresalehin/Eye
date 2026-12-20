@@ -54,7 +54,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,7 +89,9 @@ import com.amresalehin.emregallery.imagetoolbox.TransformState
 import com.amresalehin.emregallery.imagetoolbox.NormalizedPoint
 import com.amresalehin.emregallery.imagetoolbox.PaletteColorSwatch
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.max
 import kotlin.math.min
@@ -290,14 +294,19 @@ internal fun InteractiveCropPreview(
     cropRect: NormalizedCropRect,
     transform: TransformState = TransformState(),
     onCropChange: (NormalizedCropRect) -> Unit,
+    onCropChangeFinished: (NormalizedCropRect) -> Unit = onCropChange,
     modifier: Modifier = Modifier
 ) {
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
     val aspect = remember(bitmap) {
-        (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.25f, 4f)
+        (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.15f, 6.5f)
     }
     var activeHandle by remember { mutableStateOf(CropDragHandle.NONE) }
     var currentCrop by remember(cropRect) { mutableStateOf(cropRect) }
+    val latestOnCropChange by rememberUpdatedState(onCropChange)
+    val latestOnCropChangeFinished by rememberUpdatedState(onCropChangeFinished)
+    val latestTransform by rememberUpdatedState(transform)
+    val latestAspect by rememberUpdatedState(aspect)
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -337,46 +346,142 @@ internal fun InteractiveCropPreview(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
+                .pointerInput(bitmap) {
                     detectDragGestures(
                         onDragStart = { start ->
-                            val nx = (start.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            val ny = (start.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            val sw = size.width.coerceAtLeast(1).toFloat()
+                            val sh = size.height.coerceAtLeast(1).toFloat()
                             val r = currentCrop
-                            val tol = 0.10f
+                            val hitRadiusPx = 28.dp.toPx()
+                            val corners = listOf(
+                                CropDragHandle.TOP_LEFT to Offset(r.left * sw, r.top * sh),
+                                CropDragHandle.TOP_RIGHT to Offset(r.right * sw, r.top * sh),
+                                CropDragHandle.BOTTOM_LEFT to Offset(r.left * sw, r.bottom * sh),
+                                CropDragHandle.BOTTOM_RIGHT to Offset(r.right * sw, r.bottom * sh)
+                            )
+                            val nearest = corners
+                                .map { (handle, pt) -> handle to hypot((start.x - pt.x).toDouble(), (start.y - pt.y).toDouble()).toFloat() }
+                                .minByOrNull { it.second }
+                            val nx = (start.x / sw).coerceIn(0f, 1f)
+                            val ny = (start.y / sh).coerceIn(0f, 1f)
                             activeHandle = when {
-                                abs(nx - r.left) < tol && abs(ny - r.top) < tol -> CropDragHandle.TOP_LEFT
-                                abs(nx - r.right) < tol && abs(ny - r.top) < tol -> CropDragHandle.TOP_RIGHT
-                                abs(nx - r.left) < tol && abs(ny - r.bottom) < tol -> CropDragHandle.BOTTOM_LEFT
-                                abs(nx - r.right) < tol && abs(ny - r.bottom) < tol -> CropDragHandle.BOTTOM_RIGHT
+                                nearest != null && nearest.second <= hitRadiusPx -> nearest.first
                                 nx in r.left..r.right && ny in r.top..r.bottom -> CropDragHandle.MOVE
                                 else -> CropDragHandle.NONE
                             }
                         },
-                        onDragEnd = { activeHandle = CropDragHandle.NONE },
-                        onDragCancel = { activeHandle = CropDragHandle.NONE },
+                        onDragEnd = {
+                            if (activeHandle != CropDragHandle.NONE) {
+                                latestOnCropChangeFinished(currentCrop)
+                            }
+                            activeHandle = CropDragHandle.NONE
+                        },
+                        onDragCancel = {
+                            if (activeHandle != CropDragHandle.NONE) {
+                                latestOnCropChangeFinished(currentCrop)
+                            }
+                            activeHandle = CropDragHandle.NONE
+                        },
                         onDrag = { change, dragAmount ->
                             change.consume()
                             val dx = dragAmount.x / size.width.coerceAtLeast(1)
                             val dy = dragAmount.y / size.height.coerceAtLeast(1)
                             val r = currentCrop
+                            val lockedRatio = latestTransform.aspectRatio.ratio
+                            val normRatio = if (lockedRatio != null && lockedRatio > 0f && latestAspect > 0f) {
+                                lockedRatio / latestAspect
+                            } else {
+                                null
+                            }
                             val updated = when (activeHandle) {
-                                CropDragHandle.TOP_LEFT -> r.copy(
-                                    left = (r.left + dx).coerceIn(0f, r.right - NormalizedCropRect.MIN_SIZE),
-                                    top = (r.top + dy).coerceIn(0f, r.bottom - NormalizedCropRect.MIN_SIZE)
-                                )
-                                CropDragHandle.TOP_RIGHT -> r.copy(
-                                    right = (r.right + dx).coerceIn(r.left + NormalizedCropRect.MIN_SIZE, 1f),
-                                    top = (r.top + dy).coerceIn(0f, r.bottom - NormalizedCropRect.MIN_SIZE)
-                                )
-                                CropDragHandle.BOTTOM_LEFT -> r.copy(
-                                    left = (r.left + dx).coerceIn(0f, r.right - NormalizedCropRect.MIN_SIZE),
-                                    bottom = (r.bottom + dy).coerceIn(r.top + NormalizedCropRect.MIN_SIZE, 1f)
-                                )
-                                CropDragHandle.BOTTOM_RIGHT -> r.copy(
-                                    right = (r.right + dx).coerceIn(r.left + NormalizedCropRect.MIN_SIZE, 1f),
-                                    bottom = (r.bottom + dy).coerceIn(r.top + NormalizedCropRect.MIN_SIZE, 1f)
-                                )
+                                CropDragHandle.TOP_LEFT -> {
+                                    if (normRatio == null) {
+                                        r.copy(
+                                            left = (r.left + dx).coerceIn(0f, r.right - NormalizedCropRect.MIN_SIZE),
+                                            top = (r.top + dy).coerceIn(0f, r.bottom - NormalizedCropRect.MIN_SIZE)
+                                        )
+                                    } else {
+                                        val maxW = r.right
+                                        val maxH = r.bottom
+                                        var newW = (r.right - (r.left + dx)).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
+                                        var newH = newW / normRatio
+                                        if (newH > maxH) {
+                                            newH = maxH
+                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
+                                        }
+                                        if (newH < NormalizedCropRect.MIN_SIZE) {
+                                            newH = NormalizedCropRect.MIN_SIZE
+                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
+                                        }
+                                        r.copy(left = r.right - newW, top = r.bottom - newH)
+                                    }
+                                }
+                                CropDragHandle.TOP_RIGHT -> {
+                                    if (normRatio == null) {
+                                        r.copy(
+                                            right = (r.right + dx).coerceIn(r.left + NormalizedCropRect.MIN_SIZE, 1f),
+                                            top = (r.top + dy).coerceIn(0f, r.bottom - NormalizedCropRect.MIN_SIZE)
+                                        )
+                                    } else {
+                                        val maxW = 1f - r.left
+                                        val maxH = r.bottom
+                                        var newW = ((r.right + dx) - r.left).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
+                                        var newH = newW / normRatio
+                                        if (newH > maxH) {
+                                            newH = maxH
+                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
+                                        }
+                                        if (newH < NormalizedCropRect.MIN_SIZE) {
+                                            newH = NormalizedCropRect.MIN_SIZE
+                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
+                                        }
+                                        r.copy(right = r.left + newW, top = r.bottom - newH)
+                                    }
+                                }
+                                CropDragHandle.BOTTOM_LEFT -> {
+                                    if (normRatio == null) {
+                                        r.copy(
+                                            left = (r.left + dx).coerceIn(0f, r.right - NormalizedCropRect.MIN_SIZE),
+                                            bottom = (r.bottom + dy).coerceIn(r.top + NormalizedCropRect.MIN_SIZE, 1f)
+                                        )
+                                    } else {
+                                        val maxW = r.right
+                                        val maxH = 1f - r.top
+                                        var newW = (r.right - (r.left + dx)).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
+                                        var newH = newW / normRatio
+                                        if (newH > maxH) {
+                                            newH = maxH
+                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
+                                        }
+                                        if (newH < NormalizedCropRect.MIN_SIZE) {
+                                            newH = NormalizedCropRect.MIN_SIZE
+                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
+                                        }
+                                        r.copy(left = r.right - newW, bottom = r.top + newH)
+                                    }
+                                }
+                                CropDragHandle.BOTTOM_RIGHT -> {
+                                    if (normRatio == null) {
+                                        r.copy(
+                                            right = (r.right + dx).coerceIn(r.left + NormalizedCropRect.MIN_SIZE, 1f),
+                                            bottom = (r.bottom + dy).coerceIn(r.top + NormalizedCropRect.MIN_SIZE, 1f)
+                                        )
+                                    } else {
+                                        val maxW = 1f - r.left
+                                        val maxH = 1f - r.top
+                                        var newW = ((r.right + dx) - r.left).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
+                                        var newH = newW / normRatio
+                                        if (newH > maxH) {
+                                            newH = maxH
+                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
+                                        }
+                                        if (newH < NormalizedCropRect.MIN_SIZE) {
+                                            newH = NormalizedCropRect.MIN_SIZE
+                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
+                                        }
+                                        r.copy(right = r.left + newW, bottom = r.top + newH)
+                                    }
+                                }
                                 CropDragHandle.MOVE -> {
                                     val w = r.right - r.left
                                     val h = r.bottom - r.top
@@ -387,7 +492,7 @@ internal fun InteractiveCropPreview(
                                 CropDragHandle.NONE -> r
                             }.clamped()
                             currentCrop = updated
-                            onCropChange(updated)
+                            latestOnCropChange(updated)
                         }
                     )
                 }
@@ -448,9 +553,14 @@ internal fun InteractiveMarkupCanvas(
 ) {
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
     val aspect = remember(bitmap) {
-        (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.25f, 4f)
+        (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.15f, 6.5f)
     }
     val activePoints = remember { mutableStateListOf<NormalizedPoint>() }
+    val latestTool by rememberUpdatedState(tool)
+    val latestColorArgb by rememberUpdatedState(colorArgb)
+    val latestWidthFraction by rememberUpdatedState(widthFraction)
+    val latestOnAddStroke by rememberUpdatedState(onAddStroke)
+    LaunchedEffect(bitmap) { activePoints.clear() }
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -485,7 +595,7 @@ internal fun InteractiveMarkupCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(tool, colorArgb, widthFraction) {
+                .pointerInput(bitmap) {
                     detectDragGestures(
                         onDragStart = { start ->
                             activePoints.clear()
@@ -504,13 +614,14 @@ internal fun InteractiveMarkupCanvas(
                         },
                         onDragEnd = {
                             if (activePoints.isNotEmpty()) {
-                                onAddStroke(
+                                val currentTool = latestTool
+                                latestOnAddStroke(
                                     MarkupStroke(
-                                        tool = tool,
+                                        tool = currentTool,
                                         points = activePoints.toList(),
-                                        colorArgb = colorArgb,
-                                        widthFraction = widthFraction,
-                                        alpha = if (tool == MarkupToolType.HIGHLIGHTER) 0.42f else 1f
+                                        colorArgb = latestColorArgb,
+                                        widthFraction = latestWidthFraction,
+                                        alpha = if (currentTool == MarkupToolType.HIGHLIGHTER) 0.42f else 1f
                                     )
                                 )
                                 activePoints.clear()
@@ -534,23 +645,37 @@ internal fun InteractiveMarkupCanvas(
                     MarkupToolType.HIGHLIGHTER -> Color(stroke.colorArgb).copy(alpha = 0.42f)
                     else -> Color(stroke.colorArgb)
                 }
+                val strokeWidthPx = when (stroke.tool) {
+                    MarkupToolType.HIGHLIGHTER -> pxWidth * 2.2f
+                    MarkupToolType.PIXELATE_BRUSH -> pxWidth * 1.8f
+                    else -> pxWidth
+                }
                 val strokeStyle = Stroke(
-                    width = if (stroke.tool == MarkupToolType.HIGHLIGHTER) pxWidth * 2.2f else pxWidth,
+                    width = strokeWidthPx,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round
                 )
                 when (stroke.tool) {
                     MarkupToolType.PEN, MarkupToolType.HIGHLIGHTER, MarkupToolType.PIXELATE_BRUSH -> {
-                        val path = Path()
                         val first = stroke.points.first()
-                        path.moveTo(first.x * size.width, first.y * size.height)
-                        for (i in 1 until stroke.points.size) {
-                            val pt = stroke.points[i]
-                            path.lineTo(pt.x * size.width, pt.y * size.height)
+                        if (stroke.points.size == 1) {
+                            drawCircle(
+                                color = drawColor,
+                                radius = strokeWidthPx * 0.5f,
+                                center = Offset(first.x * size.width, first.y * size.height)
+                            )
+                        } else {
+                            val path = Path()
+                            path.moveTo(first.x * size.width, first.y * size.height)
+                            for (i in 1 until stroke.points.size) {
+                                val pt = stroke.points[i]
+                                path.lineTo(pt.x * size.width, pt.y * size.height)
+                            }
+                            drawPath(path = path, color = drawColor, style = strokeStyle)
                         }
-                        drawPath(path = path, color = drawColor, style = strokeStyle)
                     }
-                    MarkupToolType.LINE, MarkupToolType.ARROW -> {
+                    MarkupToolType.LINE -> {
+                        if (stroke.points.size < 2) return@forEach
                         val s = stroke.points.first()
                         val e = stroke.points.last()
                         drawLine(
@@ -561,7 +686,35 @@ internal fun InteractiveMarkupCanvas(
                             cap = StrokeCap.Round
                         )
                     }
+                    MarkupToolType.ARROW -> {
+                        if (stroke.points.size < 2) return@forEach
+                        val s = stroke.points.first()
+                        val e = stroke.points.last()
+                        val sx = s.x * size.width
+                        val sy = s.y * size.height
+                        val ex = e.x * size.width
+                        val ey = e.y * size.height
+                        val len = hypot((ex - sx).toDouble(), (ey - sy).toDouble()).toFloat()
+                        if (len < 1f) return@forEach
+                        drawLine(
+                            color = drawColor,
+                            start = Offset(sx, sy),
+                            end = Offset(ex, ey),
+                            strokeWidth = pxWidth,
+                            cap = StrokeCap.Round
+                        )
+                        val angle = atan2((ey - sy).toDouble(), (ex - sx).toDouble())
+                        val headLen = min(len * 0.45f, (pxWidth * 3.8f).coerceAtLeast(16f))
+                        val spread = Math.toRadians(28.0)
+                        val x1 = (ex - headLen * cos(angle - spread)).toFloat()
+                        val y1 = (ey - headLen * sin(angle - spread)).toFloat()
+                        val x2 = (ex - headLen * cos(angle + spread)).toFloat()
+                        val y2 = (ey - headLen * sin(angle + spread)).toFloat()
+                        drawLine(drawColor, Offset(ex, ey), Offset(x1, y1), strokeWidth = pxWidth, cap = StrokeCap.Round)
+                        drawLine(drawColor, Offset(ex, ey), Offset(x2, y2), strokeWidth = pxWidth, cap = StrokeCap.Round)
+                    }
                     MarkupToolType.RECTANGLE -> {
+                        if (stroke.points.size < 2) return@forEach
                         val s = stroke.points.first()
                         val e = stroke.points.last()
                         val left = min(s.x, e.x) * size.width
@@ -574,6 +727,7 @@ internal fun InteractiveMarkupCanvas(
                         )
                     }
                     MarkupToolType.OVAL -> {
+                        if (stroke.points.size < 2) return@forEach
                         val s = stroke.points.first()
                         val e = stroke.points.last()
                         val left = min(s.x, e.x) * size.width
@@ -605,7 +759,7 @@ internal fun SplitComparePreview(
     val rightImg = remember(rightBitmap) { rightBitmap.asImageBitmap() }
     var splitFraction by remember { mutableFloatStateOf(0.5f) }
     val aspect = remember(leftBitmap) {
-        (leftBitmap.width.toFloat() / leftBitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.4f, 2.5f)
+        (leftBitmap.width.toFloat() / leftBitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.15f, 6.5f)
     }
 
     BoxWithConstraints(
@@ -620,43 +774,51 @@ internal fun SplitComparePreview(
         }
         BoxWithConstraints(
             modifier = fitModifier
-                
-                .pointerInput(Unit) {
-                detectDragGestures { change, _ ->
-                    change.consume()
-                    splitFraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
+                .pointerInput(leftBitmap, rightBitmap) {
+                    detectDragGestures { change, _ ->
+                        change.consume()
+                        splitFraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0.02f, 0.98f)
+                    }
                 }
-            }
-    ) {
-        Image(
-            bitmap = rightImg,
-            contentDescription = "Right image",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(splitFraction)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(0.dp))
         ) {
             Image(
-                bitmap = leftImg,
-                contentDescription = "Left image",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .width(this@BoxWithConstraints.maxWidth)
-                    .fillMaxHeight()
+                bitmap = rightImg,
+                contentDescription = "Right image",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
             )
-        }
-        // Divider line + handle
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .padding(start = maxWidth * splitFraction)
-                .width(2.dp)
-                .background(Color.White)
-        )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(splitFraction)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(0.dp))
+            ) {
+                Image(
+                    bitmap = leftImg,
+                    contentDescription = "Left image",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .width(this@BoxWithConstraints.maxWidth)
+                        .fillMaxHeight()
+                )
+            }
+            // Centered divider line + draggable thumb handle
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val x = (size.width * splitFraction).coerceIn(0f, size.width)
+                drawLine(
+                    color = Color.White,
+                    start = Offset(x, 0f),
+                    end = Offset(x, size.height),
+                    strokeWidth = 2.dp.toPx()
+                )
+                val cy = size.height * 0.5f
+                val thumbRadius = 14.dp.toPx()
+                drawCircle(color = Color.Black.copy(alpha = 0.55f), radius = thumbRadius + 2.dp.toPx(), center = Offset(x, cy))
+                drawCircle(color = Color.White, radius = thumbRadius, center = Offset(x, cy))
+                val arrowOffset = 4.dp.toPx()
+                drawLine(Color.Black, Offset(x - arrowOffset, cy - 4.dp.toPx()), Offset(x - arrowOffset, cy + 4.dp.toPx()), strokeWidth = 1.8.dp.toPx())
+                drawLine(Color.Black, Offset(x + arrowOffset, cy - 4.dp.toPx()), Offset(x + arrowOffset, cy + 4.dp.toPx()), strokeWidth = 1.8.dp.toPx())
+            }
         }
     }
 }
@@ -673,8 +835,9 @@ internal fun EyedropperPreview(
 ) {
     val img = remember(bitmap) { bitmap.asImageBitmap() }
     val aspect = remember(bitmap) {
-        (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.4f, 2.5f)
+        (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.15f, 6.5f)
     }
+    val latestOnSample by rememberUpdatedState(onSample)
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
@@ -687,18 +850,17 @@ internal fun EyedropperPreview(
         }
         Box(
             modifier = fitModifier
-                
-                .pointerInput(Unit) {
-                detectTapGestures { pos ->
-                    onSample(
-                        NormalizedPoint(
-                            (pos.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
-                            (pos.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                .pointerInput(bitmap) {
+                    detectTapGestures { pos ->
+                        latestOnSample(
+                            NormalizedPoint(
+                                (pos.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
+                                (pos.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            )
                         )
-                    )
+                    }
                 }
-            }
-    ) {
+        ) {
         Image(
             bitmap = img,
             contentDescription = "Color picker preview",

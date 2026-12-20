@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emregallery.data.MediaItem
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -41,5 +42,22 @@ class ImageToolboxLauncherTest {
         assertFalse(ImageToolboxLauncher.openBatchEdit(context, emptyList()))
         assertFalse(ImageToolboxLauncher.openBatchEdit(context, listOf(sampleItem("content://media/video/2", isVideo = true))))
         assertFalse(ImageToolboxLauncher.consumePendingRefresh())
+    }
+
+    @Test
+    fun openSingleEdit_acceptsImageItems() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        assertTrue(ImageToolboxLauncher.openSingleEdit(context, sampleItem("content://media/image/1", isVideo = false)))
+    }
+
+    @Test
+    fun openBatchEdit_acceptsMixedImageAndVideoLists() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val mixed = listOf(
+            sampleItem("content://media/video/1", isVideo = true),
+            sampleItem("content://media/image/2", isVideo = false)
+        )
+        assertTrue(ImageToolboxLauncher.openBatchEdit(context, mixed))
+        assertTrue(ImageToolboxLauncher.isBundled)
     }
 }

@@ -493,12 +493,12 @@ fun GalleryDestinationHost(
                             id = System.currentTimeMillis(),
                             uri = savedUri,
                             name = result.savedPaths.firstOrNull()?.substringAfterLast('/') ?: "Edited Image",
-                            mimeType = "image/jpeg",
+                            mimeType = result.savedMimeType,
                             dateAddedSeconds = System.currentTimeMillis() / 1000L,
                             dateTakenMillis = System.currentTimeMillis(),
                             sizeBytes = result.totalOutputBytes,
-                            width = 0,
-                            height = 0,
+                            width = result.savedWidth,
+                            height = result.savedHeight,
                             relativePath = "Pictures/EmreGallery/ImageToolbox",
                             isVideo = false
                         )

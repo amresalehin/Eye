@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,6 +41,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
@@ -282,6 +285,11 @@ fun ImageToolboxScreen(
 
     // PDF options
     var pdfPageSizing by remember { mutableStateOf(PdfPageSizing.A4) }
+    var pdfMarginDp by remember { mutableIntStateOf(24) }
+    var primaryLoadFailed by remember { mutableStateOf(false) }
+    var lastPrimaryUri by remember { mutableStateOf<String?>(null) }
+    var renderedStrokeCount by remember { mutableIntStateOf(0) }
+    var previousTool by remember { mutableStateOf<ImageToolboxTool?>(activeTool) }
 
     // Palette / Eyedropper state
     var paletteSwatches by remember { mutableStateOf<List<PaletteColorSwatch>>(emptyList()) }
@@ -389,30 +397,61 @@ fun ImageToolboxScreen(
         redoStack.addAll(states.drop(eventIndex + 1).asReversed())
     }
 
-    // Recycle decoded bitmaps on dispose
+    fun restoreHistoryEntry(eventIndex: Int) {
+        val appliedCount = undoStack.size
+        val states = undoStack.toList() + listOf(snapshot) + redoStack.asReversed()
+        val targetStateIndex = eventIndex + 1
+        if (eventIndex < appliedCount || targetStateIndex !in states.indices) return
+        allowHistoryCoalescing = false
+        snapshot = states[targetStateIndex]
+        undoStack.clear()
+        undoStack.addAll(states.take(targetStateIndex))
+        redoStack.clear()
+        redoStack.addAll(states.drop(targetStateIndex + 1).asReversed())
+    }
+
+    // Clear bitmap references on dispose so Compose never renders recycled bitmaps
     DisposableEffect(Unit) {
         onDispose {
-            primarySourceBitmap?.recycle()
-            secondarySourceBitmap?.recycle()
-            renderedPreviewBitmap?.recycle()
-            collagePreviewBitmap?.recycle()
-            decodedBase64Bitmap?.recycle()
+            primarySourceBitmap = null
+            secondarySourceBitmap = null
+            renderedPreviewBitmap = null
+            collagePreviewBitmap = null
+            decodedBase64Bitmap = null
         }
     }
 
     // Load primary & secondary preview bitmaps whenever selectedItems changes
     LaunchedEffect(selectedItems) {
         val first = selectedItems.firstOrNull()
+        val primaryChanged = first?.uri != lastPrimaryUri
+        if (primaryChanged) {
+            lastPrimaryUri = first?.uri
+            if (selectedItems.size <= 1) {
+                snapshot = StudioEditSnapshot()
+                undoStack.clear()
+                redoStack.clear()
+                historyEvents.clear()
+                allowHistoryCoalescing = false
+                showOriginalCompare = false
+                sampledSwatch = null
+                sampledPoint = null
+                renderedStrokeCount = 0
+            }
+        }
+
         val decodedFirst = first?.let { ImageToolboxEngine.decodeBitmap(context, it.uri, maxEdgePx = 1280) }
-        val oldFirst = primarySourceBitmap
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         renderedPreviewTransform = TransformState()
         primarySourceBitmap = decodedFirst
-        oldFirst?.recycle()
+        primaryLoadFailed = first != null && decodedFirst == null
 
         if (decodedFirst != null) {
-            widthInput = decodedFirst.width.toString()
-            heightInput = decodedFirst.height.toString()
-            resizeOptions = resizeOptions.copy(widthPx = decodedFirst.width, heightPx = decodedFirst.height)
+            val realW = if (first != null && first.width > 0) first.width else decodedFirst.width
+            val realH = if (first != null && first.height > 0) first.height else decodedFirst.height
+            widthInput = realW.toString()
+            heightInput = realH.toString()
+            resizeOptions = resizeOptions.copy(widthPx = realW, heightPx = realH)
             paletteSwatches = withContext(Dispatchers.Default) {
                 ImageToolboxEngine.extractDominantPalette(decodedFirst, maxColors = 8)
             }
@@ -422,19 +461,17 @@ fun ImageToolboxScreen(
 
         val second = selectedItems.getOrNull(1)
         val decodedSecond = second?.let { ImageToolboxEngine.decodeBitmap(context, it.uri, maxEdgePx = 1080) }
-        val oldSecond = secondarySourceBitmap
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         secondarySourceBitmap = decodedSecond
-        oldSecond?.recycle()
     }
 
     // Keep the workspace preview synchronized with every edit and resize option.
     // Rendering is isolated from the UI thread and cancelled when newer state arrives.
     LaunchedEffect(primarySourceBitmap, snapshot, activeTool, studioSubTab, resizeOptions) {
         val src = primarySourceBitmap
-        if (src == null) {
-            val old = renderedPreviewBitmap
+        if (src == null || src.isRecycled) {
             renderedPreviewBitmap = null
-            old?.recycle()
+            renderedStrokeCount = 0
             return@LaunchedEffect
         }
 
@@ -478,6 +515,7 @@ fun ImageToolboxScreen(
         val old = renderedPreviewBitmap
         renderedPreviewBitmap = rendered
         renderedPreviewTransform = snapshotToRender.transform
+        renderedStrokeCount = snapshotToRender.strokes.size
         if (old != null && old !== rendered && !old.isRecycled) {
             // Let Compose complete a frame with the replacement before releasing the old bitmap.
             withFrameNanos { }
@@ -487,10 +525,8 @@ fun ImageToolboxScreen(
 
     // Render live Collage/Stitch preview when active
     LaunchedEffect(activeTool, selectedItems, collageOptions) {
-        if (activeTool != ImageToolboxTool.COLLAGE_STITCH || selectedItems.isEmpty()) {
-            val old = collagePreviewBitmap
+        if (activeTool != ImageToolboxTool.COLLAGE_STITCH || selectedItems.size < 2) {
             collagePreviewBitmap = null
-            old?.recycle()
             return@LaunchedEffect
         }
         val composed = withContext(Dispatchers.IO) {
@@ -506,16 +542,23 @@ fun ImageToolboxScreen(
                 loaded.forEach { it.recycle() }
             }
         }
-        val old = collagePreviewBitmap
+        try {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            if (composed != null && !composed.isRecycled) composed.recycle()
+            throw cancelled
+        }
         collagePreviewBitmap = composed
-        if (old != null && old !== composed) old.recycle()
     }
 
-    // Sync resize mode when opening WEIGHT_RESIZE
+    // Sync resize mode when entering or leaving WEIGHT_RESIZE
     LaunchedEffect(activeTool) {
         if (activeTool == ImageToolboxTool.WEIGHT_RESIZE) {
             resizeOptions = resizeOptions.copy(mode = ResizeMode.TARGET_SIZE_KB)
+        } else if (previousTool == ImageToolboxTool.WEIGHT_RESIZE && resizeOptions.mode == ResizeMode.TARGET_SIZE_KB) {
+            resizeOptions = resizeOptions.copy(mode = ResizeMode.KEEP_SIZE)
         }
+        previousTool = activeTool
     }
 
     BackHandler(enabled = activeTool != null && request.initialTool == null) {
@@ -570,6 +613,7 @@ fun ImageToolboxScreen(
                             context = context,
                             items = selectedItems,
                             pageSizing = pdfPageSizing,
+                            marginDp = pdfMarginDp,
                             onProgress = { batchProgress = it }
                         )
                     }
@@ -588,17 +632,23 @@ fun ImageToolboxScreen(
 
                     else -> {
                         if (selectedItems.isEmpty()) error("Select at least one image")
+                        val effectiveResizeOptions = when (tool) {
+                            ImageToolboxTool.RESIZE_COMPRESS, ImageToolboxTool.WEIGHT_RESIZE -> resizeOptions
+                            else -> ResizeConvertOptions(preserveExif = resizeOptions.preserveExif)
+                        }
                         ImageToolboxEngine.runBatchEdit(
                             context = context,
                             items = selectedItems,
                             snapshot = snapshot,
-                            resizeOptions = resizeOptions,
+                            resizeOptions = effectiveResizeOptions,
                             onProgress = { batchProgress = it }
                         )
                     }
                 }
                 onShowMessage(result.summary)
                 onSaved(result, request.returnToViewerOnSave && selectedItems.size == 1 && tool != ImageToolboxTool.PDF_EXPORT)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (t: Throwable) {
                 onShowMessage(t.message ?: "Operation failed")
             } finally {
@@ -611,7 +661,8 @@ fun ImageToolboxScreen(
     val canSaveCurrentTool = when (activeTool) {
         null, ImageToolboxTool.COMPARE, ImageToolboxTool.COLOR_PALETTE -> false
         ImageToolboxTool.BASE64_UTILS -> decodedBase64Bitmap != null
-        else -> selectedItems.isNotEmpty()
+        ImageToolboxTool.COLLAGE_STITCH -> selectedItems.size >= 2
+        else -> selectedItems.isNotEmpty() && !(selectedItems.size == 1 && primaryLoadFailed)
     }
 
     Box(
@@ -690,6 +741,7 @@ fun ImageToolboxScreen(
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
+                    .imePadding()
                     .padding(top = 72.dp, bottom = 88.dp)
                     .onSizeChanged { workspaceHeightPx = it.height.toFloat().coerceAtLeast(1f) }
             ) {
@@ -719,13 +771,20 @@ fun ImageToolboxScreen(
                                         cropRect = snapshot.transform.cropRect,
                                         transform = snapshot.transform,
                                         onCropChange = { newRect ->
+                                            snapshot = snapshot.copy(
+                                                transform = snapshot.transform.copy(cropRect = newRect)
+                                            )
+                                        },
+                                        onCropChangeFinished = { newRect ->
                                             pushSnapshot(snapshot.copy(
                                                 transform = snapshot.transform.copy(cropRect = newRect)
                                             ))
                                         }
                                     )
                                 } else {
-                                    EmptyPickPlaceholder {
+                                    EmptyPickPlaceholder(
+                                        label = if (primaryLoadFailed) "Could not decode image — tap to pick another" else "Select an image from your gallery"
+                                    ) {
                                         pickerAllowMultiple = false
                                         showPickerSheet = true
                                     }
@@ -735,18 +794,25 @@ fun ImageToolboxScreen(
                             ImageToolboxTool.DRAW_MARKUP -> {
                                 val bmp = renderedPreviewBitmap ?: primarySourceBitmap
                                 if (bmp != null) {
+                                    val pendingStrokes = if (snapshot.strokes.size > renderedStrokeCount) {
+                                        snapshot.strokes.drop(renderedStrokeCount)
+                                    } else {
+                                        emptyList()
+                                    }
                                     InteractiveMarkupCanvas(
                                         bitmap = bmp,
                                         tool = markupTool,
                                         colorArgb = markupColorArgb,
                                         widthFraction = markupWidthFraction,
-                                        existingStrokes = emptyList(),
+                                        existingStrokes = pendingStrokes,
                                         onAddStroke = { stroke ->
                                             pushSnapshot(snapshot.copy(strokes = snapshot.strokes + stroke))
                                         }
                                     )
                                 } else {
-                                    EmptyPickPlaceholder {
+                                    EmptyPickPlaceholder(
+                                        label = if (primaryLoadFailed) "Could not decode image — tap to pick another" else "Select an image from your gallery"
+                                    ) {
                                         pickerAllowMultiple = false
                                         showPickerSheet = true
                                     }
@@ -827,18 +893,28 @@ fun ImageToolboxScreen(
                                                 cropRect = snapshot.transform.cropRect,
                                                 transform = snapshot.transform,
                                                 onCropChange = { newRect ->
+                                                    snapshot = snapshot.copy(
+                                                        transform = snapshot.transform.copy(cropRect = newRect)
+                                                    )
+                                                },
+                                                onCropChangeFinished = { newRect ->
                                                     pushSnapshot(snapshot.copy(
                                                         transform = snapshot.transform.copy(cropRect = newRect)
                                                     ))
                                                 }
                                             )
                                         } else if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DRAW) {
+                                            val pendingStrokes = if (snapshot.strokes.size > renderedStrokeCount) {
+                                                snapshot.strokes.drop(renderedStrokeCount)
+                                            } else {
+                                                emptyList()
+                                            }
                                             InteractiveMarkupCanvas(
                                                 bitmap = displayBmp,
                                                 tool = markupTool,
                                                 colorArgb = markupColorArgb,
                                                 widthFraction = markupWidthFraction,
-                                                existingStrokes = emptyList(),
+                                                existingStrokes = pendingStrokes,
                                                 onAddStroke = { stroke ->
                                                     pushSnapshot(snapshot.copy(strokes = snapshot.strokes + stroke))
                                                 },
@@ -909,6 +985,7 @@ fun ImageToolboxScreen(
                             .fillMaxWidth()
                             .weight(1f - previewAreaFraction),
                         onUndoEntry = ::undoHistoryEntry,
+                        onRestoreEntry = ::restoreHistoryEntry,
                         onClearHistory = ::clearEditHistory
                     )
                 } else {
@@ -1063,6 +1140,15 @@ fun ImageToolboxScreen(
                                         selected = { pdfPageSizing == it },
                                         onClick = { pdfPageSizing = it }
                                     )
+                                    if (pdfPageSizing != PdfPageSizing.FIT_IMAGE) {
+                                        ToolboxSliderRow(
+                                            label = "Page Margin",
+                                            value = pdfMarginDp.toFloat(),
+                                            valueRange = 0f..72f,
+                                            valueText = "${pdfMarginDp}dp",
+                                            onValueChange = { pdfMarginDp = it.roundToInt() }
+                                        )
+                                    }
                                 }
                             }
 
@@ -1102,9 +1188,7 @@ fun ImageToolboxScreen(
                                                         ImageToolboxEngine.decodeFromBase64(base64Text)
                                                     }
                                                     if (decoded != null) {
-                                                        val old = decodedBase64Bitmap
                                                         decodedBase64Bitmap = decoded
-                                                        old?.recycle()
                                                         onShowMessage("Decoded ${decoded.width}×${decoded.height}")
                                                     } else {
                                                         onShowMessage("Invalid Base64 image data")
@@ -1274,10 +1358,10 @@ fun ImageToolboxScreen(
                                     modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.RestartAlt,
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                                         contentDescription = "Undo",
                                         tint = if (undoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                        modifier = Modifier.size(19.dp)
+                                        modifier = Modifier.size(21.dp)
                                     )
                                 }
                                 IconButton(
@@ -1286,10 +1370,10 @@ fun ImageToolboxScreen(
                                     modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Refresh,
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                         contentDescription = "Redo",
                                         tint = if (redoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                        modifier = Modifier.size(19.dp)
+                                        modifier = Modifier.size(21.dp)
                                     )
                                 }
                                 IconButton(
@@ -1297,7 +1381,7 @@ fun ImageToolboxScreen(
                                     modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Refresh,
+                                        imageVector = Icons.Default.RestartAlt,
                                         contentDescription = "Reset edits",
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(19.dp)
@@ -1330,7 +1414,11 @@ fun ImageToolboxScreen(
                                 }
                             } else if (canSaveCurrentTool) {
                                 ToolboxPillChip(
-                                    label = if (selectedItems.size > 1 && activeTool != ImageToolboxTool.COLLAGE_STITCH && activeTool != ImageToolboxTool.PDF_EXPORT) "Run (${selectedItems.size})" else "Save",
+                                    label = when {
+                                        activeTool == ImageToolboxTool.PDF_EXPORT -> "Export PDF"
+                                        selectedItems.size > 1 && activeTool != ImageToolboxTool.COLLAGE_STITCH -> "Run (${selectedItems.size})"
+                                        else -> "Save"
+                                    },
                                     selected = true,
                                     icon = Icons.Default.Check,
                                     onClick = { triggerSaveAction() },
@@ -1481,8 +1569,9 @@ private fun BitmapPreviewCard(
                 .align(Alignment.TopStart)
                 .padding(10.dp)
         ) {
+            val swapAxes = abs(((rotationDegrees % 180f) + 180f) % 180f - 90f) < 45f
             Text(
-                text = if (abs(rotationDegrees % 180f) > 0.5f) "${bitmap.height} × ${bitmap.width}" else "${bitmap.width} × ${bitmap.height}",
+                text = if (swapAxes) "${bitmap.height} × ${bitmap.width}" else "${bitmap.width} × ${bitmap.height}",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1529,6 +1618,7 @@ private fun StudioHistoryPanel(
     activeCount: Int,
     modifier: Modifier = Modifier,
     onUndoEntry: (Int) -> Unit,
+    onRestoreEntry: (Int) -> Unit = {},
     onClearHistory: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
     bottomContentPadding: Dp = 16.dp
@@ -1732,6 +1822,15 @@ private fun StudioHistoryPanel(
                                         modifier = Modifier.height(34.dp)
                                     ) {
                                         Text("Undo", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { onRestoreEntry(index) },
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        Text("Restore", style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
                             }
@@ -1939,6 +2038,13 @@ private fun FiltersAndAdjustControls(
             onValueChange = { onChange(adjustments.copy(warmth = it)) }
         )
         ToolboxSliderRow(
+            label = "Tint",
+            value = adjustments.tint,
+            valueRange = -1f..1f,
+            valueText = "${(adjustments.tint * 100f).roundToInt()}",
+            onValueChange = { onChange(adjustments.copy(tint = it)) }
+        )
+        ToolboxSliderRow(
             label = "Vignette",
             value = adjustments.vignette,
             valueRange = 0f..1f,
@@ -1965,6 +2071,13 @@ private fun FiltersAndAdjustControls(
             valueRange = 0f..1f,
             valueText = "${(adjustments.grain * 100f).roundToInt()}%",
             onValueChange = { onChange(adjustments.copy(grain = it)) }
+        )
+        ToolboxSliderRow(
+            label = "Pixelate",
+            value = adjustments.pixelateSize.toFloat(),
+            valueRange = 0f..48f,
+            valueText = if (adjustments.pixelateSize > 0) "${adjustments.pixelateSize}px" else "Off",
+            onValueChange = { onChange(adjustments.copy(pixelateSize = it.roundToInt())) }
         )
     }
 }
@@ -2214,6 +2327,20 @@ private fun ResizeConvertControls(
                 valueText = "${options.quality}%",
                 onValueChange = { onOptionsChange(options.copy(quality = it.roundToInt())) }
             )
+        }
+
+        if (options.mode == ResizeMode.PERCENTAGE || options.mode == ResizeMode.DIMENSIONS) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Prevent upscaling", style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = options.preventUpscale,
+                    onCheckedChange = { onOptionsChange(options.copy(preventUpscale = it)) }
+                )
+            }
         }
 
         Row(

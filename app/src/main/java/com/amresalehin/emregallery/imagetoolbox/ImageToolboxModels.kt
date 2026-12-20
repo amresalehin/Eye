@@ -170,8 +170,16 @@ data class NormalizedCropRect(
             w /= h
             h = 1f
         }
-        val halfW = (w * 0.5f).coerceAtLeast(MIN_SIZE * 0.5f)
-        val halfH = (h * 0.5f).coerceAtLeast(MIN_SIZE * 0.5f)
+        if (w < MIN_SIZE) {
+            w = MIN_SIZE
+            h = (w / normalizedTarget).coerceIn(MIN_SIZE, 1f)
+        }
+        if (h < MIN_SIZE) {
+            h = MIN_SIZE
+            w = (h * normalizedTarget).coerceIn(MIN_SIZE, 1f)
+        }
+        val halfW = (w * 0.5f).coerceIn(MIN_SIZE * 0.5f, 0.5f)
+        val halfH = (h * 0.5f).coerceIn(MIN_SIZE * 0.5f, 0.5f)
         val clampedCx = cx.coerceIn(halfW, 1f - halfW)
         val clampedCy = cy.coerceIn(halfH, 1f - halfH)
         return NormalizedCropRect(
@@ -279,7 +287,9 @@ data class ResizeConvertOptions(
     val targetSizeKb: Int = 500,
     val format: OutputImageFormat = OutputImageFormat.JPEG,
     val quality: Int = 90,
-    val preserveExif: Boolean = true
+    val preserveExif: Boolean = true,
+    val preventUpscale: Boolean = false,
+    val alphaBackgroundArgb: Int = 0xFFFFFFFF.toInt()
 )
 
 enum class WatermarkAnchor(val label: String) {
@@ -389,5 +399,9 @@ data class ToolboxSaveResult(
     val savedPaths: List<String>,
     val totalOutputBytes: Long,
     val summary: String,
-    val primarySavedUri: String? = savedUris.firstOrNull()
+    val primarySavedUri: String? = savedUris.firstOrNull(),
+    val savedMimeType: String = "image/jpeg",
+    val savedWidth: Int = 0,
+    val savedHeight: Int = 0,
+    val failedCount: Int = 0
 )

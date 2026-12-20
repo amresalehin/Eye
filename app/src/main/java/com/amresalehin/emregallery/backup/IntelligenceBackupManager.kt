@@ -635,6 +635,7 @@ object IntelligenceBackupManager {
         runCatching { AiMetadataStore.resetInstanceForRestore() }
         runCatching { SemanticEmbeddingStore.resetInstanceForRestore() }
         runCatching { MediaKnowledgeStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emregallery.pkm.KnowledgeLinkStore.resetInstanceForRestore() }
         runCatching { com.amresalehin.emregallery.semantic.EmbeddingGraphCacheStore.resetInstanceForRestore() }
         runCatching { ExifMetadataCache.resetInstanceForRestore() }
         runCatching { PhotoMapLocationCache.resetInstanceForRestore() }

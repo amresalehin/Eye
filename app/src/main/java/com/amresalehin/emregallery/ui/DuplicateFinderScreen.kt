@@ -2403,7 +2403,7 @@ private fun DuplicateConfigBottomSheet(
 }
 
 @Composable
-private fun FolderPickerDialog(
+internal fun FolderPickerDialog(
     initialPath: String,
     title: String,
     onSelect: (String) -> Unit,

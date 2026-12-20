@@ -101,7 +101,12 @@ fun AlbumsScreen(
     lockedVaultCount: Int = 0,
     isVisible: Boolean = true,
     hiddenFolders: Set<String> = emptySet(),
-    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState()
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
+    onOpenMediaList: ((MediaItem, List<MediaItem>) -> Unit)? = null,
+    onOpenSearchFilter: ((com.amresalehin.emregallery.data.SearchFilterState, String) -> Unit)? = null,
+    onOpenAskEmre: (() -> Unit)? = null,
+    onOpenIndexingStatus: (() -> Unit)? = null,
+    onOpenFiles: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
@@ -319,6 +324,56 @@ fun AlbumsScreen(
         )
     }
 
+    var discoverLayoutConfig by remember(context) {
+        mutableStateOf(DiscoverLayoutPrefs.load(context))
+    }
+    var showCustomizeDiscoverDialog by remember { mutableStateOf(false) }
+    var discoverShuffleSeed by remember { mutableIntStateOf(0) }
+    var discoverStats by remember { mutableStateOf(DiscoverLibraryStats()) }
+    var recentVaultNotes by remember {
+        mutableStateOf<List<com.amresalehin.emregallery.pkm.UnifiedKnowledgeHit>>(emptyList())
+    }
+    var activeDiscoverNoteFile by remember { mutableStateOf<java.io.File?>(null) }
+
+    val discoverVisibleMedia = remember(media, hidden, inBin, archive) {
+        media.filter { item ->
+            !item.isTrashed &&
+                item.uri !in hidden &&
+                item.uri !in inBin &&
+                item.uri !in archive
+        }
+    }
+
+    val rediscoverItems = remember(discoverVisibleMedia, discoverShuffleSeed) {
+        computeRediscoverItems(discoverVisibleMedia, shuffleSeed = discoverShuffleSeed)
+    }
+
+    val knowledgeVersion by com.amresalehin.emregallery.pkm.KnowledgeLinkEvents.version.collectAsStateWithLifecycle()
+
+    LaunchedEffect(isVisible, discoverVisibleMedia.size, restoreVersion) {
+        if (!isVisible) return@LaunchedEffect
+        discoverStats = withContext(Dispatchers.IO) {
+            computeDiscoverLibraryStats(context.applicationContext, discoverVisibleMedia)
+        }
+    }
+
+    LaunchedEffect(isVisible, knowledgeVersion) {
+        if (!isVisible) return@LaunchedEffect
+        recentVaultNotes = withContext(Dispatchers.IO) {
+            runCatching {
+                com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.searchVaultAndIndexedDocs(
+                    context = context.applicationContext,
+                    query = "",
+                    limit = 8
+                )
+            }.getOrDefault(emptyList())
+        }
+    }
+
+    val openFilterInSearch: (com.amresalehin.emregallery.data.SearchFilterState, String) -> Unit = { filter, q ->
+        onOpenSearchFilter?.invoke(filter, q)
+    }
+
     val hapticFeedback = LocalHapticFeedback.current
 
     PullToRefreshBox(
@@ -351,7 +406,9 @@ fun AlbumsScreen(
             bottom = bottomContentPadding
         )
     ) {
-        // 0. The tiles - Collections (Favourites, Bin, Locked folder, Inbox) moved to top
+        discoverLayoutConfig.visibleSections.forEach { section ->
+            when (section) {
+                DiscoverSectionId.SHORTCUTS -> {
         item(key = "collections_shortcuts", contentType = "collections_shortcuts") {
             // Top primary pills: Favourites & Bin
             Row(
@@ -485,7 +542,33 @@ fun AlbumsScreen(
             }
         }
 
-        // 1. People card: single row, very large clickable faces, header matching other cards, and 'See all >'
+                }
+                DiscoverSectionId.MEMORIES_SERENDIPITY -> {
+                    if (rediscoverItems.isNotEmpty()) {
+                        item(key = "discover_rediscover", contentType = "discover_rediscover") {
+                            DiscoverRediscoverSection(
+                                items = rediscoverItems,
+                                onShuffle = { discoverShuffleSeed++ },
+                                onOpenMedia = { tapped, list ->
+                                    if (onOpenMediaList != null) {
+                                        onOpenMediaList(tapped, list)
+                                    } else {
+                                        onOpen(tapped)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+                DiscoverSectionId.MEDIA_TYPES -> {
+                    item(key = "discover_media_types", contentType = "discover_media_types") {
+                        DiscoverMediaTypesSection(
+                            stats = discoverStats,
+                            onOpenSearchFilter = openFilterInSearch
+                        )
+                    }
+                }
+                DiscoverSectionId.PEOPLE -> {
         item(key = "collections_people", contentType = "collections_people") {
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -655,7 +738,61 @@ fun AlbumsScreen(
             }
         }
 
-        // 2. Albums Section (full-width section with header, count, 'See all >' pill, and carousel)
+                }
+                DiscoverSectionId.VAULT_NOTES -> {
+                    item(key = "discover_vault_notes", contentType = "discover_vault_notes") {
+                        DiscoverVaultNotesSection(
+                            recentNotes = recentVaultNotes,
+                            onOpenNoteHit = { hit ->
+                                val localPath = com.amresalehin.emregallery.pkm.KnowledgeUri.extractLocalPath(hit.uri)
+                                val file = localPath?.let { java.io.File(it) }
+                                if (file != null && file.exists() && file.isFile) {
+                                    activeDiscoverNoteFile = file
+                                } else {
+                                    onOpenAskEmre?.invoke()
+                                }
+                            },
+                            onCreateDailyNote = {
+                                pinScope.launch {
+                                    val dailyFile = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            com.amresalehin.emregallery.pkm.KnowledgeVaultManager.appendToDailyNote(
+                                                context = context.applicationContext,
+                                                entryText = ""
+                                            )
+                                        }.getOrNull()
+                                    }
+                                    if (dailyFile != null) {
+                                        activeDiscoverNoteFile = dailyFile
+                                        com.amresalehin.emregallery.pkm.KnowledgeLinkEvents.notifyChanged()
+                                    } else {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Could not open Daily Note",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                            onOpenAskEmre = { onOpenAskEmre?.invoke() }
+                        )
+                    }
+                }
+                DiscoverSectionId.COLORS -> {
+                    item(key = "discover_colors", contentType = "discover_colors") {
+                        DiscoverColorsSection(
+                            onSelectColor = { colorFilter ->
+                                openFilterInSearch(
+                                    com.amresalehin.emregallery.data.SearchFilterState(
+                                        selectedColor = colorFilter.key
+                                    ),
+                                    ""
+                                )
+                            }
+                        )
+                    }
+                }
+                DiscoverSectionId.ALBUMS -> {
         item(key = "collections_albums", contentType = "collections_albums") {
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -795,7 +932,8 @@ fun AlbumsScreen(
             }
         }
 
-        // 3. Folders Section (full-width section with header, count, 'See all >' pill, and carousel)
+                }
+                DiscoverSectionId.FOLDERS -> {
         item(key = "collections_folders", contentType = "collections_folders") {
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -905,7 +1043,33 @@ fun AlbumsScreen(
             }
         }
 
-        // 3. Maps Card (strictly black-grey-white)
+                }
+                DiscoverSectionId.LIBRARY_HEALTH -> {
+                    item(key = "discover_library_health", contentType = "discover_library_health") {
+                        DiscoverLibraryHealthSection(
+                            stats = discoverStats,
+                            onOpenUnanalyzed = {
+                                openFilterInSearch(
+                                    com.amresalehin.emregallery.data.SearchFilterState(
+                                        aiFilter = com.amresalehin.emregallery.data.AiFilter.NOT_ANALYZED
+                                    ),
+                                    ""
+                                )
+                            },
+                            onOpenNoLocation = {
+                                openFilterInSearch(
+                                    com.amresalehin.emregallery.data.SearchFilterState(
+                                        gpsFilter = com.amresalehin.emregallery.data.GpsFilter.NO_GPS
+                                    ),
+                                    ""
+                                )
+                            },
+                            onOpenIndexingStatus = { onOpenIndexingStatus?.invoke() },
+                            onOpenFiles = { onOpenFiles?.invoke() }
+                        )
+                    }
+                }
+                DiscoverSectionId.MAP -> {
         item(key = "collections_map", contentType = "collections_map") {
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -985,7 +1149,41 @@ fun AlbumsScreen(
                 }
             }
         }
+
+                }
+            }
+        }
+
+        item(key = "discover_customize_footer", contentType = "discover_customize_footer") {
+            CustomizeDiscoverFooterButton(
+                onClick = { showCustomizeDiscoverDialog = true }
+            )
+        }
     }
+    }
+
+    if (showCustomizeDiscoverDialog) {
+        CustomizeDiscoverDialog(
+            config = discoverLayoutConfig,
+            onUpdate = { updated ->
+                discoverLayoutConfig = updated
+                DiscoverLayoutPrefs.save(context, updated)
+            },
+            onReset = {
+                discoverLayoutConfig = DiscoverLayoutPrefs.reset(context)
+            },
+            onDismiss = { showCustomizeDiscoverDialog = false }
+        )
+    }
+
+    activeDiscoverNoteFile?.let { noteFile ->
+        InAppMarkdownNoteDialog(
+            file = noteFile,
+            onDismiss = { activeDiscoverNoteFile = null },
+            onSaved = {
+                com.amresalehin.emregallery.pkm.KnowledgeLinkEvents.notifyChanged()
+            }
+        )
     }
 }
 

@@ -38,6 +38,7 @@ object MediaKnowledgeDocumentBuilder {
         ocrText: String? = null,
         aiAnalysis: AiMediaAnalysis? = null,
         exif: ExifMetadataCache.CachedExif? = null,
+        userNote: String? = null,
         chunkWordLimit: Int = CHUNK_WORD_LIMIT,
         chunkWordOverlap: Int = CHUNK_WORD_OVERLAP
     ): MediaKnowledgeDocument {
@@ -125,6 +126,11 @@ object MediaKnowledgeDocumentBuilder {
             if (exif != null && exif.cameraDisplayName.isNotBlank()) {
                 append(". Camera: ").append(exif.cameraDisplayName)
             }
+
+            val cleanNote = userNote?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+            if (cleanNote.isNotBlank()) {
+                append(". Note: ").append(cleanNote)
+            }
         }.trim()
 
         val cleanOcr = ocrText?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
@@ -141,9 +147,66 @@ object MediaKnowledgeDocumentBuilder {
             chunkWordOverlap = chunkWordOverlap
         )
 
-        val hash = sha256Hex("v3|$fullText")
+        val hashVersion = if (userNote.isNullOrBlank()) "v3" else "v4"
+        val hash = sha256Hex("$hashVersion|$fullText")
         return MediaKnowledgeDocument(
             mediaUri = item.uri,
+            fullText = fullText,
+            chunks = chunks,
+            contentHash = hash
+        )
+    }
+
+    /**
+     * Synthesizes a chunked semantic knowledge document for a local Markdown note,
+     * PDF, Office document, or web clip using a canonical `file://` or `note://` URI.
+     */
+    fun buildForFile(
+        canonicalUri: String,
+        fileName: String,
+        folderPath: String = "",
+        extractedText: String = "",
+        sidecarDescription: String? = null,
+        tags: Collection<String> = emptyList(),
+        lastModifiedMillis: Long = 0L,
+        chunkWordLimit: Int = CHUNK_WORD_LIMIT,
+        chunkWordOverlap: Int = CHUNK_WORD_OVERLAP,
+        maxChunks: Int = 32
+    ): MediaKnowledgeDocument {
+        val cleanTags = tags.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val header = buildString {
+            val isNote = canonicalUri.startsWith("note://", ignoreCase = true) ||
+                fileName.endsWith(".md", ignoreCase = true) ||
+                fileName.endsWith(".markdown", ignoreCase = true)
+            append(if (isNote) "Note: " else "Document: ").append(fileName)
+            if (folderPath.isNotBlank()) {
+                append(". Folder: ").append(folderPath.trim())
+            }
+            if (lastModifiedMillis > 0L) {
+                val dateFmt = SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.US).format(Date(lastModifiedMillis))
+                append(". Modified on ").append(dateFmt)
+            }
+            if (cleanTags.isNotEmpty()) {
+                append(". Tags: ").append(cleanTags.joinToString(", "))
+            }
+            val cleanDesc = sidecarDescription?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+            if (cleanDesc.isNotBlank()) {
+                append(". Description: ").append(cleanDesc)
+            }
+        }.trim()
+
+        val cleanBody = extractedText.replace(Regex("\\s+"), " ").trim()
+        val fullText = if (cleanBody.isNotBlank()) "$header\nContent: $cleanBody" else header
+        val chunks = chunkDocument(
+            header = header,
+            ocrText = cleanBody,
+            chunkWordLimit = chunkWordLimit,
+            chunkWordOverlap = chunkWordOverlap
+        ).take(maxChunks.coerceAtLeast(1))
+
+        val hash = sha256Hex("file-v1|$fullText")
+        return MediaKnowledgeDocument(
+            mediaUri = canonicalUri,
             fullText = fullText,
             chunks = chunks,
             contentHash = hash

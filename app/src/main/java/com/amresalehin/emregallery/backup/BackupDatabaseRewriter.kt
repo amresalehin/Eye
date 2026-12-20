@@ -47,6 +47,10 @@ internal object BackupDatabaseRewriter {
             UriColumnSpec("media_knowledge_docs", "media_uri", isPrimaryKeyColumn = true),
             UriColumnSpec("media_knowledge_chunks", "media_uri", isPrimaryKeyColumn = true)
         ),
+        "emre_knowledge_links.db" to listOf(
+            UriColumnSpec("knowledge_links", "source_uri", isPrimaryKeyColumn = true),
+            UriColumnSpec("knowledge_links", "target_uri", isPrimaryKeyColumn = true)
+        ),
         "exif_metadata_cache.db" to listOf(
             UriColumnSpec("exif_metadata", "media_uri", isPrimaryKeyColumn = true)
         ),

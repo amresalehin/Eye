@@ -234,7 +234,7 @@ fun DownloaderSearchMainPage(
     onOpenActivity: () -> Unit = {},
     onOpenMedia: ((DownloadActivityItem) -> Unit)? = null,
     onOpenSearchHistory: () -> Unit = {},
-    onOpenMenu: () -> Unit = {},
+    onBack: () -> Unit = {},
     activeDownloadsCount: Int = 0,
     savedStacksCount: Int = 0,
     modifier: Modifier = Modifier
@@ -302,14 +302,14 @@ fun DownloaderSearchMainPage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = onOpenMenu,
+                    onClick = onBack,
                     modifier = Modifier
                         .size(40.dp)
-                        .testTag("downloader_main_menu_btn")
+                        .testTag("downloader_main_back_btn")
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Menu,
-                        contentDescription = "Open navigation menu",
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }

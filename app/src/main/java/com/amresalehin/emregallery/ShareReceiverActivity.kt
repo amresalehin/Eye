@@ -73,6 +73,33 @@ class ShareReceiverActivity : ComponentActivity() {
 
         val extracted = extractUrlFromIntent(intent)
         if (extracted == null) {
+            val sharedPlainText = intent?.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            if (!sharedPlainText.isNullOrBlank()) {
+                val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                lifecycleScope.launch {
+                    val clipFile = withContext(Dispatchers.IO) {
+                        val file = com.amresalehin.emregallery.pkm.KnowledgeVaultManager.clipWebContentToVault(
+                            context = applicationContext,
+                            url = null,
+                            title = subject,
+                            rawContent = sharedPlainText,
+                            isHtml = false,
+                            tags = listOf("quick-note")
+                        )
+                        runCatching {
+                            com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.indexSingleFile(
+                                context = applicationContext,
+                                file = file,
+                                isVaultRoot = true
+                            )
+                        }
+                        file
+                    }
+                    Toast.makeText(applicationContext, "Saved to Vault: ${clipFile.name}", Toast.LENGTH_SHORT).show()
+                    finish()
+                }
+                return
+            }
             Toast.makeText(this, "No valid link or media found in shared content", Toast.LENGTH_SHORT).show()
             finish()
             return
@@ -339,15 +366,20 @@ private fun ShareReceiverScreen(
                 .testTag("share_receiver_bottom_sheet")
         ) {
             androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
-                // Drag handle pill at top of translucent bottom sheet
+                // Unified top bar: centered drag handle + monochrome "Clip to Vault" pill
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = androidx.compose.ui.unit.Dp(10f), bottom = androidx.compose.ui.unit.Dp(2f)),
-                    contentAlignment = androidx.compose.ui.Alignment.Center
+                        .padding(
+                            start = androidx.compose.ui.unit.Dp(16f),
+                            end = androidx.compose.ui.unit.Dp(16f),
+                            top = androidx.compose.ui.unit.Dp(10f),
+                            bottom = androidx.compose.ui.unit.Dp(4f)
+                        )
                 ) {
                     Box(
                         modifier = Modifier
+                            .align(androidx.compose.ui.Alignment.Center)
                             .width(androidx.compose.ui.unit.Dp(38f))
                             .height(androidx.compose.ui.unit.Dp(4f))
                             .background(
@@ -355,6 +387,50 @@ private fun ShareReceiverScreen(
                                 androidx.compose.foundation.shape.CircleShape
                             )
                     )
+                    androidx.compose.material3.Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.inverseSurface,
+                        modifier = Modifier
+                            .align(androidx.compose.ui.Alignment.CenterEnd)
+                            .clickable {
+                                scope.launch {
+                                    val clipFile = withContext(Dispatchers.IO) {
+                                        val file = com.amresalehin.emregallery.pkm.KnowledgeVaultManager.clipWebContentToVault(
+                                            context = context.applicationContext,
+                                            url = url,
+                                            title = null,
+                                            rawContent = url,
+                                            isHtml = false,
+                                            tags = listOf("web-clip")
+                                        )
+                                        runCatching {
+                                            com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.indexSingleFile(
+                                                context = context.applicationContext,
+                                                file = file,
+                                                isVaultRoot = true
+                                            )
+                                        }
+                                        file
+                                    }
+                                    Toast.makeText(
+                                        context,
+                                        "Clipped to Vault: ${clipFile.name}",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    onDismiss()
+                                }
+                            }
+                    ) {
+                        androidx.compose.material3.Text(
+                            text = "Clip to Vault",
+                            style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.inverseOnSurface,
+                            modifier = Modifier.padding(
+                                horizontal = androidx.compose.ui.unit.Dp(12f),
+                                vertical = androidx.compose.ui.unit.Dp(6f)
+                            )
+                        )
+                    }
                 }
 
                 DownloaderResultsPage(

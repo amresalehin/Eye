@@ -41,6 +41,8 @@ import java.text.NumberFormat
 import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Settings
 
 @Composable
 private fun VisionIcon(
@@ -654,6 +656,7 @@ fun AiIndexingCard(
                             add(
                                 IndexingCardAction(
                                     label = "Stop",
+                                    leadingIcon = Icons.Default.Stop,
                                     isDestructive = true,
                                     onClick = onStopAi,
                                     testTag = "ai_action_stop"
@@ -663,6 +666,7 @@ fun AiIndexingCard(
                         add(
                             IndexingCardAction(
                                 label = "Re-analyze",
+                                leadingIcon = Icons.Outlined.Refresh,
                                 enabled = aiState.hasApiKey && aiTotalPhotos > 0,
                                 onClick = onReindexAi,
                                 testTag = "ai_action_reindex"
@@ -672,6 +676,7 @@ fun AiIndexingCard(
                             add(
                                 IndexingCardAction(
                                     label = "Retry (${aiState.failedCount})",
+                                    leadingIcon = Icons.Outlined.Refresh,
                                     enabled = !aiState.isRunning,
                                     onClick = onRetryFailedAi,
                                     testTag = "ai_action_retry_failed"
@@ -681,6 +686,7 @@ fun AiIndexingCard(
                         add(
                             IndexingCardAction(
                                 label = "Clear Cache",
+                                leadingIcon = Icons.Outlined.DeleteOutline,
                                 enabled = !aiState.isRunning,
                                 isDestructive = true,
                                 onClick = onClearCache,
@@ -691,6 +697,7 @@ fun AiIndexingCard(
                             add(
                                 IndexingCardAction(
                                     label = "Settings",
+                                    leadingIcon = Icons.Outlined.Settings,
                                     onClick = onOpenAiSettings,
                                     testTag = "ai_action_settings"
                                 )

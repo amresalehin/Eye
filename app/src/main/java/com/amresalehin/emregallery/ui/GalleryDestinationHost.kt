@@ -651,6 +651,7 @@ fun GalleryDestinationHost(
         Destination.SEARCH_SETTINGS,
         Destination.ABOUT,
         Destination.MEDIA_INBOX,
+        Destination.ASK_EMRE,
         Destination.SEARCH -> GalleryUtilityDestinationHost(
             baseDestination = baseDestination,
             navState = navState,
@@ -738,7 +739,12 @@ private fun PersistentAlbumsHost(
             listState = scrollStates.albumsListState,
             onCreateAlbumClick = { parentPreset -> modalState.openCreateAlbum(parentPreset) },
             onDeleteAlbum = { id -> viewModel.deleteCustomAlbum(id) },
-            onRenameAlbum = { id, newName -> viewModel.renameCustomAlbum(id, newName) }
+            onRenameAlbum = { id, newName -> viewModel.renameCustomAlbum(id, newName) },
+            onOpenMediaList = { item, list -> onOpenInViewer(item, list) },
+            onOpenSearchFilter = { filter, q -> viewModel.navigation.openSearchWithFilter(filter, q) },
+            onOpenAskEmre = { viewModel.navigation.selectBottomNavDestination(Destination.ASK_EMRE) },
+            onOpenIndexingStatus = { viewModel.navigation.navigateTo(Destination.INDEXING_STATUS, rememberPrevious = true) },
+            onOpenFiles = { viewModel.navigation.selectBottomNavDestination(Destination.FILES) }
         )
     }
 }

@@ -25,6 +25,7 @@ object MediaNoteEvents {
 class MediaNoteStore private constructor(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
 
+    private val appContext = context.applicationContext
     private val cache = LruCache<String, String>(512)
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -82,6 +83,11 @@ class MediaNoteStore private constructor(context: Context) :
                 db.insertWithOnConflict("media_notes", null, values, SQLiteDatabase.CONFLICT_REPLACE)
                 cache.put(mediaUri, trimmed)
             }
+        }
+        runCatching {
+            com.amresalehin.emregallery.pkm.KnowledgeLinkStore
+                .getInstance(appContext)
+                .syncLinksFromText(mediaUri, trimmed)
         }
         MediaNoteEvents.notifyChanged()
     }

@@ -305,7 +305,8 @@ class GalleryNavigationController {
                 )
             }
             lockedClearedState.destination == Destination.MEDIA_INBOX ||
-                lockedClearedState.destination == Destination.FILES -> {
+                lockedClearedState.destination == Destination.FILES ||
+                lockedClearedState.destination == Destination.ASK_EMRE -> {
                 _state.value = lockedClearedState.copy(
                     destination = Destination.HOME,
                     mapFocusItem = null,
@@ -463,6 +464,19 @@ class GalleryNavigationController {
                 searchQuery = "",
                 searchStage = SearchStage.DISCOVERY,
                 pendingSearchFilter = SearchFilterState(selectedTag = tag)
+            )
+        }
+        navigateTo(Destination.SEARCH, rememberPrevious = true, newSelectedMedia = null)
+    }
+
+    fun openSearchWithFilter(filter: SearchFilterState, query: String = "") {
+        val clean = query.trim()
+        _state.update {
+            it.copy(
+                returnToViewerOnSearchFilterBack = true,
+                searchQuery = clean,
+                searchStage = if (clean.isNotEmpty()) SearchStage.RESULTS else SearchStage.DISCOVERY,
+                pendingSearchFilter = if (filter.isDefault) null else filter
             )
         }
         navigateTo(Destination.SEARCH, rememberPrevious = true, newSelectedMedia = null)

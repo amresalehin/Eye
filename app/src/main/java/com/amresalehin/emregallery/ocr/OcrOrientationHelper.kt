@@ -489,6 +489,184 @@ object OcrOrientationHelper {
         )
     }
 
+    /**
+     * Pixel-space crop rectangle for adaptive multi-scale / tiled OCR passes.
+     */
+    data class TileRect(
+        val left: Int,
+        val top: Int,
+        val width: Int,
+        val height: Int
+    )
+
+    /**
+     * Computes overlapping tiles for high-resolution images or extreme-aspect-ratio screenshots
+     * so fine-print text is not crushed below detector/recognizer resolution limits.
+     * Returns an empty list when the image is small enough for a single crisp pass.
+     */
+    fun computeAdaptiveTiles(
+        width: Int,
+        height: Int,
+        minTriggerSide: Int = 1280,
+        maxTileSide: Int = 1024,
+        overlapRatio: Float = 0.16f,
+        maxTiles: Int = 6
+    ): List<TileRect> {
+        if (width < 32 || height < 32) return emptyList()
+        val longSide = max(width, height)
+        val shortSide = max(1, min(width, height))
+        val extremeAspect = longSide.toFloat() / shortSide.toFloat() >= 2.2f
+        if (longSide < minTriggerSide && !extremeAspect) return emptyList()
+
+        val targetTile = if (extremeAspect) {
+            min(shortSide, maxTileSide).coerceAtLeast(256)
+        } else {
+            maxTileSide.coerceAtLeast(256)
+        }
+        val overlap = (targetTile * overlapRatio.coerceIn(0.05f, 0.35f)).roundToInt()
+        val step = (targetTile - overlap).coerceAtLeast(targetTile / 2)
+
+        fun axisStarts(total: Int, tileSize: Int): List<Int> {
+            if (total <= tileSize) return listOf(0)
+            val starts = ArrayList<Int>()
+            var pos = 0
+            while (pos + tileSize < total) {
+                starts.add(pos)
+                pos += step
+            }
+            starts.add(max(0, total - tileSize))
+            return starts.distinct()
+        }
+
+        val xs = axisStarts(width, if (extremeAspect && height > width) width else targetTile)
+        val ys = axisStarts(height, if (extremeAspect && width > height) height else targetTile)
+
+        val tileW = if (extremeAspect && height > width) width else min(width, targetTile)
+        val tileH = if (extremeAspect && width > height) height else min(height, targetTile)
+
+        val tiles = ArrayList<TileRect>(xs.size * ys.size)
+        for (y in ys) {
+            for (x in xs) {
+                tiles.add(
+                    TileRect(
+                        left = x,
+                        top = y,
+                        width = min(tileW, width - x),
+                        height = min(tileH, height - y)
+                    )
+                )
+            }
+        }
+        // Cap tile count evenly across the image to protect memory/CPU budgets on mobile devices.
+        if (tiles.size <= maxTiles) return tiles
+        return (0 until maxTiles).map { i ->
+            val idx = ((i.toFloat() / (maxTiles - 1).coerceAtLeast(1)) * (tiles.size - 1)).roundToInt()
+            tiles[idx.coerceIn(0, tiles.lastIndex)]
+        }.distinct()
+    }
+
+    /**
+     * Maps a normalized polygon detected inside [tile] back into full-image [0f, 1f] coordinates.
+     */
+    fun mapTilePolygonToFull(
+        polygon: List<OcrPoint>,
+        tile: TileRect,
+        fullWidth: Int,
+        fullHeight: Int
+    ): List<OcrPoint> {
+        val fw = fullWidth.coerceAtLeast(1).toFloat()
+        val fh = fullHeight.coerceAtLeast(1).toFloat()
+        return polygon.map { pt ->
+            val x = (tile.left + pt.x.coerceIn(0f, 1f) * tile.width) / fw
+            val y = (tile.top + pt.y.coerceIn(0f, 1f) * tile.height) / fh
+            OcrPoint(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
+        }
+    }
+
+    /**
+     * Deduplicates polygons from overlapping full-image + tiled detection passes via axis-aligned IoU.
+     * Keeps the larger/earlier polygon when heavily overlapping to avoid splitting whole headlines.
+     */
+    fun deduplicatePolygons(
+        polygons: List<List<OcrPoint>>,
+        iouThreshold: Float = 0.45f
+    ): List<List<OcrPoint>> {
+        if (polygons.size <= 1) return polygons
+        val kept = ArrayList<List<OcrPoint>>(polygons.size)
+        for (candidate in polygons) {
+            if (candidate.size < 3) continue
+            val cMinX = candidate.minOf { it.x }
+            val cMaxX = candidate.maxOf { it.x }
+            val cMinY = candidate.minOf { it.y }
+            val cMaxY = candidate.maxOf { it.y }
+            val cArea = max(0f, cMaxX - cMinX) * max(0f, cMaxY - cMinY)
+            if (cArea <= 1e-6f) continue
+
+            var duplicate = false
+            for (existing in kept) {
+                val eMinX = existing.minOf { it.x }
+                val eMaxX = existing.maxOf { it.x }
+                val eMinY = existing.minOf { it.y }
+                val eMaxY = existing.maxOf { it.y }
+                val interW = max(0f, min(cMaxX, eMaxX) - max(cMinX, eMinX))
+                val interH = max(0f, min(cMaxY, eMaxY) - max(cMinY, eMinY))
+                val inter = interW * interH
+                if (inter <= 0f) continue
+                val eArea = max(0f, eMaxX - eMinX) * max(0f, eMaxY - eMinY)
+                val iou = inter / max(1e-6f, cArea + eArea - inter)
+                val minContainment = inter / max(1e-6f, min(cArea, eArea))
+                if (iou >= iouThreshold || minContainment >= 0.80f) {
+                    duplicate = true
+                    break
+                }
+            }
+            if (!duplicate) kept.add(candidate)
+        }
+        return kept
+    }
+
+    /**
+     * Deduplicates recognized [OcrTextBox] entries produced across overlapping tiles,
+     * preferring higher confidence and longer non-empty text.
+     */
+    fun deduplicateTileBoxes(
+        boxes: List<OcrTextBox>,
+        iouThreshold: Float = 0.45f
+    ): List<OcrTextBox> {
+        if (boxes.size <= 1) return boxes
+        val sorted = boxes.sortedByDescending { it.confidence * min(it.text.trim().length, 40).coerceAtLeast(1) }
+        val kept = ArrayList<OcrTextBox>(sorted.size)
+        for (candidate in sorted) {
+            if (!candidate.isValid) continue
+            val cMinX = candidate.points.minOf { it.x }
+            val cMaxX = candidate.points.maxOf { it.x }
+            val cMinY = candidate.points.minOf { it.y }
+            val cMaxY = candidate.points.maxOf { it.y }
+            val cArea = max(0f, cMaxX - cMinX) * max(0f, cMaxY - cMinY)
+            if (cArea <= 1e-6f) continue
+
+            var duplicate = false
+            for (existing in kept) {
+                val eMinX = existing.points.minOf { it.x }
+                val eMaxX = existing.points.maxOf { it.x }
+                val eMinY = existing.points.minOf { it.y }
+                val eMaxY = existing.points.maxOf { it.y }
+                val interW = max(0f, min(cMaxX, eMaxX) - max(cMinX, eMinX))
+                val interH = max(0f, min(cMaxY, eMaxY) - max(cMinY, eMinY))
+                val inter = interW * interH
+                if (inter <= 0f) continue
+                val eArea = max(0f, eMaxX - eMinX) * max(0f, eMaxY - eMinY)
+                val iou = inter / max(1e-6f, cArea + eArea - inter)
+                if (iou >= iouThreshold) {
+                    duplicate = true
+                    break
+                }
+            }
+            if (!duplicate) kept.add(candidate)
+        }
+        return OcrMultilingualMerger.sortBoxesReadingOrder(kept)
+    }
+
     private fun normalizedVariance(values: FloatArray): Float {
         if (values.isEmpty()) return 0f
         var sum = 0.0

@@ -508,7 +508,17 @@ object TesseractOcr {
         } else {
             null
         }
-        val workingBitmap = ownedCopy ?: bitmap
+        val rawWorking = ownedCopy ?: bitmap
+        // Upscale small low-res images so fine-print characters meet Tesseract's optimal cap height.
+        val longestRaw = maxOf(rawWorking.width, rawWorking.height)
+        val upscaledCopy = if (longestRaw in 64..899) {
+            runCatching {
+                Bitmap.createScaledBitmap(rawWorking, rawWorking.width * 2, rawWorking.height * 2, true)
+            }.getOrNull()
+        } else {
+            null
+        }
+        val workingBitmap = upscaledCopy ?: rawWorking
         return try {
             val baseResults = runSingleOrientationPass(
                 context = context,
@@ -557,6 +567,7 @@ object TesseractOcr {
                 bestResults
             }
         } finally {
+            if (upscaledCopy != null && upscaledCopy !== rawWorking && !upscaledCopy.isRecycled) upscaledCopy.recycle()
             ownedCopy?.recycle()
         }
     }
@@ -877,7 +888,7 @@ object TesseractOcr {
     }
 
     private fun decodeBitmap(context: Context, uri: Uri): Bitmap {
-        val decoded = com.amresalehin.emregallery.face.FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 2200)
+        val decoded = com.amresalehin.emregallery.face.FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 2200, exactScale = true)
             ?: error("Could not decode image at URI: $uri. Check the file permissions and format.")
         val orientedBitmap = decoded.bitmap
 

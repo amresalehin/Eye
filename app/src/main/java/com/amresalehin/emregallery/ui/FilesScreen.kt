@@ -32,23 +32,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.Unarchive
-import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -90,6 +77,20 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material.icons.outlined.Warning
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -410,6 +411,16 @@ fun FilesScreen(
 
     // Dedicated full-screen power tool destination
     var activeToolScreen by remember { mutableStateOf<FileExplorerToolScreen?>(null) }
+    var showNewVaultNoteDialog by remember { mutableStateOf(false) }
+    var sidecarTarget by remember { mutableStateOf<FileEntry?>(null) }
+    var vaultNoteCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isVisible) {
+        if (isVisible) {
+            vaultNoteCount = withContext(Dispatchers.IO) {
+                com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.countVaultNotes(context)
+            }
+        }
+    }
     var treeInitialRoot by remember { mutableStateOf<String?>(null) }
     var convertInitialPaths by remember { mutableStateOf<List<String>>(emptyList()) }
 
@@ -1171,13 +1182,64 @@ fun FilesScreen(
             if (!isOnLanding && !isSearchActive && activeCategory == null && !isCurrentSaf) {
                 PathBreadcrumbBar(
                     rootPath = activeVolumeRoot,
-                    rootLabel = storageVolumes.firstOrNull { it.rootPath == activeVolumeRoot }?.name ?: "Internal",
+                    rootLabel = if (activeVolumeRoot == "/") "/" else storageVolumes.firstOrNull { it.rootPath == activeVolumeRoot }?.name ?: "Internal",
                     currentPath = currentPath,
                     onSelectPath = { target ->
                         closeSearch()
                         navigateToPath(target, activeVolumeRoot)
                     }
                 )
+
+                var folderSidecar by remember(currentPath, refreshNonce) {
+                    mutableStateOf<com.amresalehin.emregallery.pkm.FileSidecarMeta?>(null)
+                }
+                LaunchedEffect(currentPath, refreshNonce) {
+                    folderSidecar = withContext(Dispatchers.IO) {
+                        val dir = File(currentPath)
+                        if (dir.exists() && dir.isDirectory) {
+                            com.amresalehin.emregallery.pkm.TagSpacesSidecarCodec.readFileSidecar(dir)
+                        } else null
+                    }
+                }
+                val activeFolderMeta = folderSidecar
+                if (activeFolderMeta != null && (activeFolderMeta.description.isNotBlank() || activeFolderMeta.tags.isNotEmpty())) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                sidecarTarget = FileExplorerEngine.toFileEntry(File(currentPath))
+                            }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (activeFolderMeta.tags.isNotEmpty()) {
+                                Text(
+                                    text = activeFolderMeta.tags.joinToString("  ") { "#${it.title}" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (activeFolderMeta.description.isNotBlank()) {
+                                Text(
+                                    text = activeFolderMeta.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Persistent clipboard paste banner (routed through background FileTransferManager with conflict resolution)
@@ -1384,6 +1446,24 @@ fun FilesScreen(
                             triggerRefresh(res.affectedPaths)
                         },
                         onDelete = { deleteTargets = listOf(entry) },
+                        onToggleKnowledgeIndex = {
+                            scope.launch {
+                                val added = withContext(Dispatchers.IO) {
+                                    val appCtx = context.applicationContext
+                                    if (com.amresalehin.emregallery.pkm.KnowledgeVaultManager.isFolderIndexed(appCtx, entry.path)) {
+                                        com.amresalehin.emregallery.pkm.KnowledgeVaultManager.removeIndexedFolder(appCtx, entry.path)
+                                        false
+                                    } else {
+                                        com.amresalehin.emregallery.pkm.KnowledgeVaultManager.addIndexedFolder(appCtx, entry.path)
+                                    }
+                                }
+                                onShowMessage(
+                                    if (added) "Added \"${entry.name}\" to Knowledge Index"
+                                    else "Removed \"${entry.name}\" from Knowledge Index"
+                                )
+                            }
+                        },
+                        onTagsAndNote = { sidecarTarget = entry },
                         onProperties = { propertiesTarget = entry },
                         onBookmarkToggled = { added ->
                             scope.launch {
@@ -1460,6 +1540,32 @@ fun FilesScreen(
                                     },
                                     onOpenRclone = {
                                         activeToolScreen = FileExplorerToolScreen.RCLONE
+                                    },
+                                    vaultNoteCount = vaultNoteCount,
+                                    onOpenVault = {
+                                        val vaultRoot = com.amresalehin.emregallery.pkm.KnowledgeVaultManager.resolveVaultRoot(context)
+                                        val matchingVolume = storageVolumes.firstOrNull {
+                                            !SafStorageBridge.isSafPath(it.rootPath) &&
+                                                FileExplorerHardening.isWithinRoot(vaultRoot.absolutePath, it.rootPath)
+                                        }
+                                        navigateToPath(
+                                            targetPath = vaultRoot.absolutePath,
+                                            newVolumeRoot = matchingVolume?.rootPath ?: "/"
+                                        )
+                                    },
+                                    onOpenDailyNote = {
+                                        scope.launch {
+                                            val dailyFile = withContext(Dispatchers.IO) {
+                                                com.amresalehin.emregallery.pkm.KnowledgeVaultManager.ensureDailyNoteFile(context)
+                                            }
+                                            val dailyEntry = withContext(Dispatchers.IO) {
+                                                FileExplorerEngine.toFileEntry(dailyFile)
+                                            }
+                                            vaultNoteCount = withContext(Dispatchers.IO) {
+                                                com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.countVaultNotes(context)
+                                            }
+                                            onOpenFileInViewer(dailyEntry, FileViewerMode.TEXT)
+                                        }
                                     }
                                 )
                             }
@@ -1651,6 +1757,16 @@ fun FilesScreen(
                             createDialogIsFolder = false
                         }
                     )
+                    if (!isCurrentSaf) {
+                        DropdownMenuItem(
+                            text = { Text("New Vault Note") },
+                            leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                            onClick = {
+                                showNewMenu = false
+                                showNewVaultNoteDialog = true
+                            }
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("New folder tab") },
                         leadingIcon = { Icon(Icons.Default.Layers, contentDescription = null) },
@@ -1982,6 +2098,81 @@ fun FilesScreen(
         )
     }
 
+    sidecarTarget?.let { entry ->
+        FileSidecarEditorDialog(
+            file = File(entry.path),
+            onDismiss = { sidecarTarget = null },
+            onSavedPaths = { paths -> triggerRefresh(paths) }
+        )
+    }
+
+    if (showNewVaultNoteDialog) {
+        val vaultRoot = remember(context) {
+            com.amresalehin.emregallery.pkm.KnowledgeVaultManager.resolveVaultRoot(context)
+        }
+        val targetVaultDir = remember(currentPath, vaultRoot) {
+            val cur = File(currentPath)
+            if (cur.absolutePath.startsWith(vaultRoot.absolutePath)) cur else null
+        }
+        var noteTitle by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewVaultNoteDialog = false },
+            title = { Text("New Vault Note") },
+            text = {
+                OutlinedTextField(
+                    value = noteTitle,
+                    onValueChange = { noteTitle = it },
+                    placeholder = { Text("Note title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val cleanTitle = noteTitle.trim().ifBlank { "Untitled Note" }
+                        showNewVaultNoteDialog = false
+                        scope.launch {
+                            val savedFile = withContext(Dispatchers.IO) {
+                                val appCtx = context.applicationContext
+                                if (targetVaultDir != null && targetVaultDir.exists() && targetVaultDir.isDirectory) {
+                                    com.amresalehin.emregallery.pkm.KnowledgeVaultManager.saveMarkdownNote(
+                                        context = appCtx,
+                                        title = cleanTitle,
+                                        body = "# $cleanTitle\n\n",
+                                        subFolder = "",
+                                        vaultRootOverride = targetVaultDir
+                                    )
+                                } else {
+                                    com.amresalehin.emregallery.pkm.KnowledgeVaultManager.saveMarkdownNote(
+                                        context = appCtx,
+                                        title = cleanTitle,
+                                        body = "# $cleanTitle\n\n"
+                                    )
+                                }
+                            }
+                            val entry = withContext(Dispatchers.IO) {
+                                FileExplorerEngine.toFileEntry(savedFile)
+                            }
+                            triggerRefresh(listOf(savedFile.absolutePath))
+                            vaultNoteCount = withContext(Dispatchers.IO) {
+                                com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.countVaultNotes(context)
+                            }
+                            onOpenFileInViewer(entry, FileViewerMode.TEXT)
+                        }
+                    }
+                ) {
+                    Text("Create")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewVaultNoteDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     createDialogIsFolder?.let { isFolder ->
         CreateFileItemDialog(
             isFolder = isFolder,
@@ -2204,7 +2395,7 @@ fun FilesScreen(
 }
 
 private enum class SingleFileAction {
-    OPEN, OPEN_IN_GANDER, OPEN_WITH, OPEN_IN_NEW_TAB, ANALYZE_TREE, CONVERT, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, ENCRYPT_DECRYPT, SHARE, BOOKMARK, PROPERTIES, DELETE
+    OPEN, OPEN_IN_GANDER, OPEN_WITH, OPEN_IN_NEW_TAB, ANALYZE_TREE, CONVERT, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, ENCRYPT_DECRYPT, SHARE, BOOKMARK, TOGGLE_KNOWLEDGE_INDEX, TAGS_AND_NOTE, PROPERTIES, DELETE
 }
 
 private fun handleSingleFileAction(
@@ -2226,6 +2417,8 @@ private fun handleSingleFileAction(
     onEncryptDecrypt: (Boolean) -> Unit,
     onExtractFinished: (FileOperationResult) -> Unit,
     onDelete: () -> Unit,
+    onToggleKnowledgeIndex: () -> Unit,
+    onTagsAndNote: () -> Unit,
     onProperties: () -> Unit,
     onBookmarkToggled: (Boolean) -> Unit,
     onMessage: (String) -> Unit,
@@ -2292,6 +2485,8 @@ private fun handleSingleFileAction(
                 onBookmarkToggled(added)
             }
         }
+        SingleFileAction.TOGGLE_KNOWLEDGE_INDEX -> onToggleKnowledgeIndex()
+        SingleFileAction.TAGS_AND_NOTE -> onTagsAndNote()
         SingleFileAction.PROPERTIES -> onProperties()
         SingleFileAction.DELETE -> onDelete()
     }
@@ -2492,7 +2687,10 @@ private fun FilesRootDashboard(
     onOpenStorageAccess: () -> Unit,
     onOpenTree: () -> Unit,
     onOpenConvert: () -> Unit,
-    onOpenRclone: () -> Unit
+    onOpenRclone: () -> Unit,
+    vaultNoteCount: Int = 0,
+    onOpenVault: () -> Unit = {},
+    onOpenDailyNote: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
@@ -2617,6 +2815,34 @@ private fun FilesRootDashboard(
                         modifier = Modifier
                             .weight(1f)
                             .testTag("files_tool_saf")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CollectionTile(
+                        title = "Vault",
+                        count = if (vaultNoteCount > 0) "$vaultNoteCount ${if (vaultNoteCount == 1) "note" else "notes"}" else "Empty",
+                        icon = androidx.compose.material.icons.Icons.Outlined.FolderCopy,
+                        iconTint = MaterialTheme.colorScheme.onSurface,
+                        iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        onClick = onOpenVault,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("files_tool_vault")
+                    )
+                    CollectionTile(
+                        title = "Daily Note",
+                        count = "Quick capture",
+                        icon = androidx.compose.material.icons.Icons.Outlined.Edit,
+                        iconTint = MaterialTheme.colorScheme.onSurface,
+                        iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        onClick = onOpenDailyNote,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("files_tool_daily_note")
                     )
                 }
 
@@ -2870,12 +3096,29 @@ private fun FileItemOptionsMenu(
                     onClick = { onDismiss(); onAction(SingleFileAction.SHARE) }
                 )
             } else {
+                val contextForMenu = LocalContext.current
+                val isKnowledgeIndexed = remember(entry.path, expanded) {
+                    com.amresalehin.emregallery.pkm.KnowledgeVaultManager.isFolderIndexed(
+                        contextForMenu,
+                        entry.path
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(if (isKnowledgeIndexed) "Remove from Knowledge Index" else "Index for Knowledge") },
+                    leadingIcon = { Icon(Icons.Outlined.FolderCopy, contentDescription = null) },
+                    onClick = { onDismiss(); onAction(SingleFileAction.TOGGLE_KNOWLEDGE_INDEX) }
+                )
                 DropdownMenuItem(
                     text = { Text("Pin / Unpin folder") },
                     leadingIcon = { Icon(Icons.Default.BookmarkAdd, contentDescription = null) },
                     onClick = { onDismiss(); onAction(SingleFileAction.BOOKMARK) }
                 )
             }
+            DropdownMenuItem(
+                text = { Text(if (entry.isDirectory) "Folder Tags & Note" else "Tags & Note") },
+                leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                onClick = { onDismiss(); onAction(SingleFileAction.TAGS_AND_NOTE) }
+            )
             DropdownMenuItem(
                 text = { Text("Properties & Hashes") },
                 leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },

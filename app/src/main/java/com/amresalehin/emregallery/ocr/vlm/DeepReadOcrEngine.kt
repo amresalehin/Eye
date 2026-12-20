@@ -27,6 +27,7 @@ object DeepReadOcrEngine {
     const val ENGINE_ID = "deep_read_vlm"
     const val LANGUAGE_CODE = "markdown"
     private const val MAX_VLM_IMAGE_DIMENSION = 1920
+    private const val MAX_VLM_LONG_SCREENSHOT_DIMENSION = 2240
     private const val DEFAULT_MAX_TOKENS = 0 // 0 = use full remaining model context
     private const val DEFAULT_THREADS = 4
 
@@ -252,8 +253,14 @@ object DeepReadOcrEngine {
                     val w = info.size.width
                     val h = info.size.height
                     val longest = maxOf(w, h)
-                    if (longest > maxDimension && longest > 0) {
-                        val scale = maxDimension.toFloat() / longest.toFloat()
+                    val shortest = minOf(w, h).coerceAtLeast(1)
+                    val effectiveMax = if (longest.toFloat() / shortest.toFloat() >= 2.2f) {
+                        maxOf(maxDimension, MAX_VLM_LONG_SCREENSHOT_DIMENSION)
+                    } else {
+                        maxDimension
+                    }
+                    if (longest > effectiveMax && longest > 0) {
+                        val scale = effectiveMax.toFloat() / longest.toFloat()
                         val targetW = (w * scale).roundToInt().coerceAtLeast(1)
                         val targetH = (h * scale).roundToInt().coerceAtLeast(1)
                         decoder.setTargetSize(targetW, targetH)

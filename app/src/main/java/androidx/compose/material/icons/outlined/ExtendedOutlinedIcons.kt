@@ -967,3 +967,55 @@ public val Icons.Outlined.ScreenRotation: ImageVector
         return _screenRotation!!
     }
 private var _screenRotation: ImageVector? = null
+
+public val Icons.Outlined.AutoAwesomeOff: ImageVector
+    get() {
+        if (_autoAwesomeOff != null) {
+            return _autoAwesomeOff!!
+        }
+        _autoAwesomeOff = materialIcon(name = "Outlined.AutoAwesomeOff") {
+            materialPath {
+                moveTo(19.0f, 9.0f)
+                lineToRelative(1.25f, -2.75f)
+                lineToRelative(2.75f, -1.25f)
+                lineToRelative(-2.75f, -1.25f)
+                lineToRelative(-1.25f, -2.75f)
+                lineToRelative(-1.25f, 2.75f)
+                lineToRelative(-2.75f, 1.25f)
+                lineToRelative(2.75f, 1.25f)
+                close()
+            }
+            materialPath {
+                moveTo(11.5f, 9.5f)
+                lineTo(9.0f, 4.0f)
+                lineTo(6.5f, 9.5f)
+                lineTo(1.0f, 12.0f)
+                lineToRelative(5.5f, 2.5f)
+                lineTo(9.0f, 20.0f)
+                lineToRelative(2.5f, -5.5f)
+                lineTo(17.0f, 12.0f)
+                lineTo(11.5f, 9.5f)
+                close()
+                moveTo(9.99f, 12.99f)
+                lineTo(9.0f, 15.17f)
+                lineToRelative(-0.99f, -2.18f)
+                lineTo(5.83f, 12.0f)
+                lineToRelative(2.18f, -0.99f)
+                lineTo(9.0f, 8.83f)
+                lineToRelative(0.99f, 2.18f)
+                lineTo(12.17f, 12.0f)
+                lineToRelative(-2.18f, 0.99f)
+                close()
+            }
+            materialPath {
+                moveTo(2.81f, 2.81f)
+                lineTo(1.39f, 4.22f)
+                lineTo(19.78f, 22.61f)
+                lineTo(21.19f, 21.19f)
+                close()
+            }
+        }
+        return _autoAwesomeOff!!
+    }
+
+private var _autoAwesomeOff: ImageVector? = null

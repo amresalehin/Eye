@@ -170,4 +170,43 @@ class OcrOrientationHelperTest {
         assertEquals(listOf(90, 270, 180), OcrOrientationHelper.prioritizeCandidateRotations(true))
         assertEquals(listOf(180, 90, 270), OcrOrientationHelper.prioritizeCandidateRotations(false))
     }
+
+    @Test
+    fun computeAdaptiveTiles_skipsSmallImagesAndTilesHighResAndLongScreenshots() {
+        assertTrue(OcrOrientationHelper.computeAdaptiveTiles(800, 600).isEmpty())
+
+        val highRes = OcrOrientationHelper.computeAdaptiveTiles(2200, 1650)
+        assertTrue(highRes.size in 2..6)
+        assertTrue(highRes.all { it.width > 0 && it.height > 0 && it.left + it.width <= 2200 && it.top + it.height <= 1650 })
+
+        val longShot = OcrOrientationHelper.computeAdaptiveTiles(720, 2200)
+        assertTrue(longShot.size in 2..6)
+        assertTrue(longShot.first().top == 0)
+        assertTrue(longShot.last().top + longShot.last().height == 2200)
+    }
+
+    @Test
+    fun mapTilePolygonToFull_and_deduplicatePolygons_workAcrossOverlap() {
+        val tile = OcrOrientationHelper.TileRect(left = 500, top = 1000, width = 1000, height = 1000)
+        val local = listOf(
+            OcrPoint(0.1f, 0.2f),
+            OcrPoint(0.5f, 0.2f),
+            OcrPoint(0.5f, 0.3f),
+            OcrPoint(0.1f, 0.3f)
+        )
+        val mapped = OcrOrientationHelper.mapTilePolygonToFull(local, tile, fullWidth = 2000, fullHeight = 2000)
+        assertEquals(0.3f, mapped[0].x, 1e-4f)
+        assertEquals(0.6f, mapped[0].y, 1e-4f)
+        assertEquals(0.5f, mapped[1].x, 1e-4f)
+
+        val nearDuplicate = mapped.map { OcrPoint(it.x + 0.005f, it.y) }
+        val distinct = listOf(
+            OcrPoint(0.1f, 0.1f),
+            OcrPoint(0.2f, 0.1f),
+            OcrPoint(0.2f, 0.15f),
+            OcrPoint(0.1f, 0.15f)
+        )
+        val deduped = OcrOrientationHelper.deduplicatePolygons(listOf(mapped, nearDuplicate, distinct))
+        assertEquals(2, deduped.size)
+    }
 }

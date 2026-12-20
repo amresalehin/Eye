@@ -178,7 +178,7 @@ fun FloatingNavigationBar(
                 Destination.HOME to ("Gallery" to Icons.Default.PhotoLibrary),
                 Destination.ALBUMS to ("Discover" to Icons.Default.Explore),
                 Destination.FILES to ("Files" to Icons.Outlined.Folder),
-                Destination.MEDIA_INBOX to ("Inbox" to Icons.Default.Inbox),
+                Destination.ASK_EMRE to ("Ask" to Icons.Outlined.AutoAwesome),
                 Destination.SETTINGS to ("Settings" to Icons.Outlined.Settings)
             )
 
@@ -389,6 +389,7 @@ fun SideNavigationDrawer(
                             Triple(Destination.HOME, "Gallery", Icons.Default.PhotoLibrary),
                             Triple(Destination.ALBUMS, "Discover", Icons.Default.Explore),
                             Triple(Destination.FILES, "Files", Icons.Outlined.Folder),
+                            Triple(Destination.ASK_EMRE, "Ask Emre", Icons.Outlined.AutoAwesome),
                             Triple(Destination.FAVOURITES, "Favourites", Icons.Default.Favorite)
                         ),
                         listOf(

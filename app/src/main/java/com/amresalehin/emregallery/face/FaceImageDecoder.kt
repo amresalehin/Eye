@@ -44,7 +44,7 @@ object FaceImageDecoder {
             lowerPath.endsWith(".3gp") || lowerPath.endsWith(".avi")
     }
 
-    fun decodeOrientedImage(context: Context, uri: Uri, maxDimension: Int = 1600): DecodedOrientedImage? {
+    fun decodeOrientedImage(context: Context, uri: Uri, maxDimension: Int = 1600, exactScale: Boolean = false): DecodedOrientedImage? {
         // Never attempt bitmap/stream decoding on video URIs (would read the entire video into RAM).
         if (isVideoUri(context, uri)) {
             return null
@@ -62,7 +62,7 @@ object FaceImageDecoder {
             val path = uri.path ?: uri.toString()
             val file = File(path)
             if (file.exists() && file.canRead()) {
-                val direct = decodeFromFile(file, maxDimension)
+                val direct = decodeFromFile(file, maxDimension, exactScale)
                 if (direct != null) return direct
             }
         }
@@ -85,13 +85,20 @@ object FaceImageDecoder {
                 val bmp = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                     origW = info.size.width
                     origH = info.size.height
-                    var sampleSize = 1
                     val maxDim = maxOf(info.size.width, info.size.height)
-                    while ((maxDim / sampleSize) > maxDimension) {
-                        sampleSize *= 2
-                    }
-                    if (sampleSize > 1) {
-                        decoder.setTargetSampleSize(sampleSize)
+                    if (exactScale && maxDim > maxDimension && maxDim > 0) {
+                        val scale = maxDimension.toFloat() / maxDim.toFloat()
+                        val targetW = (info.size.width * scale).toInt().coerceAtLeast(1)
+                        val targetH = (info.size.height * scale).toInt().coerceAtLeast(1)
+                        decoder.setTargetSize(targetW, targetH)
+                    } else {
+                        var sampleSize = 1
+                        while ((maxDim / sampleSize) > maxDimension) {
+                            sampleSize *= 2
+                        }
+                        if (sampleSize > 1) {
+                            decoder.setTargetSampleSize(sampleSize)
+                        }
                     }
                     // Software allocator ensures pixel access for ONNX Runtime and OpenCV models
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -126,7 +133,7 @@ object FaceImageDecoder {
         val fdDecoded = runCatching {
             val pfd = runCatching { context.contentResolver.openFileDescriptor(targetUri, "r") }.getOrNull()
                 ?: runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
-            pfd?.use { decodeFromFd(it, maxDimension) }
+            pfd?.use { decodeFromFd(it, maxDimension, exactScale) }
         }.onFailure { err ->
             Log.d(TAG, "FileDescriptor decode failed for $uri: ${err.message}")
         }.getOrNull()
@@ -154,7 +161,7 @@ object FaceImageDecoder {
                     buffer.write(chunk, 0, read)
                 }
                 if (!overflow && total > 0) {
-                    decodeFromByteArray(buffer.toByteArray(), maxDimension)
+                    decodeFromByteArray(buffer.toByteArray(), maxDimension, exactScale)
                 } else null
             }
         }.onFailure { err ->
@@ -167,7 +174,7 @@ object FaceImageDecoder {
         return null
     }
 
-    private fun decodeFromFile(file: File, maxDimension: Int): DecodedOrientedImage? {
+    private fun decodeFromFile(file: File, maxDimension: Int, exactScale: Boolean = false): DecodedOrientedImage? {
         return runCatching {
             val orientation = runCatching {
                 ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
@@ -186,22 +193,19 @@ object FaceImageDecoder {
             val origW = if (isTransposed) rawH else rawW
             val origH = if (isTransposed) rawW else rawH
 
-            var inSampleSize = 1
-            while ((rawW / inSampleSize) > maxDimension || (rawH / inSampleSize) > maxDimension) {
-                inSampleSize *= 2
-            }
-
+            val inSampleSize = computeInSampleSize(rawW, rawH, maxDimension, exactScale)
             val decodeOptions = BitmapFactory.Options().apply {
                 this.inSampleSize = inSampleSize
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOptions) ?: return null
             val oriented = applyExifOrientation(decoded, orientation)
-            DecodedOrientedImage(oriented, origW, origH)
+            val finalBmp = if (exactScale) scaleDownExact(oriented, maxDimension) else oriented
+            DecodedOrientedImage(finalBmp, origW, origH)
         }.getOrNull()
     }
 
-    private fun decodeFromFd(pfd: ParcelFileDescriptor, maxDimension: Int): DecodedOrientedImage? {
+    private fun decodeFromFd(pfd: ParcelFileDescriptor, maxDimension: Int, exactScale: Boolean = false): DecodedOrientedImage? {
         val fd = pfd.fileDescriptor
         val orientation = runCatching {
             ExifInterface(fd).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
@@ -222,10 +226,7 @@ object FaceImageDecoder {
         val origW = if (isTransposed) rawH else rawW
         val origH = if (isTransposed) rawW else rawH
 
-        var inSampleSize = 1
-        while ((rawW / inSampleSize) > maxDimension || (rawH / inSampleSize) > maxDimension) {
-            inSampleSize *= 2
-        }
+        val inSampleSize = computeInSampleSize(rawW, rawH, maxDimension, exactScale)
 
         runCatching { Os.lseek(fd, 0, OsConstants.SEEK_SET) }
 
@@ -235,10 +236,11 @@ object FaceImageDecoder {
         }
         val decoded = BitmapFactory.decodeFileDescriptor(fd, null, decodeOptions) ?: return null
         val oriented = applyExifOrientation(decoded, orientation)
-        return DecodedOrientedImage(oriented, origW, origH)
+        val finalBmp = if (exactScale) scaleDownExact(oriented, maxDimension) else oriented
+        return DecodedOrientedImage(finalBmp, origW, origH)
     }
 
-    private fun decodeFromByteArray(bytes: ByteArray, maxDimension: Int): DecodedOrientedImage? {
+    private fun decodeFromByteArray(bytes: ByteArray, maxDimension: Int, exactScale: Boolean = false): DecodedOrientedImage? {
         val orientation = runCatching {
             ByteArrayInputStream(bytes).use { stream ->
                 ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
@@ -258,10 +260,7 @@ object FaceImageDecoder {
         val origW = if (isTransposed) rawH else rawW
         val origH = if (isTransposed) rawW else rawH
 
-        var inSampleSize = 1
-        while ((rawW / inSampleSize) > maxDimension || (rawH / inSampleSize) > maxDimension) {
-            inSampleSize *= 2
-        }
+        val inSampleSize = computeInSampleSize(rawW, rawH, maxDimension, exactScale)
 
         val decodeOptions = BitmapFactory.Options().apply {
             this.inSampleSize = inSampleSize
@@ -269,7 +268,33 @@ object FaceImageDecoder {
         }
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions) ?: return null
         val oriented = applyExifOrientation(decoded, orientation)
-        return DecodedOrientedImage(oriented, origW, origH)
+        val finalBmp = if (exactScale) scaleDownExact(oriented, maxDimension) else oriented
+        return DecodedOrientedImage(finalBmp, origW, origH)
+    }
+
+    private fun computeInSampleSize(rawW: Int, rawH: Int, maxDimension: Int, exactScale: Boolean): Int {
+        var inSampleSize = 1
+        if (exactScale) {
+            while ((rawW / (inSampleSize * 2)) >= maxDimension || (rawH / (inSampleSize * 2)) >= maxDimension) {
+                inSampleSize *= 2
+            }
+        } else {
+            while ((rawW / inSampleSize) > maxDimension || (rawH / inSampleSize) > maxDimension) {
+                inSampleSize *= 2
+            }
+        }
+        return inSampleSize
+    }
+
+    private fun scaleDownExact(source: Bitmap, maxDimension: Int): Bitmap {
+        val longest = maxOf(source.width, source.height)
+        if (longest <= maxDimension || longest <= 0) return source
+        val scale = maxDimension.toFloat() / longest.toFloat()
+        val targetW = (source.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (source.height * scale).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(source, targetW, targetH, true)
+        if (scaled !== source && !source.isRecycled) source.recycle()
+        return scaled
     }
 
     private fun openFileStream(uri: Uri): InputStream? {

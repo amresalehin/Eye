@@ -400,6 +400,44 @@ object PpOcrV5Engine {
     private fun detectTextPolygons(context: Context, bitmap: Bitmap): List<List<OcrPoint>> {
         val session = getOrCreateDetSession(context)
         val env = OrtEnvironment.getEnvironment()
+        val fullPass = runSingleDetPass(session, env, bitmap)
+
+        // Multi-scale tiled detection: catches tiny/fine-print text on high-res photos
+        // and long scrolling screenshots while fullPass keeps giant headlines intact.
+        val tiles = OcrOrientationHelper.computeAdaptiveTiles(
+            width = bitmap.width,
+            height = bitmap.height,
+            minTriggerSide = 1280,
+            maxTileSide = MAX_DET_SIDE,
+            overlapRatio = 0.16f,
+            maxTiles = 6
+        )
+        if (tiles.isEmpty()) return fullPass
+
+        val combined = ArrayList<List<OcrPoint>>(fullPass.size + tiles.size * 8)
+        combined.addAll(fullPass)
+        for (tile in tiles) {
+            if (tile.width < 16 || tile.height < 16) continue
+            val crop = runCatching {
+                Bitmap.createBitmap(bitmap, tile.left, tile.top, tile.width, tile.height)
+            }.getOrNull() ?: continue
+            val tilePolygons = try {
+                runSingleDetPass(session, env, crop)
+            } finally {
+                if (crop !== bitmap && !crop.isRecycled) crop.recycle()
+            }
+            for (poly in tilePolygons) {
+                combined.add(OcrOrientationHelper.mapTilePolygonToFull(poly, tile, bitmap.width, bitmap.height))
+            }
+        }
+        return sortPolygonsReadingOrder(OcrOrientationHelper.deduplicatePolygons(combined))
+    }
+
+    private fun runSingleDetPass(
+        session: OrtSession,
+        env: OrtEnvironment,
+        bitmap: Bitmap
+    ): List<List<OcrPoint>> {
         val (targetW, targetH) = computeDetInputSize(bitmap.width, bitmap.height)
         val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
         val inputData = try {
@@ -844,7 +882,7 @@ object PpOcrV5Engine {
     }
 
     private fun decodeSoftwareBitmap(context: Context, uri: Uri): Bitmap {
-        val decoded = FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 2200)
+        val decoded = FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 2200, exactScale = true)
             ?: error("Could not decode image at URI: $uri")
         val oriented = decoded.bitmap
         return if (oriented.config != Bitmap.Config.ARGB_8888) {

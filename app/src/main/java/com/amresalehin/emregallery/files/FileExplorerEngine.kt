@@ -1656,6 +1656,7 @@ object FileExplorerEngine {
             source.renameTo(target)
         }
         return if (renamed) {
+            com.amresalehin.emregallery.pkm.TagSpacesSidecarCodec.syncSidecarOnRename(source, target)
             invalidateSearchIndex(parent.absolutePath)
             FileOperationResult(1, 0, "Renamed to \"$cleanName\"", listOf(source.absolutePath, target.absolutePath))
         } else {
@@ -1688,6 +1689,7 @@ object FileExplorerEngine {
                 if (file.isDirectory) file.deleteRecursively() else file.delete()
             }.getOrDefault(false)
             if (deleted) {
+                com.amresalehin.emregallery.pkm.TagSpacesSidecarCodec.deleteSidecarForFile(file)
                 success++
                 affected.addAll(childPaths)
                 invalidateSearchIndex(file.parent)
@@ -2524,10 +2526,12 @@ object FileExplorerEngine {
     ): Boolean {
         coroutineContext.ensureActive()
         if (!mergeExistingDir && source.renameTo(target)) {
+            com.amresalehin.emregallery.pkm.TagSpacesSidecarCodec.syncSidecarOnMove(source, target)
             onBytesCopied?.invoke(computeTotalSizeBytes(target))
             return true
         }
         return if (copyRecursivelySafeSuspend(source, target, mergeExistingDir = mergeExistingDir, onBytesCopied = onBytesCopied)) {
+            com.amresalehin.emregallery.pkm.TagSpacesSidecarCodec.syncSidecarOnMove(source, target)
             if (source.isDirectory) source.deleteRecursively() else source.delete()
         } else {
             false

@@ -65,12 +65,30 @@ fun GalleryApp(
     var permissionCheckVersion by remember { mutableIntStateOf(0) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                permissionCheckVersion++
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    com.amresalehin.emregallery.pkm.KnowledgeFileWatcher.start(context)
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    permissionCheckVersion++
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    com.amresalehin.emregallery.pkm.KnowledgeFileWatcher.stop()
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            com.amresalehin.emregallery.pkm.KnowledgeFileWatcher.stop()
+        }
+    }
+    val knowledgeLinkVersion by com.amresalehin.emregallery.pkm.KnowledgeLinkEvents.version.collectAsStateWithLifecycle()
+    LaunchedEffect(knowledgeLinkVersion) {
+        if (knowledgeLinkVersion > 0L) {
+            com.amresalehin.emregallery.pkm.KnowledgeFileWatcher.refreshRoots(context)
+        }
     }
     val scope = rememberCoroutineScope()
 

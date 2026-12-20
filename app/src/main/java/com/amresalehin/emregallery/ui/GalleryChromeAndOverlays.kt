@@ -162,8 +162,8 @@ fun BoxScope.GalleryChromeAndOverlays(
         Destination.HOME,
         Destination.ALBUMS,
         Destination.FILES,
-        Destination.SETTINGS,
-        Destination.MEDIA_INBOX
+        Destination.ASK_EMRE,
+        Destination.SETTINGS
     )
     val shouldShowMainNavigation = supportsMainNavigation &&
         (baseDestination != Destination.MEDIA_INBOX || navState.showInboxGlobalNavigation) &&

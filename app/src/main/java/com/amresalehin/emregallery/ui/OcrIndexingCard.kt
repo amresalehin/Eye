@@ -45,6 +45,7 @@ import java.text.NumberFormat
 import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.outlined.DeleteOutline
 
 @Composable
 fun OcrIndexingCard(
@@ -768,6 +769,7 @@ fun OcrIndexingCard(
                             add(
                                 IndexingCardAction(
                                     label = "Stop",
+                                    leadingIcon = Icons.Default.Stop,
                                     isDestructive = true,
                                     onClick = onStopOcr,
                                     testTag = "ocr_action_stop"
@@ -777,6 +779,7 @@ fun OcrIndexingCard(
                         add(
                             IndexingCardAction(
                                 label = "Re-index",
+                                leadingIcon = Icons.Outlined.Refresh,
                                 enabled = indexingPhotoCount > 0,
                                 onClick = onReindexOcr,
                                 testTag = "ocr_action_reindex"
@@ -785,6 +788,7 @@ fun OcrIndexingCard(
                         add(
                             IndexingCardAction(
                                 label = "Clear Cache",
+                                leadingIcon = Icons.Outlined.DeleteOutline,
                                 enabled = !ocrState.isRunning,
                                 isDestructive = true,
                                 onClick = onClearCache,

@@ -4,6 +4,7 @@ enum class Destination {
     HOME,
     ALBUMS,
     FILES,
+    ASK_EMRE,
     FILE_VIEWER,
     FAVOURITES,
     BIN,

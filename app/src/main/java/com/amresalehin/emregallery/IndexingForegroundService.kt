@@ -251,7 +251,7 @@ class IndexingForegroundService : Service() {
         if (action == ACTION_STATUS) {
             val activeKeys = taskJobs.filterValues { it.isActive }.keys
             if (activeKeys.isEmpty()) {
-                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI, TASK_SEMANTIC, TASK_SEMANTIC_MODEL).forEach { t ->
+                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI, TASK_SEMANTIC, TASK_SEMANTIC_MODEL, TASK_KNOWLEDGE).forEach { t ->
                     updateState(task = t, running = false, paused = false, error = null)
                 }
                 stopServiceIfIdle()
@@ -270,6 +270,7 @@ class IndexingForegroundService : Service() {
             ACTION_START_AI -> TASK_AI
             ACTION_START_SEMANTIC -> TASK_SEMANTIC
             ACTION_DOWNLOAD_SEMANTIC_MODEL -> TASK_SEMANTIC_MODEL
+            ACTION_START_KNOWLEDGE -> TASK_KNOWLEDGE
             else -> return START_NOT_STICKY
         }
         val title = taskDisplayName(taskKey)
@@ -333,6 +334,11 @@ class IndexingForegroundService : Service() {
                     ACTION_DOWNLOAD_SEMANTIC_MODEL -> downloadSemanticModel(
                         force = intent?.getBooleanExtra(EXTRA_FORCE, false) == true
                     )
+                    ACTION_START_KNOWLEDGE -> {
+                        finalError = runKnowledge(
+                            rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true
+                        )
+                    }
                 }
                 if (taskKey in RESUMABLE_TASKS && finalError == null) {
                     markTaskUnfinished(applicationContext, taskKey, false)
@@ -381,6 +387,7 @@ class IndexingForegroundService : Service() {
         TASK_AI -> "AI Vision"
         TASK_SEMANTIC -> "Semantic"
         TASK_SEMANTIC_MODEL -> "CLIP Model"
+        TASK_KNOWLEDGE -> "Knowledge"
         else -> "Indexing"
     }
 
@@ -1233,6 +1240,58 @@ class IndexingForegroundService : Service() {
         return if (failedCount > 0) lastError else null
     }
 
+    private suspend fun runKnowledge(rescanAll: Boolean): String? {
+        val appCtx = applicationContext
+        val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+        if (!SemanticModelManager.isInstalled(appCtx, profile)) {
+            return "Embedding model (${profile.displayName}) is not installed."
+        }
+        val totalFiles = withContext(Dispatchers.IO) {
+            com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(appCtx)
+        }
+        updateState(
+            task = TASK_KNOWLEDGE,
+            running = true,
+            paused = false,
+            processed = 0,
+            total = totalFiles,
+            currentItemName = "",
+            error = null
+        )
+        refreshAggregateNotification(force = true)
+
+        return try {
+            com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.indexAllKnowledgeRoots(
+                context = appCtx,
+                rescanAll = rescanAll,
+                beforeEachFile = {
+                    currentCoroutineContext().ensureActive()
+                    awaitResume(TASK_KNOWLEDGE)
+                },
+                onProgress = { processed, total, currentName ->
+                    updateState(
+                        task = TASK_KNOWLEDGE,
+                        running = true,
+                        paused = pauseSignalFor(TASK_KNOWLEDGE).value,
+                        processed = processed,
+                        total = total,
+                        currentItemName = currentName,
+                        error = null
+                    )
+                    refreshWakeLockLease()
+                    refreshAggregateNotification(force = false)
+                }
+            )
+            com.amresalehin.emregallery.pkm.KnowledgeLinkEvents.notifyChanged()
+            null
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Throwable) {
+            android.util.Log.w("IndexingService", "Knowledge indexing failed: ${e.message}", e)
+            e.message?.takeIf { it.isNotBlank() } ?: "Knowledge indexing failed"
+        }
+    }
+
     private fun startForegroundCompat(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             // On-device ML indexing is compute, not data transfer: use specialUse on Android 14+
@@ -1580,6 +1639,7 @@ class IndexingForegroundService : Service() {
                         ocrText = ocrText,
                         aiAnalysis = aiAnalyses[item.uri],
                         exif = exifMap[item.uri],
+                        userNote = com.amresalehin.emregallery.data.MediaNoteStore.getInstance(applicationContext).getNote(item.uri),
                         chunkWordLimit = profile.chunkWordLimit,
                         chunkWordOverlap = profile.chunkWordOverlap
                     )
@@ -1799,6 +1859,7 @@ class IndexingForegroundService : Service() {
         const val TASK_MODEL = "model"
         const val TASK_SEMANTIC = "semantic"
         const val TASK_SEMANTIC_MODEL = "semantic_model"
+        const val TASK_KNOWLEDGE = "knowledge"
         private const val CHANNEL_ID = AppNotifications.CHANNEL_INDEXING
         private const val NOTIFICATION_ID = AppNotifications.INDEXING_NOTIFICATION_ID
         private const val NOTIFICATION_THROTTLE_MS = 450L
@@ -1812,6 +1873,7 @@ class IndexingForegroundService : Service() {
         private const val ACTION_START_AI = "com.amresalehin.emregallery.indexing.START_AI"
         private const val ACTION_START_SEMANTIC = "com.amresalehin.emregallery.indexing.START_SEMANTIC"
         private const val ACTION_DOWNLOAD_SEMANTIC_MODEL = "com.amresalehin.emregallery.indexing.DOWNLOAD_SEMANTIC_MODEL"
+        private const val ACTION_START_KNOWLEDGE = "com.amresalehin.emregallery.indexing.START_KNOWLEDGE"
         private const val ACTION_PAUSE = "com.amresalehin.emregallery.indexing.PAUSE"
         private const val ACTION_RESUME = "com.amresalehin.emregallery.indexing.RESUME"
         private const val ACTION_CANCEL = "com.amresalehin.emregallery.indexing.CANCEL"
@@ -1836,7 +1898,12 @@ class IndexingForegroundService : Service() {
                     android.util.Log.w("IndexingService", "Ignored background startService for $action: ${err.message}")
                 }
             } else {
-                ContextCompat.startForegroundService(context, intent)
+                runCatching {
+                    ContextCompat.startForegroundService(context, intent)
+                }.onFailure { err ->
+                    android.util.Log.w("IndexingService", "startForegroundService failed for $action: ${err.message}", err)
+                    runCatching { context.startService(intent) }
+                }
             }
         }
 
@@ -1911,6 +1978,14 @@ class IndexingForegroundService : Service() {
             rescanAll: Boolean = false
         ) =
             command(context, ACTION_START_SEMANTIC) {
+                putExtra(EXTRA_RESCAN_ALL, rescanAll)
+            }
+
+        fun startKnowledge(
+            context: Context,
+            rescanAll: Boolean = false
+        ) =
+            command(context, ACTION_START_KNOWLEDGE) {
                 putExtra(EXTRA_RESCAN_ALL, rescanAll)
             }
 

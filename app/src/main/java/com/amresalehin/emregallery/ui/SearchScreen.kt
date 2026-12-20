@@ -25,13 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.PhotoAlbum
-import androidx.compose.material.icons.outlined.Place
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import com.amresalehin.emregallery.ai.AiStoreEvents
 import com.amresalehin.emregallery.semantic.MediaKnowledgeEvents
@@ -81,6 +74,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.util.*
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Search
 
 internal fun shouldExitSearchToOriginOnBack(
     returnToOriginOnActiveFilter: Boolean,
@@ -486,7 +486,45 @@ fun SearchScreen(
     // Backing out of a filter-only result set should return to Discovery.
     // Clearing the filter while staying in RESULTS would immediately run an empty
     // query against the unfiltered library, making the entire media collection appear.
+    var selectedDiscoveryLabel by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(filterState.isDefault) {
+        if (filterState.isDefault) {
+            selectedDiscoveryLabel = null
+        }
+    }
+
+    val activeFilterTitle = remember(filterState, selectedDiscoveryLabel) {
+        when {
+            filterState.selectedColor != null ->
+                MediaColorPaletteStore.NAMED_COLORS.firstOrNull {
+                    it.key.equals(filterState.selectedColor, ignoreCase = true)
+                }?.label ?: filterState.selectedColor
+            filterState.selectedPlace != null -> filterState.selectedPlace
+            filterState.selectedTag != null -> "#${filterState.selectedTag}"
+            filterState.selectedAiCollection != null -> filterState.selectedAiCollection
+            filterState.selectedPersonId != null -> selectedDiscoveryLabel ?: "Person"
+            filterState.selectedAlbumId != null -> selectedDiscoveryLabel
+                ?: filterState.selectedAlbumId?.removePrefix("folder:")?.substringAfterLast('/')
+            filterState.gpsFilter == GpsFilter.HAS_GPS -> "With Location"
+            filterState.gpsFilter == GpsFilter.NO_GPS -> "Without Location"
+            filterState.ocrTextFilter == OcrTextFilter.HAS_TEXT -> "Documents"
+            filterState.ocrTextFilter == OcrTextFilter.NO_TEXT -> "Without Text"
+            filterState.faceFilter == FaceFilter.HAS_FACE -> "With People"
+            filterState.faceFilter == FaceFilter.NO_FACE -> "Without People"
+            filterState.aiFilter == AiFilter.AI_ANALYZED -> "AI Analyzed"
+            filterState.aiFilter == AiFilter.NOT_ANALYZED -> "Not AI Analyzed"
+            filterState.favoritesOnly -> "Favorites"
+            filterState.mediaType == MediaTypeFilter.PHOTOS -> "Photos"
+            filterState.mediaType == MediaTypeFilter.VIDEOS -> "Videos"
+            filterState.mediaType == MediaTypeFilter.GIFS -> "GIFs"
+            filterState.timeRange != TimeRangeFilter.AllTime -> selectedDiscoveryLabel ?: "Date range"
+            else -> selectedDiscoveryLabel
+        }
+    }
+
     fun clearFilterAndReturnToDiscoveryIfNeeded() {
+        selectedDiscoveryLabel = null
         filterState = SearchFilterState()
         if (query.isBlank()) {
             onQueryChange("")
@@ -567,7 +605,9 @@ fun SearchScreen(
                 showResultActions = isResultsScreen,
                 onOpenViewOptionsSheet = { showViewOptionsSheet = true },
                 focusRequester = focusRequester,
-                isDark = isDark
+                isDark = isDark,
+                activeFilterLabel = activeFilterTitle,
+                onClearActiveFilter = { clearFilterAndReturnToDiscoveryIfNeeded() }
             )
 
             // Keep quick filters visible while browsing submitted results, even with the keyboard dismissed.
@@ -628,6 +668,8 @@ fun SearchScreen(
             Box(modifier = Modifier.fillMaxSize().weight(1f).clipToBounds()) {
                 when {
                     stage == SearchStage.RESULTS || (!filterState.isDefault && stage == SearchStage.DISCOVERY) -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         SubmittedResultsContent(
                             query = query,
                             resultsData = searchResultsData,
@@ -640,27 +682,7 @@ fun SearchScreen(
                             gridStyle = gridStyle,
                             listView = listView,
                             hasActiveFilters = !filterState.isDefault,
-                            activeFilterTitle = when {
-                                filterState.selectedColor != null ->
-                                    MediaColorPaletteStore.NAMED_COLORS.firstOrNull {
-                                        it.key.equals(filterState.selectedColor, ignoreCase = true)
-                                    }?.label ?: filterState.selectedColor
-                                filterState.selectedPlace != null -> filterState.selectedPlace
-                                filterState.selectedTag != null -> "#${filterState.selectedTag}"
-                                filterState.selectedAiCollection != null -> filterState.selectedAiCollection
-                                filterState.gpsFilter == GpsFilter.HAS_GPS -> "With Location"
-                                filterState.gpsFilter == GpsFilter.NO_GPS -> "Without Location"
-                                filterState.ocrTextFilter == OcrTextFilter.HAS_TEXT -> "Documents"
-                                filterState.ocrTextFilter == OcrTextFilter.NO_TEXT -> "Without Text"
-                                filterState.faceFilter == FaceFilter.HAS_FACE -> "With People"
-                                filterState.faceFilter == FaceFilter.NO_FACE -> "Without People"
-                                filterState.aiFilter == AiFilter.AI_ANALYZED -> "AI Analyzed"
-                                filterState.favoritesOnly -> "Favorites"
-                                filterState.mediaType == MediaTypeFilter.PHOTOS -> "Photos"
-                                filterState.mediaType == MediaTypeFilter.VIDEOS -> "Videos"
-                                filterState.mediaType == MediaTypeFilter.GIFS -> "GIFs"
-                                else -> null
-                            },
+                            activeFilterTitle = activeFilterTitle,
                             onResetFilters = { clearFilterAndReturnToDiscoveryIfNeeded() },
                             collapsedGroups = collapsedGroups,
                             onToggleGroupCollapse = { key ->
@@ -676,6 +698,8 @@ fun SearchScreen(
                             searchSettings = searchSettings,
                             isDark = isDark
                         )
+                            }
+                        }
                     }
 
                     stage == SearchStage.TYPING -> {
@@ -764,6 +788,7 @@ fun SearchScreen(
                             discoveryData = discoveryData,
                             recentSearches = recentSearches,
                             onSelectRecent = { selectedQuery ->
+                                selectedDiscoveryLabel = null
                                 onQueryChange(selectedQuery)
                                 focusManager.clearFocus()
                                 keyboardController?.hide()
@@ -772,7 +797,10 @@ fun SearchScreen(
                             onClearRecent = onClearRecent,
                             onSelectCategory = { category ->
                                 if (category.filterAction != null) {
+                                    selectedDiscoveryLabel = category.title
                                     filterState = category.filterAction
+                                } else {
+                                    selectedDiscoveryLabel = null
                                 }
                                 // A discovery filter already identifies the intended result set.
                                 // Do not also search for the card/entity label: that would
@@ -789,7 +817,10 @@ fun SearchScreen(
                             },
                             onSelectEntity = { entity ->
                                 if (entity.filterAction != null) {
+                                    selectedDiscoveryLabel = entity.title
                                     filterState = entity.filterAction
+                                } else {
+                                    selectedDiscoveryLabel = null
                                 }
                                 val q = if (entity.filterAction != null) {
                                     ""
@@ -802,6 +833,7 @@ fun SearchScreen(
                                 onSubmitSearch(q)
                             },
                             onSelectColor = { colorFilter ->
+                                selectedDiscoveryLabel = colorFilter.label
                                 filterState = filterState.copy(selectedColor = colorFilter.key)
                                 onQueryChange("")
                                 focusManager.clearFocus()

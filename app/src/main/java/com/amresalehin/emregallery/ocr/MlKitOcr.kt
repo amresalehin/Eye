@@ -63,7 +63,7 @@ object MlKitOcr {
         var tempBitmap: Bitmap? = null
         val fallbackInputImage = try {
             val decoded = runCatching {
-                FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 2200)
+                FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 2200, exactScale = true)
             }.getOrElse { error ->
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 runCatching { android.util.Log.w("MlKitOcr", "Bounded decode fallback: ${error.message}", error) }
@@ -155,7 +155,11 @@ object MlKitOcr {
         languages: List<MlKitLanguage>
     ): List<OcrLanguageResult> {
         val normalizedBase = OcrOrientationHelper.normalizeQuarterTurn(baseRotationDegrees)
-        val baseResults = recognizeImageResults(InputImage.fromBitmap(bitmap, normalizedBase), languages)
+        val baseResults = if (normalizedBase == 0) {
+            recognizeWithAdaptiveTiling(bitmap, languages)
+        } else {
+            recognizeImageResults(InputImage.fromBitmap(bitmap, normalizedBase), languages)
+        }
         val likelySideways = OcrOrientationHelper.isLikelySideways(bitmap)
         if (!OcrOrientationHelper.needsOrientationFallback(baseResults, likelySideways)) {
             return baseResults
@@ -195,6 +199,68 @@ object MlKitOcr {
             ?.takeIf { it.hasText }
             ?.text
             .orEmpty()
+
+    private fun recognizeWithAdaptiveTiling(
+        bitmap: Bitmap,
+        languages: List<MlKitLanguage>
+    ): List<OcrLanguageResult> {
+        val fullPass = recognizeImageResults(InputImage.fromBitmap(bitmap, 0), languages)
+        val longSide = maxOf(bitmap.width, bitmap.height)
+        val shortSide = minOf(bitmap.width, bitmap.height).coerceAtLeast(1)
+        // Only run extra tiles on extreme-aspect-ratio long screenshots or ultra-wide banners.
+        if (longSide.toFloat() / shortSide.toFloat() < 2.2f) return fullPass
+
+        val tiles = OcrOrientationHelper.computeAdaptiveTiles(
+            width = bitmap.width,
+            height = bitmap.height,
+            minTriggerSide = 1400,
+            maxTileSide = 1280,
+            overlapRatio = 0.16f,
+            maxTiles = 6
+        )
+        if (tiles.isEmpty()) return fullPass
+
+        val boxesByLang = LinkedHashMap<String, MutableList<OcrTextBox>>()
+        for (res in fullPass) {
+            boxesByLang.getOrPut(res.languageCode) { ArrayList() }.addAll(res.boxes)
+        }
+
+        for (tile in tiles) {
+            if (tile.width < 32 || tile.height < 32) continue
+            val crop = runCatching {
+                Bitmap.createBitmap(bitmap, tile.left, tile.top, tile.width, tile.height)
+            }.getOrNull() ?: continue
+            val tileRes = try {
+                recognizeImageResults(InputImage.fromBitmap(crop, 0), languages)
+            } finally {
+                if (crop !== bitmap && !crop.isRecycled) crop.recycle()
+            }
+            for (res in tileRes) {
+                if (res.status != OcrResultStatus.SUCCESS) continue
+                val targetList = boxesByLang.getOrPut(res.languageCode) { ArrayList() }
+                for (box in res.boxes) {
+                    val mappedPts = OcrOrientationHelper.mapTilePolygonToFull(
+                        box.points, tile, bitmap.width, bitmap.height
+                    )
+                    targetList.add(box.copy(points = mappedPts))
+                }
+            }
+        }
+
+        return fullPass.map { res ->
+            val mergedBoxes = OcrOrientationHelper.deduplicateTileBoxes(boxesByLang[res.languageCode].orEmpty())
+            val mergedText = mergedBoxes.joinToString("\n") { it.text }.trim()
+            if (mergedBoxes.isEmpty()) {
+                res
+            } else {
+                res.copy(
+                    status = OcrResultStatus.SUCCESS,
+                    text = mergedText,
+                    boxes = mergedBoxes
+                )
+            }
+        }
+    }
 
     private fun recognizeImageResults(
         inputImage: InputImage,

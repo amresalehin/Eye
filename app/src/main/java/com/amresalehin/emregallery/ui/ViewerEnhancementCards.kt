@@ -17,8 +17,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -37,6 +36,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 
 @Composable
 fun ViewerNoteCard(
@@ -71,20 +72,79 @@ fun ViewerNoteCard(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            if (!isEditing && savedNote.isNotBlank()) {
-                IconButton(
-                    onClick = {
-                        draftNote = savedNote
-                        isEditing = true
-                    },
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = "Edit note",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (!isEditing) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                scope.launch {
+                                    val created = withContext(Dispatchers.IO) {
+                                        val ocr = runCatching {
+                                            com.amresalehin.emregallery.ocr.TesseractOcr.readCachedResult(
+                                                context.applicationContext,
+                                                android.net.Uri.parse(item.uri)
+                                            )
+                                        }.getOrNull()
+                                        com.amresalehin.emregallery.pkm.KnowledgeVaultManager.promoteMediaToNote(
+                                            context = context.applicationContext,
+                                            item = item,
+                                            ocrText = ocr,
+                                            userNote = savedNote.takeIf { it.isNotBlank() }
+                                        )
+                                    }
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Saved to Vault: ${created.name}",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.FolderCopy,
+                                contentDescription = "Save to Vault",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Vault",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+                if (!isEditing && savedNote.isNotBlank()) {
+                    IconButton(
+                        onClick = {
+                            draftNote = savedNote
+                            isEditing = true
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = "Edit note",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
@@ -130,7 +190,7 @@ fun ViewerNoteCard(
                             Text("Cancel")
                         }
                         Spacer(Modifier.width(6.dp))
-                        FilledTonalButton(
+                        Button(
                             onClick = {
                                 val trimmed = draftNote.trim()
                                 scope.launch(Dispatchers.IO) {
@@ -139,7 +199,12 @@ fun ViewerNoteCard(
                                 savedNote = trimmed
                                 draftNote = trimmed
                                 isEditing = false
-                            }
+                            },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                            )
                         ) {
                             Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -164,30 +229,32 @@ fun ViewerNoteCard(
             }
         } else {
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-                modifier = Modifier.clickable {
-                    draftNote = ""
-                    isEditing = true
-                }
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable {
+                        draftNote = ""
+                        isEditing = true
+                    }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Add,
                         contentDescription = null,
                         modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = "Add note",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -443,8 +510,8 @@ fun ViewerSimilarImagesCard(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Color.Black.copy(alpha = 0.62f),
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
                                             .padding(4.dp)
@@ -452,9 +519,9 @@ fun ViewerSimilarImagesCard(
                                         Text(
                                             text = "${(match.similarity * 100).toInt()}%",
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            color = Color.White,
+                                            color = MaterialTheme.colorScheme.inverseOnSurface,
                                             fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                         )
                                     }
                                 }

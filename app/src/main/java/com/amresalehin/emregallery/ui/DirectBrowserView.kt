@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
@@ -1220,6 +1221,69 @@ fun DirectBrowserView(
                             )
 
                             HorizontalDivider()
+
+                            DropdownMenuItem(
+                                text = { Text("Clip page to Vault") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                enabled = currentUrl.isNotBlank(),
+                                onClick = {
+                                    browserMenuExpanded = false
+                                    val clipUrl = currentUrl
+                                    val clipTitle = pageTitleRef.get().ifBlank { null }
+                                    if (clipUrl.isNotBlank()) {
+                                        val wv = webViewInstance
+                                        val persistClip: (String) -> Unit = { extractedText ->
+                                            coroutineScope.launch {
+                                                val clipFile = withContext(Dispatchers.IO) {
+                                                    val appCtx = context.applicationContext
+                                                    val bodyText = extractedText.trim().ifBlank { clipUrl }
+                                                    val file = com.amresalehin.emregallery.pkm.KnowledgeVaultManager.clipWebContentToVault(
+                                                        context = appCtx,
+                                                        url = clipUrl,
+                                                        title = clipTitle,
+                                                        rawContent = bodyText,
+                                                        isHtml = false,
+                                                        tags = listOf("web-clip")
+                                                    )
+                                                    runCatching {
+                                                        com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.indexSingleFile(
+                                                            context = appCtx,
+                                                            file = file,
+                                                            isVaultRoot = true
+                                                        )
+                                                    }
+                                                    file
+                                                }
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "Clipped to Vault: ${clipFile.name}",
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                        if (wv != null) {
+                                            wv.evaluateJavascript(
+                                                "(function(){try{return (document.body&&document.body.innerText)?document.body.innerText.slice(0,60000):'';}catch(e){return '';}})()"
+                                            ) { rawJsResult ->
+                                                val decoded = runCatching {
+                                                    val parsed = org.json.JSONTokener(rawJsResult.orEmpty()).nextValue()
+                                                    parsed as? String ?: ""
+                                                }.getOrDefault("")
+                                                persistClip(decoded)
+                                            }
+                                        } else {
+                                            persistClip(clipUrl)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("browser_menu_clip_to_vault")
+                            )
 
                             DropdownMenuItem(
                                 text = { Text("Share URL") },

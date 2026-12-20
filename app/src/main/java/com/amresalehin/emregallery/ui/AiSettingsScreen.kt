@@ -12,15 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,6 +36,8 @@ import com.amresalehin.emregallery.ai.EndpointCapabilityReport
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.isOllamaEndpoint
+import com.amresalehin.emregallery.pkm.KnowledgeIndexingSettings
+import com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,6 +45,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 
 @Composable
 fun AiSettingsScreen(
@@ -1559,6 +1561,469 @@ fun AiSettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.testTag("ai_ocr_prompt_save_feedback")
+                        )
+                    }
+                }
+            }
+
+            val initialKnowledgeConfig = remember { KnowledgeIndexingSettings.load(context) }
+            var kbMaxFileSizeMb by remember { mutableIntStateOf(initialKnowledgeConfig.maxFileSizeMb) }
+            var kbMaxChunksPerFile by remember { mutableIntStateOf(initialKnowledgeConfig.maxChunksPerFile) }
+            var kbMaxFilesPerPass by remember { mutableIntStateOf(initialKnowledgeConfig.maxFilesPerPass) }
+            var kbExcludedFoldersInput by remember {
+                mutableStateOf(KnowledgeIndexingSettings.formatExcludedFolders(initialKnowledgeConfig.extraExcludedFolders))
+            }
+            var kbExtensionsInput by remember {
+                mutableStateOf(KnowledgeIndexingSettings.formatExtensions(initialKnowledgeConfig.effectiveExtensions))
+            }
+            var kbIndexingSaveMessage by remember { mutableStateOf<String?>(null) }
+
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBackground),
+                border = cardBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_knowledge_indexing_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Knowledge indexing",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Max file size",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "$kbMaxFileSizeMb MB",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Slider(
+                            value = kbMaxFileSizeMb.toFloat(),
+                            onValueChange = {
+                                kbMaxFileSizeMb = it.roundToInt().coerceIn(
+                                    KnowledgeIndexingSettings.MIN_FILE_SIZE_MB,
+                                    KnowledgeIndexingSettings.MAX_FILE_SIZE_MB
+                                )
+                                kbIndexingSaveMessage = null
+                            },
+                            valueRange = KnowledgeIndexingSettings.MIN_FILE_SIZE_MB.toFloat()..KnowledgeIndexingSettings.MAX_FILE_SIZE_MB.toFloat(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("${KnowledgeIndexingSettings.MIN_FILE_SIZE_MB} MB", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${KnowledgeIndexingSettings.MAX_FILE_SIZE_MB} MB", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Max chunks per file",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "$kbMaxChunksPerFile chunks",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Slider(
+                            value = kbMaxChunksPerFile.toFloat(),
+                            onValueChange = {
+                                kbMaxChunksPerFile = ((it / 4f).roundToInt() * 4).coerceIn(
+                                    KnowledgeIndexingSettings.MIN_CHUNKS_PER_FILE,
+                                    KnowledgeIndexingSettings.MAX_CHUNKS_PER_FILE
+                                )
+                                kbIndexingSaveMessage = null
+                            },
+                            valueRange = KnowledgeIndexingSettings.MIN_CHUNKS_PER_FILE.toFloat()..KnowledgeIndexingSettings.MAX_CHUNKS_PER_FILE.toFloat(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("${KnowledgeIndexingSettings.MIN_CHUNKS_PER_FILE}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${KnowledgeIndexingSettings.MAX_CHUNKS_PER_FILE}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Files per pass",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "$kbMaxFilesPerPass files",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Slider(
+                            value = kbMaxFilesPerPass.toFloat(),
+                            onValueChange = {
+                                kbMaxFilesPerPass = ((it / 50f).roundToInt() * 50).coerceIn(
+                                    KnowledgeIndexingSettings.MIN_FILES_PER_PASS,
+                                    KnowledgeIndexingSettings.MAX_FILES_PER_PASS
+                                )
+                                kbIndexingSaveMessage = null
+                            },
+                            valueRange = KnowledgeIndexingSettings.MIN_FILES_PER_PASS.toFloat()..KnowledgeIndexingSettings.MAX_FILES_PER_PASS.toFloat(),
+                            steps = 18,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("${KnowledgeIndexingSettings.MIN_FILES_PER_PASS}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${KnowledgeIndexingSettings.MAX_FILES_PER_PASS}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = kbExcludedFoldersInput,
+                        onValueChange = {
+                            kbExcludedFoldersInput = it
+                            kbIndexingSaveMessage = null
+                        },
+                        label = { Text("Extra excluded folders") },
+                        placeholder = { Text("archive, temp, drafts") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_knowledge_excluded_folders_input")
+                    )
+
+                    OutlinedTextField(
+                        value = kbExtensionsInput,
+                        onValueChange = {
+                            kbExtensionsInput = it
+                            kbIndexingSaveMessage = null
+                        },
+                        label = { Text("Indexed file extensions") },
+                        placeholder = { Text("md, txt, pdf, docx, csv") },
+                        minLines = 2,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_knowledge_extensions_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                keyboardController?.hide()
+                                KnowledgeIndexingSettings.resetIndexingTuning(context)
+                                kbMaxFileSizeMb = KnowledgeIndexingSettings.DEFAULT_MAX_FILE_SIZE_MB
+                                kbMaxChunksPerFile = KnowledgeIndexingSettings.DEFAULT_MAX_CHUNKS_PER_FILE
+                                kbMaxFilesPerPass = KnowledgeIndexingSettings.DEFAULT_MAX_FILES_PER_PASS
+                                kbExcludedFoldersInput = ""
+                                kbExtensionsInput = KnowledgeIndexingSettings.formatExtensions(
+                                    UnifiedKnowledgeIndexer.INDEXABLE_EXTENSIONS
+                                )
+                                kbIndexingSaveMessage = "Default knowledge indexing settings restored"
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_knowledge_indexing_reset_button")
+                        ) {
+                            Text("Reset to Default")
+                        }
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                KnowledgeIndexingSettings.saveIndexingTuning(
+                                    context = context,
+                                    maxFileSizeMb = kbMaxFileSizeMb,
+                                    maxChunksPerFile = kbMaxChunksPerFile,
+                                    maxFilesPerPass = kbMaxFilesPerPass,
+                                    extraExcludedFoldersRaw = kbExcludedFoldersInput,
+                                    extensionsRaw = kbExtensionsInput
+                                )
+                                val reloaded = KnowledgeIndexingSettings.load(context)
+                                kbExcludedFoldersInput = KnowledgeIndexingSettings.formatExcludedFolders(reloaded.extraExcludedFolders)
+                                kbExtensionsInput = KnowledgeIndexingSettings.formatExtensions(reloaded.effectiveExtensions)
+                                kbIndexingSaveMessage = "Knowledge indexing settings saved"
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_knowledge_indexing_save_button")
+                        ) {
+                            Text("Save")
+                        }
+                    }
+
+                    kbIndexingSaveMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("ai_knowledge_indexing_save_feedback")
+                        )
+                    }
+                }
+            }
+
+            var qaContextWindow by remember { mutableIntStateOf(initialKnowledgeConfig.qaContextWindowTokens) }
+            var qaMaxSources by remember { mutableIntStateOf(initialKnowledgeConfig.qaMaxSourceChunks) }
+            var qaMaxTokens by remember { mutableIntStateOf(initialKnowledgeConfig.qaMaxResponseTokens) }
+            var qaPromptInput by remember { mutableStateOf(initialKnowledgeConfig.qaSystemPrompt) }
+            var qaSaveMessage by remember { mutableStateOf<String?>(null) }
+
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBackground),
+                border = cardBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_vault_qa_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Ask Vault prompt & context",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Context window",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            KnowledgeIndexingSettings.QA_CONTEXT_WINDOW_PRESETS.forEach { preset ->
+                                val selected = qaContextWindow == preset
+                                val label = if (preset == 0) "Auto" else preset.toString()
+                                Surface(
+                                    onClick = {
+                                        qaContextWindow = preset
+                                        qaSaveMessage = null
+                                    },
+                                    shape = CircleShape,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.inverseSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    border = if (selected) {
+                                        null
+                                    } else {
+                                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.inverseOnSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Sources per answer",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "$qaMaxSources notes",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Slider(
+                            value = qaMaxSources.toFloat(),
+                            onValueChange = {
+                                qaMaxSources = it.roundToInt().coerceIn(
+                                    KnowledgeIndexingSettings.MIN_QA_SOURCE_CHUNKS,
+                                    KnowledgeIndexingSettings.MAX_QA_SOURCE_CHUNKS
+                                )
+                                qaSaveMessage = null
+                            },
+                            valueRange = KnowledgeIndexingSettings.MIN_QA_SOURCE_CHUNKS.toFloat()..KnowledgeIndexingSettings.MAX_QA_SOURCE_CHUNKS.toFloat(),
+                            steps = KnowledgeIndexingSettings.MAX_QA_SOURCE_CHUNKS - KnowledgeIndexingSettings.MIN_QA_SOURCE_CHUNKS - 1,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("${KnowledgeIndexingSettings.MIN_QA_SOURCE_CHUNKS}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${KnowledgeIndexingSettings.MAX_QA_SOURCE_CHUNKS}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Max response length",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "$qaMaxTokens tokens",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Slider(
+                            value = qaMaxTokens.toFloat(),
+                            onValueChange = {
+                                qaMaxTokens = ((it / 64f).roundToInt() * 64).coerceIn(
+                                    KnowledgeIndexingSettings.MIN_QA_RESPONSE_TOKENS,
+                                    KnowledgeIndexingSettings.MAX_QA_RESPONSE_TOKENS
+                                )
+                                qaSaveMessage = null
+                            },
+                            valueRange = KnowledgeIndexingSettings.MIN_QA_RESPONSE_TOKENS.toFloat()..KnowledgeIndexingSettings.MAX_QA_RESPONSE_TOKENS.toFloat(),
+                            steps = 13,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("${KnowledgeIndexingSettings.MIN_QA_RESPONSE_TOKENS}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${KnowledgeIndexingSettings.MAX_QA_RESPONSE_TOKENS}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = qaPromptInput,
+                        onValueChange = {
+                            qaPromptInput = it
+                            qaSaveMessage = null
+                        },
+                        label = { Text("Editable Ask Vault prompt") },
+                        minLines = 3,
+                        maxLines = 8,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_vault_qa_prompt_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                keyboardController?.hide()
+                                KnowledgeIndexingSettings.resetQaTuning(context)
+                                qaContextWindow = KnowledgeIndexingSettings.DEFAULT_QA_CONTEXT_WINDOW_AUTO
+                                qaMaxSources = KnowledgeIndexingSettings.DEFAULT_QA_MAX_SOURCE_CHUNKS
+                                qaMaxTokens = KnowledgeIndexingSettings.DEFAULT_QA_MAX_RESPONSE_TOKENS
+                                qaPromptInput = KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT
+                                qaSaveMessage = "Default Ask Vault settings restored"
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_vault_qa_reset_button")
+                        ) {
+                            Text("Reset to Default")
+                        }
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                KnowledgeIndexingSettings.saveQaTuning(
+                                    context = context,
+                                    contextWindowTokens = qaContextWindow,
+                                    maxSourceChunks = qaMaxSources,
+                                    maxResponseTokens = qaMaxTokens,
+                                    systemPrompt = qaPromptInput
+                                )
+                                if (qaPromptInput.isBlank()) {
+                                    qaPromptInput = KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT
+                                }
+                                qaSaveMessage = "Ask Vault settings saved"
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_vault_qa_save_button")
+                        ) {
+                            Text("Save")
+                        }
+                    }
+
+                    qaSaveMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("ai_vault_qa_save_feedback")
                         )
                     }
                 }

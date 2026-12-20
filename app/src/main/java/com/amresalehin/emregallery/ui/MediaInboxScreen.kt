@@ -471,7 +471,7 @@ fun MediaInboxScreen(
                             onOpenSearchHistory = {
                                 currentViewMode = DownloaderViewMode.SEARCH_HISTORY_PAGE
                             },
-                            onOpenMenu = onOpenMenu,
+                            onBack = onBack,
                             activeDownloadsCount = workInfos.count { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED },
                             savedStacksCount = stacks.size,
                             modifier = Modifier.fillMaxSize()

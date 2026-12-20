@@ -33,6 +33,8 @@ import java.text.NumberFormat
 import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DeleteOutline
 
 @Composable
 private fun SemanticSearchIcon(
@@ -528,6 +530,7 @@ fun SemanticIndexingCard(
                             add(
                                 IndexingCardAction(
                                     label = if (isDownloading) "Cancel" else "Stop",
+                                    leadingIcon = if (isDownloading) Icons.Outlined.Close else Icons.Default.Stop,
                                     isDestructive = true,
                                     onClick = onStopSemantic,
                                     testTag = "semantic_action_stop"
@@ -549,6 +552,7 @@ fun SemanticIndexingCard(
                             add(
                                 IndexingCardAction(
                                     label = "Re-index",
+                                    leadingIcon = Icons.Outlined.Refresh,
                                     enabled = scopedTotal > 0 && !isDownloading,
                                     onClick = onReindexSemantic,
                                     testTag = "semantic_action_reindex"
@@ -558,6 +562,7 @@ fun SemanticIndexingCard(
                         add(
                             IndexingCardAction(
                                 label = "Clear Data",
+                                leadingIcon = Icons.Outlined.DeleteOutline,
                                 enabled = !semanticState.isRunning && !isDownloading,
                                 isDestructive = true,
                                 onClick = onClearEmbeddings,
@@ -568,6 +573,7 @@ fun SemanticIndexingCard(
                             add(
                                 IndexingCardAction(
                                     label = "Delete Model",
+                                    leadingIcon = Icons.Outlined.DeleteForever,
                                     enabled = !semanticState.isRunning && !isDownloading,
                                     isDestructive = true,
                                     onClick = onDeleteModel,

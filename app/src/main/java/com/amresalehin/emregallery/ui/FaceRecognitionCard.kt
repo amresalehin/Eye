@@ -39,6 +39,9 @@ import java.text.NumberFormat
 import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Tune
 
 @Composable
 fun FaceRecognitionCard(
@@ -592,6 +595,7 @@ fun FaceRecognitionCard(
                             add(
                                 IndexingCardAction(
                                     label = "Cancel",
+                                    leadingIcon = Icons.Outlined.Close,
                                     isDestructive = true,
                                     onClick = { onCancelDownload(selectedEngineId) },
                                     testTag = "face_action_cancel_download"
@@ -613,6 +617,7 @@ fun FaceRecognitionCard(
                             add(
                                 IndexingCardAction(
                                     label = "Stop",
+                                    leadingIcon = Icons.Default.Stop,
                                     isDestructive = true,
                                     onClick = { onStopFaceFinding(selectedEngineId) },
                                     testTag = "face_action_stop_scan"
@@ -622,6 +627,7 @@ fun FaceRecognitionCard(
                         add(
                             IndexingCardAction(
                                 label = "Rescan",
+                                leadingIcon = Icons.Outlined.Refresh,
                                 enabled = isModelInstalled && !isDownloading,
                                 onClick = { onRescanRequested(selectedEngineId) },
                                 testTag = "face_action_rescan"
@@ -631,6 +637,7 @@ fun FaceRecognitionCard(
                             add(
                                 IndexingCardAction(
                                     label = "Retry (${currentFindingState.failedCount})",
+                                    leadingIcon = Icons.Outlined.Refresh,
                                     enabled = !currentFindingState.isRunning && !isDownloading,
                                     onClick = { onRetryFailedFaces.invoke(selectedEngineId) },
                                     testTag = "face_action_retry_failed"
@@ -640,6 +647,7 @@ fun FaceRecognitionCard(
                         add(
                             IndexingCardAction(
                                 label = "Re-cluster",
+                                leadingIcon = Icons.Outlined.Face,
                                 enabled = (isModelInstalled || currentFindingState.processed > 0 || currentFindingState.totalDetected > 0) &&
                                     !isClusteringActive && !currentFindingState.isRunning,
                                 onClick = {
@@ -654,6 +662,7 @@ fun FaceRecognitionCard(
                         add(
                             IndexingCardAction(
                                 label = "Reset",
+                                leadingIcon = Icons.Outlined.Restore,
                                 enabled = !isClusteringActive && !currentFindingState.isRunning,
                                 isDestructive = true,
                                 onClick = { onResetClusters(selectedEngineId) },
@@ -664,6 +673,7 @@ fun FaceRecognitionCard(
                             add(
                                 IndexingCardAction(
                                     label = "Compare",
+                                    leadingIcon = Icons.Default.CompareArrows,
                                     onClick = onComparePipelines,
                                     testTag = "face_action_compare_pipelines"
                                 )
@@ -672,6 +682,7 @@ fun FaceRecognitionCard(
                         add(
                             IndexingCardAction(
                                 label = "Tuning",
+                                leadingIcon = Icons.Outlined.Tune,
                                 onClick = { showTuningDialog = true },
                                 testTag = "face_action_tuning"
                             )
@@ -895,13 +906,24 @@ internal data class IndexingCardAction(
 internal fun IndexingCardActionButtonGrid(
     actions: List<IndexingCardAction>,
     modifier: Modifier = Modifier,
-    columns: Int = 2
+    columns: Int = 2,
+    title: String? = "Actions"
 ) {
     if (actions.isEmpty()) return
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (!title.isNullOrBlank()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            )
+        }
         actions.chunked(columns.coerceAtLeast(1)).forEach { rowActions ->
             Row(
                 modifier = Modifier.fillMaxWidth(),

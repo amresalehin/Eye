@@ -17,8 +17,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +46,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.util.Locale
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Refresh
 
 @Composable
 fun IndexingStatusScreen(
@@ -429,6 +429,20 @@ fun IndexingStatusScreen(
                         }
                     }
                 }
+            )
+
+            // 3. Knowledge Vault Indexing Card
+            KnowledgeVaultIndexingCard(
+                cardBackground = cardBackground,
+                cardBorder = cardBorder,
+                numberFormat = numberFormat,
+                isModelInstalled = uiState.semantic.isModelInstalled,
+                isDownloadingModel = uiState.semantic.isDownloadingModel,
+                downloadBytes = uiState.semantic.downloadBytes,
+                downloadTotalBytes = uiState.semantic.downloadTotalBytes,
+                downloadError = uiState.semantic.error,
+                onDownloadModel = viewModel::downloadSemanticModel,
+                onStopDownload = viewModel::stopSemanticIndexing
             )
 
             Spacer(Modifier.navigationBarsPadding())

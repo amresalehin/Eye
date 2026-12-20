@@ -14,6 +14,13 @@ data class KnowledgeSearchHit(
     val similarity: Float
 )
 
+data class KnowledgeChunkHit(
+    val mediaUri: String,
+    val chunkIndex: Int,
+    val chunkText: String,
+    val similarity: Float
+)
+
 object MediaKnowledgeEvents {
     private val _updates = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val updates: SharedFlow<String> = _updates.asSharedFlow()
@@ -412,6 +419,85 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                 similarity = hit.similarity
             )
         }
+    }
+
+    /**
+     * Passage-level semantic chunk retrieval for RAG Q&A.
+     *
+     * Unlike [searchSimilar] (which collapses each document to a single hit and discards chunk text),
+     * this returns up to [maxChunksPerUri] highest-scoring passages per document hydrated with their
+     * exact stored `chunk_text`, so long PDFs and multi-section notes can be cited by passage.
+     */
+    fun searchSimilarChunks(
+        queryEmbedding: FloatArray,
+        candidateUris: Set<String>? = null,
+        minSimilarity: Float = SemanticSearchConstants.KNOWLEDGE_MIN_SIMILARITY,
+        limit: Int = 12,
+        maxChunksPerUri: Int = 3,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+    ): List<KnowledgeChunkHit> {
+        if (queryEmbedding.isEmpty() || limit <= 0) return emptyList()
+        val chunksByUri = loadAllChunkVectors(modelId)
+        if (chunksByUri.isEmpty()) return emptyList()
+
+        val qNorm = SemanticVectorMath.l2Normalize(queryEmbedding)
+        if (qNorm.all { it == 0f }) return emptyList()
+        val qQuant = SemanticVectorMath.quantizeInt8(qNorm)
+
+        data class ScoredChunk(val uri: String, val chunkIndex: Int, val similarity: Float)
+        val perUriLimit = maxChunksPerUri.coerceAtLeast(1)
+        val scored = ArrayList<ScoredChunk>(limit * 2)
+
+        for ((uri, chunks) in chunksByUri) {
+            if (candidateUris != null && uri !in candidateUris) continue
+            val docHits = ArrayList<ScoredChunk>(chunks.size)
+            for (chunk in chunks) {
+                if (chunk.embedding.dim != qQuant.dim) continue
+                val sim = SemanticVectorMath.dotProductQuantized(qQuant, chunk.embedding)
+                if (sim >= minSimilarity) {
+                    docHits.add(ScoredChunk(uri = uri, chunkIndex = chunk.chunkIndex, similarity = sim))
+                }
+            }
+            if (docHits.isNotEmpty()) {
+                docHits.sortByDescending { it.similarity }
+                scored.addAll(docHits.take(perUriLimit))
+            }
+        }
+        if (scored.isEmpty()) return emptyList()
+        scored.sortByDescending { it.similarity }
+        val top = scored.take(limit)
+
+        val result = ArrayList<KnowledgeChunkHit>(top.size)
+        for (item in top) {
+            val text = getChunkText(item.uri, item.chunkIndex, modelId) ?: continue
+            if (text.isNotBlank()) {
+                result.add(
+                    KnowledgeChunkHit(
+                        mediaUri = item.uri,
+                        chunkIndex = item.chunkIndex,
+                        chunkText = text,
+                        similarity = item.similarity
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun getChunkText(
+        mediaUri: String,
+        chunkIndex: Int,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+    ): String? {
+        readableDatabase.rawQuery(
+            "SELECT chunk_text FROM $TABLE_CHUNKS WHERE media_uri = ? AND model_id = ? AND field_type = ? AND chunk_index = ? LIMIT 1",
+            arrayOf(mediaUri, modelId, FIELD_TYPE_SEARCH_DOC, chunkIndex.toString())
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                return cursor.getString(0)
+            }
+        }
+        return null
     }
 
     @Synchronized

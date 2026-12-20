@@ -42,8 +42,8 @@ enum class BackupCategory(
     SEMANTIC(
         id = "semantic",
         title = "Semantic Search Index",
-        subtitle = "CLIP / SigLIP 2 visual embeddings & search chunks",
-        dbFileNames = listOf("emre_semantic_embeddings.db", "emre_media_knowledge.db")
+        subtitle = "CLIP / SigLIP 2 visual embeddings, search chunks & knowledge links",
+        dbFileNames = listOf("emre_semantic_embeddings.db", "emre_media_knowledge.db", "emre_knowledge_links.db")
     ),
     EXIF_AND_MAP(
         id = "exif_and_map",

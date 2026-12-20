@@ -20,6 +20,9 @@ import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.isOllamaEndpoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -53,6 +56,11 @@ internal inline fun <T> suspendRunCatching(block: () -> T): Result<T> =
     } catch (e: Throwable) {
         Result.failure(e)
     }
+
+data class AiChatMessage(
+    val role: String,
+    val content: String
+)
 
 internal data class AiPromptMediaMetadata(
     val fileName: String = "Not available",
@@ -452,6 +460,396 @@ class CustomAiClient(
                 config = config,
                 expectJson = true
             )
+        }
+    }
+
+    /**
+     * Text-only completion helper for grounded Vault Q&A and lightweight knowledge tasks.
+     * Reuses the configured OpenAI-compatible, Ollama, Gemini native, or Anthropic native adapter.
+     */
+    suspend fun completeText(
+        config: AiConfig,
+        prompt: String,
+        systemPrompt: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
+        suspendRunCatching {
+            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+                "On-device vision sentinel endpoint cannot be used for remote text completion."
+            }
+            validateCredentials(config)
+            val combinedPrompt = buildString {
+                val sys = systemPrompt?.trim().orEmpty()
+                if (sys.isNotEmpty()) {
+                    appendLine(sys)
+                    appendLine()
+                }
+                append(prompt.trim())
+            }
+            val adapter = selectAdapter(config.normalizedBaseUrl)
+            executePrompt(
+                adapter = adapter,
+                prompt = combinedPrompt,
+                jpegBase64 = null,
+                config = config,
+                expectJson = false
+            )
+        }
+    }
+
+
+    /**
+     * True multi-turn streaming LLM chat completion across OpenAI-compatible/Ollama,
+     * Gemini native (:streamGenerateContent?alt=sse), and Anthropic native (/v1/messages).
+     * Emits text deltas live via [onDelta] and cancels the underlying HTTP call immediately
+     * if the calling coroutine is cancelled.
+     */
+    suspend fun streamChat(
+        config: AiConfig,
+        messages: List<AiChatMessage>,
+        systemPrompt: String? = null,
+        temperature: Double = 0.6,
+        maxTokens: Int = 2048,
+        onDelta: suspend (String) -> Unit
+    ): Result<String> = withContext(Dispatchers.IO) {
+        suspendRunCatching {
+            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+                "On-device vision sentinel endpoint cannot be used for remote chat."
+            }
+            validateCredentials(config)
+            val cleanMessages = messages.filter { it.content.isNotBlank() }
+            require(cleanMessages.isNotEmpty()) { "At least one chat message is required." }
+
+            val adapterKind = selectAdapter(config.normalizedBaseUrl).kind
+            val sys = systemPrompt?.trim()?.takeIf { it.isNotEmpty() }
+
+            when (adapterKind) {
+                ProtocolAdapterKind.GEMINI_NATIVE -> streamGeminiNativeChat(
+                    config = config,
+                    messages = cleanMessages,
+                    systemPrompt = sys,
+                    temperature = temperature,
+                    maxTokens = maxTokens,
+                    onDelta = onDelta
+                )
+                ProtocolAdapterKind.ANTHROPIC_NATIVE -> streamAnthropicNativeChat(
+                    config = config,
+                    messages = cleanMessages,
+                    systemPrompt = sys,
+                    temperature = temperature,
+                    maxTokens = maxTokens,
+                    onDelta = onDelta
+                )
+                ProtocolAdapterKind.OPENAI_COMPATIBLE -> streamOpenAiCompatibleChat(
+                    config = config,
+                    messages = cleanMessages,
+                    systemPrompt = sys,
+                    temperature = temperature,
+                    maxTokens = maxTokens,
+                    onDelta = onDelta
+                )
+            }
+        }
+    }
+
+    private suspend fun streamOpenAiCompatibleChat(
+        config: AiConfig,
+        messages: List<AiChatMessage>,
+        systemPrompt: String?,
+        temperature: Double,
+        maxTokens: Int,
+        onDelta: suspend (String) -> Unit
+    ): String {
+        val base = config.normalizedBaseUrl
+        val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+
+        val msgArray = JSONArray().apply {
+            if (systemPrompt != null) {
+                put(JSONObject().apply {
+                    put("role", "system")
+                    put("content", systemPrompt)
+                })
+            }
+            messages.forEach { msg ->
+                put(JSONObject().apply {
+                    put("role", msg.role)
+                    put("content", msg.content)
+                })
+            }
+        }
+
+        val payload = JSONObject().apply {
+            put("model", config.modelId)
+            put("messages", msgArray)
+            put("temperature", temperature)
+            put("max_tokens", maxTokens)
+            put("stream", true)
+        }
+
+        val requestBuilder = Request.Builder()
+            .url(url)
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream")
+        if (config.apiKey.isNotBlank()) {
+            requestBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
+        }
+        val request = requestBuilder
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        val call = httpClient.newCall(request)
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion {
+            if (it != null) call.cancel()
+        }
+        return try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    val errBody = response.body?.string().orEmpty()
+                    val apiMsg = extractErrorMessage(errBody)
+                    error(apiMsg ?: "AI endpoint error (${response.code})")
+                }
+                val contentType = response.header("Content-Type").orEmpty().lowercase(Locale.US)
+                val body = response.body ?: error("Empty response body from AI endpoint")
+
+                if (contentType.contains("application/json")) {
+                    val raw = body.string()
+                    val root = JSONObject(raw)
+                    val text = root.optJSONArray("choices")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("message")
+                        ?.optString("content")
+                        .orEmpty()
+                    if (text.isNotEmpty()) onDelta(text)
+                    return@use text.trim()
+                }
+
+                val acc = StringBuilder()
+                val reader = body.charStream().buffered()
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val line = reader.readLine() ?: break
+                    val trimmed = line.trim()
+                    if (trimmed.isEmpty() || trimmed.startsWith(":")) continue
+                    val dataStr = when {
+                        trimmed.startsWith("data:") -> trimmed.removePrefix("data:").trim()
+                        trimmed.startsWith("{") -> trimmed
+                        else -> continue
+                    }
+                    if (dataStr == "[DONE]") break
+                    val obj = runCatching { JSONObject(dataStr) }.getOrNull() ?: continue
+                    val delta = obj.optJSONArray("choices")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("delta")
+                        ?.optString("content")
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: obj.optJSONObject("message")?.optString("content")?.takeIf { it.isNotEmpty() }
+                        ?: obj.optString("response").takeIf { it.isNotEmpty() }
+                    if (delta != null) {
+                        acc.append(delta)
+                        onDelta(delta)
+                    }
+                }
+                val finalText = acc.toString().trim()
+                if (finalText.isEmpty()) error("Empty streamed response from AI endpoint")
+                finalText
+            }
+        } finally {
+            cancelHandle.dispose()
+        }
+    }
+
+    private suspend fun streamGeminiNativeChat(
+        config: AiConfig,
+        messages: List<AiChatMessage>,
+        systemPrompt: String?,
+        temperature: Double,
+        maxTokens: Int,
+        onDelta: suspend (String) -> Unit
+    ): String {
+        val base = config.normalizedBaseUrl
+        val model = config.modelId.removePrefix("models/")
+        val v1betaModelsIdx = base.indexOf("/v1beta/models/", ignoreCase = true)
+        val v1ModelsIdx = base.indexOf("/v1/models/", ignoreCase = true)
+        val baseStreamUrl = when {
+            base.endsWith(":streamGenerateContent", ignoreCase = true) -> base
+            base.endsWith(":generateContent", ignoreCase = true) ->
+                base.dropLast(":generateContent".length) + ":streamGenerateContent"
+            v1betaModelsIdx >= 0 ->
+                "${base.substring(0, v1betaModelsIdx + "/v1beta/models".length)}/$model:streamGenerateContent"
+            v1ModelsIdx >= 0 ->
+                "${base.substring(0, v1ModelsIdx + "/v1/models".length)}/$model:streamGenerateContent"
+            base.endsWith("/models", ignoreCase = true) -> "$base/$model:streamGenerateContent"
+            base.endsWith("/v1beta", ignoreCase = true) || base.endsWith("/v1", ignoreCase = true) ->
+                "$base/models/$model:streamGenerateContent"
+            else -> "$base/v1beta/models/$model:streamGenerateContent"
+        }
+        val url = if (baseStreamUrl.contains("alt=sse", ignoreCase = true)) {
+            baseStreamUrl
+        } else if (baseStreamUrl.contains("?")) {
+            "$baseStreamUrl&alt=sse"
+        } else {
+            "$baseStreamUrl?alt=sse"
+        }
+
+        val contents = JSONArray().apply {
+            messages.forEach { msg ->
+                val geminiRole = if (msg.role == "assistant" || msg.role == "model") "model" else "user"
+                put(JSONObject().apply {
+                    put("role", geminiRole)
+                    put("parts", JSONArray().put(JSONObject().put("text", msg.content)))
+                })
+            }
+        }
+
+        val payload = JSONObject().apply {
+            if (systemPrompt != null) {
+                put(
+                    "systemInstruction",
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+                )
+            }
+            put("contents", contents)
+            put(
+                "generationConfig",
+                JSONObject().apply {
+                    put("temperature", temperature)
+                    put("maxOutputTokens", maxTokens)
+                }
+            )
+        }
+
+        val request = Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", config.apiKey.trim())
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        val call = httpClient.newCall(request)
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion {
+            if (it != null) call.cancel()
+        }
+        return try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    val errBody = response.body?.string().orEmpty()
+                    val apiMsg = extractErrorMessage(errBody)
+                    error(apiMsg ?: "Native Gemini API error (${response.code})")
+                }
+                val body = response.body ?: error("Empty response from Gemini native endpoint")
+                val acc = StringBuilder()
+                val reader = body.charStream().buffered()
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val line = reader.readLine() ?: break
+                    val trimmed = line.trim()
+                    if (!trimmed.startsWith("data:")) continue
+                    val dataStr = trimmed.removePrefix("data:").trim()
+                    if (dataStr.isEmpty() || dataStr == "[DONE]") continue
+                    val root = runCatching { JSONObject(dataStr) }.getOrNull() ?: continue
+                    val parts = root.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?: continue
+                    for (i in 0 until parts.length()) {
+                        val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
+                        if (partText.isNotEmpty()) {
+                            acc.append(partText)
+                            onDelta(partText)
+                        }
+                    }
+                }
+                val finalText = acc.toString().trim()
+                if (finalText.isEmpty()) error("Empty response from Gemini native endpoint")
+                finalText
+            }
+        } finally {
+            cancelHandle.dispose()
+        }
+    }
+
+    private suspend fun streamAnthropicNativeChat(
+        config: AiConfig,
+        messages: List<AiChatMessage>,
+        systemPrompt: String?,
+        temperature: Double,
+        maxTokens: Int,
+        onDelta: suspend (String) -> Unit
+    ): String {
+        val base = config.normalizedBaseUrl
+        val url = when {
+            base.endsWith("/messages") -> base
+            base.endsWith("/v1") -> "$base/messages"
+            else -> "$base/v1/messages"
+        }
+
+        val msgArray = JSONArray().apply {
+            messages.forEach { msg ->
+                val role = if (msg.role == "assistant") "assistant" else "user"
+                put(JSONObject().apply {
+                    put("role", role)
+                    put("content", msg.content)
+                })
+            }
+        }
+
+        val payload = JSONObject().apply {
+            put("model", config.modelId)
+            put("max_tokens", maxTokens)
+            put("temperature", temperature)
+            put("stream", true)
+            if (systemPrompt != null) {
+                put("system", systemPrompt)
+            }
+            put("messages", msgArray)
+        }
+
+        val request = Request.Builder()
+            .url(url)
+            .header("x-api-key", config.apiKey.trim())
+            .header("anthropic-version", "2023-06-01")
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        val call = httpClient.newCall(request)
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion {
+            if (it != null) call.cancel()
+        }
+        return try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    val errBody = response.body?.string().orEmpty()
+                    val apiMsg = extractErrorMessage(errBody)
+                    error(apiMsg ?: "Anthropic API error (${response.code})")
+                }
+                val body = response.body ?: error("Empty response from Anthropic endpoint")
+                val acc = StringBuilder()
+                val reader = body.charStream().buffered()
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val line = reader.readLine() ?: break
+                    val trimmed = line.trim()
+                    if (!trimmed.startsWith("data:")) continue
+                    val dataStr = trimmed.removePrefix("data:").trim()
+                    if (dataStr.isEmpty() || dataStr == "[DONE]") continue
+                    val root = runCatching { JSONObject(dataStr) }.getOrNull() ?: continue
+                    if (root.optString("type") == "content_block_delta") {
+                        val deltaText = root.optJSONObject("delta")?.optString("text").orEmpty()
+                        if (deltaText.isNotEmpty()) {
+                            acc.append(deltaText)
+                            onDelta(deltaText)
+                        }
+                    }
+                }
+                val finalText = acc.toString().trim()
+                if (finalText.isEmpty()) error("Empty response from Anthropic endpoint")
+                finalText
+            }
+        } finally {
+            cancelHandle.dispose()
         }
     }
 

@@ -233,7 +233,24 @@ fun FileViewerScreen(
             onSave = { updated, onSaved ->
                 scope.launch {
                     val result = withContext(Dispatchers.IO) {
-                        FileExplorerEngine.writeTextFile(entry.path, updated)
+                        FileExplorerEngine.writeTextFile(entry.path, updated).also { res ->
+                            if (res.isSuccess) {
+                                val extLower = entry.extension
+                                    .ifBlank { if (entry.name.contains('.')) entry.name.substringAfterLast('.') else "" }
+                                    .lowercase(Locale.ROOT)
+                                if (extLower == "md" || extLower == "markdown") {
+                                    runCatching {
+                                        com.amresalehin.emregallery.pkm.KnowledgeLinkStore
+                                            .getInstance(context.applicationContext)
+                                            .syncLinksFromText(
+                                                sourceUri = com.amresalehin.emregallery.pkm.KnowledgeUri.forNote(entry.path),
+                                                text = updated
+                                            )
+                                        com.amresalehin.emregallery.pkm.KnowledgeLinkEvents.notifyChanged()
+                                    }
+                                }
+                            }
+                        }
                     }
                     result.onSuccess {
                         onShowMessage("Saved ${entry.name}")

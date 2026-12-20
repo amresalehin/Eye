@@ -589,7 +589,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         limit: Int = SemanticSearchConstants.DEFAULT_MAX_RESULTS,
         modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
     ): List<KnowledgeSearchHit> {
-        if (limit <= 0 || queryEmbedding.isEmpty()) return emptyList()
+        if (queryEmbedding.isEmpty()) return emptyList()
         val chunksByUri = loadAllChunkVectors(modelId)
         if (chunksByUri.isEmpty()) return emptyList()
 
@@ -597,7 +597,8 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         if (qNorm.all { it == 0f }) return emptyList()
         val qQuant = SemanticVectorMath.quantizeInt8(qNorm)
         data class RawHit(val uri: String, val chunkIndex: Int, val similarity: Float)
-        val topHits = ArrayList<RawHit>(minOf(limit + 1, 256))
+        val uncapped = limit <= 0 || limit == Int.MAX_VALUE
+        val topHits = ArrayList<RawHit>(if (uncapped) 128 else minOf(limit + 1, 256))
         var minTopSim = minSimilarity
 
         for ((uri, chunks) in chunksByUri) {
@@ -613,20 +614,27 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                 }
             }
             if (bestIdx >= 0) {
-                var pos = topHits.size
-                while (pos > 0 && topHits[pos - 1].similarity < bestSim) {
-                    pos--
-                }
-                if (pos < limit) {
-                    topHits.add(pos, RawHit(uri = uri, chunkIndex = bestIdx, similarity = bestSim))
-                    if (topHits.size > limit) {
-                        topHits.removeAt(topHits.lastIndex)
+                if (uncapped) {
+                    topHits.add(RawHit(uri = uri, chunkIndex = bestIdx, similarity = bestSim))
+                } else {
+                    var pos = topHits.size
+                    while (pos > 0 && topHits[pos - 1].similarity < bestSim) {
+                        pos--
                     }
-                    if (topHits.size == limit) {
-                        minTopSim = maxOf(minSimilarity, topHits.last().similarity)
+                    if (pos < limit) {
+                        topHits.add(pos, RawHit(uri = uri, chunkIndex = bestIdx, similarity = bestSim))
+                        if (topHits.size > limit) {
+                            topHits.removeAt(topHits.lastIndex)
+                        }
+                        if (topHits.size == limit) {
+                            minTopSim = maxOf(minSimilarity, topHits.last().similarity)
+                        }
                     }
                 }
             }
+        }
+        if (uncapped) {
+            topHits.sortByDescending { it.similarity }
         }
         if (topHits.isEmpty()) return emptyList()
         val texts = loadChunkTexts(topHits.map { it.uri to it.chunkIndex }, modelId)

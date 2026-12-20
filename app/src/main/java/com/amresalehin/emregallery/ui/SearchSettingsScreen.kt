@@ -1,0 +1,519 @@
+package com.amresalehin.emregallery.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.amresalehin.emregallery.data.SearchSettings
+import com.amresalehin.emregallery.data.SearchSettingsStore
+
+/**
+ * Dedicated Settings screen for controlling Gallery Search sources, matching strategies,
+ * ranking behavior, and history.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SearchSettingsScreen(
+    onClearHistory: () -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val settings by remember(context) { SearchSettingsStore.settingsFlow(context) }.collectAsState()
+    var historyCleared by remember { mutableStateOf(false) }
+
+    fun updateSettings(transform: (SearchSettings) -> SearchSettings) {
+        SearchSettingsStore.update(context, transform)
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = "Search",
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { SearchSettingsStore.reset(context) },
+                        modifier = Modifier.testTag("search_settings_reset_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.RestartAlt,
+                            contentDescription = "Reset defaults",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                )
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                SearchSettingsSectionHeader(title = "Search Sources")
+                Spacer(Modifier.height(8.dp))
+                SearchSourcePillsGrid(
+                    settings = settings,
+                    onUpdate = ::updateSettings
+                )
+            }
+
+            item {
+                SearchSettingsSectionHeader(title = "Matching & Intelligence")
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SearchToggleRow(
+                            icon = Icons.Outlined.Spellcheck,
+                            title = "Fuzzy & Typo Tolerance",
+                            checked = settings.fuzzyMatchingEnabled,
+                            testTag = "search_toggle_fuzzy",
+                            onCheckedChange = { v -> updateSettings { it.copy(fuzzyMatchingEnabled = v) } }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        SearchToggleRow(
+                            icon = Icons.Outlined.Translate,
+                            title = "Natural Language Parsing",
+                            checked = settings.naturalLanguageParsingEnabled,
+                            testTag = "search_toggle_nl",
+                            onCheckedChange = { v -> updateSettings { it.copy(naturalLanguageParsingEnabled = v) } }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        SearchToggleRow(
+                            icon = Icons.Outlined.AutoAwesome,
+                            title = "Grounded AI Q&A",
+                            checked = settings.aiGroundedQaEnabled,
+                            testTag = "search_toggle_ai_qa",
+                            onCheckedChange = { v -> updateSettings { it.copy(aiGroundedQaEnabled = v) } }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        SearchToggleRow(
+                            icon = Icons.Outlined.Label,
+                            title = "Match Badges & OCR Snippets",
+                            checked = settings.showMatchBadges,
+                            testTag = "search_toggle_match_badges",
+                            onCheckedChange = { v -> updateSettings { it.copy(showMatchBadges = v) } }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        SearchToggleRow(
+                            icon = Icons.Outlined.VideoLibrary,
+                            title = "Video Face Matches",
+                            checked = settings.includeVideoFaces,
+                            testTag = "search_toggle_video_faces",
+                            onCheckedChange = { v -> updateSettings { it.copy(includeVideoFaces = v) } }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        SearchToggleRow(
+                            icon = Icons.Outlined.Inventory2,
+                            title = "Include Archived Media",
+                            checked = settings.includeArchivedMedia,
+                            testTag = "search_toggle_archived",
+                            onCheckedChange = { v -> updateSettings { it.copy(includeArchivedMedia = v) } }
+                        )
+                    }
+                }
+            }
+
+            item {
+                SearchSettingsSectionHeader(title = "Ranking & History")
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SearchToggleRow(
+                            icon = Icons.Outlined.Sort,
+                            title = "Prefer Relevance Ranking",
+                            checked = settings.preferRelevanceSort,
+                            testTag = "search_toggle_relevance",
+                            onCheckedChange = { v -> updateSettings { it.copy(preferRelevanceSort = v) } }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        SearchToggleRow(
+                            icon = Icons.Outlined.GridView,
+                            title = "Flatten Date Groups on Relevance",
+                            checked = settings.flattenGroupingOnRelevance,
+                            testTag = "search_toggle_flatten_relevance",
+                            onCheckedChange = { v -> updateSettings { it.copy(flattenGroupingOnRelevance = v) } }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        SearchToggleRow(
+                            icon = Icons.Outlined.History,
+                            title = "Save Recent Searches",
+                            checked = settings.saveRecentSearches,
+                            testTag = "search_toggle_recent_history",
+                            onCheckedChange = { v -> updateSettings { it.copy(saveRecentSearches = v) } }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Surface(
+                            onClick = {
+                                onClearHistory()
+                                historyCleared = true
+                            },
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("search_settings_clear_history")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteSweep,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = if (historyCleared) "Search History Cleared" else "Clear Recent Searches",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Reusable compact Search Settings section embedded inside the Search View Options bottom sheet.
+ * Shares the same reactive [SearchSettingsStore] backing state as [SearchSettingsScreen].
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SearchSettingsSheetSection(
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val settings by remember(context) { SearchSettingsStore.settingsFlow(context) }.collectAsState()
+
+    fun updateSettings(transform: (SearchSettings) -> SearchSettings) {
+        SearchSettingsStore.update(context, transform)
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "Search Sources",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+
+        SearchSourcePillsGrid(
+            settings = settings,
+            onUpdate = ::updateSettings
+        )
+
+        Text(
+            text = "Search Behaviour",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SearchToggleRow(
+                    icon = Icons.Outlined.Spellcheck,
+                    title = "Fuzzy Matching",
+                    checked = settings.fuzzyMatchingEnabled,
+                    testTag = "sheet_search_toggle_fuzzy",
+                    onCheckedChange = { v -> updateSettings { it.copy(fuzzyMatchingEnabled = v) } }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                SearchToggleRow(
+                    icon = Icons.Outlined.Translate,
+                    title = "Natural Language",
+                    checked = settings.naturalLanguageParsingEnabled,
+                    testTag = "sheet_search_toggle_nl",
+                    onCheckedChange = { v -> updateSettings { it.copy(naturalLanguageParsingEnabled = v) } }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                SearchToggleRow(
+                    icon = Icons.Outlined.AutoAwesome,
+                    title = "Grounded AI Q&A",
+                    checked = settings.aiGroundedQaEnabled,
+                    testTag = "sheet_search_toggle_ai_qa",
+                    onCheckedChange = { v -> updateSettings { it.copy(aiGroundedQaEnabled = v) } }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                SearchToggleRow(
+                    icon = Icons.Outlined.Label,
+                    title = "Match Badges & Snippets",
+                    checked = settings.showMatchBadges,
+                    testTag = "sheet_search_toggle_badges",
+                    onCheckedChange = { v -> updateSettings { it.copy(showMatchBadges = v) } }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                SearchToggleRow(
+                    icon = Icons.Outlined.Sort,
+                    title = "Prefer Relevance Sort",
+                    checked = settings.preferRelevanceSort,
+                    testTag = "sheet_search_toggle_relevance",
+                    onCheckedChange = { v -> updateSettings { it.copy(preferRelevanceSort = v) } }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                SearchToggleRow(
+                    icon = Icons.Outlined.Inventory2,
+                    title = "Include Archived",
+                    checked = settings.includeArchivedMedia,
+                    testTag = "sheet_search_toggle_archived",
+                    onCheckedChange = { v -> updateSettings { it.copy(includeArchivedMedia = v) } }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchSourcePillsGrid(
+    settings: SearchSettings,
+    onUpdate: ((SearchSettings) -> SearchSettings) -> Unit
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        SearchSourcePill(
+            label = "Filename",
+            icon = Icons.Outlined.Folder,
+            selected = settings.includeFilenameAndFolder,
+            testTag = "search_source_filename",
+            onClick = { onUpdate { it.copy(includeFilenameAndFolder = !it.includeFilenameAndFolder) } }
+        )
+        SearchSourcePill(
+            label = "OCR Text",
+            icon = Icons.Outlined.DocumentScanner,
+            selected = settings.includeOcrText,
+            testTag = "search_source_ocr",
+            onClick = { onUpdate { it.copy(includeOcrText = !it.includeOcrText) } }
+        )
+        SearchSourcePill(
+            label = "AI Metadata",
+            icon = Icons.Outlined.AutoAwesome,
+            selected = settings.includeAiMetadata,
+            testTag = "search_source_ai",
+            onClick = { onUpdate { it.copy(includeAiMetadata = !it.includeAiMetadata) } }
+        )
+        SearchSourcePill(
+            label = "Visual Semantic",
+            icon = Icons.Outlined.ImageSearch,
+            selected = settings.includeVisualSemantic,
+            testTag = "search_source_semantic",
+            onClick = { onUpdate { it.copy(includeVisualSemantic = !it.includeVisualSemantic) } }
+        )
+        SearchSourcePill(
+            label = "Knowledge",
+            icon = Icons.Outlined.Hub,
+            selected = settings.includeKnowledgeSemantic,
+            testTag = "search_source_knowledge",
+            onClick = { onUpdate { it.copy(includeKnowledgeSemantic = !it.includeKnowledgeSemantic) } }
+        )
+        SearchSourcePill(
+            label = "People",
+            icon = Icons.Outlined.Person,
+            selected = settings.includePeopleAndFaces,
+            testTag = "search_source_people",
+            onClick = { onUpdate { it.copy(includePeopleAndFaces = !it.includePeopleAndFaces) } }
+        )
+        SearchSourcePill(
+            label = "Places",
+            icon = Icons.Outlined.LocationOn,
+            selected = settings.includePlaces,
+            testTag = "search_source_places",
+            onClick = { onUpdate { it.copy(includePlaces = !it.includePlaces) } }
+        )
+        SearchSourcePill(
+            label = "Notes",
+            icon = Icons.Outlined.StickyNote2,
+            selected = settings.includeNotes,
+            testTag = "search_source_notes",
+            onClick = { onUpdate { it.copy(includeNotes = !it.includeNotes) } }
+        )
+        SearchSourcePill(
+            label = "Colors",
+            icon = Icons.Outlined.Palette,
+            selected = settings.includeColors,
+            testTag = "search_source_colors",
+            onClick = { onUpdate { it.copy(includeColors = !it.includeColors) } }
+        )
+        SearchSourcePill(
+            label = "Albums & Tags",
+            icon = Icons.Outlined.Sell,
+            selected = settings.includeAlbumsAndTags,
+            testTag = "search_source_albums_tags",
+            onClick = { onUpdate { it.copy(includeAlbumsAndTags = !it.includeAlbumsAndTags) } }
+        )
+    }
+}
+
+@Composable
+private fun SearchSourcePill(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.inverseSurface
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.inverseOnSurface
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = container,
+        contentColor = content,
+        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = content,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = content,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchToggleRow(
+    icon: ImageVector,
+    title: String,
+    checked: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Surface(
+        onClick = { onCheckedChange(!checked) },
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchSettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}

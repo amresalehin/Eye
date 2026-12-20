@@ -599,6 +599,7 @@ class GalleryNavigationController {
             Destination.BACKUP_RESTORE,
             Destination.STORAGE_DATA,
             Destination.METADATA_SETTINGS,
+            Destination.SEARCH_SETTINGS,
             Destination.ABOUT
         )
     }

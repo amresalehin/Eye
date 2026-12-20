@@ -269,13 +269,27 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         limit: Int = SemanticSearchConstants.DEFAULT_MAX_RESULTS,
         modelId: String = SemanticSearchConstants.MODEL_ID
     ): List<SemanticSearchHit> {
-        if (limit <= 0 || queryEmbedding.isEmpty()) return emptyList()
+        if (queryEmbedding.isEmpty()) return emptyList()
         val vectors = loadAllQuantizedVectors(modelId)
         if (vectors.isEmpty()) return emptyList()
 
         val qNorm = SemanticVectorMath.l2Normalize(queryEmbedding)
         if (qNorm.all { it == 0f }) return emptyList()
         val qQuant = SemanticVectorMath.quantizeInt8(qNorm)
+        val uncapped = limit <= 0 || limit == Int.MAX_VALUE
+        if (uncapped) {
+            val allHits = ArrayList<SemanticSearchHit>(128)
+            for ((uri, vec) in vectors) {
+                if (candidateUris != null && uri !in candidateUris) continue
+                if (vec.dim != qQuant.dim) continue
+                val sim = SemanticVectorMath.dotProductQuantized(qQuant, vec)
+                if (sim >= minSimilarity) {
+                    allHits.add(SemanticSearchHit(mediaUri = uri, similarity = sim))
+                }
+            }
+            allHits.sortByDescending { it.similarity }
+            return allHits
+        }
         val topHits = ArrayList<SemanticSearchHit>(minOf(limit + 1, 256))
         var minTopSim = minSimilarity
         for ((uri, vec) in vectors) {

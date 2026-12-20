@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -79,6 +80,12 @@ fun SettingsScreen(
                 routeKey = "AI & API Key",
                 icon = Icons.Outlined.AutoAwesome,
                 keywords = listOf("AI & API Key", "Cloud", "Local Models", "VLM", "OCR")
+            ),
+            SettingsTileEntry(
+                title = "Search",
+                routeKey = "Search",
+                icon = Icons.Outlined.Search,
+                keywords = listOf("Search", "OCR", "Semantic", "Fuzzy", "Natural Language", "Q&A", "Relevance", "Filters", "History")
             ),
             SettingsTileEntry(
                 title = "Indexing",

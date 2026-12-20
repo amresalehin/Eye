@@ -133,7 +133,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
     }
 
     private fun createAiSearchIndex(db: SQLiteDatabase) {
-        runCatching {
+        val createdWithDiacritics = runCatching {
             db.execSQL(
                 """
                 CREATE VIRTUAL TABLE IF NOT EXISTS ai_search_fts USING fts4(
@@ -149,6 +149,26 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                 )
                 """.trimIndent()
             )
+            true
+        }.getOrDefault(false)
+        if (!createdWithDiacritics) {
+            runCatching {
+                db.execSQL(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS ai_search_fts USING fts4(
+                        media_uri,
+                        title,
+                        description,
+                        tags,
+                        collections,
+                        search_grams,
+                        notindexed=media_uri,
+                        tokenize=unicode61,
+                        prefix='1,2,3,4,5'
+                    )
+                    """.trimIndent()
+                )
+            }
         }
     }
 
@@ -177,7 +197,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         // N-grams are reserved for short labels. Long descriptions remain token-prefix
         // indexed by FTS4, avoiding a several-fold expansion of the AI text index.
         val searchableText = "$title $tags $collections".lowercase(java.util.Locale.ROOT)
-        val grams = Regex("[\\p{L}\\p{N}]+")
+        val grams = Regex("[\\p{L}\\p{M}\\p{N}]+")
             .findAll(searchableText)
             .flatMap { it.value.windowed(size = 3, step = 1).asSequence() }
             .joinToString(" ")
@@ -255,22 +275,16 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
     }
 
     private fun buildAiFtsQuery(query: String): String? {
+        val reserved = setOf("and", "or", "not", "near")
         val tokens = TOKEN_REGEX
             .findAll(query.lowercase(java.util.Locale.ROOT))
             .map { it.value }
+            .filterNot { it in reserved }
             .toList()
         if (tokens.isEmpty()) return null
-        return tokens.joinToString(" AND ") { token ->
-            // FTS4 prefix terms are unquoted, e.g. sunset*.
-            val prefix = "$token*"
-            if (token.length >= 3) {
-                val grams = token.windowed(size = 3, step = 1)
-                val infix = grams.joinToString(" AND ") { "search_grams:$it" }
-                "($prefix OR ($infix))"
-            } else {
-                prefix
-            }
-        }
+        // Use standard FTS4 space-separated implicit AND prefix terms without nested parentheses
+        // so queries work on every Android SQLite build regardless of SQLITE_ENABLE_FTS3_PARENTHESIS.
+        return tokens.joinToString(" ") { "$it*" }
     }
 
     @Synchronized

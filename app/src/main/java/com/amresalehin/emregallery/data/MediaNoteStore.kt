@@ -105,11 +105,20 @@ class MediaNoteStore private constructor(context: Context) :
     fun searchUris(query: String): Set<String> {
         val q = query.trim()
         if (q.isEmpty()) return emptySet()
+        val tokens = q.lowercase(java.util.Locale.ROOT)
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return emptySet()
         return runCatching {
             val result = LinkedHashSet<String>()
+            val where = tokens.joinToString(" AND ") { "lower(note) LIKE ? ESCAPE char(92)" }
+            val args = tokens.map { tok ->
+                val escaped = tok.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                "%$escaped%"
+            }.toTypedArray()
             readableDatabase.rawQuery(
-                "SELECT media_uri FROM media_notes WHERE lower(note) LIKE ?",
-                arrayOf("%${q.lowercase()}%")
+                "SELECT media_uri FROM media_notes WHERE $where",
+                args
             ).use { cursor ->
                 while (cursor.moveToNext()) {
                     cursor.getString(0)?.let { result.add(it) }

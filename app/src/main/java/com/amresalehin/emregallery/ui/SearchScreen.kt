@@ -237,6 +237,7 @@ fun SearchScreen(
     val noteDataVersion by MediaNoteEvents.dataVersion.collectAsState()
     val colorDataVersion by MediaColorEvents.dataVersion.collectAsState()
     val customPlaces by remember(context) { CustomPlaceStore.getInstance(context).places }.collectAsState()
+    val searchSettings by remember(context) { SearchSettingsStore.settingsFlow(context) }.collectAsState()
     val randomSortSeed by RandomSortOrder.seed.collectAsState()
     val effectiveRandomSeed = if (RandomSortOrder.isRandom(sortOrder)) randomSortSeed else 0L
 
@@ -249,7 +250,8 @@ fun SearchScreen(
         filterState,
         sortOrder,
         effectiveRandomSeed,
-        faceEngineId
+        faceEngineId,
+        searchSettings
     ) { Any() }
     val searchRefreshKey = remember(
         userSearchInputKey,
@@ -432,7 +434,8 @@ fun SearchScreen(
                     mediaByUri = allMediaByUri,
                     faceEngineId = faceEngineId,
                     useAiQueryTranslation = false,
-                    includeHeavyEnrichment = false
+                    includeHeavyEnrichment = false,
+                    searchSettings = searchSettings
                 )
                 currentCoroutineContext().ensureActive()
                 if (isNewUserInput || hasSearchResultsChanged(searchResultsData, fastResults)) {
@@ -462,8 +465,9 @@ fun SearchScreen(
                         sortOrder = sortOrder,
                         mediaByUri = allMediaByUri,
                         faceEngineId = faceEngineId,
-                        useAiQueryTranslation = false,
-                        includeHeavyEnrichment = true
+                        useAiQueryTranslation = searchSettings.aiGroundedQaEnabled,
+                        includeHeavyEnrichment = true,
+                        searchSettings = searchSettings
                     )
                     currentCoroutineContext().ensureActive()
                     if (hasSearchResultsChanged(searchResultsData, enrichedResults)) {
@@ -702,6 +706,7 @@ fun SearchScreen(
                             onMoveSelectedToLocked = onMoveSelectedToLocked,
                             onMoveSelectedToBin = onMoveSelectedToBin,
                             onAddSelectedToAlbum = onAddSelectedToAlbum,
+                            searchSettings = searchSettings,
                             isDark = isDark
                         )
                             }
@@ -862,7 +867,9 @@ fun SearchScreen(
             onDismiss = { showViewOptionsSheet = false },
             showListOption = true,
             listViewSelected = listView,
-            onListViewSelected = onListViewChange
+            onListViewSelected = onListViewChange,
+            showSearchSettingsSection = true,
+            showRelevanceSortOption = true
         )
     }
 
@@ -1613,6 +1620,7 @@ private fun SubmittedResultsContent(
     onMoveSelectedToLocked: (List<MediaItem>) -> Unit,
     onMoveSelectedToBin: (List<MediaItem>) -> Unit,
     onAddSelectedToAlbum: (List<MediaItem>) -> Unit,
+    searchSettings: SearchSettings = SearchSettings(),
     isDark: Boolean = false
 ) {
     if (isSearching) {
@@ -1650,7 +1658,15 @@ private fun SubmittedResultsContent(
     // Search used to regroup and chunk its results synchronously during composition.
     // Prepare the exact same grouped-row structure as Home off the UI thread instead.
     var preparedGrid by remember { mutableStateOf<PreparedSearchGridData?>(null) }
-    val effectiveGroupBy = if (RandomSortOrder.isRandom(sortOrder)) "none" else groupBy
+    val isRelevanceOrdered = sortOrder == "relevance" || (
+        searchSettings.preferRelevanceSort &&
+            query.isNotBlank() &&
+            (sortOrder == "date_desc" || sortOrder == "date_taken_desc")
+    )
+    val effectiveGroupBy = if (
+        RandomSortOrder.isRandom(sortOrder) ||
+        (searchSettings.flattenGroupingOnRelevance && isRelevanceOrdered)
+    ) "none" else groupBy
     LaunchedEffect(results, homeGridColumns, isTrueMosaic, effectiveGroupBy, folderSortOrder, listView) {
         val nextGrid = withContext(Dispatchers.Default) {
             val groups = groupMediaBy(results, effectiveGroupBy, folderSortOrder)
@@ -2014,9 +2030,20 @@ private fun SubmittedResultsContent(
                             },
                             contentType = { "search_list_row" }
                         ) { itemIndex ->
+                            val rowItem = group.items[itemIndex]
                             CompactMediaListRow(
-                                item = group.items[itemIndex],
-                                onOpen = { onOpenMedia(group.items[itemIndex]) },
+                                item = rowItem,
+                                onOpen = { onOpenMedia(rowItem) },
+                                matchCategories = if (searchSettings.showMatchBadges) {
+                                    resultsData.matchCategoriesByUri[rowItem.uri].orEmpty()
+                                } else {
+                                    emptySet()
+                                },
+                                ocrSnippet = if (searchSettings.showMatchBadges) {
+                                    resultsData.ocrSnippetsByUri[rowItem.uri]
+                                } else {
+                                    null
+                                },
                                 isDark = isDark
                             )
                         }
@@ -2120,6 +2147,8 @@ private fun SubmittedResultsContent(
 private fun CompactMediaListRow(
     item: MediaItem,
     onOpen: () -> Unit,
+    matchCategories: Set<SearchMatchCategory> = emptySet(),
+    ocrSnippet: String? = null,
     isDark: Boolean = false
 ) {
     val textColor = searchPrimaryTextColor(isDark)
@@ -2163,13 +2192,30 @@ private fun CompactMediaListRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val badgeSummary = remember(matchCategories) {
+                    if (matchCategories.isEmpty()) null
+                    else matchCategories.take(3).joinToString(" · ") { it.label }
+                }
                 Text(
-                    text = item.relativePath,
+                    text = if (badgeSummary != null) {
+                        "${item.relativePath} · $badgeSummary"
+                    } else {
+                        item.relativePath
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = secondaryText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!ocrSnippet.isNullOrBlank()) {
+                    Text(
+                        text = ocrSnippet,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = textColor.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             if (item.isVideo) {
@@ -2281,6 +2327,8 @@ private fun hasSearchResultsChanged(old: SearchResultData, new: SearchResultData
         old.parsedSummary != new.parsedSummary ||
         old.aiKnowledgeAnswer != new.aiKnowledgeAnswer ||
         old.dynamicChips != new.dynamicChips ||
+        old.matchCategoriesByUri != new.matchCategoriesByUri ||
+        old.ocrSnippetsByUri != new.ocrSnippetsByUri ||
         old.items.size != new.items.size
     ) {
         return true

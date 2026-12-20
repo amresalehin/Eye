@@ -44,6 +44,7 @@ fun GalleryUtilityDestinationHost(
                         "Indexing Status" -> viewModel.navigation.navigateTo(Destination.INDEXING_STATUS)
                         "Backup & Restore" -> viewModel.navigation.navigateTo(Destination.BACKUP_RESTORE)
                         "Metadata & Sidecars" -> viewModel.navigation.navigateTo(Destination.METADATA_SETTINGS)
+                        "Search" -> viewModel.navigation.navigateTo(Destination.SEARCH_SETTINGS)
                         "Storage & Clear Data" -> viewModel.navigation.navigateTo(Destination.STORAGE_DATA)
                         "About" -> viewModel.navigation.navigateTo(Destination.ABOUT)
                     }
@@ -119,6 +120,10 @@ fun GalleryUtilityDestinationHost(
             onMetadataCachesCleared = { viewModel.refreshMedia(userInitiated = false) }
         )
         Destination.METADATA_SETTINGS -> MetadataSettingsScreen(media = media, onBack = onBack)
+        Destination.SEARCH_SETTINGS -> SearchSettingsScreen(
+            onClearHistory = { viewModel.clearRecentSearches() },
+            onBack = onBack
+        )
         Destination.ABOUT -> AboutScreen(onBack = onBack)
 
         Destination.MEDIA_INBOX -> MediaInboxScreen(
@@ -145,7 +150,33 @@ fun GalleryUtilityDestinationHost(
             val searchPresentation by viewModel.prefsSlices.search.collectAsStateWithLifecycle()
             val homeAndCollections by viewModel.prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
-            val searchScopeMedia = visibleMediaState.homeVisibleMedia
+            val searchSettingsContext = androidx.compose.ui.platform.LocalContext.current
+            val searchSettings by androidx.compose.runtime.remember(searchSettingsContext) {
+                com.amresalehin.emregallery.data.SearchSettingsStore.settingsFlow(searchSettingsContext)
+            }.collectAsStateWithLifecycle()
+            val searchScopeMedia = androidx.compose.runtime.remember(
+                visibleMediaState.homeVisibleMedia,
+                media,
+                collections.archive,
+                collections.inBin,
+                collections.hidden,
+                searchSettings.includeArchivedMedia
+            ) {
+                if (!searchSettings.includeArchivedMedia || collections.archive.isEmpty()) {
+                    visibleMediaState.homeVisibleMedia
+                } else {
+                    val existingUris = visibleMediaState.homeVisibleMedia.mapTo(HashSet()) { it.uri }
+                    val archivedExtras = media.filter { item ->
+                        !item.isTrashed &&
+                            item.uri !in existingUris &&
+                            item.uri in collections.archive &&
+                            item.uri !in collections.inBin &&
+                            item.uri !in collections.hidden
+                    }
+                    if (archivedExtras.isEmpty()) visibleMediaState.homeVisibleMedia
+                    else visibleMediaState.homeVisibleMedia + archivedExtras
+                }
+            }
             SearchScreen(
                 query = navState.searchQuery,
                 sortOrder = searchPresentation.sortOrder,
@@ -172,7 +203,7 @@ fun GalleryUtilityDestinationHost(
                 onSubmitSearch = { submitted ->
                     val clean = submitted.trim()
                     viewModel.navigation.submitSearch(clean)
-                    if (clean.isNotBlank()) viewModel.addRecentSearch(clean)
+                    if (clean.isNotBlank() && searchSettings.saveRecentSearches) viewModel.addRecentSearch(clean)
                 },
                 onClearRecent = { viewModel.clearRecentSearches() },
                 onBack = {

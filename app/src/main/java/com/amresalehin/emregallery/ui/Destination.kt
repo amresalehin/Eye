@@ -28,6 +28,7 @@ enum class Destination {
     BACKUP_RESTORE,
     STORAGE_DATA,
     METADATA_SETTINGS,
+    SEARCH_SETTINGS,
     ABOUT,
     SEARCH,
     VIEWER,

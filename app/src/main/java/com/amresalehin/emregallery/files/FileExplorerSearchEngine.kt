@@ -647,12 +647,20 @@ object FileExplorerSearchEngine {
         }
     }
 
+    private fun isTokenChar(ch: Char): Boolean {
+        if (ch.isLetterOrDigit()) return true
+        val type = Character.getType(ch)
+        return type == Character.NON_SPACING_MARK.toInt() ||
+            type == Character.COMBINING_SPACING_MARK.toInt() ||
+            type == Character.ENCLOSING_MARK.toInt()
+    }
+
     private fun extractFtsWords(normalized: String): List<String> {
         if (normalized.isEmpty()) return emptyList()
         val out = ArrayList<String>(4)
         val cur = StringBuilder()
         for (ch in normalized) {
-            if (ch.isLetterOrDigit()) {
+            if (isTokenChar(ch)) {
                 cur.append(ch)
             } else if (cur.isNotEmpty()) {
                 out.add(cur.toString())
@@ -786,7 +794,7 @@ object FileExplorerSearchEngine {
         var prevWasSep = true
         for (i in text.indices) {
             val ch = text[i]
-            if (ch.isLetterOrDigit()) {
+            if (isTokenChar(ch)) {
                 // Split camelCase boundaries (e.g. "MyBudget" -> "My Budget")
                 if (!prevWasSep && ch.isUpperCase() && i > 0 && text[i - 1].isLowerCase()) {
                     sb.append(' ')

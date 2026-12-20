@@ -648,6 +648,7 @@ fun GalleryDestinationHost(
         Destination.BACKUP_RESTORE,
         Destination.STORAGE_DATA,
         Destination.METADATA_SETTINGS,
+        Destination.SEARCH_SETTINGS,
         Destination.ABOUT,
         Destination.MEDIA_INBOX,
         Destination.SEARCH -> GalleryUtilityDestinationHost(

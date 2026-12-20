@@ -136,27 +136,28 @@ object NaturalLanguageQueryParser {
             clauses.add(clause(SearchOperatorKey.LIMIT, m.groupValues[1]))
             true
         }
+        val mediaSortNouns = "(?:photos?|pictures?|pics?|images?|videos?|clips?|files?|shots?|items?|recordings?)"
         consume(Regex("""\b(?:most\s+recent|newest|latest)\b""", RegexOption.IGNORE_CASE)) {
             clauses.add(clause(SearchOperatorKey.SORT, "newest"))
             true
         }
-        consume(Regex("""\b(?:oldest|earliest)\b""", RegexOption.IGNORE_CASE)) {
+        consume(Regex("""\b(?:oldest|earliest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
             clauses.add(clause(SearchOperatorKey.SORT, "oldest"))
             true
         }
-        consume(Regex("""\b(?:largest|biggest)\b""", RegexOption.IGNORE_CASE)) {
+        consume(Regex("""\b(?:largest|biggest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
             clauses.add(clause(SearchOperatorKey.SORT, "largest"))
             true
         }
-        consume(Regex("""\b(?:smallest)\b""", RegexOption.IGNORE_CASE)) {
+        consume(Regex("""\b(?:smallest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
             clauses.add(clause(SearchOperatorKey.SORT, "smallest"))
             true
         }
-        consume(Regex("""\b(?:longest)\b""", RegexOption.IGNORE_CASE)) {
+        consume(Regex("""\b(?:longest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
             clauses.add(clause(SearchOperatorKey.SORT, "longest"))
             true
         }
-        consume(Regex("""\b(?:shortest)\b""", RegexOption.IGNORE_CASE)) {
+        consume(Regex("""\b(?:shortest)(?=\s+$mediaSortNouns\b|\s*$)""", RegexOption.IGNORE_CASE)) {
             clauses.add(clause(SearchOperatorKey.SORT, "shortest"))
             true
         }
@@ -482,9 +483,15 @@ object NaturalLanguageQueryParser {
                     }
                 }
             }
-            matchedPersonClauses
-                .sortedBy { it.first }
-                .forEach { clauses.add(it.second) }
+            val orderedPersons = matchedPersonClauses.sortedBy { it.first }.map { it.second }
+            val positivePersons = orderedPersons.filter { !it.negated }
+            val negatedPersons = orderedPersons.filter { it.negated }
+            if (positivePersons.size >= 2 && Regex("""\bor\b""", RegexOption.IGNORE_CASE).containsMatchIn(original)) {
+                clauses.add(clause(SearchOperatorKey.PERSON, positivePersons.joinToString("|") { it.rawValue }))
+            } else {
+                positivePersons.forEach { clauses.add(it) }
+            }
+            negatedPersons.forEach { clauses.add(it) }
         }
 
         if (knownEntities.placeNames.isNotEmpty()) {
@@ -492,20 +499,31 @@ object NaturalLanguageQueryParser {
                 .map { it.trim() }
                 .filter { it.length >= 2 }
                 .sortedByDescending { it.length }
+            val positivePlaces = mutableListOf<String>()
             for (place in sortedPlaces) {
                 val escaped = Regex.escape(place)
+                val negRegex = Regex("""\b(?:not\s+in|without|outside|excluding)\s+$escaped$ubEnd""", RegexOption.IGNORE_CASE)
                 val prepRegex = Regex("""\b(?:in|at|from|near)\s+$escaped$ubEnd""", RegexOption.IGNORE_CASE)
                 val bareRegex = Regex("""$ubStart$escaped$ubEnd""", RegexOption.IGNORE_CASE)
                 when {
+                    negRegex.containsMatchIn(working) -> {
+                        working = negRegex.replace(working, " ").replace(Regex("\\s+"), " ").trim()
+                        clauses.add(clause(SearchOperatorKey.PLACE, place, negated = true))
+                    }
                     prepRegex.containsMatchIn(working) -> {
                         working = prepRegex.replace(working, " ").replace(Regex("\\s+"), " ").trim()
-                        clauses.add(clause(SearchOperatorKey.PLACE, place))
+                        positivePlaces.add(place)
                     }
                     hasMultipleWords && bareRegex.containsMatchIn(working) -> {
                         working = bareRegex.replace(working, " ").replace(Regex("\\s+"), " ").trim()
-                        clauses.add(clause(SearchOperatorKey.PLACE, place))
+                        positivePlaces.add(place)
                     }
                 }
+            }
+            if (positivePlaces.size >= 2 && Regex("""\bor\b""", RegexOption.IGNORE_CASE).containsMatchIn(original)) {
+                clauses.add(clause(SearchOperatorKey.PLACE, positivePlaces.joinToString("|")))
+            } else {
+                positivePlaces.forEach { clauses.add(clause(SearchOperatorKey.PLACE, it)) }
             }
         }
 
@@ -552,6 +570,15 @@ object NaturalLanguageQueryParser {
                     clauses.add(clause(SearchOperatorKey.TAG, tag))
                 }
             }
+        }
+
+        // ---- 7b. Generic Negated Free-Text Terms ("without sunset", "excluding receipt") ----
+        consume(Regex("""\b(?:without|excluding|except)\s+([\p{L}\p{M}\p{N}_-]{2,})""", RegexOption.IGNORE_CASE)) { m ->
+            val term = m.groupValues[1].lowercase(Locale.ROOT)
+            if (term !in STOPWORDS) {
+                excludedTerms.add(term)
+                true
+            } else false
         }
 
         // ---- 8. Token-level Media Type, Trait, Source & Stopword Filtering ----

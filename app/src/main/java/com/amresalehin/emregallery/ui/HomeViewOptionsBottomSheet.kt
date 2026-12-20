@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -57,13 +58,16 @@ fun HomeViewOptionsBottomSheet(
     hideDayMonthYearAndFolderGroupOptions: Boolean = false,
     sortSectionTitle: String = "Sort Media",
     hideFolderSortSection: Boolean = false,
-    resetGridColumns: Int = 3
+    resetGridColumns: Int = 3,
+    showSearchSettingsSection: Boolean = false,
+    showRelevanceSortOption: Boolean = false
 ) {
     var tempGridStyle by remember(gridStyle) { mutableStateOf(normalizeHomeGridStyle(gridStyle)) }
     var tempGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
     var tempListView by remember(listViewSelected) { mutableStateOf(listViewSelected) }
 
     val initialField = when {
+        sortOrder == "relevance" -> "relevance"
         com.amresalehin.emregallery.data.RandomSortOrder.isRandom(sortOrder) -> "random"
         sortOrder.startsWith("date_added") -> "date_added"
         sortOrder.startsWith("name") -> "name"
@@ -91,6 +95,7 @@ fun HomeViewOptionsBottomSheet(
         onGridColumnsChange(tempGridColumns)
         if (showListOption) onListViewSelected(tempListView)
         val mappedSortOrder = when (tempSortField) {
+            "relevance" -> "relevance"
             "random" -> com.amresalehin.emregallery.data.RandomSortOrder.SORT_KEY
             "date_taken" -> if (tempSortDirection == "asc") "date_taken_asc" else "date_taken_desc"
             "date_added" -> if (tempSortDirection == "asc") "date_added_asc" else "date_added_desc"
@@ -118,6 +123,7 @@ fun HomeViewOptionsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -243,12 +249,15 @@ fun HomeViewOptionsBottomSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            val sortFields = listOf(
-                Triple("date_taken", "Date Taken", Icons.Default.CalendarMonth),
-                Triple("date_added", "Date Added", Icons.Default.EventAvailable),
-                Triple("name", "File Name", Icons.Default.SortByAlpha),
-                Triple("size", "File Size", Icons.Default.Description)
-            )
+            val sortFields = buildList {
+                if (showRelevanceSortOption) {
+                    add(Triple("relevance", "Relevance", Icons.Default.AutoAwesome))
+                }
+                add(Triple("date_taken", "Date Taken", Icons.Default.CalendarMonth))
+                add(Triple("date_added", "Date Added", Icons.Default.EventAvailable))
+                add(Triple("name", "File Name", Icons.Default.SortByAlpha))
+                add(Triple("size", "File Size", Icons.Default.Description))
+            }
 
             val isRandomSortSelected = tempSortField == "random"
             CenteredScrollablePillRow(spacing = 8.dp) {
@@ -740,6 +749,10 @@ fun HomeViewOptionsBottomSheet(
                         )
                     }
                 }
+            }
+
+            if (showSearchSettingsSection) {
+                SearchSettingsSheetSection()
             }
 
             // 5. Reset to default

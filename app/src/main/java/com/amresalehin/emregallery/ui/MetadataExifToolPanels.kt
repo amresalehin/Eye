@@ -541,7 +541,7 @@ private fun ExifToolCommandRunnerCard(
                     enabled = canRun,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Run on ${selectedItems.size}")
                 }

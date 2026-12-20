@@ -404,7 +404,7 @@ object IntelligenceBackupManager {
                     if (!BackupDatabaseRewriter.validateSqliteFile(stagedDb)) {
                         throw InvalidBackupArchiveException("Database '$dbName' failed integrity verification.")
                     }
-                    if (remapResult.uriMap.isNotEmpty() || dbName == "emre_ai_metadata.db" || dbName == "ocr_search.db") {
+                    if (remapResult.uriMap.isNotEmpty() || dbName == "emre_ai_metadata.db") {
                         BackupDatabaseRewriter.rewriteStagedDatabase(stagedDb, dbName, remapResult.uriMap)
                     }
                     val finalStagedDb = if (restoreMode == RestoreMode.MERGE) {
@@ -441,7 +441,7 @@ object IntelligenceBackupManager {
                 // the user's databases in a half-restored state.
                 val collectionsRestored = withContext(NonCancellable) {
                     onProgress(BackupProgress("Applying restored databases…", 0.84f))
-                    runCatching { com.amresalehin.emregallery.IndexingForegroundService.cancel(appCtx) }
+                    runCatching { com.amresalehin.emregallery.IndexingForegroundService.cancelAndAwaitIdle(appCtx) }
                     resetAllStoreSingletons()
 
                     swapStagedDatabasesWithRollback(appCtx, validStagedDbs)
@@ -463,6 +463,9 @@ object IntelligenceBackupManager {
                     cachedLocalSummary = null
                     runCatching { com.amresalehin.emregallery.ui.IndexingStatusCountsCache.clear(appCtx) }
                     runCatching { com.amresalehin.emregallery.ui.ConstellationOverviewSnapshotCache.clear(appCtx) }
+                    if (BackupCategory.SEMANTIC in effectiveCategories) {
+                        runCatching { com.amresalehin.emregallery.semantic.EmbeddingGraphCacheStore.getInstance(appCtx).clearAll() }
+                    }
                     runCatching { com.amresalehin.emregallery.ui.ConstellationViewModel.clearCachedState() }
                     runCatching { com.amresalehin.emregallery.data.SearchEngine.clearDiscoveryCache() }
                     runCatching { com.amresalehin.emregallery.ui.PhotoMapBackgroundIndexer.resetForRestore() }

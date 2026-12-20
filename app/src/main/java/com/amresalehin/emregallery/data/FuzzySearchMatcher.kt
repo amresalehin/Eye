@@ -262,11 +262,19 @@ object FuzzySearchMatcher {
     /**
      * Splits [text] into lowercase alphanumeric tokens without regex allocations.
      */
+    private fun isTokenChar(ch: Char): Boolean {
+        if (ch.isLetterOrDigit()) return true
+        val type = Character.getType(ch)
+        return type == Character.NON_SPACING_MARK.toInt() ||
+            type == Character.COMBINING_SPACING_MARK.toInt() ||
+            type == Character.ENCLOSING_MARK.toInt()
+    }
+
     private fun tokenize(text: String): List<String> {
         val tokens = ArrayList<String>(4)
         var start = -1
         for (i in text.indices) {
-            if (text[i].isLetterOrDigit()) {
+            if (isTokenChar(text[i])) {
                 if (start == -1) start = i
             } else if (start != -1) {
                 tokens.add(text.substring(start, i))

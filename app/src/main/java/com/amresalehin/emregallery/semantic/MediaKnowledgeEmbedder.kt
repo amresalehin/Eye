@@ -120,17 +120,19 @@ object MediaKnowledgeEmbedder {
         query: String,
         profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
     ): FloatArray? {
-        val normalized = query.trim().lowercase(Locale.ROOT)
-        if (normalized.isEmpty() || !SemanticModelManager.isKnowledgeModelInstalled(context, profile)) return null
-        val cacheKey = "${profile.id}:$normalized"
-        queryCache.get(cacheKey)?.let { return it }
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || !SemanticModelManager.isKnowledgeModelInstalled(context, profile)) return null
+        val normalized = trimmed.lowercase(Locale.ROOT)
+        val effectiveText = if (profile.knowledgeQueryPrefix.isNotEmpty()) trimmed else normalized
+        val cacheKey = "${profile.id}:$effectiveText"
+        queryCache.get(cacheKey)?.let { return it.copyOf() }
         val prefixed = if (profile.knowledgeQueryPrefix.isNotEmpty()) {
-            "${profile.knowledgeQueryPrefix}${query.trim()}"
+            "${profile.knowledgeQueryPrefix}$trimmed"
         } else {
             normalized
         }
         val vec = embedRaw(context, prefixed, profile) ?: return null
-        queryCache.put(cacheKey, vec)
+        queryCache.put(cacheKey, vec.copyOf())
         return vec
     }
 
@@ -216,9 +218,12 @@ object MediaKnowledgeEmbedder {
         attentionMask: LongArray,
         fallbackDim: Int = SemanticSearchConstants.KNOWLEDGE_EMBEDDING_DIM
     ): FloatArray {
+        if (outputValue is FloatArray) return outputValue.copyOf()
         val batch = outputValue as? Array<*> ?: error("Unexpected text embedder output tensor type: ${outputValue?.javaClass?.name}")
-        val seq = batch.firstOrNull() as? Array<FloatArray>
-            ?: error("Unexpected text embedder 3D sequence shape")
+        val first = batch.firstOrNull()
+        if (first is FloatArray) return first.copyOf()
+        val seq = (first as? Array<*>)?.takeIf { arr -> arr.all { it is FloatArray } } as? Array<FloatArray>
+            ?: error("Unexpected text embedder 3D sequence shape: ${first?.javaClass?.name}")
         if (seq.isEmpty()) return FloatArray(fallbackDim)
         val dim = seq[0].size
         val sum = FloatArray(dim)
@@ -238,6 +243,28 @@ object MediaKnowledgeEmbedder {
             sum[d] /= denom
         }
         return sum
+    }
+
+    fun closeIfProfile(profile: SemanticModelProfile) {
+        val writeLock = sessionLock.writeLock()
+        writeLock.lock()
+        try {
+            if (activeProfile == profile) {
+                runCatching { session?.close() }
+                session = null
+                activeProfile = null
+                queryCache.evictAll()
+            }
+        } finally {
+            writeLock.unlock()
+        }
+        synchronized(tokenizerLock) {
+            if (activeTokenizerProfile == profile) {
+                wordPieceTokenizer = null
+                hfTokenizer = null
+                activeTokenizerProfile = null
+            }
+        }
     }
 
     fun close() {

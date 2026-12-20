@@ -112,6 +112,7 @@ data class AiIndexingState(
 
 data class SemanticSearchIndexingState(
     val processed: Int = 0,
+    val failedCount: Int = 0,
     val isRunning: Boolean = false,
     val isPaused: Boolean = false,
     val isModelInstalled: Boolean = false,

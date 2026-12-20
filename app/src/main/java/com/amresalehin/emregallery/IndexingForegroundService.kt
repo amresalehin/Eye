@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -474,20 +475,6 @@ class IndexingForegroundService : Service() {
             for (item in pending) {
                 awaitResume(TASK_OCR)
                 currentCoroutineContext().ensureActive()
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                    val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-                    var thermalStatus = runCatching { pm?.currentThermalStatus ?: 0 }.getOrDefault(0)
-                    if (thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE) {
-                        updateState(task = TASK_OCR, currentItemStatus = "Cooling down…")
-                        while (thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE) {
-                            currentCoroutineContext().ensureActive()
-                            awaitResume(TASK_OCR)
-                            kotlinx.coroutines.delay(10_000L)
-                            thermalStatus = runCatching { pm?.currentThermalStatus ?: 0 }.getOrDefault(0)
-                        }
-                        updateState(task = TASK_OCR, currentItemStatus = "")
-                    }
-                }
                 attempted++
                 var itemSucceeded = false
                 try {
@@ -512,24 +499,7 @@ class IndexingForegroundService : Service() {
                             else -> TesseractOcr.recognizeResults(this, mediaUri, languages, model)
                         }
                     }
-                    if (results.isEmpty()) {
-                        TesseractOcr.saveCachedResults(
-                            this,
-                            mediaUri,
-                            selectedCodes.map { code ->
-                                com.amresalehin.emregallery.ocr.OcrLanguageResult(
-                                    languageCode = code,
-                                    languageName = code,
-                                    engine = selectedEngineId,
-                                    status = com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED,
-                                    errorMessage = "OCR engine returned no results.",
-                                    modelId = selectedModelId
-                                )
-                            }
-                        )
-                    } else {
-                        TesseractOcr.saveCachedResults(this, mediaUri, results)
-                    }
+                    TesseractOcr.saveCachedResults(this, mediaUri, results)
                     itemSucceeded = results.isNotEmpty() && results.all {
                         it.status == com.amresalehin.emregallery.ocr.OcrResultStatus.SUCCESS ||
                             it.status == com.amresalehin.emregallery.ocr.OcrResultStatus.EMPTY
@@ -564,10 +534,9 @@ class IndexingForegroundService : Service() {
                 if (itemSucceeded) {
                     completed++
                 }
-                val handled = (photos.size - pending.size) + attempted
-                updateState(task = TASK_OCR, processed = handled, total = photos.size, failed = failedCount)
+                updateState(task = TASK_OCR, processed = completed, total = photos.size)
                 if (attempted % 4 == 0 || attempted == pending.size) {
-                    postProgress(TASK_OCR, "OCR", "$handled / ${photos.size}", handled, photos.size)
+                    postProgress(TASK_OCR, "OCR", "$completed / ${photos.size}", completed, photos.size)
                 }
                 kotlinx.coroutines.yield()
             }
@@ -581,9 +550,6 @@ class IndexingForegroundService : Service() {
                         }
                     }
                 }
-            }
-            if (isMlKit) {
-                runCatching { com.amresalehin.emregallery.ocr.MlKitOcr.close() }
             }
         }
         return if (failedCount > 0 && failedCount == pending.size && pending.isNotEmpty()) {
@@ -1484,8 +1450,10 @@ class IndexingForegroundService : Service() {
         val alreadyClip = if (rescanAll) emptySet() else clipStore.getIndexedUris(profile.visionModelId)
         val alreadyFailedClip = if (rescanAll) emptySet() else clipStore.getFailedUris(profile.visionModelId)
         val existingHashes = if (rescanAll) emptyMap() else knowledgeStore.getIndexedHashes(profile.knowledgeModelId)
+        val existingFailedKnowledgeHashes = if (rescanAll) emptyMap() else knowledgeStore.getFailedHashes(profile.knowledgeModelId)
+        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val initialCompleted = if (rescanAll) 0 else allMedia.count { item ->
-            val hasKb = !hasKnowledge || item.uri in existingHashes
+            val hasKb = !hasKnowledge || item.uri in existingHashes || item.uri in existingFailedKnowledgeHashes
             val hasVis = item.isVideo || item.uri in alreadyClip || item.uri in alreadyFailedClip
             hasKb && hasVis
         }
@@ -1531,8 +1499,27 @@ class IndexingForegroundService : Service() {
                     refreshAggregateNotification(force = true)
                 }
 
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
+                    var thermalChecks = 0
+                    while (powerManager.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE && thermalChecks < 12) {
+                        currentCoroutineContext().ensureActive()
+                        updateState(
+                            task = TASK_SEMANTIC,
+                            running = true,
+                            paused = false,
+                            processed = processed,
+                            total = total,
+                            currentItemName = item.name,
+                            currentItemStatus = "Cooling down…",
+                            error = firstError
+                        )
+                        delay(5_000L)
+                        thermalChecks++
+                    }
+                }
+
                 val wasAlreadyCounted = !rescanAll &&
-                    (!hasKnowledge || item.uri in existingHashes) &&
+                    (!hasKnowledge || item.uri in existingHashes || item.uri in existingFailedKnowledgeHashes) &&
                     (item.isVideo || item.uri in alreadyClip || item.uri in alreadyFailedClip)
 
                 // 1. Build & embed unified MediaKnowledgeDocument if new or metadata changed.
@@ -1559,14 +1546,16 @@ class IndexingForegroundService : Service() {
                         chunkWordLimit = profile.chunkWordLimit,
                         chunkWordOverlap = profile.chunkWordOverlap
                     )
-                    if (rescanAll || existingHashes[item.uri] != doc.contentHash) {
+                    if (rescanAll || (existingHashes[item.uri] != doc.contentHash && existingFailedKnowledgeHashes[item.uri] != doc.contentHash)) {
                         val chunkVecs = ArrayList<FloatArray>(doc.chunks.size)
+                        var knowledgeErrReason: String? = null
                         for (chunk in doc.chunks) {
                             val result = runCatching { MediaKnowledgeEmbedder.embedText(applicationContext, chunk, profile) }
                             val err = result.exceptionOrNull()
                             if (err != null) {
                                 if (err is CancellationException) throw err
-                                if (firstError == null) firstError = "Knowledge embedder: ${err.localizedMessage ?: err.javaClass.simpleName}"
+                                knowledgeErrReason = err.localizedMessage ?: err.javaClass.simpleName
+                                if (firstError == null) firstError = "Knowledge embedder: $knowledgeErrReason"
                                 android.util.Log.e("IndexingService", "Knowledge embed failed for ${item.name}", err)
                                 if (isFatalEngineError(err)) {
                                     fatalFailure = err
@@ -1574,11 +1563,22 @@ class IndexingForegroundService : Service() {
                                 }
                                 break
                             }
-                            val vec = result.getOrNull() ?: break
+                            val vec = result.getOrNull()
+                            if (vec == null) {
+                                knowledgeErrReason = "Empty knowledge embedding"
+                                break
+                            }
                             chunkVecs.add(vec)
                         }
                         if (fatalFailure != null) break
-                        if (chunkVecs.size == doc.chunks.size) {
+                        if (chunkVecs.size != doc.chunks.size) {
+                            knowledgeStore.recordFailure(
+                                mediaUri = item.uri,
+                                modelId = profile.knowledgeModelId,
+                                contentHash = doc.contentHash,
+                                reason = knowledgeErrReason ?: "Incomplete chunk embeddings"
+                            )
+                        } else {
                             var captionVec: FloatArray? = null
                             if (doc.captionText.isNotBlank()) {
                                 val capRes = runCatching { MediaKnowledgeEmbedder.embedText(applicationContext, doc.captionText, profile) }
@@ -1931,6 +1931,17 @@ class IndexingForegroundService : Service() {
         }
         fun cancel(context: Context, task: String? = null) = command(context, ACTION_CANCEL) {
             if (task != null) putExtra(EXTRA_TASK, task)
+        }
+
+        suspend fun cancelAndAwaitIdle(context: Context, timeoutMs: Long = 10_000L) {
+            val hadActive = _taskStates.value.values.any { it.running }
+            cancel(context)
+            if (hadActive) {
+                withTimeoutOrNull(timeoutMs) {
+                    _taskStates.first { states -> states.values.none { it.running } }
+                }
+                delay(100L)
+            }
         }
         private const val TIMEOUT_CANCEL_REASON = "Foreground service time limit reached"
         private const val KEY_PENDING_RESUME_TASKS = "pending_timeout_resume_tasks"

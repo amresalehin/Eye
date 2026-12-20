@@ -202,9 +202,13 @@ object ClipOnnxEngine {
         val normalized = query.trim().lowercase(java.util.Locale.ROOT)
         if (normalized.isEmpty() || !SemanticModelManager.isInstalled(context, profile)) return null
         val cacheKey = "${profile.id}:$normalized"
-        textEmbeddingCache.get(cacheKey)?.let { return it }
+        textEmbeddingCache.get(cacheKey)?.let { return it.copyOf() }
 
-        val promptText = formatVisualQueryPrompt(normalized)
+        val promptText = if (profile.usePhotoPromptTemplate) {
+            formatVisualQueryPrompt(normalized)
+        } else {
+            normalized
+        }
         val inputIds: LongArray
         val attentionMask: LongArray
         when (profile.visionTokenizerType) {
@@ -259,7 +263,7 @@ object ClipOnnxEngine {
                         }
                         val raw = extractEmbeddingVector(results.get(outName).get().value, outName)
                         val l2 = SemanticVectorMath.l2Normalize(raw)
-                        textEmbeddingCache.put(cacheKey, l2)
+                        textEmbeddingCache.put(cacheKey, l2.copyOf())
                         l2
                     }
                 } finally {
@@ -346,6 +350,33 @@ object ClipOnnxEngine {
             activeVisionProfile = null
         } finally {
             writeLock.unlock()
+        }
+    }
+
+    fun closeIfProfile(profile: SemanticModelProfile) {
+        val writeLock = sessionLock.writeLock()
+        writeLock.lock()
+        try {
+            if (activeVisionProfile == profile) {
+                runCatching { visionSession?.close() }
+                visionSession = null
+                activeVisionProfile = null
+            }
+            if (activeTextProfile == profile) {
+                runCatching { textSession?.close() }
+                textSession = null
+                activeTextProfile = null
+                textEmbeddingCache.evictAll()
+            }
+        } finally {
+            writeLock.unlock()
+        }
+        synchronized(tokenizerLock) {
+            if (activeTokenizerProfile == profile) {
+                clipTokenizer = null
+                hfTokenizer = null
+                activeTokenizerProfile = null
+            }
         }
     }
 

@@ -27,5 +27,38 @@ class SemanticVectorMathTest {
         assertNotNull(restored)
         assertArrayEquals(vec, restored, 1e-7f)
         assertNull(SemanticVectorMath.fromByteArray(ByteArray(12)))
+        assertNull(SemanticVectorMath.fromByteArray(ByteArray(0), expectedDim = 0))
+    }
+
+    @Test
+    fun quantizeInt8HandlesNonFiniteInputsWithoutThrowing() {
+        val withNan = floatArrayOf(0.5f, Float.NaN, -0.5f)
+        val qNan = SemanticVectorMath.quantizeInt8(withNan)
+        assertEquals(0f, qNan.scale, 0f)
+        assertEquals(3, qNan.dim)
+
+        val withInf = floatArrayOf(0.5f, Float.POSITIVE_INFINITY, 0.2f)
+        val qInf = SemanticVectorMath.quantizeInt8(withInf)
+        assertEquals(0f, qInf.scale, 0f)
+    }
+
+    @Test
+    fun dotProductsReturnZeroOnDimensionMismatch() {
+        val a = SemanticVectorMath.l2Normalize(floatArrayOf(1f, 0f, 0f))
+        val b = SemanticVectorMath.l2Normalize(floatArrayOf(1f, 0f))
+        assertEquals(0f, SemanticVectorMath.dotProduct(a, b), 0f)
+        assertEquals(
+            0f,
+            SemanticVectorMath.dotProductQuantized(
+                SemanticVectorMath.quantizeInt8(a),
+                SemanticVectorMath.quantizeInt8(b)
+            ),
+            0f
+        )
+        assertEquals(
+            0f,
+            SemanticVectorMath.dotProductFloatQuantized(a, SemanticVectorMath.quantizeInt8(b)),
+            0f
+        )
     }
 }

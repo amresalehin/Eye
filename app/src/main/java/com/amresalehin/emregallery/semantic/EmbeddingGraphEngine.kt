@@ -113,15 +113,49 @@ object EmbeddingGraphEngine {
         val filteredEdges = snapshot.edges.filter {
             it.sourceUri in visibleUris && it.targetUri in visibleUris
         }
+        val degreeByUri = HashMap<String, Int>(filteredNodes.size * 2)
+        for (edge in filteredEdges) {
+            degreeByUri[edge.sourceUri] = (degreeByUri[edge.sourceUri] ?: 0) + 1
+            degreeByUri[edge.targetUri] = (degreeByUri[edge.targetUri] ?: 0) + 1
+        }
+        val updatedNodes = filteredNodes.map { node ->
+            val newDegree = degreeByUri[node.uri] ?: 0
+            if (newDegree == node.degree) node else node.copy(degree = newDegree)
+        }
+        val nodeByUri = HashMap<String, EmbeddingNode>(updatedNodes.size * 2)
+        for (node in updatedNodes) nodeByUri[node.uri] = node
+
         val filteredClusters = ArrayList<EmbeddingCluster>(snapshot.clusters.size)
         for (cluster in snapshot.clusters) {
             val members = cluster.memberUris.filter { it in visibleUris }
             if (members.isEmpty()) continue
             val cover = if (cluster.coverUri in visibleUris) cluster.coverUri else members.first()
-            filteredClusters.add(cluster.copy(memberUris = members, coverUri = cover))
+            var sx = 0f
+            var sy = 0f
+            var sz = 0f
+            var count = 0
+            for (uri in members) {
+                val n = nodeByUri[uri] ?: continue
+                sx += n.x
+                sy += n.y
+                sz += n.z
+                count++
+            }
+            val cx = if (count > 0) sx / count else cluster.centerX
+            val cy = if (count > 0) sy / count else cluster.centerY
+            val cz = if (count > 0) sz / count else cluster.centerZ
+            filteredClusters.add(
+                cluster.copy(
+                    memberUris = members,
+                    coverUri = cover,
+                    centerX = cx,
+                    centerY = cy,
+                    centerZ = cz
+                )
+            )
         }
         return snapshot.copy(
-            nodes = filteredNodes,
+            nodes = updatedNodes,
             edges = filteredEdges,
             clusters = filteredClusters
         )
@@ -848,8 +882,24 @@ object EmbeddingGraphEngine {
                 }
                 val norm = normalizeInPlace(nextW)
                 if (norm <= 1e-8f) {
-                    nextW.fill(0f)
-                    nextW[c % dim] = 1f
+                    var found = false
+                    for (offset in 0 until dim) {
+                        nextW.fill(0f)
+                        nextW[(c + offset) % dim] = 1f
+                        for (prev in 0 until c) {
+                            val dot = SemanticVectorMath.dotProduct(nextW, components[prev])
+                            val p = components[prev]
+                            for (d in 0 until dim) nextW[d] -= dot * p[d]
+                        }
+                        if (normalizeInPlace(nextW) > 1e-6f) {
+                            found = true
+                            break
+                        }
+                    }
+                    if (!found) {
+                        nextW.fill(0f)
+                        nextW[c % dim] = 1f
+                    }
                 }
                 System.arraycopy(nextW, 0, w, 0, dim)
             }
@@ -1103,12 +1153,14 @@ object EmbeddingGraphEngine {
                         var dx = xi - x[j]; var dy = yi - y[j]; var dz = zi - z[j]
                         val distSq = dx * dx + dy * dy + dz * dz
                         if (distSq > repulseCutoffSq) continue
-                        if (distSq < 1e-6f) {
+                        var effDistSq = distSq
+                        if (effDistSq < 1e-6f) {
                             dx = if ((i + j) % 2 == 0) 0.01f else -0.01f
                             dy = if ((i * 3 + j) % 2 == 0) 0.008f else -0.008f
-                            dz = 0.005f
+                            dz = if ((i + j * 5) % 2 == 0) 0.005f else -0.005f
+                            effDistSq = dx * dx + dy * dy + dz * dz
                         }
-                        val safeDistSq = max(distSq, 0.0004f)
+                        val safeDistSq = max(effDistSq, 0.0004f)
                         val dist = sqrt(safeDistSq)
                         val rep = (idealDist * idealDist) / (safeDistSq + 0.004f)
                         val ux = (dx / dist) * rep * 0.16f
@@ -1143,12 +1195,14 @@ object EmbeddingGraphEngine {
                                     var dx = xi - x[j]; var dy = yi - y[j]; var dz = zi - z[j]
                                     val distSq = dx * dx + dy * dy + dz * dz
                                     if (distSq > repulseCutoffSq) continue
-                                    if (distSq < 1e-6f) {
+                                    var effDistSq = distSq
+                                    if (effDistSq < 1e-6f) {
                                         dx = if ((i + j) % 2 == 0) 0.01f else -0.01f
                                         dy = if ((i * 3 + j) % 2 == 0) 0.008f else -0.008f
-                                        dz = 0.005f
+                                        dz = if ((i + j * 5) % 2 == 0) 0.005f else -0.005f
+                                        effDistSq = dx * dx + dy * dy + dz * dz
                                     }
-                                    val safeDistSq = max(distSq, 0.0004f)
+                                    val safeDistSq = max(effDistSq, 0.0004f)
                                     val dist = sqrt(safeDistSq)
                                     val rep = (idealDist * idealDist) / (safeDistSq + 0.004f)
                                     val ux = (dx / dist) * rep * 0.16f
@@ -1193,9 +1247,9 @@ object EmbeddingGraphEngine {
     }
 
     private fun packCell3D(cx: Int, cy: Int, cz: Int): Long {
-        val bx = (cx + 524288).toLong() and 0xFFFFFL
-        val by = (cy + 524288).toLong() and 0xFFFFFL
-        val bz = (cz + 524288).toLong() and 0xFFFFFL
+        val bx = (cx.coerceIn(-524288, 524287) + 524288).toLong() and 0xFFFFFL
+        val by = (cy.coerceIn(-524288, 524287) + 524288).toLong() and 0xFFFFFL
+        val bz = (cz.coerceIn(-524288, 524287) + 524288).toLong() and 0xFFFFFL
         return (bx shl 40) or (by shl 20) or bz
     }
 

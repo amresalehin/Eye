@@ -194,6 +194,23 @@ class EmbeddingGraphEngineTest {
         assertTrue(filtered.nodes.none { it.uri == hiddenCover })
         assertTrue(filtered.edges.none { it.sourceUri == hiddenCover || it.targetUri == hiddenCover })
         assertTrue(filtered.clusters.all { it.coverUri in visible && it.memberUris.all { m -> m in visible } })
+
+        // Surviving node degrees must match surviving edges, and cluster centroids must match surviving members
+        val expectedDegree = HashMap<String, Int>()
+        for (edge in filtered.edges) {
+            expectedDegree[edge.sourceUri] = (expectedDegree[edge.sourceUri] ?: 0) + 1
+            expectedDegree[edge.targetUri] = (expectedDegree[edge.targetUri] ?: 0) + 1
+        }
+        for (node in filtered.nodes) {
+            assertEquals(expectedDegree[node.uri] ?: 0, node.degree)
+        }
+        val nodesByUri = filtered.nodes.associateBy { it.uri }
+        for (cluster in filtered.clusters) {
+            val members = cluster.memberUris.mapNotNull { nodesByUri[it] }
+            assertEquals(members.map { it.x }.average().toFloat(), cluster.centerX, 1e-4f)
+            assertEquals(members.map { it.y }.average().toFloat(), cluster.centerY, 1e-4f)
+            assertEquals(members.map { it.z }.average().toFloat(), cluster.centerZ, 1e-4f)
+        }
     }
 
     @Test

@@ -528,16 +528,16 @@ fun SemanticIndexingCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val canSwitchModel = !semanticState.isRunning && !isDownloading
                             SemanticModelPill(
                                 label = SemanticModelProfile.FAST.shortLabel,
                                 isActive = semanticState.selectedProfile == SemanticModelProfile.FAST,
+                                enabled = canSwitchModel,
                                 onClick = {
-                                    if (!semanticState.isRunning && !isDownloading) {
+                                    if (canSwitchModel) {
                                         if (semanticState.selectedProfile != SemanticModelProfile.FAST) {
                                             onSelectProfile(SemanticModelProfile.FAST)
-                                        } else if (semanticState.isModelInstalled) {
-                                            showActionMenu = true
-                                        } else {
+                                        } else if (!semanticState.isModelInstalled) {
                                             onDownloadModel()
                                         }
                                     }
@@ -548,13 +548,12 @@ fun SemanticIndexingCard(
                             SemanticModelPill(
                                 label = SemanticModelProfile.ACCURATE_MULTILINGUAL.shortLabel,
                                 isActive = semanticState.selectedProfile == SemanticModelProfile.ACCURATE_MULTILINGUAL,
+                                enabled = canSwitchModel,
                                 onClick = {
-                                    if (!semanticState.isRunning && !isDownloading) {
+                                    if (canSwitchModel) {
                                         if (semanticState.selectedProfile != SemanticModelProfile.ACCURATE_MULTILINGUAL) {
                                             onSelectProfile(SemanticModelProfile.ACCURATE_MULTILINGUAL)
-                                        } else if (semanticState.isModelInstalled) {
-                                            showActionMenu = true
-                                        } else {
+                                        } else if (!semanticState.isModelInstalled) {
                                             onDownloadModel()
                                         }
                                     }
@@ -566,12 +565,22 @@ fun SemanticIndexingCard(
                     }
                 }
 
+                if (semanticState.failedCount > 0) {
+                    Text(
+                        text = "${semanticState.failedCount} item${if (semanticState.failedCount == 1) "" else "s"} skipped (unreadable or failed to embed)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 semanticState.error?.takeIf { it.isNotBlank() }?.let { err ->
                     Text(
                         text = err,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
-                        maxLines = 1,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -624,6 +633,7 @@ private fun SemanticFolderChip(
 private fun SemanticModelPill(
     label: String,
     isActive: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     testTag: String
@@ -641,7 +651,7 @@ private fun SemanticModelPill(
         modifier = modifier
             .height(34.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
     ) {
         Box(

@@ -125,7 +125,15 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         embedding: FloatArray,
         modelId: String = SemanticSearchConstants.MODEL_ID
     ) {
+        if (embedding.isEmpty() || embedding.any { !it.isFinite() }) {
+            recordFailure(mediaUri, modelId, "Invalid non-finite or empty embedding")
+            return
+        }
         val normalized = SemanticVectorMath.l2Normalize(embedding)
+        if (normalized.all { it == 0f }) {
+            recordFailure(mediaUri, modelId, "Zero-norm embedding")
+            return
+        }
         val cv = ContentValues().apply {
             put("media_uri", mediaUri)
             put("model_id", modelId)
@@ -134,8 +142,14 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
             put("indexed_at_millis", System.currentTimeMillis())
         }
         val db = writableDatabase
-        db.insertWithOnConflict(TABLE_EMBEDDINGS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-        db.delete(TABLE_FAILED, "media_uri = ? AND model_id = ?", arrayOf(mediaUri, modelId))
+        db.beginTransaction()
+        try {
+            db.insertWithOnConflict(TABLE_EMBEDDINGS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            db.delete(TABLE_FAILED, "media_uri = ? AND model_id = ?", arrayOf(mediaUri, modelId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
 
         // Update in-memory cache incrementally if already loaded for this model
         val currentCache = vectorCache
@@ -332,6 +346,7 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    @Synchronized
     fun trimCache() {
         vectorCache = null
     }

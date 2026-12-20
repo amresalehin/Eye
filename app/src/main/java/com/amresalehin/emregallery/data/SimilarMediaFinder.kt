@@ -2,10 +2,10 @@ package com.amresalehin.emregallery.data
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.util.LruCache
+import com.amresalehin.emregallery.face.FaceImageDecoder
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.semantic.SemanticVectorMath
@@ -40,14 +40,14 @@ object SimilarMediaFinder {
         // Tier 1: High-accuracy semantic visual embedding cosine similarity
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
         val embeddingStore = SemanticEmbeddingStore.getInstance(appCtx)
-        val allEmbeddings = runCatching { embeddingStore.getAllVectors(profile.visionModelId) }.getOrDefault(emptyMap())
+        val allEmbeddings = runCatching { embeddingStore.getAllQuantizedVectors(profile.visionModelId) }.getOrDefault(emptyMap())
         val targetVec = allEmbeddings[target.uri]
         if (targetVec != null && allEmbeddings.size > 1) {
             val scored = ArrayList<SimilarMediaMatch>()
             for (item in eligible) {
                 val vec = allEmbeddings[item.uri] ?: continue
-                if (vec.size != targetVec.size) continue
-                val sim = SemanticVectorMath.dotProduct(targetVec, vec)
+                if (vec.dim != targetVec.dim) continue
+                val sim = SemanticVectorMath.dotProductQuantized(targetVec, vec)
                 if (sim >= minSimilarity) {
                     scored.add(SimilarMediaMatch(item = item, similarity = sim, method = "Visual AI"))
                 }
@@ -97,17 +97,14 @@ object SimilarMediaFinder {
         dHashCache.get(uriString)?.let { return it }
         val hash = runCatching {
             val uri = Uri.parse(uriString)
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
-            var sample = 1
-            while (maxDim / (sample * 2) >= 32) sample *= 2
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-                ?: return@runCatching null
-            val small = Bitmap.createScaledBitmap(bmp, 9, 8, true)
-            if (small !== bmp) bmp.recycle()
+            val bmp = FaceImageDecoder.decodeOrientedImage(
+                context = context,
+                uri = uri,
+                maxDimension = 64
+            )?.bitmap ?: return@runCatching null
+            var small: Bitmap? = null
             try {
+                small = Bitmap.createScaledBitmap(bmp, 9, 8, true)
                 var bits = 0L
                 var bitIndex = 0
                 for (y in 0 until 8) {
@@ -122,7 +119,8 @@ object SimilarMediaFinder {
                 }
                 bits
             } finally {
-                small.recycle()
+                if (small != null && small !== bmp && !small.isRecycled) small.recycle()
+                if (!bmp.isRecycled) bmp.recycle()
             }
         }.getOrNull()
         if (hash != null) dHashCache.put(uriString, hash)

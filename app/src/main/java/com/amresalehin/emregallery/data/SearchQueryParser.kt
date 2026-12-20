@@ -589,11 +589,29 @@ object SearchQueryParser {
 
         if (activeSegment.isEmpty()) return null
 
+        // Precompute quote state per index so colons inside quoted values (e.g. album:"Trip: 2026") are ignored.
+        val insideQuote = BooleanArray(activeSegment.length)
+        run {
+            var qOpen = false
+            for (i in activeSegment.indices) {
+                if (activeSegment[i] == '"') {
+                    qOpen = !qOpen
+                    insideQuote[i] = true
+                } else {
+                    insideQuote[i] = qOpen
+                }
+            }
+        }
+
         // Case 1: Active segment contains an operator colon (scan right-to-left so `ratio:16:9` resolves `ratio`)
         var searchPos = activeSegment.length - 1
         while (searchPos > 0) {
             val colonIdx = activeSegment.lastIndexOf(':', searchPos)
             if (colonIdx <= 0) break
+            if (insideQuote[colonIdx]) {
+                searchPos = colonIdx - 1
+                continue
+            }
             val beforeColon = activeSegment.substring(0, colonIdx)
             val keyTokenStart = beforeColon.lastIndexOfAny(charArrayOf(' ', '\t')).let { if (it < 0) 0 else it + 1 }
             val rawPrefixInSegment = activeSegment.substring(0, keyTokenStart)

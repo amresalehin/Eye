@@ -4,8 +4,11 @@ import android.content.Context
 import android.os.StatFs
 import com.amresalehin.emregallery.face.DetailedDownloadProgress
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -118,8 +121,8 @@ object SemanticModelManager {
         context: Context,
         profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
     ) {
-        ClipOnnxEngine.closeAll()
-        MediaKnowledgeEmbedder.close()
+        ClipOnnxEngine.closeIfProfile(profile)
+        MediaKnowledgeEmbedder.closeIfProfile(profile)
         val dir = getModelDir(context, profile)
         if (dir.exists()) {
             dir.deleteRecursively()
@@ -238,8 +241,19 @@ object SemanticModelManager {
 
                 if (target.exists()) target.delete()
                 if (!stagingFile.renameTo(target)) {
-                    stagingFile.copyTo(target, overwrite = true)
-                    stagingFile.delete()
+                    val tempTarget = File(modelDir, "${artifact.filename}.tmp")
+                    try {
+                        if (tempTarget.exists()) tempTarget.delete()
+                        stagingFile.copyTo(tempTarget, overwrite = true)
+                        if (!tempTarget.renameTo(target)) {
+                            error("Failed to install ${artifact.filename} into ${target.absolutePath}")
+                        }
+                    } catch (err: Throwable) {
+                        tempTarget.delete()
+                        throw err
+                    } finally {
+                        stagingFile.delete()
+                    }
                 }
             }
 
@@ -290,19 +304,27 @@ object SemanticModelManager {
                 break
             }
             val activeConn = conn ?: error("Too many redirects downloading $urlString")
+            val contentLength = activeConn.contentLengthLong
+            var bytesRead = 0L
             onDownloading()
             BufferedInputStream(activeConn.inputStream, 32 * 1024).use { input ->
                 destination.outputStream().buffered(32 * 1024).use { output ->
                     val buffer = ByteArray(32 * 1024)
                     var read: Int
                     while (input.read(buffer).also { read = it } != -1) {
+                        currentCoroutineContext().ensureActive()
                         awaitIfResumed()
                         if (Thread.currentThread().isInterrupted) throw CancellationException("Download cancelled.")
                         output.write(buffer, 0, read)
+                        bytesRead += read
                         onBytes(read.toLong())
                     }
                     output.flush()
                 }
+            }
+            if (contentLength > 0L && bytesRead != contentLength) {
+                destination.delete()
+                throw IOException("Truncated download for $urlString: got $bytesRead of $contentLength bytes.")
             }
         } finally {
             conn?.disconnect()

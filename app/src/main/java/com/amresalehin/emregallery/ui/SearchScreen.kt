@@ -267,8 +267,10 @@ fun SearchScreen(
         faceStoreUpdateTick
     ) { Any() }
     var completedUserSearchKey by remember { mutableStateOf<Any?>(null) }
+    var isSemanticEnrichmentRunning by remember { mutableStateOf(false) }
     val isSearchRunning = shouldComputeSearchResults &&
-        completedUserSearchKey !== userSearchInputKey
+        (completedUserSearchKey !== userSearchInputKey ||
+            (isSemanticEnrichmentRunning && searchResultsData.items.isEmpty()))
     LaunchedEffect(Unit) {
         AiStoreEvents.updates.debounce(400L).collectLatest { aiUpdateTick++ }
     }
@@ -293,7 +295,7 @@ fun SearchScreen(
                 while (true) {
                     delay(1_500L)
                     val current = pending.value
-                    if (current != lastHandled) {
+                    if (current != lastHandled && stage != SearchStage.TYPING) {
                         lastHandled = current
                         semanticUpdateTick++
                     }
@@ -443,26 +445,34 @@ fun SearchScreen(
             // On background index ticks for an already-displayed query, run Phase 2 directly so
             // existing enriched hits don't briefly disappear during Phase 1 and pop back in Phase 2.
             if (query.isNotBlank()) {
-                val enrichedResults = searchEngine.searchMedia(
-                    query = query,
-                    media = allMedia,
-                    filter = filterState,
-                    sortMode = null,
-                    customAlbums = customAlbums,
-                    customTagsMap = customTagsMap,
-                    customPeopleMap = customPeopleMap,
-                    favourites = favourites,
-                    sortOrder = sortOrder,
-                    mediaByUri = allMediaByUri,
-                    faceEngineId = faceEngineId,
-                    useAiQueryTranslation = false,
-                    includeHeavyEnrichment = true
-                )
-                currentCoroutineContext().ensureActive()
-                if (hasSearchResultsChanged(searchResultsData, enrichedResults)) {
-                    searchResultsData = enrichedResults
+                isSemanticEnrichmentRunning = true
+                try {
+                    if (isNewUserInput) {
+                        delay(180L)
+                    }
+                    val enrichedResults = searchEngine.searchMedia(
+                        query = query,
+                        media = allMedia,
+                        filter = filterState,
+                        sortMode = null,
+                        customAlbums = customAlbums,
+                        customTagsMap = customTagsMap,
+                        customPeopleMap = customPeopleMap,
+                        favourites = favourites,
+                        sortOrder = sortOrder,
+                        mediaByUri = allMediaByUri,
+                        faceEngineId = faceEngineId,
+                        useAiQueryTranslation = false,
+                        includeHeavyEnrichment = true
+                    )
+                    currentCoroutineContext().ensureActive()
+                    if (hasSearchResultsChanged(searchResultsData, enrichedResults)) {
+                        searchResultsData = enrichedResults
+                    }
+                    completedUserSearchKey = userSearchInputKey
+                } finally {
+                    isSemanticEnrichmentRunning = false
                 }
-                completedUserSearchKey = userSearchInputKey
             }
         }
     }

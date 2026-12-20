@@ -150,4 +150,35 @@ class SearchQueryParserTest {
         assertNotNull(SearchQueryParser.parseDateRangeMillis("2024-02-29", timeZone = tz))
         assertNull(SearchQueryParser.parseDateRangeMillis("2026-02-29", timeZone = tz))
     }
+
+    @Test
+    fun inspectCompletionIgnoresColonsInsideQuotedValues() {
+        val ctx = SearchQueryParser.inspectCompletion("album:"Trip: 2026"")
+        assertNotNull(ctx)
+        assertEquals(SearchOperatorKey.ALBUM, ctx!!.canonicalKey)
+        assertEquals("Trip: 2026", ctx.partialValue)
+    }
+
+    @Test
+    fun normalizeSemanticSimilarityScalesAcrossProfiles() {
+        val clipMin = SearchEngine.normalizeSemanticSimilarity(
+            sim = com.amresalehin.emregallery.semantic.SemanticModelProfile.FAST.visionMinSimilarity,
+            minSim = com.amresalehin.emregallery.semantic.SemanticModelProfile.FAST.visionMinSimilarity,
+            maxExpectedSim = com.amresalehin.emregallery.semantic.SemanticModelProfile.FAST.visionMaxExpectedSimilarity
+        )
+        val siglipHigh = SearchEngine.normalizeSemanticSimilarity(
+            sim = 0.22f,
+            minSim = com.amresalehin.emregallery.semantic.SemanticModelProfile.ACCURATE_MULTILINGUAL.visionMinSimilarity,
+            maxExpectedSim = com.amresalehin.emregallery.semantic.SemanticModelProfile.ACCURATE_MULTILINGUAL.visionMaxExpectedSimilarity
+        )
+        val e5Mid = SearchEngine.normalizeSemanticSimilarity(
+            sim = 0.87f,
+            minSim = com.amresalehin.emregallery.semantic.SemanticModelProfile.ACCURATE_MULTILINGUAL.knowledgeMinSimilarity,
+            maxExpectedSim = com.amresalehin.emregallery.semantic.SemanticModelProfile.ACCURATE_MULTILINGUAL.knowledgeMaxExpectedSimilarity
+        )
+        assertEquals(0f, clipMin, 1e-5f)
+        assertTrue(siglipHigh in 0.8f..1.0f)
+        assertTrue(e5Mid in 0.45f..0.55f)
+        assertEquals(0f, SearchEngine.normalizeSemanticSimilarity(Float.NaN, 0.1f, 0.24f), 0f)
+    }
 }

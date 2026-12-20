@@ -38,7 +38,8 @@ object SemanticVectorMath {
      * Dot product of two L2-normalized vectors equals their cosine similarity.
      */
     fun dotProduct(a: FloatArray, b: FloatArray): Float {
-        val len = minOf(a.size, b.size)
+        if (a.size != b.size || a.isEmpty()) return 0f
+        val len = a.size
         var sum = 0f
         var i = 0
         while (i < len) {
@@ -51,6 +52,9 @@ object SemanticVectorMath {
     fun quantizeInt8(normalized: FloatArray): QuantizedVector {
         var maxAbs = 0f
         for (v in normalized) {
+            if (!v.isFinite()) {
+                return QuantizedVector(ByteArray(normalized.size), 0f)
+            }
             val a = abs(v)
             if (a > maxAbs) maxAbs = a
         }
@@ -69,7 +73,7 @@ object SemanticVectorMath {
     fun dequantizeInt8(q: QuantizedVector): FloatArray {
         val out = FloatArray(q.data.size)
         val s = q.scale
-        if (s == 0f) return out
+        if (s == 0f || !s.isFinite()) return out
         for (i in q.data.indices) {
             out[i] = q.data[i].toInt() * s
         }
@@ -77,7 +81,8 @@ object SemanticVectorMath {
     }
 
     fun dotProductQuantized(a: QuantizedVector, b: QuantizedVector): Float {
-        val len = minOf(a.data.size, b.data.size)
+        if (a.data.size != b.data.size || a.data.isEmpty()) return 0f
+        val len = a.data.size
         val ab = a.data
         val bb = b.data
         var acc = 0
@@ -90,7 +95,8 @@ object SemanticVectorMath {
     }
 
     fun dotProductFloatQuantized(a: FloatArray, b: QuantizedVector): Float {
-        val len = minOf(a.size, b.data.size)
+        if (a.size != b.data.size || a.isEmpty()) return 0f
+        val len = a.size
         val bb = b.data
         var sum = 0f
         var i = 0
@@ -110,7 +116,7 @@ object SemanticVectorMath {
     }
 
     fun fromByteArray(bytes: ByteArray, expectedDim: Int = SemanticSearchConstants.EMBEDDING_DIM): FloatArray? {
-        if (bytes.size != expectedDim * 4) return null
+        if (expectedDim <= 0 || bytes.size != expectedDim * 4) return null
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         return FloatArray(expectedDim) { buf.float }
     }

@@ -42,7 +42,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
 ) {
     private data class CachedChunkVector(
         val chunkIndex: Int,
-        val embedding: FloatArray
+        val embedding: QuantizedVector
     )
 
     private class ChunkCache(
@@ -52,7 +52,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
 
     private class ChannelVectorCache(
         val modelId: String,
-        val channels: ConcurrentHashMap<KnowledgeFieldType, ConcurrentHashMap<String, FloatArray>>
+        val channels: ConcurrentHashMap<KnowledgeFieldType, ConcurrentHashMap<String, QuantizedVector>>
     )
 
     @Volatile
@@ -87,6 +87,23 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         createV3ChunksTable(db, TABLE_CHUNKS)
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kb_chunks_model ON $TABLE_CHUNKS(model_id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kb_chunks_model_field ON $TABLE_CHUNKS(model_id, field_type)")
+        createFailedTable(db)
+    }
+
+    private fun createFailedTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_FAILED (
+                media_uri TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                content_hash TEXT NOT NULL DEFAULT '',
+                error_reason TEXT NOT NULL DEFAULT '',
+                failed_at_millis INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (media_uri, model_id)
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kb_failed_model ON $TABLE_FAILED(model_id)")
     }
 
     private fun createV3ChunksTable(db: SQLiteDatabase, tableName: String) {
@@ -177,6 +194,44 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                 db.endTransaction()
             }
         }
+        if (oldVersion < 4) {
+            createFailedTable(db)
+        }
+    }
+
+    @Synchronized
+    fun recordFailure(
+        mediaUri: String,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
+        contentHash: String = "",
+        reason: String = ""
+    ) {
+        val cv = ContentValues().apply {
+            put("media_uri", mediaUri)
+            put("model_id", modelId)
+            put("content_hash", contentHash)
+            put("error_reason", reason.take(240))
+            put("failed_at_millis", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict(TABLE_FAILED, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getFailedHashes(modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID): Map<String, String> {
+        val map = HashMap<String, String>()
+        readableDatabase.rawQuery(
+            "SELECT media_uri, content_hash FROM $TABLE_FAILED WHERE model_id = ?",
+            arrayOf(modelId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                map[cursor.getString(0)] = cursor.getString(1)
+            }
+        }
+        return map
+    }
+
+    @Synchronized
+    fun clearFailuresForModel(modelId: String) {
+        writableDatabase.delete(TABLE_FAILED, "model_id = ?", arrayOf(modelId))
     }
 
     fun getIndexedHashes(modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID): Map<String, String> {
@@ -201,25 +256,31 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         return uris.count { it in indexed }
     }
 
-    fun getDocumentText(mediaUri: String): String? {
-        readableDatabase.rawQuery(
-            "SELECT full_text FROM $TABLE_DOCS WHERE media_uri = ? ORDER BY indexed_at_millis DESC LIMIT 1",
-            arrayOf(mediaUri)
-        ).use { cursor ->
+    fun getDocumentText(mediaUri: String, modelId: String? = null): String? {
+        val sql = if (modelId != null) {
+            "SELECT full_text FROM $TABLE_DOCS WHERE media_uri = ? AND model_id = ? LIMIT 1"
+        } else {
+            "SELECT full_text FROM $TABLE_DOCS WHERE media_uri = ? ORDER BY indexed_at_millis DESC LIMIT 1"
+        }
+        val args = if (modelId != null) arrayOf(mediaUri, modelId) else arrayOf(mediaUri)
+        readableDatabase.rawQuery(sql, args).use { cursor ->
             return if (cursor.moveToFirst()) cursor.getString(0) else null
         }
     }
 
-    fun getDocumentTexts(mediaUris: Collection<String>): Map<String, String> {
+    fun getDocumentTexts(mediaUris: Collection<String>, modelId: String? = null): Map<String, String> {
         val distinct = mediaUris.distinct()
         if (distinct.isEmpty()) return emptyMap()
         val result = LinkedHashMap<String, String>(distinct.size)
         distinct.chunked(900).forEach { chunk ->
             val placeholders = chunk.joinToString(",") { "?" }
-            readableDatabase.rawQuery(
-                "SELECT media_uri, full_text FROM $TABLE_DOCS WHERE media_uri IN ($placeholders) ORDER BY indexed_at_millis ASC",
-                chunk.toTypedArray()
-            ).use { cursor ->
+            val sql = if (modelId != null) {
+                "SELECT media_uri, full_text FROM $TABLE_DOCS WHERE model_id = ? AND media_uri IN ($placeholders)"
+            } else {
+                "SELECT media_uri, full_text FROM $TABLE_DOCS WHERE media_uri IN ($placeholders) ORDER BY indexed_at_millis ASC"
+            }
+            val args = if (modelId != null) arrayOf(modelId) + chunk.toTypedArray() else chunk.toTypedArray()
+            readableDatabase.rawQuery(sql, args).use { cursor ->
                 while (cursor.moveToNext()) {
                     result[cursor.getString(0)] = cursor.getString(1)
                 }
@@ -239,12 +300,32 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         require(doc.chunks.size == chunkEmbeddings.size) {
             "Chunk text count (${doc.chunks.size}) must match embedding count (${chunkEmbeddings.size})"
         }
+        val normChunks = ArrayList<FloatArray>(doc.chunks.size)
+        for (i in doc.chunks.indices) {
+            val raw = chunkEmbeddings[i]
+            if (raw.isEmpty() || raw.any { !it.isFinite() }) {
+                recordFailure(doc.mediaUri, modelId, doc.contentHash, "Invalid non-finite or empty chunk embedding")
+                return
+            }
+            val norm = SemanticVectorMath.l2Normalize(raw)
+            if (norm.all { it == 0f }) {
+                recordFailure(doc.mediaUri, modelId, doc.contentHash, "Zero-norm chunk embedding")
+                return
+            }
+            normChunks.add(norm)
+        }
         val cachedVectors = ArrayList<CachedChunkVector>(doc.chunks.size)
-        val normCaption = captionEmbedding?.takeIf { doc.captionText.isNotBlank() }
+        val normCaption = captionEmbedding
+            ?.takeIf { doc.captionText.isNotBlank() && it.isNotEmpty() && it.all { v -> v.isFinite() } }
             ?.let { SemanticVectorMath.l2Normalize(it) }
+            ?.takeUnless { it.all { v -> v == 0f } }
         val normOcrList = if (ocrEmbeddings.isNotEmpty() && doc.ocrChunks.isNotEmpty()) {
             val count = minOf(ocrEmbeddings.size, doc.ocrChunks.size)
-            (0 until count).map { i -> SemanticVectorMath.l2Normalize(ocrEmbeddings[i]) }
+            (0 until count).mapNotNull { i ->
+                val raw = ocrEmbeddings[i]
+                if (raw.isEmpty() || raw.any { !it.isFinite() }) null
+                else SemanticVectorMath.l2Normalize(raw).takeUnless { v -> v.all { it == 0f } }
+            }
         } else {
             emptyList()
         }
@@ -253,6 +334,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         db.beginTransaction()
         try {
             db.delete(TABLE_CHUNKS, "media_uri = ? AND model_id = ?", arrayOf(doc.mediaUri, modelId))
+            db.delete(TABLE_FAILED, "media_uri = ? AND model_id = ?", arrayOf(doc.mediaUri, modelId))
             val docValues = ContentValues().apply {
                 put("media_uri", doc.mediaUri)
                 put("content_hash", doc.contentHash)
@@ -263,8 +345,8 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             db.insertWithOnConflict(TABLE_DOCS, null, docValues, SQLiteDatabase.CONFLICT_REPLACE)
 
             for (i in doc.chunks.indices) {
-                val norm = SemanticVectorMath.l2Normalize(chunkEmbeddings[i])
-                cachedVectors.add(CachedChunkVector(chunkIndex = i, embedding = norm))
+                val norm = normChunks[i]
+                cachedVectors.add(CachedChunkVector(chunkIndex = i, embedding = SemanticVectorMath.quantizeInt8(norm)))
                 val chunkValues = ContentValues().apply {
                     put("media_uri", doc.mediaUri)
                     put("chunk_index", i)
@@ -316,20 +398,29 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         }
         val currentChanCache = channelCache
         if (currentChanCache != null && currentChanCache.modelId == modelId) {
-            val meanSearchDoc = meanPoolChunks(cachedVectors)
+            val meanSearchDoc = meanPoolFloatArrays(normChunks)
             if (meanSearchDoc != null) {
-                currentChanCache.channels[KnowledgeFieldType.SEARCH_DOC]?.put(doc.mediaUri, meanSearchDoc)
+                currentChanCache.channels[KnowledgeFieldType.SEARCH_DOC]?.put(
+                    doc.mediaUri,
+                    SemanticVectorMath.quantizeInt8(meanSearchDoc)
+                )
             } else {
                 currentChanCache.channels[KnowledgeFieldType.SEARCH_DOC]?.remove(doc.mediaUri)
             }
             if (normCaption != null) {
-                currentChanCache.channels[KnowledgeFieldType.CAPTION]?.put(doc.mediaUri, normCaption)
+                currentChanCache.channels[KnowledgeFieldType.CAPTION]?.put(
+                    doc.mediaUri,
+                    SemanticVectorMath.quantizeInt8(normCaption)
+                )
             } else {
                 currentChanCache.channels[KnowledgeFieldType.CAPTION]?.remove(doc.mediaUri)
             }
             if (normOcrList.isNotEmpty()) {
                 meanPoolFloatArrays(normOcrList)?.let { meanOcr ->
-                    currentChanCache.channels[KnowledgeFieldType.OCR]?.put(doc.mediaUri, meanOcr)
+                    currentChanCache.channels[KnowledgeFieldType.OCR]?.put(
+                        doc.mediaUri,
+                        SemanticVectorMath.quantizeInt8(meanOcr)
+                    )
                 }
             } else {
                 currentChanCache.channels[KnowledgeFieldType.OCR]?.remove(doc.mediaUri)
@@ -360,7 +451,8 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                     val blob = cursor.getBlob(3)
                     val vec = SemanticVectorMath.fromByteArray(blob, dim)
                     if (vec != null) {
-                        grouped.getOrPut(uri) { ArrayList(2) }.add(CachedChunkVector(chunkIdx, vec))
+                        grouped.getOrPut(uri) { ArrayList(2) }
+                            .add(CachedChunkVector(chunkIdx, SemanticVectorMath.quantizeInt8(vec)))
                     }
                 }
             }
@@ -377,10 +469,10 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
      * Returns one L2-normalized mean vector per media URI for the given [fieldType]
      * (`SEARCH_DOC`, `CAPTION`, or `OCR`), cached in memory per model.
      */
-    fun getChannelVectors(
+    fun getQuantizedChannelVectors(
         modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
         fieldType: KnowledgeFieldType = KnowledgeFieldType.SEARCH_DOC
-    ): Map<String, FloatArray> {
+    ): Map<String, QuantizedVector> {
         val existingHolder = channelCache
         if (existingHolder != null && existingHolder.modelId == modelId) {
             existingHolder.channels[fieldType]?.let { return it }
@@ -408,24 +500,37 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                     }
                 }
             }
-            val result = ConcurrentHashMap<String, FloatArray>(grouped.size)
+            val result = ConcurrentHashMap<String, QuantizedVector>(grouped.size)
             for ((uri, vecs) in grouped) {
-                meanPoolFloatArrays(vecs)?.let { result[uri] = it }
+                meanPoolFloatArrays(vecs)?.let { result[uri] = SemanticVectorMath.quantizeInt8(it) }
             }
             holder.channels[fieldType] = result
             return result
         }
     }
 
+    fun getChannelVectors(
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
+        fieldType: KnowledgeFieldType = KnowledgeFieldType.SEARCH_DOC
+    ): Map<String, FloatArray> {
+        val quantized = getQuantizedChannelVectors(modelId, fieldType)
+        val out = HashMap<String, FloatArray>(quantized.size)
+        for ((uri, qv) in quantized) {
+            out[uri] = SemanticVectorMath.dequantizeInt8(qv)
+        }
+        return out
+    }
+
     private fun meanPoolChunks(chunks: List<CachedChunkVector>): FloatArray? {
         if (chunks.isEmpty()) return null
-        val dim = chunks.first().embedding.size
+        val dim = chunks.first().embedding.dim
         if (dim <= 0) return null
         val mean = FloatArray(dim)
         var count = 0
         for (c in chunks) {
-            if (c.embedding.size != dim) continue
-            for (k in 0 until dim) mean[k] += c.embedding[k]
+            if (c.embedding.dim != dim) continue
+            val deq = SemanticVectorMath.dequantizeInt8(c.embedding)
+            for (k in 0 until dim) mean[k] += deq[k]
             count++
         }
         return if (count > 0) SemanticVectorMath.l2Normalize(mean) else null
@@ -490,29 +595,40 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
 
         val qNorm = SemanticVectorMath.l2Normalize(queryEmbedding)
         if (qNorm.all { it == 0f }) return emptyList()
+        val qQuant = SemanticVectorMath.quantizeInt8(qNorm)
         data class RawHit(val uri: String, val chunkIndex: Int, val similarity: Float)
-        val bestHits = ArrayList<RawHit>()
+        val topHits = ArrayList<RawHit>(minOf(limit + 1, 256))
+        var minTopSim = minSimilarity
 
         for ((uri, chunks) in chunksByUri) {
             if (candidateUris != null && uri !in candidateUris) continue
             var bestSim = Float.NEGATIVE_INFINITY
             var bestIdx = -1
             for (chunk in chunks) {
-                if (chunk.embedding.size != qNorm.size) continue
-                val sim = SemanticVectorMath.dotProduct(qNorm, chunk.embedding)
-                if (sim >= minSimilarity && sim > bestSim) {
+                if (chunk.embedding.dim != qQuant.dim) continue
+                val sim = SemanticVectorMath.dotProductQuantized(qQuant, chunk.embedding)
+                if (sim >= minTopSim && sim > bestSim) {
                     bestSim = sim
                     bestIdx = chunk.chunkIndex
                 }
             }
             if (bestIdx >= 0) {
-                bestHits.add(RawHit(uri = uri, chunkIndex = bestIdx, similarity = bestSim))
+                var pos = topHits.size
+                while (pos > 0 && topHits[pos - 1].similarity < bestSim) {
+                    pos--
+                }
+                if (pos < limit) {
+                    topHits.add(pos, RawHit(uri = uri, chunkIndex = bestIdx, similarity = bestSim))
+                    if (topHits.size > limit) {
+                        topHits.removeAt(topHits.lastIndex)
+                    }
+                    if (topHits.size == limit) {
+                        minTopSim = maxOf(minSimilarity, topHits.last().similarity)
+                    }
+                }
             }
         }
-        if (bestHits.isEmpty()) return emptyList()
-
-        bestHits.sortByDescending { it.similarity }
-        val topHits = if (bestHits.size > limit) bestHits.subList(0, limit) else bestHits
+        if (topHits.isEmpty()) return emptyList()
         val texts = loadChunkTexts(topHits.map { it.uri to it.chunkIndex }, modelId)
         return topHits.map { hit ->
             KnowledgeSearchHit(
@@ -570,6 +686,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         return results
     }
 
+    @Synchronized
     fun trimCache() {
         chunkCache = null
         channelCache = null
@@ -588,10 +705,12 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                     val args = arrayOf(modelId) + chunk.toTypedArray()
                     db.delete(TABLE_CHUNKS, "model_id = ? AND media_uri IN ($placeholders)", args)
                     db.delete(TABLE_DOCS, "model_id = ? AND media_uri IN ($placeholders)", args)
+                    db.delete(TABLE_FAILED, "model_id = ? AND media_uri IN ($placeholders)", args)
                 } else {
                     val args = chunk.toTypedArray()
                     db.delete(TABLE_CHUNKS, "media_uri IN ($placeholders)", args)
                     db.delete(TABLE_DOCS, "media_uri IN ($placeholders)", args)
+                    db.delete(TABLE_FAILED, "media_uri IN ($placeholders)", args)
                 }
             }
             db.setTransactionSuccessful()
@@ -618,6 +737,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         try {
             db.delete(TABLE_CHUNKS, "model_id = ?", arrayOf(modelId))
             db.delete(TABLE_DOCS, "model_id = ?", arrayOf(modelId))
+            db.delete(TABLE_FAILED, "model_id = ?", arrayOf(modelId))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -638,6 +758,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         try {
             db.delete(TABLE_CHUNKS, null, null)
             db.delete(TABLE_DOCS, null, null)
+            db.delete(TABLE_FAILED, null, null)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -649,9 +770,10 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "emre_media_knowledge.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
         private const val TABLE_DOCS = "media_knowledge_docs"
         private const val TABLE_CHUNKS = "media_knowledge_chunks"
+        private const val TABLE_FAILED = "media_knowledge_failed"
 
         @Volatile
         private var sharedInstance: MediaKnowledgeStore? = null

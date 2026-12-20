@@ -39,6 +39,7 @@ class FuzzySearchMatcherTest {
         assertTrue(FuzzySearchMatcher.matches("São Paulo Trip", "sao paulo"))
         assertTrue(FuzzySearchMatcher.matches("Résumé_2026.pdf", "resume"))
         assertTrue(FuzzySearchMatcher.matches("বাংলা রসিদ", "বাংলা"))
+        assertTrue(FuzzySearchMatcher.matches("কলকাতা ছবি", "কলকাতা"))
         assertFalse(FuzzySearchMatcher.matches("বাংলা রসিদ", "হিন্দি"))
     }
 

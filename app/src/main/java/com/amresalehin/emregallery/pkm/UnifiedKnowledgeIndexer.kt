@@ -290,7 +290,7 @@ object UnifiedKnowledgeIndexer {
                         mediaUri = doc.mediaUri,
                         modelId = profile.knowledgeModelId,
                         contentHash = doc.contentHash,
-                        errorMessage = vecResult.exceptionOrNull()?.message ?: "Embedding failed"
+                        reason = vecResult.exceptionOrNull()?.message ?: "Embedding failed"
                     )
                 }
                 return false

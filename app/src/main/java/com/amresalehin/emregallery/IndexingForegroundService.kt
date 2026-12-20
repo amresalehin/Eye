@@ -1616,48 +1616,10 @@ class IndexingForegroundService : Service() {
                                 reason = knowledgeErrReason ?: "Incomplete chunk embeddings"
                             )
                         } else {
-                            var captionVec: FloatArray? = null
-                            if (doc.captionText.isNotBlank()) {
-                                val capRes = runCatching { MediaKnowledgeEmbedder.embedText(applicationContext, doc.captionText, profile) }
-                                val capErr = capRes.exceptionOrNull()
-                                if (capErr != null) {
-                                    if (capErr is CancellationException) throw capErr
-                                    if (isFatalEngineError(capErr)) {
-                                        fatalFailure = capErr
-                                        break
-                                    }
-                                } else {
-                                    captionVec = capRes.getOrNull()
-                                }
-                            }
-                            val ocrVecs = ArrayList<FloatArray>(doc.ocrChunks.size)
-                            var ocrComplete = true
-                            for (ocrChunk in doc.ocrChunks) {
-                                currentCoroutineContext().ensureActive()
-                                val ocrRes = runCatching { MediaKnowledgeEmbedder.embedText(applicationContext, ocrChunk, profile) }
-                                val ocrErr = ocrRes.exceptionOrNull()
-                                if (ocrErr != null) {
-                                    if (ocrErr is CancellationException) throw ocrErr
-                                    if (isFatalEngineError(ocrErr)) {
-                                        fatalFailure = ocrErr
-                                    }
-                                    ocrComplete = false
-                                    break
-                                }
-                                val v = ocrRes.getOrNull()
-                                if (v == null) {
-                                    ocrComplete = false
-                                    break
-                                }
-                                ocrVecs.add(v)
-                            }
-                            if (fatalFailure != null) break
                             knowledgeStore.saveDocumentWithEmbeddings(
                                 doc = doc,
                                 chunkEmbeddings = chunkVecs,
-                                modelId = profile.knowledgeModelId,
-                                captionEmbedding = captionVec,
-                                ocrEmbeddings = if (ocrComplete && ocrVecs.size == doc.ocrChunks.size) ocrVecs else emptyList()
+                                modelId = profile.knowledgeModelId
                             )
                             knowledgeOk = true
                         }

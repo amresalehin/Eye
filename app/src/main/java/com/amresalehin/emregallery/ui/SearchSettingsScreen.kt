@@ -95,14 +95,6 @@ fun SearchSettingsScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         SearchToggleRow(
-                            icon = Icons.Outlined.AutoAwesome,
-                            title = "Grounded AI Q&A",
-                            checked = settings.aiGroundedQaEnabled,
-                            testTag = "search_toggle_ai_qa",
-                            onCheckedChange = { v -> updateSettings { it.copy(aiGroundedQaEnabled = v) } }
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        SearchToggleRow(
                             icon = Icons.Filled.Tag,
                             title = "Match Badges & OCR Snippets",
                             checked = settings.showMatchBadges,
@@ -338,14 +330,6 @@ fun SearchSettingsSheetSection(
                     checked = settings.naturalLanguageParsingEnabled,
                     testTag = "sheet_search_toggle_nl",
                     onCheckedChange = { v -> updateSettings { it.copy(naturalLanguageParsingEnabled = v) } }
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                SearchToggleRow(
-                    icon = Icons.Outlined.AutoAwesome,
-                    title = "Grounded AI Q&A",
-                    checked = settings.aiGroundedQaEnabled,
-                    testTag = "sheet_search_toggle_ai_qa",
-                    onCheckedChange = { v -> updateSettings { it.copy(aiGroundedQaEnabled = v) } }
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                 SearchToggleRow(

@@ -612,20 +612,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
-    fun deleteAnalysis(uri: String) {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            deleteAiSearchDocument(db, uri)
-            db.delete(TABLE_ANALYSIS, "media_uri=?", arrayOf(uri))
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
-        AiStoreEvents.notifyMediaUpdated(uri)
-    }
-
-    @Synchronized
     fun deleteBatch(uris: Collection<String>) {
         if (uris.isEmpty()) return
         val db = writableDatabase

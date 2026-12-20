@@ -29,7 +29,6 @@ data class SearchSettings(
     // Matching & intelligence
     val fuzzyMatchingEnabled: Boolean = true,
     val naturalLanguageParsingEnabled: Boolean = true,
-    val aiGroundedQaEnabled: Boolean = false,
     val showMatchBadges: Boolean = true,
     val includeArchivedMedia: Boolean = false,
 
@@ -37,21 +36,7 @@ data class SearchSettings(
     val preferRelevanceSort: Boolean = true,
     val flattenGroupingOnRelevance: Boolean = true,
     val saveRecentSearches: Boolean = true
-) {
-    val activeSourceCount: Int
-        get() = listOf(
-            includeFilenameAndFolder,
-            includeOcrText,
-            includeAiMetadata,
-            includeVisualSemantic,
-            includeKnowledgeSemantic,
-            includePeopleAndFaces,
-            includePlaces,
-            includeNotes,
-            includeColors,
-            includeAlbumsAndTags
-        ).count { it }
-}
+)
 
 /**
  * Persistent SharedPreferences-backed store for [SearchSettings] with reactive [StateFlow] updates
@@ -74,7 +59,6 @@ object SearchSettingsStore {
 
     private const val KEY_FUZZY = "fuzzy_matching_enabled"
     private const val KEY_NL_PARSING = "nl_parsing_enabled"
-    private const val KEY_AI_QA = "ai_grounded_qa_enabled"
     private const val KEY_MATCH_BADGES = "show_match_badges"
     private const val KEY_INCLUDE_ARCHIVED = "include_archived_media"
 
@@ -141,7 +125,6 @@ object SearchSettingsStore {
             includeAlbumsAndTags = p.getBoolean(KEY_ALBUMS_TAGS, true),
             fuzzyMatchingEnabled = p.getBoolean(KEY_FUZZY, true),
             naturalLanguageParsingEnabled = p.getBoolean(KEY_NL_PARSING, true),
-            aiGroundedQaEnabled = p.getBoolean(KEY_AI_QA, false),
             showMatchBadges = p.getBoolean(KEY_MATCH_BADGES, true),
             includeArchivedMedia = p.getBoolean(KEY_INCLUDE_ARCHIVED, false),
             preferRelevanceSort = p.getBoolean(KEY_PREFER_RELEVANCE, true),
@@ -165,7 +148,6 @@ object SearchSettingsStore {
             .putBoolean(KEY_ALBUMS_TAGS, s.includeAlbumsAndTags)
             .putBoolean(KEY_FUZZY, s.fuzzyMatchingEnabled)
             .putBoolean(KEY_NL_PARSING, s.naturalLanguageParsingEnabled)
-            .putBoolean(KEY_AI_QA, s.aiGroundedQaEnabled)
             .putBoolean(KEY_MATCH_BADGES, s.showMatchBadges)
             .putBoolean(KEY_INCLUDE_ARCHIVED, s.includeArchivedMedia)
             .putBoolean(KEY_PREFER_RELEVANCE, s.preferRelevanceSort)

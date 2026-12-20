@@ -1,7 +1,6 @@
 package com.amresalehin.emregallery.ui
 
 import android.Manifest
-import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -67,7 +66,6 @@ import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.*
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -75,7 +73,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
 import java.util.*
 
 internal fun shouldExitSearchToOriginOnBack(
@@ -433,7 +430,6 @@ fun SearchScreen(
                     sortOrder = sortOrder,
                     mediaByUri = allMediaByUri,
                     faceEngineId = faceEngineId,
-                    useAiQueryTranslation = false,
                     includeHeavyEnrichment = false,
                     searchSettings = searchSettings
                 )
@@ -444,7 +440,7 @@ fun SearchScreen(
                 completedUserSearchKey = userSearchInputKey
             }
 
-            // Phase 2: Background fuzzy, semantic/knowledge vector, and optional AI Q&A enrichment.
+            // Phase 2: Background fuzzy and semantic/knowledge vector enrichment.
             // On background index ticks for an already-displayed query, run Phase 2 directly so
             // existing enriched hits don't briefly disappear during Phase 1 and pop back in Phase 2.
             if (query.isNotBlank()) {
@@ -465,7 +461,6 @@ fun SearchScreen(
                         sortOrder = sortOrder,
                         mediaByUri = allMediaByUri,
                         faceEngineId = faceEngineId,
-                        useAiQueryTranslation = searchSettings.aiGroundedQaEnabled,
                         includeHeavyEnrichment = true,
                         searchSettings = searchSettings
                     )
@@ -626,41 +621,6 @@ fun SearchScreen(
             Box(modifier = Modifier.fillMaxSize().weight(1f).clipToBounds()) {
                 when {
                     stage == SearchStage.RESULTS || (!filterState.isDefault && stage == SearchStage.DISCOVERY) -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            val kbAnswer = searchResultsData.aiKnowledgeAnswer
-                            if (!kbAnswer.isNullOrBlank() && !isSearchRunning) {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 8.dp)
-                                        .testTag("search_knowledge_answer_card")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier
-                                                .padding(top = 2.dp, end = 10.dp)
-                                                .size(16.dp)
-                                        )
-                                        Text(
-                                            text = kbAnswer,
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                fontSize = 13.sp,
-                                                lineHeight = 18.sp,
-                                                color = textColor
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                         SubmittedResultsContent(
                             query = query,
                             resultsData = searchResultsData,
@@ -709,8 +669,6 @@ fun SearchScreen(
                             searchSettings = searchSettings,
                             isDark = isDark
                         )
-                            }
-                        }
                     }
 
                     stage == SearchStage.TYPING -> {
@@ -2325,7 +2283,6 @@ private fun hasSearchResultsChanged(old: SearchResultData, new: SearchResultData
         old.totalPhotosCount != new.totalPhotosCount ||
         old.totalVideosCount != new.totalVideosCount ||
         old.parsedSummary != new.parsedSummary ||
-        old.aiKnowledgeAnswer != new.aiKnowledgeAnswer ||
         old.dynamicChips != new.dynamicChips ||
         old.matchCategoriesByUri != new.matchCategoriesByUri ||
         old.ocrSnippetsByUri != new.ocrSnippetsByUri ||

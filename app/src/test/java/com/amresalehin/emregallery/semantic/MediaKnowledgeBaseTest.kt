@@ -1,12 +1,10 @@
 package com.amresalehin.emregallery.semantic
 
 import com.amresalehin.emregallery.ai.AiMediaAnalysis
-import com.amresalehin.emregallery.ai.CustomAiClient
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emregallery.data.MediaItem
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -108,18 +106,7 @@ class MediaKnowledgeBaseTest {
     }
 
     @Test
-    fun parsesGroundedKnowledgeAnswerJson() {
-        val client = CustomAiClient()
-        val uris = listOf("content://media/1", "content://media/2", "content://media/3")
-        val raw = """{"answer":"The celebration dinner with Mom was in Kolkata on March 14, 2026.","matched_indices":[2, 0]}"""
-        val res = client.parseKnowledgeAnswerJson(raw, uris)
-
-        assertEquals("The celebration dinner with Mom was in Kolkata on March 14, 2026.", res.answer)
-        assertEquals(listOf("content://media/3", "content://media/1"), res.matchingUris)
-    }
-
-    @Test
-    fun documentBuilderIsolatesCaptionAndOcrChannelsAndPersistsSeparately() {
+    fun persistsSearchDocEmbeddingsAndFindsSimilarHits() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         MediaKnowledgeStore.resetInstanceForRestore()
         context.deleteDatabase("emre_media_knowledge.db")
@@ -153,27 +140,15 @@ class MediaKnowledgeBaseTest {
             )
         )
 
-        assertTrue(doc.captionText.contains("Cardiology Lecture Slide"))
-        assertTrue(doc.captionText.contains("ECG"))
-        assertFalse("Caption channel must exclude IMG_ filename noise", doc.captionText.contains("IMG_20261210"))
-        assertFalse("Caption channel must exclude generic DCIM/Camera noise", doc.captionText.contains("DCIM"))
-        assertEquals(listOf("Atrial fibrillation management and anticoagulation."), doc.ocrChunks)
+        assertTrue(doc.fullText.contains("Cardiology Lecture Slide"))
+        assertTrue(doc.fullText.contains("Atrial fibrillation management"))
 
         val docVecs = doc.chunks.map { floatArrayOf(1f, 0f, 0f, 0f) }
-        val capVec = floatArrayOf(0f, 1f, 0f, 0f)
-        val ocrVecs = listOf(floatArrayOf(0f, 0f, 1f, 0f))
         store.saveDocumentWithEmbeddings(
             doc = doc,
             chunkEmbeddings = docVecs,
-            modelId = "test-model",
-            captionEmbedding = capVec,
-            ocrEmbeddings = ocrVecs
+            modelId = "test-model"
         )
-
-        val capMap = store.getChannelVectors("test-model", KnowledgeFieldType.CAPTION)
-        val ocrMap = store.getChannelVectors("test-model", KnowledgeFieldType.OCR)
-        assertEquals(1f, capMap[item.uri]!![1], 0.001f)
-        assertEquals(1f, ocrMap[item.uri]!![2], 0.001f)
 
         val hits = store.searchSimilar(
             queryEmbedding = floatArrayOf(1f, 0f, 0f, 0f),

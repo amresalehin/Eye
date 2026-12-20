@@ -62,11 +62,6 @@ internal data class AiPromptMediaMetadata(
     val people: List<String> = emptyList()
 )
 
-data class AiKnowledgeAnswerResult(
-    val answer: String,
-    val matchingUris: List<String>
-)
-
 data class CapabilityCheckResult(
     val supported: Boolean,
     val latencyMs: Long? = null,
@@ -415,85 +410,6 @@ class CustomAiClient(
                 expectJson = false
             ).trim()
         }
-    }
-
-    /**
-     * NotebookLM-style grounded Q&A over top-K retrieved MediaKnowledgeDocuments.
-     * Only the compact retrieved knowledge excerpts (never raw images or the full
-     * MediaStore) are sent to the configured LLM, returning a grounded answer and
-     * re-ranked matching URIs.
-     */
-    suspend fun answerFromMediaKnowledge(
-        query: String,
-        retrievedDocuments: List<Pair<String, String>>,
-        config: AiConfig,
-        totalMatchingCount: Int = retrievedDocuments.size
-    ): Result<AiKnowledgeAnswerResult> = withContext(Dispatchers.IO) {
-        suspendRunCatching {
-            require(config.enabled) { "AI features are currently paused." }
-            require(!com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.normalizedBaseUrl)) {
-                "Media Knowledge Q&A requires a remote or Ollama text LLM endpoint (on-device VLM is vision-only)."
-            }
-            validateCredentials(config)
-            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
-                error("Strict local-only mode is enabled.")
-            }
-            val trimmed = query.trim()
-            require(trimmed.isNotEmpty()) { "Enter a search query." }
-            if (retrievedDocuments.isEmpty()) {
-                return@suspendRunCatching AiKnowledgeAnswerResult("", emptyList())
-            }
-
-            val docs = retrievedDocuments.take(24)
-            val sourcesJson = JSONArray()
-            docs.forEachIndexed { idx, (_, docText) ->
-                sourcesJson.put(
-                    JSONObject().apply {
-                        put("i", idx)
-                        put("source", docText.take(1500))
-                    }
-                )
-            }
-            val prompt = """
-                You are a grounded personal media knowledge assistant (like NotebookLM for a photo/video library).
-                Answer the user's question using ONLY the retrieved media sources below (media indexed by "i"). Never invent facts not present in the sources.
-                Total library items matching the search before top-24 selection: $totalMatchingCount.
-                Return ONLY valid JSON with this exact schema:
-                {
-                  "answer": "Concise 1-4 sentence grounded answer based strictly on the retrieved sources.",
-                  "matched_indices": [0, 2]
-                }
-                User question: "$trimmed"
-                Retrieved media sources:
-                $sourcesJson
-            """.trimIndent()
-            val raw = executePrompt(
-                adapter = selectAdapter(config.normalizedBaseUrl),
-                prompt = prompt,
-                jpegBase64 = null,
-                config = config,
-                expectJson = true
-            )
-            parseKnowledgeAnswerJson(raw, docs.map { it.first })
-        }
-    }
-
-    internal fun parseKnowledgeAnswerJson(
-        rawText: String,
-        indexedUris: List<String>
-    ): AiKnowledgeAnswerResult {
-        val obj = extractJsonObject(rawText)
-        val answer = obj.optString("answer", "").trim()
-        val arr = obj.optJSONArray("matched_indices") ?: JSONArray()
-        val uris = mutableListOf<String>()
-        for (k in 0 until arr.length()) {
-            val idx = arr.optInt(k, -1)
-            if (idx in indexedUris.indices) {
-                val uri = indexedUris[idx]
-                if (uri !in uris) uris.add(uri)
-            }
-        }
-        return AiKnowledgeAnswerResult(answer = answer, matchingUris = uris)
     }
 
     /**

@@ -11,8 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 data class KnowledgeSearchHit(
     val mediaUri: String,
-    val similarity: Float,
-    val matchedChunkText: String
+    val similarity: Float
 )
 
 object MediaKnowledgeEvents {
@@ -28,11 +27,8 @@ object MediaKnowledgeEvents {
  * Local WAL-mode SQLite Vector Knowledge Base over the full MediaStore.
  *
  * Each media item is stored as a synthesized document (`media_knowledge_docs`) plus
- * chunked L2-normalized embeddings (`media_knowledge_chunks`) keyed by
- * `(media_uri, model_id, field_type, chunk_index)` so:
- * - `SEARCH_DOC` powers full-document natural-language search & Q&A,
- * - `CAPTION` isolates clean AI title/description/tags/meaningful folder embeddings,
- * - `OCR` isolates pure extracted text embeddings without metadata boilerplate.
+ * chunked L2-normalized `search_doc` embeddings (`media_knowledge_chunks`) keyed by
+ * `(media_uri, model_id, field_type, chunk_index)` for natural-language semantic search.
  */
 class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -50,16 +46,8 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         val chunksByUri: ConcurrentHashMap<String, List<CachedChunkVector>>
     )
 
-    private class ChannelVectorCache(
-        val modelId: String,
-        val channels: ConcurrentHashMap<KnowledgeFieldType, ConcurrentHashMap<String, QuantizedVector>>
-    )
-
     @Volatile
     private var chunkCache: ChunkCache? = null
-
-    @Volatile
-    private var channelCache: ChannelVectorCache? = null
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -182,7 +170,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                 db.execSQL(
                     """
                     INSERT OR REPLACE INTO ${TABLE_CHUNKS}_v3 (media_uri, chunk_index, chunk_text, dim, embedding, model_id, field_type)
-                    SELECT media_uri, chunk_index, chunk_text, dim, embedding, model_id, '${KnowledgeFieldType.SEARCH_DOC.id}' FROM $TABLE_CHUNKS
+                    SELECT media_uri, chunk_index, chunk_text, dim, embedding, model_id, '$FIELD_TYPE_SEARCH_DOC' FROM $TABLE_CHUNKS
                     """.trimIndent()
                 )
                 db.execSQL("DROP TABLE $TABLE_CHUNKS")
@@ -256,34 +244,11 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         return uris.count { it in indexed }
     }
 
-    fun getDocumentTexts(mediaUris: Collection<String>, modelId: String? = null): Map<String, String> {
-        val distinct = mediaUris.distinct()
-        if (distinct.isEmpty()) return emptyMap()
-        val result = LinkedHashMap<String, String>(distinct.size)
-        distinct.chunked(900).forEach { chunk ->
-            val placeholders = chunk.joinToString(",") { "?" }
-            val sql = if (modelId != null) {
-                "SELECT media_uri, full_text FROM $TABLE_DOCS WHERE model_id = ? AND media_uri IN ($placeholders)"
-            } else {
-                "SELECT media_uri, full_text FROM $TABLE_DOCS WHERE media_uri IN ($placeholders) ORDER BY indexed_at_millis ASC"
-            }
-            val args = if (modelId != null) arrayOf(modelId) + chunk.toTypedArray() else chunk.toTypedArray()
-            readableDatabase.rawQuery(sql, args).use { cursor ->
-                while (cursor.moveToNext()) {
-                    result[cursor.getString(0)] = cursor.getString(1)
-                }
-            }
-        }
-        return result
-    }
-
     @Synchronized
     fun saveDocumentWithEmbeddings(
         doc: MediaKnowledgeDocument,
         chunkEmbeddings: List<FloatArray>,
-        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
-        captionEmbedding: FloatArray? = null,
-        ocrEmbeddings: List<FloatArray> = emptyList()
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
     ) {
         require(doc.chunks.size == chunkEmbeddings.size) {
             "Chunk text count (${doc.chunks.size}) must match embedding count (${chunkEmbeddings.size})"
@@ -303,20 +268,6 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             normChunks.add(norm)
         }
         val cachedVectors = ArrayList<CachedChunkVector>(doc.chunks.size)
-        val normCaption = captionEmbedding
-            ?.takeIf { doc.captionText.isNotBlank() && it.isNotEmpty() && it.all { v -> v.isFinite() } }
-            ?.let { SemanticVectorMath.l2Normalize(it) }
-            ?.takeUnless { it.all { v -> v == 0f } }
-        val normOcrList = if (ocrEmbeddings.isNotEmpty() && doc.ocrChunks.isNotEmpty()) {
-            val count = minOf(ocrEmbeddings.size, doc.ocrChunks.size)
-            (0 until count).mapNotNull { i ->
-                val raw = ocrEmbeddings[i]
-                if (raw.isEmpty() || raw.any { !it.isFinite() }) null
-                else SemanticVectorMath.l2Normalize(raw).takeUnless { v -> v.all { it == 0f } }
-            }
-        } else {
-            emptyList()
-        }
 
         val db = writableDatabase
         db.beginTransaction()
@@ -342,36 +293,9 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                     put("dim", norm.size)
                     put("embedding", SemanticVectorMath.toByteArray(norm))
                     put("model_id", modelId)
-                    put("field_type", KnowledgeFieldType.SEARCH_DOC.id)
+                    put("field_type", FIELD_TYPE_SEARCH_DOC)
                 }
                 db.insertWithOnConflict(TABLE_CHUNKS, null, chunkValues, SQLiteDatabase.CONFLICT_REPLACE)
-            }
-
-            if (normCaption != null) {
-                val capValues = ContentValues().apply {
-                    put("media_uri", doc.mediaUri)
-                    put("chunk_index", 0)
-                    put("chunk_text", doc.captionText)
-                    put("dim", normCaption.size)
-                    put("embedding", SemanticVectorMath.toByteArray(normCaption))
-                    put("model_id", modelId)
-                    put("field_type", KnowledgeFieldType.CAPTION.id)
-                }
-                db.insertWithOnConflict(TABLE_CHUNKS, null, capValues, SQLiteDatabase.CONFLICT_REPLACE)
-            }
-
-            for (i in normOcrList.indices) {
-                val norm = normOcrList[i]
-                val ocrValues = ContentValues().apply {
-                    put("media_uri", doc.mediaUri)
-                    put("chunk_index", i)
-                    put("chunk_text", doc.ocrChunks[i])
-                    put("dim", norm.size)
-                    put("embedding", SemanticVectorMath.toByteArray(norm))
-                    put("model_id", modelId)
-                    put("field_type", KnowledgeFieldType.OCR.id)
-                }
-                db.insertWithOnConflict(TABLE_CHUNKS, null, ocrValues, SQLiteDatabase.CONFLICT_REPLACE)
             }
 
             db.setTransactionSuccessful()
@@ -379,40 +303,10 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             db.endTransaction()
         }
 
-        // Incrementally update caches if already loaded for this model
+        // Incrementally update cache if already loaded for this model
         val currentCache = chunkCache
         if (currentCache != null && currentCache.modelId == modelId) {
             currentCache.chunksByUri[doc.mediaUri] = cachedVectors
-        }
-        val currentChanCache = channelCache
-        if (currentChanCache != null && currentChanCache.modelId == modelId) {
-            val meanSearchDoc = meanPoolFloatArrays(normChunks)
-            if (meanSearchDoc != null) {
-                currentChanCache.channels[KnowledgeFieldType.SEARCH_DOC]?.put(
-                    doc.mediaUri,
-                    SemanticVectorMath.quantizeInt8(meanSearchDoc)
-                )
-            } else {
-                currentChanCache.channels[KnowledgeFieldType.SEARCH_DOC]?.remove(doc.mediaUri)
-            }
-            if (normCaption != null) {
-                currentChanCache.channels[KnowledgeFieldType.CAPTION]?.put(
-                    doc.mediaUri,
-                    SemanticVectorMath.quantizeInt8(normCaption)
-                )
-            } else {
-                currentChanCache.channels[KnowledgeFieldType.CAPTION]?.remove(doc.mediaUri)
-            }
-            if (normOcrList.isNotEmpty()) {
-                meanPoolFloatArrays(normOcrList)?.let { meanOcr ->
-                    currentChanCache.channels[KnowledgeFieldType.OCR]?.put(
-                        doc.mediaUri,
-                        SemanticVectorMath.quantizeInt8(meanOcr)
-                    )
-                }
-            } else {
-                currentChanCache.channels[KnowledgeFieldType.OCR]?.remove(doc.mediaUri)
-            }
         }
         MediaKnowledgeEvents.notifyUpdated(doc.mediaUri)
     }
@@ -430,7 +324,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             val grouped = HashMap<String, MutableList<CachedChunkVector>>()
             readableDatabase.rawQuery(
                 "SELECT media_uri, chunk_index, dim, embedding FROM $TABLE_CHUNKS WHERE model_id = ? AND field_type = ?",
-                arrayOf(modelId, KnowledgeFieldType.SEARCH_DOC.id)
+                arrayOf(modelId, FIELD_TYPE_SEARCH_DOC)
             ).use { cursor ->
                 while (cursor.moveToNext()) {
                     val uri = cursor.getString(0)
@@ -451,119 +345,6 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             chunkCache = ChunkCache(modelId = modelId, chunksByUri = map)
             return map
         }
-    }
-
-    /**
-     * Returns one L2-normalized mean vector per media URI for the given [fieldType]
-     * (`SEARCH_DOC`, `CAPTION`, or `OCR`), cached in memory per model.
-     */
-    fun getQuantizedChannelVectors(
-        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
-        fieldType: KnowledgeFieldType = KnowledgeFieldType.SEARCH_DOC
-    ): Map<String, QuantizedVector> {
-        val existingHolder = channelCache
-        if (existingHolder != null && existingHolder.modelId == modelId) {
-            existingHolder.channels[fieldType]?.let { return it }
-        }
-        synchronized(this) {
-            var holder = channelCache
-            if (holder == null || holder.modelId != modelId) {
-                holder = ChannelVectorCache(modelId = modelId, channels = ConcurrentHashMap())
-                channelCache = holder
-            }
-            holder.channels[fieldType]?.let { return it }
-
-            val grouped = HashMap<String, MutableList<FloatArray>>()
-            readableDatabase.rawQuery(
-                "SELECT media_uri, dim, embedding FROM $TABLE_CHUNKS WHERE model_id = ? AND field_type = ?",
-                arrayOf(modelId, fieldType.id)
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val uri = cursor.getString(0)
-                    val dim = cursor.getInt(1)
-                    val blob = cursor.getBlob(2)
-                    val vec = SemanticVectorMath.fromByteArray(blob, dim)
-                    if (vec != null) {
-                        grouped.getOrPut(uri) { ArrayList(2) }.add(vec)
-                    }
-                }
-            }
-            val result = ConcurrentHashMap<String, QuantizedVector>(grouped.size)
-            for ((uri, vecs) in grouped) {
-                meanPoolFloatArrays(vecs)?.let { result[uri] = SemanticVectorMath.quantizeInt8(it) }
-            }
-            holder.channels[fieldType] = result
-            return result
-        }
-    }
-
-    fun getChannelVectors(
-        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
-        fieldType: KnowledgeFieldType = KnowledgeFieldType.SEARCH_DOC
-    ): Map<String, FloatArray> {
-        val quantized = getQuantizedChannelVectors(modelId, fieldType)
-        val out = HashMap<String, FloatArray>(quantized.size)
-        for ((uri, qv) in quantized) {
-            out[uri] = SemanticVectorMath.dequantizeInt8(qv)
-        }
-        return out
-    }
-
-    private fun meanPoolChunks(chunks: List<CachedChunkVector>): FloatArray? {
-        if (chunks.isEmpty()) return null
-        val dim = chunks.first().embedding.dim
-        if (dim <= 0) return null
-        val mean = FloatArray(dim)
-        var count = 0
-        for (c in chunks) {
-            if (c.embedding.dim != dim) continue
-            val deq = SemanticVectorMath.dequantizeInt8(c.embedding)
-            for (k in 0 until dim) mean[k] += deq[k]
-            count++
-        }
-        return if (count > 0) SemanticVectorMath.l2Normalize(mean) else null
-    }
-
-    private fun meanPoolFloatArrays(vecs: List<FloatArray>): FloatArray? {
-        if (vecs.isEmpty()) return null
-        if (vecs.size == 1) return vecs.first()
-        val dim = vecs.first().size
-        if (dim <= 0) return null
-        val mean = FloatArray(dim)
-        var count = 0
-        for (v in vecs) {
-            if (v.size != dim) continue
-            for (k in 0 until dim) mean[k] += v[k]
-            count++
-        }
-        return if (count > 0) SemanticVectorMath.l2Normalize(mean) else null
-    }
-
-    private fun loadChunkTexts(
-        keys: List<Pair<String, Int>>,
-        modelId: String
-    ): Map<Pair<String, Int>, String> {
-        if (keys.isEmpty()) return emptyMap()
-        val result = HashMap<Pair<String, Int>, String>(keys.size)
-        val uris = keys.map { it.first }.distinct()
-        val wantedByUri = keys.groupBy({ it.first }, { it.second })
-        uris.chunked(400).forEach { chunk ->
-            val placeholders = chunk.joinToString(",") { "?" }
-            val args = arrayOf(modelId, KnowledgeFieldType.SEARCH_DOC.id) + chunk.toTypedArray()
-            readableDatabase.rawQuery(
-                "SELECT media_uri, chunk_index, chunk_text FROM $TABLE_CHUNKS WHERE model_id = ? AND field_type = ? AND media_uri IN ($placeholders)",
-                args
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val uri = cursor.getString(0)
-                    val idx = cursor.getInt(1)
-                    if (wantedByUri[uri]?.contains(idx) == true) {
-                        result[uri to idx] = cursor.getString(2)
-                    }
-                }
-            }
-        }
-        return result
     }
 
     /**
@@ -625,12 +406,10 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             topHits.sortByDescending { it.similarity }
         }
         if (topHits.isEmpty()) return emptyList()
-        val texts = loadChunkTexts(topHits.map { it.uri to it.chunkIndex }, modelId)
         return topHits.map { hit ->
             KnowledgeSearchHit(
                 mediaUri = hit.uri,
-                similarity = hit.similarity,
-                matchedChunkText = texts[hit.uri to hit.chunkIndex].orEmpty()
+                similarity = hit.similarity
             )
         }
     }
@@ -638,7 +417,6 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
     @Synchronized
     fun trimCache() {
         chunkCache = null
-        channelCache = null
     }
 
     @Synchronized
@@ -670,12 +448,6 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         if (currentCache != null && (modelId == null || currentCache.modelId == modelId)) {
             distinct.forEach { currentCache.chunksByUri.remove(it) }
         }
-        val currentChanCache = channelCache
-        if (currentChanCache != null && (modelId == null || currentChanCache.modelId == modelId)) {
-            distinct.forEach { uri ->
-                currentChanCache.channels.values.forEach { it.remove(uri) }
-            }
-        }
         MediaKnowledgeEvents.notifyUpdated()
     }
 
@@ -694,9 +466,6 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         if (chunkCache?.modelId == modelId) {
             chunkCache = null
         }
-        if (channelCache?.modelId == modelId) {
-            channelCache = null
-        }
         MediaKnowledgeEvents.notifyUpdated()
     }
 
@@ -713,7 +482,6 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             db.endTransaction()
         }
         chunkCache = null
-        channelCache = null
         MediaKnowledgeEvents.notifyUpdated()
     }
 
@@ -723,6 +491,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         private const val TABLE_DOCS = "media_knowledge_docs"
         private const val TABLE_CHUNKS = "media_knowledge_chunks"
         private const val TABLE_FAILED = "media_knowledge_failed"
+        private const val FIELD_TYPE_SEARCH_DOC = "search_doc"
 
         @Volatile
         private var sharedInstance: MediaKnowledgeStore? = null

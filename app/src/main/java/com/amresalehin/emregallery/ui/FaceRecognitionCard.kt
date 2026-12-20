@@ -40,7 +40,6 @@ import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.saveable.rememberSaveable
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun FaceRecognitionCard(
     totalPhotos: Int,
@@ -587,82 +586,98 @@ fun FaceRecognitionCard(
 
                 Spacer(Modifier.height(14.dp))
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (isDownloading) {
-                        IndexingCardActionButton(
-                            label = "Cancel Download",
-                            isDestructive = true,
-                            onClick = { onCancelDownload(selectedEngineId) },
-                            testTag = "face_action_cancel_download"
-                        )
-                    }
-                    if (!isModelInstalled && !isDownloading) {
-                        IndexingCardActionButton(
-                            label = "Download Model",
-                            leadingIcon = Icons.Default.Download,
-                            iconContentDescription = "Download face model",
-                            onClick = { onDownloadModel(true, selectedEngineId) },
-                            testTag = "face_action_download_model"
-                        )
-                    }
-                    if (currentFindingState.isRunning) {
-                        IndexingCardActionButton(
-                            label = "Stop Scan",
-                            isDestructive = true,
-                            onClick = { onStopFaceFinding(selectedEngineId) },
-                            testTag = "face_action_stop_scan"
-                        )
-                    }
-                    IndexingCardActionButton(
-                        label = "Rescan Photos",
-                        enabled = isModelInstalled && !isDownloading,
-                        onClick = { onRescanRequested(selectedEngineId) },
-                        testTag = "face_action_rescan"
-                    )
-                    if (currentFindingState.failedCount > 0 && onRetryFailedFaces != null) {
-                        IndexingCardActionButton(
-                            label = "Retry Failed (${currentFindingState.failedCount})",
-                            enabled = !currentFindingState.isRunning && !isDownloading,
-                            onClick = { onRetryFailedFaces.invoke(selectedEngineId) },
-                            testTag = "face_action_retry_failed"
-                        )
-                    }
-                    IndexingCardActionButton(
-                        label = "Re-cluster Faces",
-                        enabled = (isModelInstalled || currentFindingState.processed > 0 || currentFindingState.totalDetected > 0) &&
-                            !isClusteringActive && !currentFindingState.isRunning,
-                        onClick = {
-                            onClusterFaces(
-                                FaceRecognitionSettings.recognitionDistance(context, selectedEngineId),
-                                selectedEngineId
+                IndexingCardActionButtonGrid(
+                    actions = buildList {
+                        if (isDownloading) {
+                            add(
+                                IndexingCardAction(
+                                    label = "Cancel",
+                                    isDestructive = true,
+                                    onClick = { onCancelDownload(selectedEngineId) },
+                                    testTag = "face_action_cancel_download"
+                                )
                             )
-                        },
-                        testTag = "face_action_recluster"
-                    )
-                    IndexingCardActionButton(
-                        label = "Reset Clusters",
-                        enabled = !isClusteringActive && !currentFindingState.isRunning,
-                        isDestructive = true,
-                        onClick = { onResetClusters(selectedEngineId) },
-                        testTag = "face_action_reset_clusters"
-                    )
-                    if (onComparePipelines != null) {
-                        IndexingCardActionButton(
-                            label = "Compare Pipelines",
-                            onClick = onComparePipelines,
-                            testTag = "face_action_compare_pipelines"
+                        }
+                        if (!isModelInstalled && !isDownloading) {
+                            add(
+                                IndexingCardAction(
+                                    label = "Download",
+                                    leadingIcon = Icons.Default.Download,
+                                    iconContentDescription = "Download face model",
+                                    onClick = { onDownloadModel(true, selectedEngineId) },
+                                    testTag = "face_action_download_model"
+                                )
+                            )
+                        }
+                        if (currentFindingState.isRunning) {
+                            add(
+                                IndexingCardAction(
+                                    label = "Stop",
+                                    isDestructive = true,
+                                    onClick = { onStopFaceFinding(selectedEngineId) },
+                                    testTag = "face_action_stop_scan"
+                                )
+                            )
+                        }
+                        add(
+                            IndexingCardAction(
+                                label = "Rescan",
+                                enabled = isModelInstalled && !isDownloading,
+                                onClick = { onRescanRequested(selectedEngineId) },
+                                testTag = "face_action_rescan"
+                            )
+                        )
+                        if (currentFindingState.failedCount > 0 && onRetryFailedFaces != null) {
+                            add(
+                                IndexingCardAction(
+                                    label = "Retry (${currentFindingState.failedCount})",
+                                    enabled = !currentFindingState.isRunning && !isDownloading,
+                                    onClick = { onRetryFailedFaces.invoke(selectedEngineId) },
+                                    testTag = "face_action_retry_failed"
+                                )
+                            )
+                        }
+                        add(
+                            IndexingCardAction(
+                                label = "Re-cluster",
+                                enabled = (isModelInstalled || currentFindingState.processed > 0 || currentFindingState.totalDetected > 0) &&
+                                    !isClusteringActive && !currentFindingState.isRunning,
+                                onClick = {
+                                    onClusterFaces(
+                                        FaceRecognitionSettings.recognitionDistance(context, selectedEngineId),
+                                        selectedEngineId
+                                    )
+                                },
+                                testTag = "face_action_recluster"
+                            )
+                        )
+                        add(
+                            IndexingCardAction(
+                                label = "Reset",
+                                enabled = !isClusteringActive && !currentFindingState.isRunning,
+                                isDestructive = true,
+                                onClick = { onResetClusters(selectedEngineId) },
+                                testTag = "face_action_reset_clusters"
+                            )
+                        )
+                        if (onComparePipelines != null) {
+                            add(
+                                IndexingCardAction(
+                                    label = "Compare",
+                                    onClick = onComparePipelines,
+                                    testTag = "face_action_compare_pipelines"
+                                )
+                            )
+                        }
+                        add(
+                            IndexingCardAction(
+                                label = "Tuning",
+                                onClick = { showTuningDialog = true },
+                                testTag = "face_action_tuning"
+                            )
                         )
                     }
-                    IndexingCardActionButton(
-                        label = "Tuning",
-                        onClick = { showTuningDialog = true },
-                        testTag = "face_action_tuning"
-                    )
-                }
+                )
 
                 Spacer(Modifier.height(6.dp))
             }
@@ -866,6 +881,49 @@ private fun FaceRecognitionIcon(modifier: Modifier = Modifier, tint: Color = Col
     }
 }
 
+internal data class IndexingCardAction(
+    val label: String,
+    val onClick: () -> Unit,
+    val enabled: Boolean = true,
+    val isDestructive: Boolean = false,
+    val leadingIcon: ImageVector? = null,
+    val iconContentDescription: String? = null,
+    val testTag: String? = null
+)
+
+@Composable
+internal fun IndexingCardActionButtonGrid(
+    actions: List<IndexingCardAction>,
+    modifier: Modifier = Modifier,
+    columns: Int = 2
+) {
+    if (actions.isEmpty()) return
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        actions.chunked(columns.coerceAtLeast(1)).forEach { rowActions ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rowActions.forEach { action ->
+                    IndexingCardActionButton(
+                        label = action.label,
+                        onClick = action.onClick,
+                        enabled = action.enabled,
+                        isDestructive = action.isDestructive,
+                        leadingIcon = action.leadingIcon,
+                        iconContentDescription = action.iconContentDescription,
+                        testTag = action.testTag,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun IndexingCardActionButton(
     label: String,
@@ -874,7 +932,8 @@ internal fun IndexingCardActionButton(
     isDestructive: Boolean = false,
     leadingIcon: ImageVector? = null,
     iconContentDescription: String? = null,
-    testTag: String? = null
+    testTag: String? = null,
+    modifier: Modifier = Modifier
 ) {
     val contentColor = when {
         !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
@@ -889,15 +948,17 @@ internal fun IndexingCardActionButton(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
-            .height(36.dp)
+        modifier = modifier
+            .height(40.dp)
             .let { mod -> if (testTag != null) mod.testTag(testTag) else mod }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -906,9 +967,9 @@ internal fun IndexingCardActionButton(
                     imageVector = leadingIcon,
                     contentDescription = iconContentDescription,
                     tint = contentColor,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(16.dp)
                 )
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(6.dp))
             }
             Text(
                 text = label,
@@ -916,7 +977,8 @@ internal fun IndexingCardActionButton(
                     fontWeight = FontWeight.SemiBold,
                     color = contentColor
                 ),
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

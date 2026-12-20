@@ -76,7 +76,6 @@ private fun SemanticSearchIcon(
  * matching OcrIndexingCard and AiIndexingCard in shape, header corner pill,
  * integrated 2dp divider progress bar, typography, and folder chips.
  */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SemanticIndexingCard(
     totalPhotos: Int,
@@ -523,53 +522,61 @@ fun SemanticIndexingCard(
                     )
                 }
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (semanticState.isRunning || isDownloading) {
-                        IndexingCardActionButton(
-                            label = if (isDownloading) "Cancel Download" else "Stop Indexing",
-                            isDestructive = true,
-                            onClick = onStopSemantic,
-                            testTag = "semantic_action_stop"
+                IndexingCardActionButtonGrid(
+                    actions = buildList {
+                        if (semanticState.isRunning || isDownloading) {
+                            add(
+                                IndexingCardAction(
+                                    label = if (isDownloading) "Cancel" else "Stop",
+                                    isDestructive = true,
+                                    onClick = onStopSemantic,
+                                    testTag = "semantic_action_stop"
+                                )
+                            )
+                        }
+                        if (!semanticState.isModelInstalled && !isDownloading) {
+                            add(
+                                IndexingCardAction(
+                                    label = "Download",
+                                    leadingIcon = Icons.Default.Download,
+                                    iconContentDescription = "Download semantic model",
+                                    onClick = onDownloadModel,
+                                    testTag = "semantic_action_download"
+                                )
+                            )
+                        }
+                        if (semanticState.isModelInstalled) {
+                            add(
+                                IndexingCardAction(
+                                    label = "Re-index",
+                                    enabled = scopedTotal > 0 && !isDownloading,
+                                    onClick = onReindexSemantic,
+                                    testTag = "semantic_action_reindex"
+                                )
+                            )
+                        }
+                        add(
+                            IndexingCardAction(
+                                label = "Clear Data",
+                                enabled = !semanticState.isRunning && !isDownloading,
+                                isDestructive = true,
+                                onClick = onClearEmbeddings,
+                                testTag = "semantic_action_clear"
+                            )
                         )
+                        if (semanticState.isModelInstalled) {
+                            add(
+                                IndexingCardAction(
+                                    label = "Delete Model",
+                                    enabled = !semanticState.isRunning && !isDownloading,
+                                    isDestructive = true,
+                                    onClick = onDeleteModel,
+                                    testTag = "semantic_action_delete_models"
+                                )
+                            )
+                        }
                     }
-                    if (!semanticState.isModelInstalled && !isDownloading) {
-                        IndexingCardActionButton(
-                            label = "Download Model",
-                            leadingIcon = Icons.Default.Download,
-                            iconContentDescription = "Download semantic model",
-                            onClick = onDownloadModel,
-                            testTag = "semantic_action_download"
-                        )
-                    }
-                    if (semanticState.isModelInstalled) {
-                        IndexingCardActionButton(
-                            label = if (semanticState.isAllFolders) "Re-index All Media" else "Re-index Selected",
-                            enabled = scopedTotal > 0 && !isDownloading,
-                            onClick = onReindexSemantic,
-                            testTag = "semantic_action_reindex"
-                        )
-                    }
-                    IndexingCardActionButton(
-                        label = "Clear Embeddings",
-                        enabled = !semanticState.isRunning && !isDownloading,
-                        isDestructive = true,
-                        onClick = onClearEmbeddings,
-                        testTag = "semantic_action_clear"
-                    )
-                    if (semanticState.isModelInstalled) {
-                        IndexingCardActionButton(
-                            label = "Delete Models",
-                            enabled = !semanticState.isRunning && !isDownloading,
-                            isDestructive = true,
-                            onClick = onDeleteModel,
-                            testTag = "semantic_action_delete_models"
-                        )
-                    }
-                }
+                )
             }
             }
         }

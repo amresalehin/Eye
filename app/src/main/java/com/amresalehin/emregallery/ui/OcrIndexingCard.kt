@@ -46,7 +46,6 @@ import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.saveable.rememberSaveable
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun OcrIndexingCard(
     totalPhotos: Int,
@@ -763,33 +762,37 @@ fun OcrIndexingCard(
 
                 Spacer(Modifier.height(14.dp))
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (ocrState.isRunning) {
-                        IndexingCardActionButton(
-                            label = "Stop Indexing",
-                            isDestructive = true,
-                            onClick = onStopOcr,
-                            testTag = "ocr_action_stop"
+                IndexingCardActionButtonGrid(
+                    actions = buildList {
+                        if (ocrState.isRunning) {
+                            add(
+                                IndexingCardAction(
+                                    label = "Stop",
+                                    isDestructive = true,
+                                    onClick = onStopOcr,
+                                    testTag = "ocr_action_stop"
+                                )
+                            )
+                        }
+                        add(
+                            IndexingCardAction(
+                                label = "Re-index",
+                                enabled = indexingPhotoCount > 0,
+                                onClick = onReindexOcr,
+                                testTag = "ocr_action_reindex"
+                            )
+                        )
+                        add(
+                            IndexingCardAction(
+                                label = "Clear Cache",
+                                enabled = !ocrState.isRunning,
+                                isDestructive = true,
+                                onClick = onClearCache,
+                                testTag = "ocr_action_clear_cache"
+                            )
                         )
                     }
-                    IndexingCardActionButton(
-                        label = if (ocrState.isAllFolders) "Re-index All Photos" else "Re-index Selected",
-                        enabled = indexingPhotoCount > 0,
-                        onClick = onReindexOcr,
-                        testTag = "ocr_action_reindex"
-                    )
-                    IndexingCardActionButton(
-                        label = "Clear OCR Cache",
-                        enabled = !ocrState.isRunning,
-                        isDestructive = true,
-                        onClick = onClearCache,
-                        testTag = "ocr_action_clear_cache"
-                    )
-                }
+                )
 
                 Spacer(Modifier.height(6.dp))
             }

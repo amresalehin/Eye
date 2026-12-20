@@ -79,7 +79,6 @@ private fun VisionIcon(
     }
 }
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun AiIndexingCard(
     totalPhotos: Int,
@@ -649,48 +648,56 @@ fun AiIndexingCard(
                     )
                 }
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (aiState.isRunning) {
-                        IndexingCardActionButton(
-                            label = "Stop Indexing",
-                            isDestructive = true,
-                            onClick = onStopAi,
-                            testTag = "ai_action_stop"
+                IndexingCardActionButtonGrid(
+                    actions = buildList {
+                        if (aiState.isRunning) {
+                            add(
+                                IndexingCardAction(
+                                    label = "Stop",
+                                    isDestructive = true,
+                                    onClick = onStopAi,
+                                    testTag = "ai_action_stop"
+                                )
+                            )
+                        }
+                        add(
+                            IndexingCardAction(
+                                label = "Re-analyze",
+                                enabled = aiState.hasApiKey && aiTotalPhotos > 0,
+                                onClick = onReindexAi,
+                                testTag = "ai_action_reindex"
+                            )
                         )
-                    }
-                    IndexingCardActionButton(
-                        label = if (aiState.isAllFolders) "Re-analyze All" else "Re-analyze Selected",
-                        enabled = aiState.hasApiKey && aiTotalPhotos > 0,
-                        onClick = onReindexAi,
-                        testTag = "ai_action_reindex"
-                    )
-                    if (aiState.failedCount > 0) {
-                        IndexingCardActionButton(
-                            label = "Retry Failed (${aiState.failedCount})",
-                            enabled = !aiState.isRunning,
-                            onClick = onRetryFailedAi,
-                            testTag = "ai_action_retry_failed"
+                        if (aiState.failedCount > 0) {
+                            add(
+                                IndexingCardAction(
+                                    label = "Retry (${aiState.failedCount})",
+                                    enabled = !aiState.isRunning,
+                                    onClick = onRetryFailedAi,
+                                    testTag = "ai_action_retry_failed"
+                                )
+                            )
+                        }
+                        add(
+                            IndexingCardAction(
+                                label = "Clear Cache",
+                                enabled = !aiState.isRunning,
+                                isDestructive = true,
+                                onClick = onClearCache,
+                                testTag = "ai_action_clear_cache"
+                            )
                         )
+                        if (onOpenAiSettings != null) {
+                            add(
+                                IndexingCardAction(
+                                    label = "Settings",
+                                    onClick = onOpenAiSettings,
+                                    testTag = "ai_action_settings"
+                                )
+                            )
+                        }
                     }
-                    IndexingCardActionButton(
-                        label = "Clear AI Cache",
-                        enabled = !aiState.isRunning,
-                        isDestructive = true,
-                        onClick = onClearCache,
-                        testTag = "ai_action_clear_cache"
-                    )
-                    if (onOpenAiSettings != null) {
-                        IndexingCardActionButton(
-                            label = "AI & Model Settings",
-                            onClick = onOpenAiSettings,
-                            testTag = "ai_action_settings"
-                        )
-                    }
-                }
+                )
             }
             }
         }

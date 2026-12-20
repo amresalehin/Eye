@@ -439,7 +439,6 @@ class SearchEngineTest {
         assertEquals(1, filtered.items.count { it.isVideo })
 
         // Disabling the source removes video detections without changing photo matches.
-        SearchSettingsStore.update(context) { it.copy(includeVideoFaces = false) }
         val photoOnlyFiltered = searchEngine.searchMedia(
             query = "",
             media = sampleMedia,
@@ -449,7 +448,8 @@ class SearchEngineTest {
             customTagsMap = emptyMap(),
             customPeopleMap = emptyMap(),
             favourites = emptySet(),
-            faceEngineId = EnteFaceConstants.ENGINE_ID
+            faceEngineId = EnteFaceConstants.ENGINE_ID,
+            searchSettings = SearchSettings(includeVideoFaces = false)
         )
         assertEquals(setOf(photoOne.uri, photoTwo.uri), photoOnlyFiltered.items.map { it.uri }.toSet())
         assertTrue(photoOnlyFiltered.items.none { it.isVideo })

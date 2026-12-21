@@ -126,19 +126,18 @@ private data class ReaderPalette(
     val surface: Color,
     val onBackground: Color,
     val secondaryText: Color,
-    val linkColor: Color,
     val codeBg: Color,
     val divider: Color
 )
 
 /**
- * Full-screen Omnivore-grade distraction-free Reader View with:
- * - Rich Markdown rendering (clickable links, bold/italic/code/strikethrough, inline images,
- *   scrollable code blocks with copy, GFM tables, and color-coded highlights + notes)
+ * Minimal, strictly monochrome distraction-free Reader View matching Emre Gallery's design language:
+ * - Rich Markdown rendering (underlined links, bold/italic/code/strikethrough, inline images,
+ *   scrollable code blocks with copy, GFM tables, and monochrome tonal highlights + margin notes)
  * - Persistent scroll/reading progress + auto-mark-read at 90%
- * - Typography & Reader Theme controls (Sans/Serif/Mono, font size, line height, Light/Sepia/Dark)
+ * - Typography & Reader Theme controls (Sans/Serif/Mono, font size, line height, System/Light/Paper/Dark)
  * - Built-in Android Text-to-Speech (Listen mode) with speed control
- * - Lossless Refresh, Document Notes, Color Highlights, Ask Emre, Wayback & GitHub enrichment
+ * - Lossless Refresh, Document Notes, Highlights, Ask Emre, Wayback & GitHub enrichment
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -274,39 +273,35 @@ internal fun WebClipReaderOverlay(
         when (readerPrefs.theme) {
             ReaderThemeOption.LIGHT -> ReaderPalette(
                 background = Color(0xFFFFFFFF),
-                surface = Color(0xFFF3F4F6),
-                onBackground = Color(0xFF1A1A1A),
-                secondaryText = Color(0xFF5F6368),
-                linkColor = Color(0xFF1A56DB),
-                codeBg = Color(0xFFF1F3F5),
+                surface = Color(0xFFF6F6F6),
+                onBackground = Color(0xFF141414),
+                secondaryText = Color(0xFF5E5E5E),
+                codeBg = Color(0xFFF0F0F0),
                 divider = Color(0xFFE0E0E0)
             )
             ReaderThemeOption.SEPIA -> ReaderPalette(
-                background = Color(0xFFF8F1E3),
-                surface = Color(0xFFEDE2CE),
-                onBackground = Color(0xFF3A2E22),
-                secondaryText = Color(0xFF73624F),
-                linkColor = Color(0xFF8C4A19),
-                codeBg = Color(0xFFEBE0CC),
-                divider = Color(0xFFD8C9B0)
+                background = Color(0xFFF5F4F0),
+                surface = Color(0xFFECEAE3),
+                onBackground = Color(0xFF1F1F1C),
+                secondaryText = Color(0xFF63625C),
+                codeBg = Color(0xFFEAE8E1),
+                divider = Color(0xFFDCD9D0)
             )
             ReaderThemeOption.DARK -> ReaderPalette(
-                background = Color(0xFF111214),
-                surface = Color(0xFF1C1E22),
-                onBackground = Color(0xFFE6E6E6),
-                secondaryText = Color(0xFF9AA0A6),
-                linkColor = Color(0xFF8AB4F8),
-                codeBg = Color(0xFF1E2229),
-                divider = Color(0xFF2D3138)
+                background = Color(0xFF101010),
+                surface = Color(0xFF171717),
+                onBackground = Color(0xFFEDEDED),
+                secondaryText = Color(0xFF9E9E9E),
+                codeBg = Color(0xFF1E1E1E),
+                divider = Color(0xFF2C2C2C)
             )
             ReaderThemeOption.SYSTEM -> ReaderPalette(
                 background = defaultScheme.background,
-                surface = defaultScheme.surfaceContainerHigh,
+                surface = defaultScheme.surfaceContainerLow,
                 onBackground = defaultScheme.onBackground,
                 secondaryText = defaultScheme.onSurfaceVariant,
-                linkColor = defaultScheme.primary,
-                codeBg = defaultScheme.surfaceContainerHighest,
-                divider = defaultScheme.outlineVariant.copy(alpha = 0.45f)
+                codeBg = defaultScheme.surfaceContainer,
+                divider = defaultScheme.outlineVariant.copy(alpha = 0.35f)
             )
         }
     }
@@ -329,21 +324,30 @@ internal fun WebClipReaderOverlay(
             .navigationBarsPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Reader Bar
+            // Minimal Top Reader Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .height(52.dp)
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onDismiss) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(40.dp)
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "Back",
-                        tint = palette.onBackground
+                        tint = palette.onBackground,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp)
+                ) {
                     Text(
                         text = clip.siteName ?: clip.domain,
                         style = MaterialTheme.typography.labelMedium,
@@ -362,6 +366,7 @@ internal fun WebClipReaderOverlay(
                     Surface(
                         shape = CircleShape,
                         color = palette.surface,
+                        border = BorderStroke(1.dp, palette.divider),
                         modifier = Modifier
                             .clip(CircleShape)
                             .clickable {
@@ -383,18 +388,26 @@ internal fun WebClipReaderOverlay(
                         )
                     }
                 }
-                IconButton(onClick = { startOrStopTts() }) {
+                IconButton(
+                    onClick = { startOrStopTts() },
+                    modifier = Modifier.size(38.dp)
+                ) {
                     Icon(
                         imageVector = if (isSpeaking) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
                         contentDescription = if (isSpeaking) "Stop listening" else "Listen (TTS)",
-                        tint = if (isSpeaking) palette.linkColor else palette.onBackground
+                        tint = palette.onBackground,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
-                IconButton(onClick = { showTypographySheet = true }) {
+                IconButton(
+                    onClick = { showTypographySheet = true },
+                    modifier = Modifier.size(38.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.TextFields,
                         contentDescription = "Typography & theme",
-                        tint = palette.onBackground
+                        tint = palette.onBackground,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 IconButton(
@@ -408,32 +421,38 @@ internal fun WebClipReaderOverlay(
                             Toast.LENGTH_SHORT
                         ).show()
                         onUpdated()
-                    }
+                    },
+                    modifier = Modifier.size(38.dp)
                 ) {
                     Icon(
                         imageVector = if (clip.isRead) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
                         contentDescription = if (clip.isRead) "Mark unread" else "Mark read",
-                        tint = if (clip.isRead) palette.linkColor else palette.onBackground
+                        tint = if (clip.isRead) palette.onBackground else palette.secondaryText,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 if (!clip.url.isNullOrBlank()) {
-                    IconButton(onClick = { openExternalUrl(clip.url) }) {
+                    IconButton(
+                        onClick = { openExternalUrl(clip.url) },
+                        modifier = Modifier.size(38.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                             contentDescription = "Open original",
-                            tint = palette.onBackground
+                            tint = palette.onBackground,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
             }
 
-            // Live Reading Progress Bar
+            // Hairline Monochrome Reading Progress
             LinearProgressIndicator(
                 progress = { liveProgress },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.5.dp),
-                color = palette.linkColor,
+                    .height(1.5.dp),
+                color = palette.onBackground,
                 trackColor = palette.divider
             )
 
@@ -442,7 +461,7 @@ internal fun WebClipReaderOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(scrollState)
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(horizontal = 22.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 if (!clip.thumbnailUrl.isNullOrBlank()) {
@@ -458,7 +477,7 @@ internal fun WebClipReaderOverlay(
                     )
                 }
 
-                // Meta line
+                // Quiet metadata line
                 val metaParts = buildList {
                     add(clip.domain)
                     add(clip.category)
@@ -478,7 +497,7 @@ internal fun WebClipReaderOverlay(
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontFamily = bodyFontFamily,
                         fontWeight = FontWeight.Bold,
-                        lineHeight = 30.sp
+                        lineHeight = 31.sp
                     ),
                     color = palette.onBackground
                 )
@@ -491,7 +510,7 @@ internal fun WebClipReaderOverlay(
                     )
                 }
 
-                // Action strip
+                // Minimal Action Strip
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -627,7 +646,7 @@ internal fun WebClipReaderOverlay(
                     }
                     if (isGitHubRepo && !isTrashed) {
                         ReaderPill(
-                            label = if (isEnrichingGitHub) "Fetching…" else "GitHub Info",
+                            label = if (isEnrichingGitHub) "Fetching…" else "GitHub",
                             icon = Icons.Filled.Code,
                             palette = palette,
                             onClick = {
@@ -688,6 +707,7 @@ internal fun WebClipReaderOverlay(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = palette.surface,
+                        border = BorderStroke(1.dp, palette.divider),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -708,26 +728,21 @@ internal fun WebClipReaderOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         clip.tags.forEach { tag ->
-                            Surface(
-                                shape = CircleShape,
-                                color = palette.surface,
+                            Text(
+                                text = "#$tag",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.secondaryText,
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable {
                                         onTagClick?.invoke(tag)
                                         if (onTagClick != null) onDismiss()
                                     }
-                            ) {
-                                Text(
-                                    text = "#$tag",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.secondaryText,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
+                                    .padding(vertical = 2.dp)
+                            )
                         }
                     }
                 }
@@ -811,23 +826,28 @@ internal fun WebClipReaderOverlay(
                                     }
                                 }
                                 is MdBlock.Quote -> {
-                                    val accentColor = highlightAccentColor(block.highlightColor, palette.linkColor)
+                                    val barAlpha = highlightBarAlpha(block.highlightColor)
                                     val bgColor = if (block.highlightColor != null) {
-                                        accentColor.copy(alpha = 0.14f)
+                                        palette.onBackground.copy(alpha = highlightFillAlpha(block.highlightColor))
                                     } else {
                                         palette.surface
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = bgColor,
+                                        border = if (block.highlightColor.equals("pink", ignoreCase = true)) {
+                                            BorderStroke(1.dp, palette.divider)
+                                        } else {
+                                            null
+                                        },
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(modifier = Modifier.height(IntrinsicSize.Min)) {
                                             Box(
                                                 modifier = Modifier
-                                                    .width(4.dp)
+                                                    .width(3.dp)
                                                     .fillMaxHeight()
-                                                    .background(accentColor)
+                                                    .background(palette.onBackground.copy(alpha = barAlpha))
                                             )
                                             Column(
                                                 modifier = Modifier
@@ -851,7 +871,7 @@ internal fun WebClipReaderOverlay(
                                                 )
                                                 if (!block.note.isNullOrBlank()) {
                                                     Text(
-                                                        text = "Note: ${block.note}",
+                                                        text = block.note,
                                                         style = MaterialTheme.typography.labelMedium,
                                                         color = palette.secondaryText
                                                     )
@@ -945,15 +965,15 @@ internal fun WebClipReaderOverlay(
                                         Column(
                                             modifier = Modifier
                                                 .horizontalScroll(rememberScrollState())
-                                                .padding(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                .padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 block.headers.forEach { header ->
                                                     Text(
                                                         text = header,
                                                         style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = FontWeight.Bold,
+                                                        fontWeight = FontWeight.SemiBold,
                                                         color = palette.onBackground,
                                                         modifier = Modifier.width(120.dp)
                                                     )
@@ -991,6 +1011,8 @@ internal fun WebClipReaderOverlay(
         ModalBottomSheet(
             onDismissRequest = { showTypographySheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.background,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
             Column(
@@ -998,19 +1020,33 @@ internal fun WebClipReaderOverlay(
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                Text("Reader Appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Appearance",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
 
                 // Theme selector
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Theme", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Theme",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ReaderThemeOption.entries.forEach { opt ->
                             val selected = readerPrefs.theme == opt
+                            val displayLabel = if (opt == ReaderThemeOption.SEPIA) "Paper" else opt.label
                             Surface(
                                 shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(CircleShape)
@@ -1020,8 +1056,9 @@ internal fun WebClipReaderOverlay(
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
                                     Text(
-                                        text = opt.label,
+                                        text = displayLabel,
                                         style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                         color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
                                     )
                                 }
@@ -1030,15 +1067,23 @@ internal fun WebClipReaderOverlay(
                     }
                 }
 
-                // Font selector
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Typeface", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Typeface selector
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Typeface",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ReaderFontOption.entries.forEach { opt ->
                             val selected = readerPrefs.font == opt
                             Surface(
                                 shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(CircleShape)
@@ -1050,6 +1095,7 @@ internal fun WebClipReaderOverlay(
                                     Text(
                                         text = opt.label,
                                         style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                         color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
                                     )
                                 }
@@ -1064,14 +1110,44 @@ internal fun WebClipReaderOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Font Size (${readerPrefs.fontSizeSp.roundToInt()}sp)", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "Size · ${readerPrefs.fontSizeSp.roundToInt()}sp",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            WebClipperEngine.updateReaderTypographyPrefs(context) { it.copy(fontSizeSp = it.fontSizeSp - 1f) }
-                        }) { Text("A-") }
-                        TextButton(onClick = {
-                            WebClipperEngine.updateReaderTypographyPrefs(context) { it.copy(fontSizeSp = it.fontSizeSp + 1f) }
-                        }) { Text("A+") }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            onClick = {
+                                WebClipperEngine.updateReaderTypographyPrefs(context) { it.copy(fontSizeSp = it.fontSizeSp - 1f) }
+                            }
+                        ) {
+                            Text(
+                                text = "A-",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            onClick = {
+                                WebClipperEngine.updateReaderTypographyPrefs(context) { it.copy(fontSizeSp = it.fontSizeSp + 1f) }
+                            }
+                        ) {
+                            Text(
+                                text = "A+",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1081,13 +1157,21 @@ internal fun WebClipReaderOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Line Spacing", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "Spacing",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("Compact" to 1.35f, "Normal" to 1.55f, "Relaxed" to 1.80f).forEach { (label, mult) ->
                             val selected = kotlin.math.abs(readerPrefs.lineHeightMultiplier - mult) < 0.08f
                             Surface(
                                 shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                ),
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable {
@@ -1097,8 +1181,9 @@ internal fun WebClipReaderOverlay(
                                 Text(
                                     text = label,
                                     style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                                 )
                             }
                         }
@@ -1108,36 +1193,59 @@ internal fun WebClipReaderOverlay(
         }
     }
 
-    // Color Highlight + Margin Note Dialog
+    // Highlight + Margin Note Dialog (monochrome emphasis tiers)
     if (showHighlightDialog) {
         var highlightText by remember(highlightPrefill) { mutableStateOf(highlightPrefill) }
         var noteText by remember { mutableStateOf("") }
-        var selectedColor by remember { mutableStateOf("yellow") }
+        var selectedTone by remember { mutableStateOf("yellow") }
         AlertDialog(
             onDismissRequest = { showHighlightDialog = false },
-            title = { Text("Add Highlight") },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = {
+                Text(
+                    text = "Add Highlight",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        listOf("yellow", "green", "blue", "pink").forEach { col ->
-                            val c = highlightAccentColor(col, MaterialTheme.colorScheme.primary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "yellow" to "Soft",
+                            "green" to "Medium",
+                            "blue" to "Strong",
+                            "pink" to "Framed"
+                        ).forEach { (key, label) ->
+                            val selected = selectedTone == key
                             Surface(
                                 shape = CircleShape,
-                                color = c,
-                                border = if (selectedColor == col) BorderStroke(2.5.dp, MaterialTheme.colorScheme.onSurface) else null,
+                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                ),
                                 modifier = Modifier
-                                    .size(28.dp)
                                     .clip(CircleShape)
-                                    .clickable { selectedColor = col }
-                            ) {}
+                                    .clickable { selectedTone = key }
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                     OutlinedTextField(
                         value = highlightText,
                         onValueChange = { highlightText = it },
                         minLines = 3,
+                        shape = RoundedCornerShape(14.dp),
                         label = { Text("Passage") },
-                        placeholder = { Text("Copy text from the article or write a passage…") },
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -1145,8 +1253,8 @@ internal fun WebClipReaderOverlay(
                         onValueChange = { noteText = it },
                         minLines = 1,
                         maxLines = 3,
-                        label = { Text("Margin note (optional)") },
-                        placeholder = { Text("Why does this matter?") },
+                        shape = RoundedCornerShape(14.dp),
+                        label = { Text("Note") },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1157,18 +1265,18 @@ internal fun WebClipReaderOverlay(
                     onClick = {
                         val passage = highlightText.trim()
                         val note = noteText.trim().takeIf { it.isNotEmpty() }
-                        val color = selectedColor
+                        val tone = selectedTone
                         showHighlightDialog = false
                         scope.launch {
                             withContext(Dispatchers.IO) {
-                                WebClipperEngine.addHighlight(context, clip.file, passage, note = note, color = color)
+                                WebClipperEngine.addHighlight(context, clip.file, passage, note = note, color = tone)
                             }
                             bodyMarkdown = withContext(Dispatchers.IO) { WebClipperEngine.readClipBody(clip.file) }
                             Toast.makeText(context, "Highlight saved", Toast.LENGTH_SHORT).show()
                             onUpdated()
                         }
                     }
-                ) { Text("Save") }
+                ) { Text("Save", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { showHighlightDialog = false }) { Text("Cancel") }
@@ -1183,14 +1291,23 @@ internal fun WebClipReaderOverlay(
         }
         AlertDialog(
             onDismissRequest = { showNoteDialog = false },
-            title = { Text("Personal Note") },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = {
+                Text(
+                    text = "Personal Note",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
             text = {
                 OutlinedTextField(
                     value = noteInput,
                     onValueChange = { noteInput = it },
                     minLines = 4,
                     maxLines = 10,
-                    placeholder = { Text("Add your takeaways or synthesis for this article…") },
+                    shape = RoundedCornerShape(14.dp),
+                    label = { Text("Note") },
                     modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -1208,7 +1325,7 @@ internal fun WebClipReaderOverlay(
                             onUpdated()
                         }
                     }
-                ) { Text("Save") }
+                ) { Text("Save", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { showNoteDialog = false }) { Text("Cancel") }
@@ -1222,13 +1339,22 @@ internal fun WebClipReaderOverlay(
         var categoryInput by remember { mutableStateOf(clip.category) }
         AlertDialog(
             onDismissRequest = { showEditTagsDialog = false },
-            title = { Text("Edit Tags & Category") },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = {
+                Text(
+                    text = "Tags & Category",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = categoryInput,
                         onValueChange = { categoryInput = it },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         label = { Text("Category") },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1236,7 +1362,8 @@ internal fun WebClipReaderOverlay(
                         value = tagsInput,
                         onValueChange = { tagsInput = it },
                         singleLine = false,
-                        label = { Text("Tags (comma-separated)") },
+                        shape = RoundedCornerShape(14.dp),
+                        label = { Text("Tags") },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1254,7 +1381,7 @@ internal fun WebClipReaderOverlay(
                             onUpdated()
                         }
                     }
-                ) { Text("Save") }
+                ) { Text("Save", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { showEditTagsDialog = false }) { Text("Cancel") }
@@ -1268,14 +1395,13 @@ internal fun WebClipReaderOverlay(
         }
         AlertDialog(
             onDismissRequest = { waybackResult = null },
-            title = { Text("Wayback Machine") },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Wayback Machine", fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
-                    if (wbRes.available) {
-                        "Archived snapshot found${formattedDate?.let { " ($it)" }.orEmpty()}. Open it or save a fresh snapshot."
-                    } else {
-                        "No archived snapshot found yet. You can save a fresh snapshot to archive.org now."
-                    }
+                    if (wbRes.available) formattedDate ?: "Snapshot available"
+                    else "No snapshot found"
                 )
             },
             confirmButton = {
@@ -1285,7 +1411,7 @@ internal fun WebClipReaderOverlay(
                         waybackResult = null
                         openExternalUrl(target)
                     }
-                ) { Text(if (wbRes.available) "Open Snapshot" else "Save Snapshot") }
+                ) { Text(if (wbRes.available) "Open Snapshot" else "Save Snapshot", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 if (wbRes.available) {
@@ -1315,7 +1441,7 @@ private fun ReaderPill(
     Surface(
         shape = CircleShape,
         color = if (emphasized) palette.onBackground else palette.surface,
-        border = BorderStroke(1.dp, palette.divider),
+        border = BorderStroke(1.dp, if (emphasized) palette.onBackground else palette.divider),
         modifier = Modifier
             .height(34.dp)
             .clip(CircleShape)
@@ -1335,19 +1461,27 @@ private fun ReaderPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
+                fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (emphasized) palette.background else palette.onBackground
             )
         }
     }
 }
 
-private fun highlightAccentColor(name: String?, fallback: Color): Color = when (name?.lowercase(Locale.ROOT)) {
-    "yellow" -> Color(0xFFF59E0B)
-    "green" -> Color(0xFF10B981)
-    "blue" -> Color(0xFF3B82F6)
-    "pink" -> Color(0xFFEC4899)
-    else -> fallback
+private fun highlightBarAlpha(name: String?): Float = when (name?.lowercase(Locale.ROOT)) {
+    "yellow" -> 0.42f
+    "green" -> 0.62f
+    "blue" -> 0.82f
+    "pink" -> 1.00f
+    else -> 0.35f
+}
+
+private fun highlightFillAlpha(name: String?): Float = when (name?.lowercase(Locale.ROOT)) {
+    "yellow" -> 0.06f
+    "green" -> 0.09f
+    "blue" -> 0.13f
+    "pink" -> 0.04f
+    else -> 0.05f
 }
 
 private val IMAGE_BLOCK_REGEX = Regex("""^!\[([^\]\n]*)]\(([^)\s]+)\)$""")
@@ -1419,7 +1553,7 @@ private fun parseMarkdownBlocks(markdown: String): List<MdBlock> {
             }
             continue
         }
-        // Blockquote / Color-coded Highlight
+        // Blockquote / Highlight
         if (trimmed.startsWith("> ")) {
             var content = trimmed.removePrefix("> ").trim()
             var hlColor: String? = null
@@ -1507,7 +1641,7 @@ private fun buildInlineMarkdown(
                             tag = "url",
                             styles = TextLinkStyles(
                                 style = SpanStyle(
-                                    color = palette.linkColor,
+                                    color = palette.onBackground,
                                     textDecoration = TextDecoration.Underline
                                 )
                             ),
@@ -1530,7 +1664,7 @@ private fun buildInlineMarkdown(
                 highlight.isNotEmpty() -> {
                     val start = length
                     append(highlight)
-                    addStyle(SpanStyle(background = Color(0x55F59E0B)), start, length)
+                    addStyle(SpanStyle(background = palette.onBackground.copy(alpha = 0.14f)), start, length)
                 }
                 code.isNotEmpty() -> {
                     val start = length

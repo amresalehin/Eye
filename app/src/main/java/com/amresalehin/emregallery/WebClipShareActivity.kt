@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -200,6 +201,7 @@ private fun WebClipShareSheet(
     var tagsInput by remember(url, plainText) { mutableStateOf("") }
     var highlightInput by remember(url, initialQuote) { mutableStateOf(initialQuote) }
     var selectedCategory by remember(url, plainText) { mutableStateOf<String?>(null) }
+    var showDetails by remember(url, initialQuote) { mutableStateOf(initialQuote.isNotBlank()) }
     var isSaving by remember { mutableStateOf(false) }
     var alreadySavedTitle by remember(url) { mutableStateOf<String?>(null) }
 
@@ -268,7 +270,7 @@ private fun WebClipShareSheet(
         Surface(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             color = MaterialTheme.colorScheme.background,
-            tonalElevation = 6.dp,
+            tonalElevation = 0.dp,
             shadowElevation = 16.dp,
             modifier = Modifier
                 .fillMaxWidth()
@@ -302,46 +304,35 @@ private fun WebClipShareSheet(
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(38.dp)
+                            .width(36.dp)
                             .height(4.dp)
                             .background(
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
                                 CircleShape
                             )
                     )
                 }
 
-                // Header
+                // Minimal Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.BookmarkAdd,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(22.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Save to Vault",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                        Column {
-                            Text(
-                                text = "Webclip to Vault",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = hostLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = hostLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     IconButton(
                         onClick = onDismiss,
@@ -350,15 +341,16 @@ private fun WebClipShareSheet(
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = "Close",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
 
                 // URL / snippet preview card
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -373,7 +365,7 @@ private fun WebClipShareSheet(
                             imageVector = Icons.Filled.Language,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                         Text(
                             text = url ?: plainText.orEmpty(),
@@ -389,11 +381,11 @@ private fun WebClipShareSheet(
                 if (!alreadySavedTitle.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Already in Vault: $alreadySavedTitle",
+                            text = "Already saved: $alreadySavedTitle",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -403,88 +395,102 @@ private fun WebClipShareSheet(
                     }
                 }
 
-                // Optional custom title
-                OutlinedTextField(
-                    value = titleInput,
-                    onValueChange = { titleInput = it },
-                    label = { Text("Title (optional)") },
-                    placeholder = { Text(if (url != null) "Auto-detect from page" else "Quick note title") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                // Optional tags
-                OutlinedTextField(
-                    value = tagsInput,
-                    onValueChange = { tagsInput = it },
-                    label = { Text("Tags (optional)") },
-                    placeholder = { Text("reading, research, reference") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                // Optional highlight / quote (pre-filled when sharing selected text + URL)
+                // Category pills (for URL clips)
                 if (url != null) {
-                    OutlinedTextField(
-                        value = highlightInput,
-                        onValueChange = { highlightInput = it },
-                        label = { Text("Highlight or Note (optional)") },
-                        placeholder = { Text("Save a quote or why you clipped this…") },
-                        minLines = 1,
-                        maxLines = 4,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val options = listOf<String?>(null) + WebClipperEngine.KNOWN_CATEGORIES
+                        options.forEach { cat ->
+                            val selected = selectedCategory == cat
+                            Surface(
+                                shape = CircleShape,
+                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { selectedCategory = cat }
+                            ) {
+                                Text(
+                                    text = cat ?: "Auto",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
-                // Optional category selector (for URL clips)
-                if (url != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Optional metadata toggle (keeps 1-tap share clean; auto-expands when a quote is shared)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showDetails = !showDetails }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (showDetails) "Hide details" else "Details",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!showDetails && (titleInput.isNotBlank() || tagsInput.isNotBlank() || highlightInput.isNotBlank())) {
                         Text(
-                            text = "Category",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Edited",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                         )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            val options = listOf<String?>(null) + WebClipperEngine.KNOWN_CATEGORIES
-                            options.forEach { cat ->
-                                val selected = selectedCategory == cat
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable { selectedCategory = cat }
-                                ) {
-                                    Text(
-                                        text = cat ?: "Auto",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                                    )
-                                }
-                            }
+                    }
+                }
+
+                AnimatedVisibility(visible = showDetails) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = titleInput,
+                            onValueChange = { titleInput = it },
+                            label = { Text("Title") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = tagsInput,
+                            onValueChange = { tagsInput = it },
+                            label = { Text("Tags") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (url != null) {
+                            OutlinedTextField(
+                                value = highlightInput,
+                                onValueChange = { highlightInput = it },
+                                label = { Text("Note") },
+                                minLines = 1,
+                                maxLines = 4,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
                 }
 
                 Spacer(Modifier.height(2.dp))
 
-                // Wide monochrome primary action capsule
+                // Monochrome primary action capsule
                 Surface(
                     shape = RoundedCornerShape(26.dp),
                     color = MaterialTheme.colorScheme.inverseSurface,
-                    tonalElevation = 2.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -558,13 +564,13 @@ private fun WebClipShareSheet(
                             imageVector = Icons.Filled.BookmarkAdd,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.inverseOnSurface,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = when {
-                                isSaving -> "Saving to Vault…"
+                                isSaving -> "Saving…"
                                 url != null -> "Save Bookmark"
-                                else -> "Save Note to Vault"
+                                else -> "Save Note"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,

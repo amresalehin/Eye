@@ -1,12 +1,19 @@
 package com.amresalehin.emregallery.pkm
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.CalendarContract
+import org.json.JSONObject
 import java.io.File
 
 enum class VaultActionType(val wire: String) {
     SAVE_AS_NOTE("save_note"),
     APPEND_TO_DAILY("daily_note"),
-    TAG_CITED_FILES("tag_files");
+    TAG_CITED_FILES("tag_files"),
+    CREATE_CALENDAR_EVENT("calendar_event"),
+    DRAFT_EMAIL("draft_email"),
+    SHARE_TEXT("share_text");
 
     companion object {
         fun fromWire(value: String?): VaultActionType? =
@@ -253,5 +260,55 @@ object VaultAssistantActions {
         } else {
             VaultActionResult(success = false, message = "Could not update sidecars for cited files")
         }
+    }
+
+    fun launchAndroidAction(
+        context: Context,
+        action: VaultAssistantAction
+    ): VaultActionResult = runCatching {
+        val json = runCatching { JSONObject(action.payload) }.getOrElse { JSONObject() }
+        val intent = when (action.type) {
+            VaultActionType.CREATE_CALENDAR_EVENT -> {
+                Intent(Intent.ACTION_INSERT).apply {
+                    data = CalendarContract.Events.CONTENT_URI
+                    putExtra(CalendarContract.Events.TITLE, json.optString("title").ifBlank { action.label })
+                    val desc = json.optString("description")
+                    if (desc.isNotBlank()) putExtra(CalendarContract.Events.DESCRIPTION, desc)
+                    val loc = json.optString("location")
+                    if (loc.isNotBlank()) putExtra(CalendarContract.Events.EVENT_LOCATION, loc)
+                    val startMs = json.optLong("start_millis", 0L)
+                    if (startMs > 0L) {
+                        putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMs)
+                        val endMs = json.optLong("end_millis", startMs + 3_600_000L)
+                        putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMs)
+                    }
+                }
+            }
+            VaultActionType.DRAFT_EMAIL -> {
+                val to = json.optString("to").trim()
+                val subject = json.optString("subject").trim()
+                val body = json.optString("body").trim()
+                Intent(Intent.ACTION_SENDTO).apply {
+                    data = Uri.parse("mailto:${Uri.encode(to)}")
+                    if (subject.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+                    if (body.isNotBlank()) putExtra(Intent.EXTRA_TEXT, body)
+                }
+            }
+            VaultActionType.SHARE_TEXT -> {
+                val text = json.optString("text").ifBlank { action.payload }
+                val title = json.optString("title").ifBlank { "Share" }
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                Intent.createChooser(sendIntent, title)
+            }
+            else -> return VaultActionResult(false, "Unsupported Android intent action")
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        VaultActionResult(success = true, message = "Opened: ${action.label}")
+    }.getOrElse { err ->
+        VaultActionResult(success = false, message = err.message ?: "No compatible app found")
     }
 }

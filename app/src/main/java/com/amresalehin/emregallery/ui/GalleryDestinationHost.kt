@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amresalehin.emregallery.AskEmreOpenRequest
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.files.FileExplorerEngine
@@ -59,7 +60,9 @@ fun GalleryDestinationHost(
     isPredictiveBackActive: Boolean = false,
     predictiveBackProgress: () -> Float = { 0f },
     predictiveBackEdge: () -> Int = { BackEventCompat.EDGE_LEFT },
-    predictivePeekDestination: Destination? = null
+    predictivePeekDestination: Destination? = null,
+    externalAskEmreRequest: AskEmreOpenRequest? = null,
+    onExternalAskEmreRequestConsumed: ((Long) -> Unit)? = null
 ) {
     val baseDestination = navState.baseDestination
     val media = mediaState.media
@@ -146,7 +149,9 @@ fun GalleryDestinationHost(
             viewModel = viewModel,
             actions = actions,
             onOpenInViewer = onOpenInViewer,
-            onBack = onBack
+            onBack = onBack,
+            externalAskEmreRequest = externalAskEmreRequest,
+            onExternalAskEmreRequestConsumed = onExternalAskEmreRequestConsumed
         )
     }
 

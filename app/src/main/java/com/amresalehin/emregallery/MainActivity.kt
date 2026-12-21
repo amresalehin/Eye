@@ -27,6 +27,8 @@ class MainActivity : FragmentActivity() {
     private var nextBrowserRequestId = 0L
     private val incomingNotificationTargetRequest = mutableStateOf<NotificationTargetOpenRequest?>(null)
     private var nextNotificationTargetRequestId = 0L
+    private val incomingAskEmreRequest = mutableStateOf<AskEmreOpenRequest?>(null)
+    private var nextAskEmreRequestId = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,6 +36,7 @@ class MainActivity : FragmentActivity() {
         applyMaximumRefreshRate()
         handleBrowserOpenIntent(intent)
         handleNotificationTargetIntent(intent)
+        handleAskEmreIntent(intent)
 
         val preferences = PreferencesRepository.getInstance(applicationContext)
         val themeFlow = preferences.theme.catch { error ->
@@ -69,6 +72,13 @@ class MainActivity : FragmentActivity() {
                         if (incomingNotificationTargetRequest.value?.requestId == requestId) {
                             incomingNotificationTargetRequest.value = null
                         }
+                    },
+                    externalAskEmreRequest = incomingAskEmreRequest.value,
+                    onExternalAskEmreRequestConsumed = { requestId ->
+                        if (incomingAskEmreRequest.value?.requestId == requestId) {
+                            incomingAskEmreRequest.value = null
+                        }
+                        LaunchState.consumeAskEmreRequest(requestId)
                     }
                 )
             }
@@ -147,6 +157,7 @@ class MainActivity : FragmentActivity() {
         setIntent(intent)
         handleBrowserOpenIntent(intent)
         handleNotificationTargetIntent(intent)
+        handleAskEmreIntent(intent)
     }
 
     private fun handleNotificationTargetIntent(intent: Intent?) {
@@ -172,5 +183,17 @@ class MainActivity : FragmentActivity() {
             url = rawUrl
         )
         intent.removeExtra(BrowserTabIntent.EXTRA_URL)
+    }
+
+    private fun handleAskEmreIntent(intent: Intent?) {
+        val parsed = AskEmreIntent.parse(intent, ++nextAskEmreRequestId)
+        if (parsed != null) {
+            incomingAskEmreRequest.value = LaunchState.stageAskEmreRequest(parsed)
+            intent?.let(AskEmreIntent::clearExtras)
+        } else if (incomingAskEmreRequest.value == null) {
+            LaunchState.pendingAskEmreRequest?.let { staged ->
+                incomingAskEmreRequest.value = staged
+            }
+        }
     }
 }

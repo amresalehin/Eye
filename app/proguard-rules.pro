@@ -148,3 +148,11 @@
 -keep interface com.t8rin.imagetoolbox.app.presentation.components.ImageToolboxEmbeddedEntryPoint { *; }
 -dontwarn com.t8rin.imagetoolbox.**
 
+
+# Keep JNI streaming callback interface for llama_ocr_jni.cpp
+-keep interface com.amresalehin.emregallery.ocr.vlm.LlamaTokenCallback {
+    public boolean onToken(java.lang.String);
+}
+-keep class * implements com.amresalehin.emregallery.ocr.vlm.LlamaTokenCallback {
+    public boolean onToken(java.lang.String);
+}

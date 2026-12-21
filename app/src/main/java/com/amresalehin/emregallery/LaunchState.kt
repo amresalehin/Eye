@@ -40,4 +40,55 @@ object LaunchState {
             .putBoolean(KEY_WELCOME, completed)
             .apply()
     }
+
+    @Volatile
+    private var nextAskEmreRequestId: Long = 0L
+
+    @Volatile
+    var pendingAskEmreRequest: AskEmreOpenRequest? = null
+        private set
+
+    @Synchronized
+    fun stageAskEmreRequest(
+        initialPrompt: String? = null,
+        attachmentUris: List<android.net.Uri> = emptyList(),
+        threadId: String? = null,
+        autoSend: Boolean = false
+    ): AskEmreOpenRequest {
+        val req = AskEmreOpenRequest(
+            requestId = ++nextAskEmreRequestId,
+            initialPrompt = initialPrompt?.trim()?.takeIf { it.isNotEmpty() },
+            attachmentUris = attachmentUris,
+            threadId = threadId?.trim()?.takeIf { it.isNotEmpty() },
+            autoSend = autoSend
+        )
+        pendingAskEmreRequest = req
+        return req
+    }
+
+    @Synchronized
+    fun stageAskEmreRequest(request: AskEmreOpenRequest): AskEmreOpenRequest {
+        val nextId = if (request.requestId > nextAskEmreRequestId) {
+            nextAskEmreRequestId = request.requestId
+            request.requestId
+        } else {
+            ++nextAskEmreRequestId
+        }
+        val req = request.copy(requestId = nextId)
+        pendingAskEmreRequest = req
+        return req
+    }
+
+    @Synchronized
+    fun consumeAskEmreRequest(requestId: Long? = null): AskEmreOpenRequest? {
+        val current = pendingAskEmreRequest ?: return null
+        if (requestId != null && current.requestId != requestId) return null
+        pendingAskEmreRequest = null
+        return current
+    }
+
+    @Synchronized
+    fun clearAskEmreRequest() {
+        pendingAskEmreRequest = null
+    }
 }

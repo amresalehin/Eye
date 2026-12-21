@@ -9,6 +9,14 @@ import android.graphics.BitmapFactory
  * Loads `libemre_llama_ocr.so` lazily when packaged in the APK. Keeping loading lazy ensures
  * JVM unit tests and non-native test builds run cleanly without requiring the native binary.
  */
+fun interface LlamaTokenCallback {
+    /**
+     * Receives a complete UTF-8 text chunk produced by native decoding.
+     * Return `false` to cancel generation immediately.
+     */
+    fun onToken(piece: String): Boolean
+}
+
 interface DeepReadBackend {
     fun isAvailable(): Boolean
 
@@ -42,6 +50,22 @@ interface DeepReadBackend {
         threads: Int = 4
     ): String {
         throw UnsupportedOperationException("Text-only generation is not implemented by this backend.")
+    }
+
+    fun generateTextStream(
+        modelPath: String,
+        prompt: String,
+        grammar: String? = null,
+        maxTokens: Int = 1024,
+        threads: Int = 4,
+        temperature: Float = 0.6f,
+        callback: LlamaTokenCallback
+    ): String {
+        val text = generateText(modelPath, prompt, grammar, maxTokens, threads)
+        if (text.isNotEmpty()) {
+            callback.onToken(text)
+        }
+        return text
     }
 
     fun release() {}
@@ -183,6 +207,40 @@ object LlamaCppBridge : DeepReadBackend {
         )
     }
 
+    override fun generateTextStream(
+        modelPath: String,
+        prompt: String,
+        grammar: String?,
+        maxTokens: Int,
+        threads: Int,
+        temperature: Float,
+        callback: LlamaTokenCallback
+    ): String {
+        customBackend?.let { backend ->
+            return backend.generateTextStream(
+                modelPath = modelPath,
+                prompt = prompt,
+                grammar = grammar,
+                maxTokens = maxTokens,
+                threads = threads,
+                temperature = temperature,
+                callback = callback
+            )
+        }
+        check(ensureLoaded()) {
+            "On-device llama.cpp native runtime (lib$NATIVE_LIB_NAME.so) is not packaged in this build."
+        }
+        return nativeGenerateTextStream(
+            modelPath = modelPath,
+            prompt = prompt,
+            grammar = grammar.orEmpty(),
+            maxTokens = maxTokens,
+            threads = threads,
+            temperature = temperature,
+            callback = callback
+        )
+    }
+
     override fun release() {
         customBackend?.release()
         if (libraryLoaded) {
@@ -241,6 +299,17 @@ object LlamaCppBridge : DeepReadBackend {
         grammar: String,
         maxTokens: Int,
         threads: Int
+    ): String
+
+    @JvmStatic
+    private external fun nativeGenerateTextStream(
+        modelPath: String,
+        prompt: String,
+        grammar: String,
+        maxTokens: Int,
+        threads: Int,
+        temperature: Float,
+        callback: LlamaTokenCallback
     ): String
 
     @JvmStatic

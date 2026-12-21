@@ -113,6 +113,8 @@ import com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
 import com.amresalehin.emregallery.pkm.VaultActionType
 import com.amresalehin.emregallery.pkm.VaultAssistantAction
 import com.amresalehin.emregallery.pkm.VaultAssistantActions
+import com.amresalehin.emregallery.AskEmreOpenRequest
+import com.amresalehin.emregallery.pkm.ChatAttachmentParser
 import com.amresalehin.emregallery.pkm.VaultChatThread
 import com.amresalehin.emregallery.pkm.VaultGroundedQaEngine
 import com.amresalehin.emregallery.pkm.VaultQaAnswer
@@ -205,23 +207,6 @@ private fun encodeImageAttachmentBase64(
     "image/jpeg" to Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
 }.getOrNull()
 
-private fun readAttachedFileText(
-    context: android.content.Context,
-    attachment: AskEmrePendingAttachment,
-    maxChars: Int = 6_000
-): String? = runCatching {
-    context.contentResolver.openInputStream(attachment.uri)?.use { input ->
-        val buf = ByteArray(48 * 1024)
-        val read = input.read(buf)
-        if (read <= 0) return@runCatching null
-        String(buf, 0, read, Charsets.UTF_8)
-            .replace(" ", "")
-            .trim()
-            .take(maxChars)
-            .takeIf { it.isNotBlank() }
-    }
-}.getOrNull()
-
 /**
  * True multi-turn streaming LLM chat screen ("Ask Emre") with optional Vault RAG grounding,
  * workspace system prompts, live SSE streaming + stop generation, Markdown/code rendering,
@@ -232,7 +217,9 @@ private fun readAttachedFileText(
 fun AskEmreScreen(
     bottomContentPadding: Dp,
     onOpenMenu: () -> Unit,
-    onOpenAiSettings: () -> Unit = {}
+    onOpenAiSettings: () -> Unit = {},
+    externalAskEmreRequest: AskEmreOpenRequest? = null,
+    onExternalAskEmreRequestConsumed: ((Long) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -301,6 +288,31 @@ fun AskEmreScreen(
                 pendingAttachments = (pendingAttachments + meta).take(4)
             }
         }
+    }
+
+    val voiceInput = rememberVoiceInputController(
+        onPartialResult = { partial -> composerText = partial },
+        onFinalResult = { finalText -> composerText = finalText },
+        onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
+    )
+
+    LaunchedEffect(externalAskEmreRequest?.requestId) {
+        val req = externalAskEmreRequest ?: return@LaunchedEffect
+        req.threadId?.let { tid ->
+            activeThreadId = tid
+        }
+        req.initialPrompt?.let { prompt ->
+            composerText = prompt
+        }
+        if (req.attachmentUris.isNotEmpty()) {
+            val resolved = withContext(Dispatchers.IO) {
+                req.attachmentUris.map { uri -> resolveAttachmentMeta(context, uri) }
+            }
+            pendingAttachments = (pendingAttachments + resolved)
+                .distinctBy { it.uri }
+                .take(4)
+        }
+        onExternalAskEmreRequestConsumed?.invoke(req.requestId)
     }
 
     val knowledgeVersion by KnowledgeLinkEvents.version.collectAsState()
@@ -520,7 +532,13 @@ fun AskEmreScreen(
                         if (att.isImage) {
                             encodeImageAttachmentBase64(context.applicationContext, att.uri)?.let { imgs.add(it) }
                         } else {
-                            readAttachedFileText(context.applicationContext, att)?.let { excerpt ->
+                            ChatAttachmentParser.extractText(
+                            context = context.applicationContext,
+                            uri = att.uri,
+                            displayName = att.displayName,
+                            mimeType = att.mimeType,
+                            maxChars = 12_000
+                        )?.let { excerpt ->
                                 fileExcerpts.appendLine("=== ${att.displayName} ===")
                                 fileExcerpts.appendLine(excerpt)
                                 fileExcerpts.appendLine()
@@ -626,6 +644,12 @@ fun AskEmreScreen(
                             rawTags = tags
                         )
                     }
+                    VaultActionType.CREATE_CALENDAR_EVENT,
+                    VaultActionType.DRAFT_EMAIL,
+                    VaultActionType.SHARE_TEXT -> VaultAssistantActions.launchAndroidAction(
+                        context = context.applicationContext,
+                        action = action
+                    )
                 }
             }
             busyActionKey = null
@@ -943,15 +967,39 @@ fun AskEmreScreen(
         AskEmreChatComposer(
             value = composerText,
             onValueChange = { composerText = it },
-            placeholder = if (useVaultContext) "Message Emre with Vault…" else "Message Emre…",
+            placeholder = when {
+                voiceInput.isListening -> "Listening…"
+                useVaultContext -> "Message Emre with Vault…"
+                else -> "Message Emre…"
+            },
             isStreaming = isStreaming,
+            isListening = voiceInput.isListening,
             bottomPadding = animatedBottomPadding,
             onAttach = {
                 attachmentPicker.launch(
-                    arrayOf("image/*", "text/*", "application/pdf", "application/json", "application/xml")
+                    arrayOf(
+                        "image/*",
+                        "text/*",
+                        "application/pdf",
+                        "application/epub+zip",
+                        "application/rtf",
+                        "application/json",
+                        "application/xml",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        "application/vnd.oasis.opendocument.text",
+                        "application/vnd.oasis.opendocument.spreadsheet",
+                        "application/vnd.oasis.opendocument.presentation",
+                        "*/*"
+                    )
                 )
             },
-            onSend = { sendMessage(composerText) },
+            onToggleVoice = voiceInput.toggleListening,
+            onSend = {
+                voiceInput.stopListening()
+                sendMessage(composerText)
+            },
             onStop = { stopStreaming() }
         )
     }
@@ -1805,8 +1853,10 @@ private fun AskEmreChatComposer(
     onValueChange: (String) -> Unit,
     placeholder: String,
     isStreaming: Boolean,
+    isListening: Boolean = false,
     bottomPadding: Dp,
     onAttach: () -> Unit,
+    onToggleVoice: () -> Unit = {},
     onSend: () -> Unit,
     onStop: () -> Unit
 ) {
@@ -1874,7 +1924,22 @@ private fun AskEmreChatComposer(
                 )
             }
 
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(4.dp))
+
+            IconButton(
+                onClick = onToggleVoice,
+                enabled = !isStreaming,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    imageVector = EmreMicIcon,
+                    contentDescription = if (isListening) "Stop voice input" else "Voice input",
+                    tint = if (isListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Spacer(Modifier.width(4.dp))
 
             val canSend = value.isNotBlank() && !isStreaming
             Surface(

@@ -2,6 +2,9 @@ package com.amresalehin.emregallery.pkm
 
 import android.app.ActivityManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import com.amresalehin.emregallery.ai.AiChatMessage
 import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.preferences.AiConfig
@@ -9,6 +12,7 @@ import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher
 import com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager
 import com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge
+import com.amresalehin.emregallery.ocr.vlm.LlamaTokenCallback
 import com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer
 import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
@@ -16,6 +20,9 @@ import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
@@ -47,7 +54,8 @@ data class VaultQaAnswer(
     val citations: List<VaultQaCitation>,
     val engineLabel: String,
     val isExtractiveFallback: Boolean,
-    val suggestedActions: List<VaultAssistantAction> = emptyList()
+    val suggestedActions: List<VaultAssistantAction> = emptyList(),
+    val toolTraces: List<VaultToolTrace> = emptyList()
 )
 
 data class VaultQaTurn(
@@ -68,6 +76,26 @@ object VaultGroundedQaEngine {
     private const val MAX_FILE_READ_CHARS = 2400
     private const val DEFAULT_THREADS = 4
     private const val MAX_CHUNKS_PER_URI = 3
+    private const val MAX_LOCAL_IMAGE_DIM_PX = 1536
+
+    internal fun decodeBase64ImageToBitmap(base64Data: String, maxDimPx: Int = MAX_LOCAL_IMAGE_DIM_PX): Bitmap? {
+        val clean = base64Data.substringAfter("base64,", base64Data).trim()
+        if (clean.isEmpty()) return null
+        val bytes = runCatching { Base64.decode(clean, Base64.DEFAULT) }.getOrNull() ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sampleSize = 1
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            while (bounds.outWidth / sampleSize > maxDimPx || bounds.outHeight / sampleSize > maxDimPx) {
+                sampleSize *= 2
+            }
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
     private val PAGE_MARKER_REGEX = Regex("""\[Page\s+(\d+)]""", RegexOption.IGNORE_CASE)
     private val HEADING_REGEX = Regex("""(?:^|\n)#{1,4}\s+([^\n]{2,48})""")
     private val TOKEN_SPLIT_REGEX = Regex("""[^a-zA-Z0-9]+""")
@@ -204,6 +232,7 @@ object VaultGroundedQaEngine {
         engineMode: AskLlmEngineMode = AskLlmEngineMode.AUTO,
         attachedImages: List<Pair<String, String>> = emptyList(),
         attachedFilesContext: String = "",
+        enableAgentTools: Boolean = true,
         onStatus: suspend (String) -> Unit = {},
         onDelta: suspend (String) -> Unit = {}
     ): VaultQaAnswer = withContext(Dispatchers.IO) {
@@ -375,6 +404,11 @@ object VaultGroundedQaEngine {
             }
             appendLine()
             append(ACTION_HINT_SUFFIX)
+            if (enableAgentTools && !isStrictQueryMode) {
+                appendLine()
+                appendLine()
+                append(VaultAgentLoop.buildAgentSystemInstruction(VaultToolRegistry.defaultTools()))
+            }
         }.trim()
 
         val budgetedCloudHistory = trimHistoryToBudget(
@@ -393,26 +427,68 @@ object VaultGroundedQaEngine {
         var cloudError: String? = null
         var localError: String? = null
 
-        // 1. Stream from configured Cloud / Ollama LLM when AUTO or CLOUD
+        val activeTools = if (enableAgentTools && !isStrictQueryMode) {
+            VaultToolRegistry.defaultTools()
+        } else {
+            emptyList()
+        }
+        val toolScope = ToolExecutionScope(
+            workspaceName = workspace?.name,
+            citations = citations
+        )
+
+        // 1. Stream from configured Cloud / Ollama LLM when AUTO or CLOUD (with multi-step agent loop)
         if (usingCloud) {
             val label = remoteConfig!!.modelId.trim().ifBlank { "Cloud LLM" }
             onStatus("Streaming from $label…")
-            val result = CustomAiClient.shared.streamChat(
-                config = remoteConfig,
-                messages = chatMessages,
-                systemPrompt = baseSystemPrompt,
-                temperature = wsTemperature,
-                maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(2048),
-                onDelta = onDelta
-            )
-            result.onSuccess { raw ->
-                val (cleanAnswer, actions) = VaultAssistantActions.parseActionsFromAnswer(raw)
+            val loopAttempt = suspendRunCatching {
+                if (activeTools.isEmpty()) {
+                    val raw = CustomAiClient.shared.streamChat(
+                        config = remoteConfig,
+                        messages = chatMessages,
+                        systemPrompt = baseSystemPrompt,
+                        temperature = wsTemperature,
+                        maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(2048),
+                        onDelta = onDelta
+                    ).getOrThrow()
+                    val (cleanAnswer, actions) = VaultAssistantActions.parseActionsFromAnswer(raw)
+                    AgentLoopResult(
+                        finalText = cleanAnswer.ifBlank { raw },
+                        traces = emptyList(),
+                        suggestedActions = actions,
+                        discoveredCitations = emptyList()
+                    )
+                } else {
+                    VaultAgentLoop.run(
+                        context = appCtx,
+                        initialMessages = chatMessages,
+                        tools = activeTools,
+                        scope = toolScope,
+                        onStatus = onStatus,
+                        onDelta = onDelta
+                    ) { turnMessages, streamToUser ->
+                        CustomAiClient.shared.streamChat(
+                            config = remoteConfig,
+                            messages = turnMessages,
+                            systemPrompt = baseSystemPrompt,
+                            temperature = wsTemperature,
+                            maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(2048),
+                            onDelta = { delta -> if (streamToUser) onDelta(delta) }
+                        ).getOrThrow()
+                    }
+                }
+            }
+            loopAttempt.onSuccess { res ->
+                val mergedCitations = (citations + res.discoveredCitations)
+                    .distinctBy { it.uri }
+                    .mapIndexed { idx, c -> c.copy(index = idx + 1) }
                 return@withContext VaultQaAnswer(
-                    answerText = cleanAnswer.ifBlank { raw },
-                    citations = citations,
+                    answerText = res.finalText,
+                    citations = mergedCitations,
                     engineLabel = label,
                     isExtractiveFallback = false,
-                    suggestedActions = actions
+                    suggestedActions = res.suggestedActions,
+                    toolTraces = res.traces
                 )
             }.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -423,7 +499,6 @@ object VaultGroundedQaEngine {
         // 2. On-device GGUF via LlamaCppBridge when AUTO (fallback) or LOCAL
         if (engineMode != AskLlmEngineMode.CLOUD && installedModel != null) {
             val (model, gguf) = installedModel
-            onStatus("Generating on-device (${model.shortName})…")
             val budgetedLocalHistory = trimHistoryToBudget(
                 history = conversationHistory,
                 maxTurns = wsHistoryDepth.coerceAtMost(6),
@@ -446,29 +521,98 @@ object VaultGroundedQaEngine {
                 appendLine()
                 append("Assistant:")
             }
-            val localResult = suspendRunCatching {
-                LlamaCppBridge.generateText(
-                    modelPath = gguf.absolutePath,
-                    prompt = localPrompt,
-                    grammar = null,
-                    maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(512),
-                    threads = DEFAULT_THREADS
-                )
+
+            // 2a. Offline multimodal vision path when images are attached and model has mmproj
+            if (attachedImages.isNotEmpty()) {
+                val mmproj = DeepReadModelManager.mmprojFile(appCtx, model)
+                if (mmproj.exists() && DeepReadModelManager.isValidGgufFile(mmproj)) {
+                    onStatus("Analyzing image on-device (${model.shortName})…")
+                    val firstImageBase64 = attachedImages.first().second
+                    val bitmap = decodeBase64ImageToBitmap(firstImageBase64)
+                    if (bitmap != null) {
+                        val visionResult = suspendRunCatching {
+                            try {
+                                val rgb = LlamaCppBridge.bitmapToRgbBytes(bitmap)
+                                LlamaCppBridge.extractDocumentRgb(
+                                    modelPath = gguf.absolutePath,
+                                    mmprojPath = mmproj.absolutePath,
+                                    rgbBytes = rgb,
+                                    width = bitmap.width,
+                                    height = bitmap.height,
+                                    prompt = localPrompt,
+                                    maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(512),
+                                    threads = DEFAULT_THREADS
+                                )
+                            } finally {
+                                bitmap.recycle()
+                            }
+                        }
+                        val visionText = visionResult.getOrNull()?.let { sanitizeLocalGeneration(it) }
+                        if (!visionText.isNullOrBlank()) {
+                            val (cleanAnswer, actions) = VaultAssistantActions.parseActionsFromAnswer(visionText)
+                            val finalText = cleanAnswer.ifBlank { visionText }
+                            onDelta(finalText)
+                            return@withContext VaultQaAnswer(
+                                answerText = finalText,
+                                citations = citations,
+                                engineLabel = "${model.shortName} (Vision)",
+                                isExtractiveFallback = false,
+                                suggestedActions = actions
+                            )
+                        } else {
+                            localError = visionResult.exceptionOrNull()?.message
+                                ?: "On-device vision model returned an empty response"
+                        }
+                    } else {
+                        localError = "Could not decode attached image for on-device vision."
+                    }
+                } else {
+                    onStatus("${model.shortName} has no vision projector (mmproj); answering text-only…")
+                }
             }
-            val generated = localResult.getOrNull()?.let { sanitizeLocalGeneration(it) }
-            if (!generated.isNullOrBlank()) {
-                val (cleanAnswer, actions) = VaultAssistantActions.parseActionsFromAnswer(generated)
-                val finalText = cleanAnswer.ifBlank { generated }
-                onDelta(finalText)
-                return@withContext VaultQaAnswer(
-                    answerText = finalText,
-                    citations = citations,
-                    engineLabel = model.shortName,
-                    isExtractiveFallback = false,
-                    suggestedActions = actions
-                )
-            } else {
-                localError = localResult.exceptionOrNull()?.message ?: "On-device model returned an empty response"
+
+            // 2b. Warm KV-cache token-by-token streaming text inference
+            if (localError == null) {
+                onStatus("Streaming on-device (${model.shortName})…")
+                val callCtx = currentCoroutineContext()
+                val streamedBuilder = StringBuilder()
+                val localResult = suspendRunCatching {
+                    LlamaCppBridge.generateTextStream(
+                        modelPath = gguf.absolutePath,
+                        prompt = localPrompt,
+                        grammar = null,
+                        maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(512),
+                        threads = DEFAULT_THREADS,
+                        temperature = wsTemperature.toFloat(),
+                        callback = LlamaTokenCallback { piece ->
+                            if (!callCtx.isActive) return@LlamaTokenCallback false
+                            if (piece.isNotEmpty()) {
+                                streamedBuilder.append(piece)
+                                runBlocking { onDelta(piece) }
+                            }
+                            callCtx.isActive
+                        }
+                    )
+                }
+                val rawGenerated = localResult.getOrNull()?.ifBlank { streamedBuilder.toString() }
+                val generated = rawGenerated?.let { sanitizeLocalGeneration(it) }
+                if (!generated.isNullOrBlank()) {
+                    val (cleanAnswer, actions) = VaultAssistantActions.parseActionsFromAnswer(generated)
+                    val finalText = cleanAnswer.ifBlank { generated }
+                    if (streamedBuilder.isEmpty()) {
+                        onDelta(finalText)
+                    }
+                    return@withContext VaultQaAnswer(
+                        answerText = finalText,
+                        citations = citations,
+                        engineLabel = model.shortName,
+                        isExtractiveFallback = false,
+                        suggestedActions = actions
+                    )
+                } else {
+                    localError = localResult.exceptionOrNull()?.message
+                        ?: "On-device model returned an empty response"
+                }
             }
         }
 

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amresalehin.emregallery.AskEmreOpenRequest
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.SuggestionType
 
@@ -23,7 +24,9 @@ fun GalleryUtilityDestinationHost(
     actions: MediaActionsController,
     modalState: GalleryModalState,
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    externalAskEmreRequest: AskEmreOpenRequest? = null,
+    onExternalAskEmreRequestConsumed: ((Long) -> Unit)? = null
 ) {
     val media = mediaState.media
 
@@ -129,7 +132,9 @@ fun GalleryUtilityDestinationHost(
         Destination.ASK_EMRE -> AskEmreScreen(
             bottomContentPadding = bottomContentPadding,
             onOpenMenu = { viewModel.navigation.setSidePanelVisible(true) },
-            onOpenAiSettings = { viewModel.navigation.navigateTo(Destination.AI_SETTINGS) }
+            onOpenAiSettings = { viewModel.navigation.navigateTo(Destination.AI_SETTINGS) },
+            externalAskEmreRequest = externalAskEmreRequest,
+            onExternalAskEmreRequestConsumed = onExternalAskEmreRequestConsumed
         )
 
         Destination.MEDIA_INBOX -> MediaInboxScreen(

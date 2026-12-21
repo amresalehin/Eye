@@ -2,6 +2,7 @@
 #include <android/log.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -969,6 +970,391 @@ std::string run_text_inference_locked(
     return output;
 }
 
+
+constexpr std::array<const char *, 5> kDefaultStopMarkers = {
+    "\nUser:",
+    "\nHuman:",
+    "<|im_end|>",
+    "<|eot_id|>",
+    "<|endoftext|>"
+};
+
+constexpr size_t kMaxStopMarkerLen = 13; // length of "<|endoftext|>"
+
+struct CachedTextSession {
+    std::mutex mutex;
+    std::string model_path;
+    int32_t threads = 4;
+    llama_model * model = nullptr;
+    llama_context * ctx = nullptr;
+    int32_t n_ctx = 0;
+    std::vector<llama_token> cached_tokens;
+
+    void release_locked() noexcept {
+        if (ctx != nullptr) {
+            llama_free(ctx);
+            ctx = nullptr;
+        }
+        if (model != nullptr) {
+            llama_model_free(model);
+            model = nullptr;
+        }
+        model_path.clear();
+        n_ctx = 0;
+        cached_tokens.clear();
+    }
+
+    void ensure_loaded_locked(const std::string & new_model_path, int32_t new_threads, bool & backend_initialized) {
+        if (!backend_initialized) {
+            llama_log_set(android_llama_log_callback, nullptr);
+            mtmd_helper_log_set(android_llama_log_callback, nullptr);
+            llama_backend_init();
+            backend_initialized = true;
+        }
+
+        const int32_t clamped_threads = std::clamp(new_threads, 1, 8);
+        if (model != nullptr && ctx != nullptr &&
+            model_path == new_model_path &&
+            threads == clamped_threads) {
+            return;
+        }
+
+        release_locked();
+
+        __android_log_print(
+            ANDROID_LOG_INFO,
+            kLogTag,
+            "Loading cached text session: model=%s threads=%d",
+            new_model_path.c_str(),
+            clamped_threads
+        );
+
+        llama_model_params mparams = llama_model_default_params();
+        mparams.n_gpu_layers = 0;
+        model = llama_model_load_from_file(new_model_path.c_str(), mparams);
+        if (model == nullptr) {
+            throw std::runtime_error("Failed to load GGUF language model from " + new_model_path);
+        }
+
+        const int32_t train_ctx = llama_model_n_ctx_train(model);
+        int32_t target_ctx = (train_ctx > 0)
+            ? std::min<int32_t>(train_ctx, kMaxMobileCtx)
+            : kMaxMobileCtx;
+
+        llama_context_params cparams = llama_context_default_params();
+        cparams.n_batch = kBatchSize;
+        cparams.n_ubatch = kBatchSize;
+        cparams.n_threads = clamped_threads;
+        cparams.n_threads_batch = clamped_threads;
+        cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
+
+        while (ctx == nullptr) {
+            cparams.n_ctx = static_cast<uint32_t>(target_ctx);
+            cparams.type_k = GGML_TYPE_Q8_0;
+            cparams.type_v = GGML_TYPE_Q8_0;
+            ctx = llama_init_from_model(model, cparams);
+            if (ctx == nullptr) {
+                cparams.type_k = GGML_TYPE_F16;
+                cparams.type_v = GGML_TYPE_F16;
+                ctx = llama_init_from_model(model, cparams);
+            }
+            if (ctx != nullptr || target_ctx <= 2048) {
+                break;
+            }
+            target_ctx /= 2;
+        }
+        if (ctx == nullptr) {
+            release_locked();
+            throw std::runtime_error("Failed to initialize llama_context for cached text session.");
+        }
+
+        model_path = new_model_path;
+        threads = clamped_threads;
+        n_ctx = static_cast<int32_t>(llama_n_ctx(ctx));
+        cached_tokens.clear();
+    }
+};
+
+CachedTextSession g_text_session;
+
+size_t complete_utf8_prefix_len(const std::string & s) {
+    const size_t n = s.size();
+    if (n == 0) return 0;
+
+    size_t back = 0;
+    while (back < n && back < 4) {
+        const uint8_t b = static_cast<uint8_t>(s[n - 1 - back]);
+        if ((b & 0xC0) != 0x80) {
+            const size_t lead_pos = n - 1 - back;
+            size_t expected = 1;
+            if ((b & 0xE0) == 0xC0) expected = 2;
+            else if ((b & 0xF0) == 0xE0) expected = 3;
+            else if ((b & 0xF8) == 0xF0) expected = 4;
+            else if (b >= 0x80) return n;
+
+            const size_t available = n - lead_pos;
+            return (available < expected) ? lead_pos : n;
+        }
+        ++back;
+    }
+    return n;
+}
+
+bool emit_callback_chunk(JNIEnv * env, jobject callback, jmethodID on_token_method, const std::string & chunk) {
+    if (chunk.empty()) return true;
+    jstring jpiece = utf8_to_jstring(env, chunk);
+    if (jpiece == nullptr || env->ExceptionCheck()) {
+        if (jpiece != nullptr) env->DeleteLocalRef(jpiece);
+        return false;
+    }
+    const jboolean keep_going = env->CallBooleanMethod(callback, on_token_method, jpiece);
+    env->DeleteLocalRef(jpiece);
+    if (env->ExceptionCheck()) {
+        return false;
+    }
+    return keep_going == JNI_TRUE;
+}
+
+size_t longest_common_token_prefix(
+    const std::vector<llama_token> & a,
+    const std::vector<llama_token> & b
+) {
+    const size_t limit = std::min(a.size(), b.size());
+    size_t i = 0;
+    while (i < limit && a[i] == b[i]) {
+        ++i;
+    }
+    return i;
+}
+
+size_t find_earliest_stop_marker(const std::string & text) {
+    size_t earliest = std::string::npos;
+    for (const char * marker : kDefaultStopMarkers) {
+        const size_t pos = text.find(marker);
+        if (pos != std::string::npos && (earliest == std::string::npos || pos < earliest)) {
+            earliest = pos;
+        }
+    }
+    return earliest;
+}
+
+std::string run_text_stream_locked(
+    CachedTextSession & session,
+    const std::string & prompt,
+    const std::string & grammar,
+    int32_t max_tokens,
+    float temperature,
+    JNIEnv * env,
+    jobject callback,
+    jmethodID on_token_method
+) {
+    const llama_vocab * vocab = llama_model_get_vocab(session.model);
+    const std::string formatted = apply_text_chat_template(session.model, prompt);
+    const bool add_bos = should_add_special(session.model, formatted);
+
+    const int32_t n_prompt = -llama_tokenize(
+        vocab,
+        formatted.c_str(),
+        static_cast<int32_t>(formatted.size()),
+        nullptr,
+        0,
+        add_bos,
+        /*parse_special=*/true
+    );
+    if (n_prompt <= 0) {
+        throw std::runtime_error("Failed to tokenize prompt.");
+    }
+
+    std::vector<llama_token> prompt_tokens(static_cast<size_t>(n_prompt));
+    if (llama_tokenize(
+            vocab,
+            formatted.c_str(),
+            static_cast<int32_t>(formatted.size()),
+            prompt_tokens.data(),
+            n_prompt,
+            add_bos,
+            /*parse_special=*/true
+        ) < 0) {
+        throw std::runtime_error("Prompt tokenization failed.");
+    }
+
+    const int32_t n_ctx = session.n_ctx > 0 ? session.n_ctx : static_cast<int32_t>(llama_n_ctx(session.ctx));
+    if (n_prompt >= n_ctx - 64) {
+        throw std::runtime_error("Prompt exceeds model context window (" + std::to_string(n_ctx) + " tokens).");
+    }
+
+    size_t common_prefix = longest_common_token_prefix(session.cached_tokens, prompt_tokens);
+    if (common_prefix == prompt_tokens.size() && common_prefix > 0) {
+        --common_prefix;
+    }
+
+    llama_memory_t mem = llama_get_memory(session.ctx);
+    if (common_prefix == 0) {
+        llama_memory_clear(mem, true);
+    } else if (common_prefix < session.cached_tokens.size()) {
+        const bool removed = llama_memory_seq_rm(mem, /*seq_id=*/0, static_cast<llama_pos>(common_prefix), /*p1=*/-1);
+        if (!removed) {
+            __android_log_print(
+                ANDROID_LOG_WARN,
+                kLogTag,
+                "llama_memory_seq_rm returned false at pos=%zu; clearing full KV cache.",
+                common_prefix
+            );
+            llama_memory_clear(mem, true);
+            common_prefix = 0;
+        }
+    }
+
+    for (size_t i = common_prefix; i < prompt_tokens.size(); i += static_cast<size_t>(kBatchSize)) {
+        const int32_t chunk = static_cast<int32_t>(
+            std::min<size_t>(static_cast<size_t>(kBatchSize), prompt_tokens.size() - i)
+        );
+        llama_batch batch = llama_batch_get_one(prompt_tokens.data() + i, chunk);
+        if (llama_decode(session.ctx, batch) != 0) {
+            session.cached_tokens.clear();
+            throw std::runtime_error("llama_decode failed during prompt prefill.");
+        }
+    }
+    session.cached_tokens = prompt_tokens;
+
+    llama_pos n_past = static_cast<llama_pos>(prompt_tokens.size());
+    const auto sparams = llama_sampler_chain_default_params();
+    std::unique_ptr<llama_sampler, LlamaSamplerDeleter> sampler(llama_sampler_chain_init(sparams));
+    if (!sampler) {
+        throw std::runtime_error("Failed to create llama sampler chain.");
+    }
+    if (!grammar.empty()) {
+        llama_sampler * g = llama_sampler_init_grammar(vocab, grammar.c_str(), "root");
+        if (g == nullptr) {
+            throw std::runtime_error("Failed to compile GBNF grammar.");
+        }
+        llama_sampler_chain_add(sampler.get(), g);
+    }
+    llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_k(40));
+    auto make_penalties = [&](auto fn) -> llama_sampler * {
+        using Fn = decltype(fn);
+        if constexpr (std::is_invocable_v<Fn, int32_t, int32_t, float, float, float>) {
+            return fn(llama_vocab_n_tokens(vocab), /*penalty_last_n=*/128, /*penalty_repeat=*/1.15f, /*penalty_freq=*/0.05f, /*penalty_present=*/0.0f);
+        } else {
+            return fn(/*penalty_last_n=*/128, /*penalty_repeat=*/1.15f, /*penalty_freq=*/0.05f, /*penalty_present=*/0.0f);
+        }
+    };
+    llama_sampler_chain_add(sampler.get(), make_penalties(&llama_sampler_init_penalties));
+    if (temperature > 0.01f) {
+        llama_sampler_chain_add(sampler.get(), llama_sampler_init_temp(std::clamp(temperature, 0.01f, 2.0f)));
+        llama_sampler_chain_add(sampler.get(), llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    } else {
+        llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
+    }
+
+    const int32_t remaining_ctx = std::max<int32_t>(1, n_ctx - n_past - 1);
+    const int32_t token_budget = (max_tokens > 0) ? std::min<int32_t>(max_tokens, remaining_ctx) : remaining_ctx;
+
+    std::string full_output;
+    std::string pending_utf8;
+    full_output.reserve(static_cast<size_t>(std::min<int32_t>(token_budget, 8192)) * 4);
+
+    std::vector<char> piece_buf(256);
+    bool cancelled = false;
+    bool hit_stop = false;
+
+    for (int32_t i = 0; i < token_budget && n_past < n_ctx - 1; ++i) {
+        llama_token token = llama_sampler_sample(sampler.get(), session.ctx, -1);
+
+        if (llama_vocab_is_eog(vocab, token)) {
+            break;
+        }
+
+        int32_t piece_len = llama_token_to_piece(
+            vocab,
+            token,
+            piece_buf.data(),
+            static_cast<int32_t>(piece_buf.size()),
+            /*lstrip=*/0,
+            /*special=*/false
+        );
+        if (piece_len < 0) {
+            piece_buf.resize(static_cast<size_t>(-piece_len) + 1);
+            piece_len = llama_token_to_piece(
+                vocab,
+                token,
+                piece_buf.data(),
+                static_cast<int32_t>(piece_buf.size()),
+                /*lstrip=*/0,
+                /*special=*/false
+            );
+        }
+
+        if (piece_len > 0) {
+            pending_utf8.append(piece_buf.data(), static_cast<size_t>(piece_len));
+
+            const size_t stop_pos = find_earliest_stop_marker(pending_utf8);
+            if (stop_pos != std::string::npos) {
+                if (stop_pos > 0) {
+                    const std::string before_stop = pending_utf8.substr(0, stop_pos);
+                    full_output.append(before_stop);
+                    if (callback != nullptr && on_token_method != nullptr) {
+                        if (!emit_callback_chunk(env, callback, on_token_method, before_stop)) {
+                            cancelled = true;
+                        }
+                    }
+                }
+                pending_utf8.clear();
+                hit_stop = true;
+                break;
+            }
+
+            const size_t safe_holdback = (kMaxStopMarkerLen > 1) ? (kMaxStopMarkerLen - 1) : 0;
+            if (pending_utf8.size() > safe_holdback) {
+                std::string candidate = pending_utf8.substr(0, pending_utf8.size() - safe_holdback);
+                const size_t emit_len = complete_utf8_prefix_len(candidate);
+                if (emit_len > 0) {
+                    const std::string emit_chunk = pending_utf8.substr(0, emit_len);
+                    pending_utf8.erase(0, emit_len);
+                    full_output.append(emit_chunk);
+                    if (callback != nullptr && on_token_method != nullptr) {
+                        if (!emit_callback_chunk(env, callback, on_token_method, emit_chunk)) {
+                            cancelled = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (cancelled) {
+            break;
+        }
+
+        llama_batch batch = llama_batch_get_one(&token, 1);
+        const int decode_rc = llama_decode(session.ctx, batch);
+        if (decode_rc != 0) {
+            session.cached_tokens.clear();
+            if (full_output.empty()) {
+                throw std::runtime_error("llama_decode failed during streaming generation.");
+            }
+            break;
+        }
+        session.cached_tokens.push_back(token);
+        ++n_past;
+    }
+
+    if (!hit_stop && !cancelled && !pending_utf8.empty()) {
+        const size_t stop_pos = find_earliest_stop_marker(pending_utf8);
+        const std::string tail = (stop_pos != std::string::npos)
+            ? pending_utf8.substr(0, stop_pos)
+            : pending_utf8;
+        if (!tail.empty()) {
+            full_output.append(tail);
+            if (callback != nullptr && on_token_method != nullptr) {
+                emit_callback_chunk(env, callback, on_token_method, tail);
+            }
+        }
+    }
+
+    trim_repeating_tail_if_looping(full_output);
+    return full_output;
+}
+
 }  // namespace
 
 extern "C" {
@@ -1015,7 +1401,10 @@ Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeExtractDocumentRgb
             return nullptr;
         }
 
-        std::lock_guard<std::mutex> lock(g_runtime.mutex);
+        std::scoped_lock lock(g_runtime.mutex, g_text_session.mutex);
+        if (g_text_session.model != nullptr) {
+            g_text_session.release_locked();
+        }
         g_runtime.ensure_loaded_locked(model_path, mmproj_path, threads);
         const std::string text = run_inference_locked(
             rgb_copy.data(),
@@ -1055,7 +1444,10 @@ Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeGenerateText(
             throw std::runtime_error("Model path must be non-empty.");
         }
 
-        std::lock_guard<std::mutex> lock(g_runtime.mutex);
+        std::scoped_lock lock(g_runtime.mutex, g_text_session.mutex);
+        if (g_text_session.model != nullptr) {
+            g_text_session.release_locked();
+        }
         g_runtime.ensure_text_loaded_locked(model_path, threads);
         const std::string text = run_text_inference_locked(prompt, grammar, maxTokens);
         return utf8_to_jstring(env, text);
@@ -1070,12 +1462,74 @@ Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeGenerateText(
     }
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeGenerateTextStream(
+    JNIEnv * env,
+    jclass /*clazz*/,
+    jstring jModelPath,
+    jstring jPrompt,
+    jstring jGrammar,
+    jint maxTokens,
+    jint threads,
+    jfloat temperature,
+    jobject callback
+) {
+    try {
+        const std::string model_path = jstring_to_utf8(env, jModelPath);
+        const std::string prompt = jstring_to_utf8(env, jPrompt);
+        const std::string grammar = jstring_to_utf8(env, jGrammar);
+
+        if (model_path.empty()) {
+            throw std::runtime_error("Model path must be non-empty.");
+        }
+
+        jmethodID on_token_method = nullptr;
+        if (callback != nullptr) {
+            jclass cb_class = env->GetObjectClass(callback);
+            if (cb_class == nullptr) {
+                throw std::runtime_error("Failed to resolve LlamaTokenCallback class.");
+            }
+            on_token_method = env->GetMethodID(cb_class, "onToken", "(Ljava/lang/String;)Z");
+            env->DeleteLocalRef(cb_class);
+            if (on_token_method == nullptr) {
+                throw std::runtime_error("LlamaTokenCallback.onToken(String): Boolean method not found.");
+            }
+        }
+
+        std::scoped_lock lock(g_runtime.mutex, g_text_session.mutex);
+        if (g_runtime.model != nullptr) {
+            g_runtime.release_locked();
+        }
+        g_text_session.ensure_loaded_locked(model_path, threads, g_runtime.backend_initialized);
+        const std::string text = run_text_stream_locked(
+            g_text_session,
+            prompt,
+            grammar,
+            maxTokens,
+            temperature,
+            env,
+            callback,
+            on_token_method
+        );
+        return utf8_to_jstring(env, text);
+    } catch (const std::exception & ex) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Streaming text native error: %s", ex.what());
+        throw_illegal_state(env, ex.what());
+        return nullptr;
+    } catch (...) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Streaming text native unknown error");
+        throw_illegal_state(env, "Unexpected native error during streaming text inference.");
+        return nullptr;
+    }
+}
+
 JNIEXPORT void JNICALL
 Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeRelease(
     JNIEnv * /*env*/,
     jclass /*clazz*/
 ) {
-    std::lock_guard<std::mutex> lock(g_runtime.mutex);
+    std::scoped_lock lock(g_runtime.mutex, g_text_session.mutex);
+    g_text_session.release_locked();
     g_runtime.release_locked();
 }
 

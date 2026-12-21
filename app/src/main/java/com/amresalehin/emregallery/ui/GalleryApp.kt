@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.amresalehin.emregallery.AppNotifications
 import com.amresalehin.emregallery.BrowserTabOpenRequest
+import com.amresalehin.emregallery.AskEmreOpenRequest
 import com.amresalehin.emregallery.LaunchState
 import com.amresalehin.emregallery.NotificationTargetOpenRequest
 import com.amresalehin.emregallery.data.MediaItem
@@ -57,6 +58,8 @@ fun GalleryApp(
     onExternalBrowserOpenRequestConsumed: ((Long) -> Unit)? = null,
     externalNotificationTargetRequest: NotificationTargetOpenRequest? = null,
     onExternalNotificationTargetConsumed: ((Long) -> Unit)? = null,
+    externalAskEmreRequest: AskEmreOpenRequest? = null,
+    onExternalAskEmreRequestConsumed: ((Long) -> Unit)? = null,
     viewModel: GalleryViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -153,6 +156,15 @@ fun GalleryApp(
             }
         }
         onExternalNotificationTargetConsumed?.invoke(request.requestId)
+    }
+
+    var activeAskEmrePayload by remember { mutableStateOf<AskEmreOpenRequest?>(null) }
+    LaunchedEffect(externalAskEmreRequest?.requestId, isAppReady) {
+        if (!isAppReady) return@LaunchedEffect
+        val request = externalAskEmreRequest ?: return@LaunchedEffect
+        activeAskEmrePayload = request
+        viewModel.navigation.navigateTo(Destination.ASK_EMRE)
+        onExternalAskEmreRequestConsumed?.invoke(request.requestId)
     }
 
     MediaStoreObserverEffect(
@@ -339,7 +351,11 @@ fun GalleryApp(
                         isPredictiveBackActive = isPredictiveBackActive,
                         predictiveBackProgress = { predictiveBackProgress.value },
                         predictiveBackEdge = { predictiveBackEdge },
-                        predictivePeekDestination = predictivePeekDestination
+                        predictivePeekDestination = predictivePeekDestination,
+                        externalAskEmreRequest = activeAskEmrePayload,
+                        onExternalAskEmreRequestConsumed = { id ->
+                            if (activeAskEmrePayload?.requestId == id) activeAskEmrePayload = null
+                        }
                     )
                 }
             }

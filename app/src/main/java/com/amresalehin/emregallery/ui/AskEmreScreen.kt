@@ -104,7 +104,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
 import com.amresalehin.emregallery.pkm.AskLlmEngineMode
 import com.amresalehin.emregallery.pkm.AskLlmEngineSummary
 import com.amresalehin.emregallery.pkm.KnowledgeLinkEvents
@@ -219,6 +218,7 @@ fun AskEmreScreen(
     bottomContentPadding: Dp,
     onOpenMenu: () -> Unit,
     onOpenAiSettings: () -> Unit = {},
+    onOpenLocalFile: (File) -> Unit = {},
     externalAskEmreRequest: AskEmreOpenRequest? = null,
     onExternalAskEmreRequestConsumed: ((Long) -> Unit)? = null
 ) {
@@ -260,7 +260,6 @@ fun AskEmreScreen(
     val isStreaming = streamingJob != null
 
     var busyActionKey by remember { mutableStateOf<String?>(null) }
-    var activeNoteFile by remember { mutableStateOf<File?>(null) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var editingWorkspace by remember { mutableStateOf<VaultWorkspace?>(null) }
     var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
@@ -376,24 +375,11 @@ fun AskEmreScreen(
     }
 
     fun openLocalDocument(file: File) {
-        if (!file.exists()) {
+        if (!file.exists() || !file.isFile) {
             Toast.makeText(context, "File no longer exists", Toast.LENGTH_SHORT).show()
             return
         }
-        if (isInAppEditableTextFile(file)) {
-            activeNoteFile = file
-            return
-        }
-        runCatching {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(intent, file.name))
-        }.onFailure {
-            Toast.makeText(context, "No app found to open ${file.name}", Toast.LENGTH_SHORT).show()
-        }
+        onOpenLocalFile(file)
     }
 
     fun stopStreaming() {
@@ -669,7 +655,7 @@ fun AskEmreScreen(
             busyActionKey = null
             Toast.makeText(context, outcome.message, Toast.LENGTH_SHORT).show()
             outcome.createdFile?.let { created ->
-                if (isInAppEditableTextFile(created)) activeNoteFile = created
+                if (isInAppEditableTextFile(created)) openLocalDocument(created)
             }
         }
     }
@@ -1015,15 +1001,6 @@ fun AskEmreScreen(
                 sendMessage(composerText)
             },
             onStop = { stopStreaming() }
-        )
-    }
-
-    // Shared Vault Dialogs
-    activeNoteFile?.let { file ->
-        InAppMarkdownNoteDialog(
-            file = file,
-            onDismiss = { activeNoteFile = null },
-            onSaved = { KnowledgeLinkEvents.notifyChanged() }
         )
     }
 

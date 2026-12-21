@@ -5,11 +5,14 @@ import android.os.Build
 import android.os.FileObserver
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -39,12 +42,16 @@ object KnowledgeFileWatcher {
     @Volatile
     private var isStarted: Boolean = false
 
+    private var rebuildJob: Job? = null
+    private var rebuildGeneration = 0L
+
     fun start(context: Context) {
         val ctx = context.applicationContext
         synchronized(lock) {
             appContext = ctx
+            if (isStarted) return
             isStarted = true
-            rebuildObserversLocked(ctx)
+            scheduleRebuildLocked(ctx)
         }
     }
 
@@ -53,13 +60,16 @@ object KnowledgeFileWatcher {
         synchronized(lock) {
             if (!isStarted) return
             appContext = ctx
-            rebuildObserversLocked(ctx)
+            scheduleRebuildLocked(ctx)
         }
     }
 
     fun stop() {
         synchronized(lock) {
             isStarted = false
+            rebuildGeneration++
+            rebuildJob?.cancel()
+            rebuildJob = null
             stopObserversLocked()
             pendingJobs.values.forEach { it.cancel() }
             pendingJobs.clear()
@@ -75,13 +85,27 @@ object KnowledgeFileWatcher {
 
     private const val MAX_WATCHED_DIRS = 256
 
-    private fun rebuildObserversLocked(ctx: Context) {
-        stopObserversLocked()
-        val roots = KnowledgeVaultManager.getAllKnowledgeRoots(ctx)
-        val ignoredDirs = KnowledgeIndexingSettings.load(ctx).effectiveIgnoredDirectories
+    /**
+     * Schedule all filesystem enumeration and FileObserver registration on the watcher's
+     * IO scope. Never hold [lock] while traversing storage: lifecycle callbacks run on
+     * the main thread and must remain constant-time.
+     */
+    private fun scheduleRebuildLocked(ctx: Context) {
+        rebuildGeneration += 1L
+        val generation = rebuildGeneration
+        rebuildJob?.cancel()
+        rebuildJob = scope.launch {
+            rebuildObservers(ctx, generation)
+        }
+    }
+
+    private suspend fun rebuildObservers(ctx: Context, generation: Long) {
+        val coroutineContext = currentCoroutineContext()
         val dirsToWatch = LinkedHashMap<String, Boolean>()
+        val ignoredDirs = KnowledgeIndexingSettings.load(ctx).effectiveIgnoredDirectories
 
         fun collectDirs(dir: File, isVault: Boolean, depth: Int) {
+            coroutineContext.ensureActive()
             if (dirsToWatch.size >= MAX_WATCHED_DIRS || depth > 8) return
             if (!dir.exists() || !dir.isDirectory || !dir.canRead()) return
             val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
@@ -89,6 +113,7 @@ object KnowledgeFileWatcher {
             dirsToWatch[canonical] = isVault
             val children = dir.listFiles() ?: return
             for (child in children) {
+                coroutineContext.ensureActive()
                 if (dirsToWatch.size >= MAX_WATCHED_DIRS) break
                 if (!child.isDirectory) continue
                 val name = child.name
@@ -99,17 +124,38 @@ object KnowledgeFileWatcher {
             }
         }
 
-        for ((rootDir, isVault) in roots) {
-            if (dirsToWatch.size >= MAX_WATCHED_DIRS) break
-            collectDirs(rootDir, isVault, 0)
-        }
+        val nextObservers = ArrayList<FileObserver>()
+        var installed = false
+        try {
+            for ((rootDir, isVault) in KnowledgeVaultManager.getAllKnowledgeRoots(ctx)) {
+                coroutineContext.ensureActive()
+                if (dirsToWatch.size >= MAX_WATCHED_DIRS) break
+                collectDirs(rootDir, isVault, 0)
+            }
 
-        for ((dirPath, isVault) in dirsToWatch) {
-            val dir = File(dirPath)
-            val observer = createObserver(dir, isVault)
-            runCatching {
-                observer.startWatching()
-                activeObservers.add(observer)
+            for ((dirPath, isVault) in dirsToWatch) {
+                coroutineContext.ensureActive()
+                val observer = createObserver(File(dirPath), isVault)
+                runCatching { observer.startWatching() }
+                    .onSuccess { nextObservers.add(observer) }
+            }
+
+            coroutineContext.ensureActive()
+            val previousObservers = synchronized(lock) {
+                if (!isStarted || rebuildGeneration != generation) {
+                    null
+                } else {
+                    installed = true
+                    activeObservers.toList().also {
+                        activeObservers.clear()
+                        activeObservers.addAll(nextObservers)
+                    }
+                }
+            }
+            previousObservers?.forEach { runCatching { it.stopWatching() } }
+        } finally {
+            if (!installed) {
+                nextObservers.forEach { runCatching { it.stopWatching() } }
             }
         }
     }

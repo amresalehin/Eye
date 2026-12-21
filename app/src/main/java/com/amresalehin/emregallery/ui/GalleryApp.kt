@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -63,18 +62,15 @@ fun GalleryApp(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var permissionCheckVersion by remember { mutableIntStateOf(0) }
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> {
-                    com.amresalehin.emregallery.pkm.KnowledgeFileWatcher.start(context)
-                }
-                Lifecycle.Event.ON_RESUME -> {
-                    permissionCheckVersion++
-                }
-                Lifecycle.Event.ON_STOP -> {
-                    com.amresalehin.emregallery.pkm.KnowledgeFileWatcher.stop()
-                }
+                Lifecycle.Event.ON_START -> isLifecycleStarted = true
+                Lifecycle.Event.ON_RESUME -> permissionCheckVersion++
+                Lifecycle.Event.ON_STOP -> isLifecycleStarted = false
                 else -> Unit
             }
         }
@@ -85,11 +81,7 @@ fun GalleryApp(
         }
     }
     val knowledgeLinkVersion by com.amresalehin.emregallery.pkm.KnowledgeLinkEvents.version.collectAsStateWithLifecycle()
-    LaunchedEffect(knowledgeLinkVersion) {
-        if (knowledgeLinkVersion > 0L) {
-            com.amresalehin.emregallery.pkm.KnowledgeFileWatcher.refreshRoots(context)
-        }
-    }
+
     val scope = rememberCoroutineScope()
 
     val mediaState by viewModel.mediaState.collectAsStateWithLifecycle()
@@ -97,7 +89,6 @@ fun GalleryApp(
     val customAlbums by viewModel.prefsSlices.customAlbums.collectAsStateWithLifecycle()
     val navState by viewModel.navigationState.collectAsStateWithLifecycle()
     val visibleMediaState by viewModel.visibleMediaState.collectAsStateWithLifecycle()
-    val isWelcomeCompletedInit by viewModel.isWelcomeCompletedInit.collectAsStateWithLifecycle()
 
     val scrollStates = rememberGalleryScrollStateHolder(navState)
     var filesScrollToTopNonce by remember { mutableIntStateOf(0) }
@@ -106,9 +97,7 @@ fun GalleryApp(
     val viewerTransitionProgress = remember { Animatable(0f) }
     val viewerSaveableStateHolder = rememberSaveableStateHolder()
 
-    val hasCompletedWelcome = generalPrefs.hasCompletedWelcomeFlow ||
-        isWelcomeCompletedInit == true ||
-        LaunchState.welcomeCompleted
+    val hasCompletedWelcome = generalPrefs.hasCompletedWelcomeFlow || LaunchState.welcomeCompleted
     val hasMediaPerm = remember(context, permissionCheckVersion) { hasMediaPermission(context) }
     val hasNotifPerm = remember(context, permissionCheckVersion) { hasNotificationPermission(context) }
     val hasAllFilesPerm = remember(permissionCheckVersion) { hasAllFilesAccess() }
@@ -116,6 +105,22 @@ fun GalleryApp(
         (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasNotifPerm) &&
         hasAllFilesPerm
     val isAppReady = hasCompletedWelcome && allRequiredPermissions
+
+    LaunchedEffect(isAppReady, isLifecycleStarted) {
+        if (isAppReady && isLifecycleStarted) {
+            com.amresalehin.emregallery.pkm.KnowledgeFileWatcher.start(context)
+            (context.applicationContext as? com.amresalehin.emregallery.GalleryApplication)
+                ?.startDeferredWarmups()
+        } else {
+            com.amresalehin.emregallery.pkm.KnowledgeFileWatcher.stop()
+        }
+    }
+
+    LaunchedEffect(knowledgeLinkVersion) {
+        if (knowledgeLinkVersion > 0L && isAppReady && isLifecycleStarted) {
+            com.amresalehin.emregallery.pkm.KnowledgeFileWatcher.refreshRoots(context)
+        }
+    }
 
     LaunchedEffect(externalBrowserOpenRequest?.requestId, isAppReady) {
         if (!isAppReady) return@LaunchedEffect
@@ -228,18 +233,6 @@ fun GalleryApp(
                 scope.launch { predictiveBackProgress.snapTo(0f) }
             }
         }
-    }
-
-    if (isWelcomeCompletedInit == null && !generalPrefs.hasCompletedWelcomeFlow && !LaunchState.welcomeCompleted) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
-        ) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-        }
-        return
     }
 
     if (!hasCompletedWelcome || !allRequiredPermissions) {

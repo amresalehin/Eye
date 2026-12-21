@@ -18,8 +18,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 class GalleryApplication : Application() {
+
+    private val deferredWarmupsStarted = AtomicBoolean(false)
+    private val deferredStartupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
      * Resolve the saved in-app appearance before Android creates MainActivity's
@@ -123,19 +127,27 @@ class GalleryApplication : Application() {
         // Deterministic registration of both face recognition engines
         com.amresalehin.emregallery.face.FaceEngineRegistry.register(com.amresalehin.emregallery.face.BuffaloLFaceEngineFactory)
         com.amresalehin.emregallery.face.FaceEngineRegistry.register(com.amresalehin.emregallery.face.EnteFaceEngineFactory)
-        // Warm the shared native video engine off the main thread. This keeps app launch
-        // responsive while allowing the first video to avoid native VLC module discovery.
-        // Defer non-critical background warmups slightly so launch SQLite + thumbnail I/O
-        // gets full disk and CPU priority for the first visible viewport.
-        // Warm People summaries and top face-crop thumbnails early on IO so the Discovery
-        // screen's People card paints avatars on frame 1 and opens immediately.
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+
+
+    }
+
+
+    /**
+     * Start nonessential engines, people-cache work, and maintenance only after the user
+     * has completed onboarding and granted the permissions required by the gallery.
+     * The atomic guard keeps lifecycle resumes from scheduling duplicate work.
+     */
+    fun startDeferredWarmups() {
+        if (!deferredWarmupsStarted.compareAndSet(false, true)) return
+
+        deferredStartupScope.launch {
             kotlinx.coroutines.delay(100L)
             com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)
             com.amresalehin.emregallery.face.FaceClusterStore.getInstance(this@GalleryApplication)
                 .prewarmActivePeopleCache(this@GalleryApplication)
         }
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+
+        deferredStartupScope.launch {
             kotlinx.coroutines.delay(600L)
             launch { com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication) }
             launch {
@@ -162,9 +174,7 @@ class GalleryApplication : Application() {
                 )
             }
         }
-
     }
-
 
     /**
      * Emre never limits itself when Android is not limiting it.

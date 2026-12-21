@@ -75,9 +75,6 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     val prefsSlices = GalleryPreferencesStateHolder(prefs, viewModelScope)
     val navigationState: StateFlow<GalleryNavigationState> = navigation.state
 
-    private val _isWelcomeCompletedInit = MutableStateFlow<Boolean?>(null)
-    val isWelcomeCompletedInit: StateFlow<Boolean?> = _isWelcomeCompletedInit.asStateFlow()
-
     private val _visibleMediaState = MutableStateFlow(VisibleMediaUiState())
     val visibleMediaState: StateFlow<VisibleMediaUiState> = _visibleMediaState.asStateFlow()
 
@@ -92,11 +89,6 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val hiddenFolderScanJobs = mutableMapOf<String, Job>()
 
     init {
-        viewModelScope.launch {
-            _isWelcomeCompletedInit.value = withContext(Dispatchers.IO) {
-                prefs.isWelcomeCompletedSync()
-            }
-        }
         mediaLoader.startInitialLoad()
         observeVisibleHiddenFolders()
         observeDestinationAutoLoad()

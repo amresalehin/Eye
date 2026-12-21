@@ -59,7 +59,7 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
         if (defaultWorkspaceEnsured) return
         synchronized(this) {
             if (!defaultWorkspaceEnsured) {
-                ensureDefaultOnce()
+                ensureDefaultWorkspaceRow(writableDatabase)
                 defaultWorkspaceEnsured = true
             }
         }

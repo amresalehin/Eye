@@ -4,9 +4,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.platform.LocalContext
 import com.amresalehin.emregallery.AskEmreOpenRequest
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.SuggestionType
+import com.amresalehin.emregallery.files.FileExplorerEngine
+import com.amresalehin.emregallery.files.FileExplorerHardening
+import com.amresalehin.emregallery.files.FileOpenStrategy
+import java.io.File
 
 /**
  * Renders utility, settings, indexing, inbox, and search destinations.
@@ -29,6 +34,42 @@ fun GalleryUtilityDestinationHost(
     onExternalAskEmreRequestConsumed: ((Long) -> Unit)? = null
 ) {
     val media = mediaState.media
+    val context = LocalContext.current
+
+    fun openAskEmreLocalFile(file: File) {
+        if (!file.exists() || !file.isFile) {
+            actions.showMessage("File no longer exists")
+            return
+        }
+        val entry = FileExplorerEngine.toFileEntry(file)
+        when (FileExplorerHardening.resolveOpenStrategy(entry)) {
+            FileOpenStrategy.GALLERY_VIEWER -> {
+                val item = FileExplorerEngine.toMediaItem(entry)
+                onOpenInViewer(item, listOf(item))
+            }
+            FileOpenStrategy.PDF_VIEWER,
+            FileOpenStrategy.GANDER_VIEWER -> {
+                viewModel.navigation.openFileInViewer(entry, FileViewerMode.DOCUMENT)
+            }
+            FileOpenStrategy.AUDIO_PLAYER -> {
+                viewModel.navigation.openFileInViewer(entry, FileViewerMode.AUDIO)
+            }
+            FileOpenStrategy.TEXT_EDITOR -> {
+                viewModel.navigation.openFileInViewer(entry, FileViewerMode.TEXT)
+            }
+            FileOpenStrategy.ZIP_BROWSER -> {
+                viewModel.navigation.openFileInViewer(entry, FileViewerMode.ZIP)
+            }
+            FileOpenStrategy.APK_INSPECTOR -> {
+                viewModel.navigation.openFileInViewer(entry, FileViewerMode.APK)
+            }
+            FileOpenStrategy.HEX_OR_EXTERNAL -> {
+                if (!FileExplorerEngine.openWithSystemApp(context, entry)) {
+                    viewModel.navigation.openFileInViewer(entry, FileViewerMode.HEX)
+                }
+            }
+        }
+    }
 
     when (baseDestination) {
         Destination.SETTINGS -> {
@@ -133,6 +174,7 @@ fun GalleryUtilityDestinationHost(
             bottomContentPadding = bottomContentPadding,
             onOpenMenu = { viewModel.navigation.setSidePanelVisible(true) },
             onOpenAiSettings = { viewModel.navigation.navigateTo(Destination.AI_SETTINGS) },
+            onOpenLocalFile = ::openAskEmreLocalFile,
             externalAskEmreRequest = externalAskEmreRequest,
             onExternalAskEmreRequestConsumed = onExternalAskEmreRequestConsumed
         )

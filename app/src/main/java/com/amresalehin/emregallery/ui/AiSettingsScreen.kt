@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
@@ -1814,7 +1815,6 @@ fun AiSettingsScreen(
             val selectedPromptProfile = AskEmrePromptProfile.entries.firstOrNull {
                 it.storageKey == selectedPromptProfileKey
             } ?: AskEmrePromptProfile.GLOBAL_INSTRUCTIONS
-            var isPromptProfileMenuExpanded by remember { mutableStateOf(false) }
             var promptProfileInput by remember(selectedPromptProfile) {
                 mutableStateOf(initialKnowledgeConfig.promptFor(selectedPromptProfile))
             }
@@ -1843,35 +1843,48 @@ fun AiSettingsScreen(
                         fontWeight = FontWeight.SemiBold
                     )
 
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = { isPromptProfileMenuExpanded = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("ai_prompt_profile_selector")
-                        ) {
-                            Text(
-                                text = selectedPromptProfile.title,
-                                modifier = Modifier.weight(1f),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Start
-                            )
-                            Icon(
-                                imageVector = Icons.Outlined.ArrowDropDown,
-                                contentDescription = null
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = isPromptProfileMenuExpanded,
-                            onDismissRequest = { isPromptProfileMenuExpanded = false }
-                        ) {
-                            AskEmrePromptProfile.entries.forEach { profile ->
-                                DropdownMenuItem(
-                                    text = { Text(profile.title) },
-                                    onClick = {
-                                        selectedPromptProfileKey = profile.storageKey
-                                        isPromptProfileMenuExpanded = false
-                                        keyboardController?.hide()
-                                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("ai_prompt_profile_selector"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AskEmrePromptProfile.entries.forEach { profile ->
+                            val selected = profile == selectedPromptProfile
+                            Surface(
+                                onClick = {
+                                    selectedPromptProfileKey = profile.storageKey
+                                    keyboardController?.hide()
+                                },
+                                shape = CircleShape,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.inverseSurface
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = if (selected) {
+                                    null
+                                } else {
+                                    BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                    )
+                                },
+                                modifier = Modifier.testTag("ai_prompt_profile_${profile.storageKey}")
+                            ) {
+                                Text(
+                                    text = profile.title,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.inverseOnSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1
                                 )
                             }
                         }

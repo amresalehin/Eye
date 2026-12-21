@@ -200,6 +200,84 @@ internal fun buildDesktopViewportScript(desktopMode: Boolean): String {
     """.trimIndent()
 }
 
+internal fun buildMobilePinchZoomViewportScript(enabled: Boolean): String {
+    if (!enabled) return ""
+    return """
+        (function() {
+            try {
+                var unlockViewport = function() {
+                    var head = document.head || document.getElementsByTagName('head')[0] || document.documentElement;
+                    if (!head) return;
+                    var metas = document.querySelectorAll('meta[name="viewport"], meta[name="VIEWPORT"]');
+                    var preserved = [];
+                    var hasWidth = false;
+                    var hasInitialScale = false;
+                    if (metas.length > 0) {
+                        var raw = metas[metas.length - 1].getAttribute('content') || '';
+                        var parts = raw.split(/[,;]+/);
+                        for (var i = 0; i < parts.length; i++) {
+                            var part = parts[i].trim();
+                            if (!part) continue;
+                            var eq = part.indexOf('=');
+                            var key = (eq >= 0 ? part.slice(0, eq) : part).trim().toLowerCase();
+                            if (key === 'user-scalable' || key === 'maximum-scale' || key === 'minimum-scale') {
+                                continue;
+                            }
+                            if (key === 'width') hasWidth = true;
+                            if (key === 'initial-scale') hasInitialScale = true;
+                            preserved.push(part);
+                        }
+                        for (var j = 0; j < metas.length - 1; j++) {
+                            if (metas[j].parentNode) metas[j].parentNode.removeChild(metas[j]);
+                        }
+                    }
+                    if (!hasWidth) preserved.unshift('width=device-width');
+                    if (!hasInitialScale) preserved.push('initial-scale=1.0');
+                    preserved.push('maximum-scale=5.0');
+                    preserved.push('user-scalable=yes');
+                    var nextContent = preserved.join(', ');
+                    var targetMeta = metas.length > 0 ? metas[metas.length - 1] : null;
+                    if (!targetMeta) {
+                        targetMeta = document.createElement('meta');
+                        targetMeta.setAttribute('name', 'viewport');
+                        targetMeta.setAttribute('content', nextContent);
+                        head.appendChild(targetMeta);
+                    } else if ((targetMeta.getAttribute('content') || '') !== nextContent) {
+                        targetMeta.setAttribute('content', nextContent);
+                    }
+                    if (document.documentElement) {
+                        var htmlTa = window.getComputedStyle ? getComputedStyle(document.documentElement).touchAction : '';
+                        if (!htmlTa || (htmlTa !== 'auto' && htmlTa.indexOf('pinch-zoom') === -1)) {
+                            document.documentElement.style.touchAction = 'auto';
+                        }
+                    }
+                    if (document.body) {
+                        var bodyTa = window.getComputedStyle ? getComputedStyle(document.body).touchAction : '';
+                        if (!bodyTa || (bodyTa !== 'auto' && bodyTa.indexOf('pinch-zoom') === -1)) {
+                            document.body.style.touchAction = 'auto';
+                        }
+                    }
+                };
+                unlockViewport();
+                if (!window.__emreMobilePinchZoomObs) {
+                    var target = document.head || document.documentElement;
+                    if (target && typeof MutationObserver !== 'undefined') {
+                        window.__emreMobilePinchZoomObs = new MutationObserver(function() {
+                            unlockViewport();
+                        });
+                        window.__emreMobilePinchZoomObs.observe(target, {
+                            childList: true,
+                            subtree: true,
+                            attributes: true,
+                            attributeFilter: ['content']
+                        });
+                    }
+                }
+            } catch (e) {}
+        })();
+    """.trimIndent()
+}
+
 internal fun rewriteUrlForDesktopMode(rawUrl: String, desktopMode: Boolean): String {
     if (!desktopMode || rawUrl.isBlank()) return rawUrl
     return runCatching {
@@ -294,7 +372,7 @@ fun DirectBrowserView(
     val browserBlockPopups = browserSettings.blockPopups
     val browserBlockMixedContent = browserSettings.blockMixedContent
     val browserAllowAutoplay = browserSettings.allowAutoplay
-    val browserPinchZoomEnabled = browserSettings.pinchZoomEnabled
+    val browserPinchZoomEnabled = browserSettings.pinchZoomEnabled || browserSettings.forceEnableZoom
     val browserHomepageUrl = browserSettings.homepageUrl
     val browserShowShortcuts = browserSettings.showShortcuts
     val browserShowRecentlyVisited = browserSettings.showRecentlyVisited
@@ -1649,6 +1727,13 @@ fun DirectBrowserView(
                                     view.parent?.requestDisallowInterceptTouchEvent(true)
                                     return@setOnTouchListener false
                                 }
+                                if (latestPinchZoomEnabled) {
+                                    val wv = view as? WebView
+                                    val density = view.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+                                    if (wv != null && wv.scale > density * 1.02f) {
+                                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                                    }
+                                }
                                 when (event.actionMasked) {
                                     MotionEvent.ACTION_DOWN -> {
                                         if (latestBrowserSettings.swipeToRefreshEnabled && view.scrollY == 0 && latestCurrentUrl.isNotBlank() && !latestIsPullRefreshing) {
@@ -1986,8 +2071,12 @@ fun DirectBrowserView(
                                             latestBrowserSettings.blockWebRtcLeaks
                                         )?.let { fpJs -> view?.evaluateJavascript(fpJs, null) }
                                     }
-                                    if (latestDesktopMode && latestJavaScriptEnabled) {
-                                        view?.evaluateJavascript(buildDesktopViewportScript(true), null)
+                                    if (latestJavaScriptEnabled) {
+                                        if (latestDesktopMode) {
+                                            view?.evaluateJavascript(buildDesktopViewportScript(true), null)
+                                        } else if (latestPinchZoomEnabled) {
+                                            view?.evaluateJavascript(buildMobilePinchZoomViewportScript(true), null)
+                                        }
                                     }
                                     if (!isLoading) isLoading = true
                                     url?.let {
@@ -2019,8 +2108,22 @@ fun DirectBrowserView(
                                     canGoForward = view?.canGoForward() == true
                                 }
 
+                                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                    super.onPageCommitVisible(view, url)
+                                    if (latestJavaScriptEnabled) {
+                                        if (latestDesktopMode) {
+                                            view?.evaluateJavascript(buildDesktopViewportScript(true), null)
+                                        } else if (latestPinchZoomEnabled) {
+                                            view?.evaluateJavascript(buildMobilePinchZoomViewportScript(true), null)
+                                        }
+                                    }
+                                }
+
                                 override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                                     super.doUpdateVisitedHistory(view, url, isReload)
+                                    if (latestJavaScriptEnabled && !latestDesktopMode && latestPinchZoomEnabled) {
+                                        view?.evaluateJavascript(buildMobilePinchZoomViewportScript(true), null)
+                                    }
                                     canGoBack = view?.canGoBack() == true
                                     canGoForward = view?.canGoForward() == true
                                     val navigatedUrl = url?.takeIf {
@@ -2101,8 +2204,12 @@ fun DirectBrowserView(
                                             // Install dynamic media hooks before the live observer and DOM scan.
                                             view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(blobCaptureToken), null)
                                             view?.evaluateJavascript(MediaCaptureEngine.getMutationObserverScript(), null)
-                                            if (latestDesktopMode && latestJavaScriptEnabled) {
-                                                view?.evaluateJavascript(buildDesktopViewportScript(true), null)
+                                            if (latestJavaScriptEnabled) {
+                                                if (latestDesktopMode) {
+                                                    view?.evaluateJavascript(buildDesktopViewportScript(true), null)
+                                                } else if (latestPinchZoomEnabled) {
+                                                    view?.evaluateJavascript(buildMobilePinchZoomViewportScript(true), null)
+                                                }
                                             }
                                             if (pageZoomPercent != 100 && latestJavaScriptEnabled) {
                                                 view?.evaluateJavascript(buildPageZoomScript(pageZoomPercent), null)

@@ -1,36 +1,38 @@
 package com.amresalehin.emregallery.ui
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.amresalehin.emregallery.data.CustomMapPlace
 import com.amresalehin.emregallery.data.MediaItem
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Polygon
 
 const val WORLD_VIEW_LAT_NORTH = 85.0511
 const val WORLD_VIEW_LAT_SOUTH = -85.0511
@@ -41,6 +43,7 @@ const val MIN_MAP_ZOOM = 2.0
 const val MAX_MAP_ZOOM = 19.0
 const val DEFAULT_WORLD_ZOOM = 2.5
 const val SINGLE_PHOTO_ZOOM = 15.0
+const val CUSTOM_PLACE_MAX_FIT_ZOOM = 18.0
 
 /** Center of the full-world view used when there is no saved camera. */
 val WORLD_VIEW_CENTER = GeoPoint(0.0, 0.0)
@@ -167,32 +170,39 @@ fun computeMediaBoundingBox(points: List<GeoPoint>): BoundingBox? {
 }
 
 /**
- * Fits the given bounding box on the map with standard edge padding and predictable zoom limits.
+ * Computes a geographic bounding box framing a center and radius with visual margin.
  */
-/**
- * Computes a geographic bounding box framing a custom place's center and radius with visual margin.
- */
-fun computeCustomPlaceBoundingBox(place: com.amresalehin.emregallery.data.CustomMapPlace): BoundingBox {
-    val radiusWithMargin = (place.radiusMeters * 1.35).coerceAtLeast(250.0)
+fun computeRadiusBoundingBox(latitude: Double, longitude: Double, radiusMeters: Double): BoundingBox {
+    val radiusWithMargin = (radiusMeters * 1.35).coerceAtLeast(250.0)
     val latDelta = radiusWithMargin / 111_320.0
-    val cosLat = kotlin.math.cos(Math.toRadians(place.latitude)).coerceAtLeast(0.1)
+    val cosLat = kotlin.math.cos(Math.toRadians(latitude)).coerceAtLeast(0.1)
     val lonDelta = radiusWithMargin / (111_320.0 * cosLat)
     return BoundingBox(
-        (place.latitude + latDelta).coerceAtMost(WORLD_VIEW_LAT_NORTH),
-        (place.longitude + lonDelta).coerceAtMost(WORLD_VIEW_LON_EAST),
-        (place.latitude - latDelta).coerceAtLeast(WORLD_VIEW_LAT_SOUTH),
-        (place.longitude - lonDelta).coerceAtLeast(WORLD_VIEW_LON_WEST)
+        (latitude + latDelta).coerceAtMost(WORLD_VIEW_LAT_NORTH),
+        (longitude + lonDelta).coerceAtMost(WORLD_VIEW_LON_EAST),
+        (latitude - latDelta).coerceAtLeast(WORLD_VIEW_LAT_SOUTH),
+        (longitude - lonDelta).coerceAtLeast(WORLD_VIEW_LON_WEST)
     )
 }
 
+/**
+ * Computes a geographic bounding box framing a custom place's center and radius with visual margin.
+ */
+fun computeCustomPlaceBoundingBox(place: CustomMapPlace): BoundingBox =
+    computeRadiusBoundingBox(place.latitude, place.longitude, place.radiusMeters)
+
+/**
+ * Fits the given bounding box on the map with standard edge padding and predictable zoom limits.
+ */
 fun fitBounds(
     map: MapView,
     bounds: BoundingBox,
     animated: Boolean = true,
-    paddingDp: Int = 48
+    paddingDp: Int = 48,
+    maxZoom: Double = SINGLE_PHOTO_ZOOM
 ) {
     if (map.width <= 0 || map.height <= 0) {
-        map.post { fitBounds(map, bounds, animated, paddingDp) }
+        map.post { fitBounds(map, bounds, animated, paddingDp, maxZoom) }
         return
     }
     val density = map.context.resources.displayMetrics.density
@@ -204,11 +214,13 @@ fun fitBounds(
     runCatching {
         map.minZoomLevel = MIN_MAP_ZOOM
         map.maxZoomLevel = MAX_MAP_ZOOM
-        map.zoomToBoundingBox(bounds, animated, paddingPx)
-        val clampedZoom = map.zoomLevelDouble.coerceIn(MIN_MAP_ZOOM, SINGLE_PHOTO_ZOOM)
-        if (map.zoomLevelDouble != clampedZoom) {
-            map.controller.setZoom(clampedZoom)
-        }
+        map.zoomToBoundingBox(
+            bounds,
+            animated,
+            paddingPx,
+            maxZoom.coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM),
+            null
+        )
         map.invalidate()
     }
 }
@@ -248,6 +260,8 @@ fun PhotoMapScreen(
     viewModel: PhotoMapViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -266,25 +280,47 @@ fun PhotoMapScreen(
     }
 
     var mapRef by remember { mutableStateOf<MapView?>(null) }
-    var showCreatePlaceDialog by remember { mutableStateOf(false) }
-    var editingPlace by remember { mutableStateOf<com.amresalehin.emregallery.data.CustomMapPlace?>(null) }
-    var pendingPlaceCenter by remember { mutableStateOf<GeoPoint?>(null) }
-    var activePlacePolygon by remember { mutableStateOf<org.osmdroid.views.overlay.Polygon?>(null) }
+    var placeEditor by remember { mutableStateOf<CustomPlaceEditorState?>(null) }
+    var editorAreaLabel by remember { mutableStateOf<String?>(null) }
+    var activePlacePolygon by remember { mutableStateOf<Polygon?>(null) }
+    // Prevents programmatic map animations from overwriting the editor's pin coordinates
+    // while keeping manual pan/drag immediately responsive.
+    val suppressCameraSyncUntilMs = remember { longArrayOf(0L) }
 
-    // Draw a subtle radius circle overlay when navigating to a custom place (visual only; never filters photos).
-    LaunchedEffect(mapRef, uiState.focusedCustomPlace) {
+    fun suppressCameraSyncFor(durationMs: Long = 600L) {
+        suppressCameraSyncUntilMs[0] = SystemClock.uptimeMillis() + durationMs
+    }
+
+    // Draw the live radius circle overlay either for the active custom place editor
+    // or for the currently focused saved custom place (visual only; never filters photos).
+    val overlayLat = placeEditor?.latitude ?: uiState.focusedCustomPlace?.latitude
+    val overlayLon = placeEditor?.longitude ?: uiState.focusedCustomPlace?.longitude
+    val overlayRadius = placeEditor?.radiusMeters ?: uiState.focusedCustomPlace?.radiusMeters
+    val overlayTitle = placeEditor?.name?.ifBlank { "New place" } ?: uiState.focusedCustomPlace?.name
+    val isEditorOverlay = placeEditor != null
+
+    LaunchedEffect(mapRef, overlayLat, overlayLon, overlayRadius, isEditorOverlay) {
         val map = mapRef ?: return@LaunchedEffect
         activePlacePolygon?.let { map.overlays.remove(it) }
         activePlacePolygon = null
-        val place = uiState.focusedCustomPlace
-        if (place != null) {
-            val center = GeoPoint(place.latitude, place.longitude)
-            val polygon = org.osmdroid.views.overlay.Polygon(map).apply {
-                points = org.osmdroid.views.overlay.Polygon.pointsAsCircle(center, place.radiusMeters)
-                fillPaint.color = android.graphics.Color.argb(38, 33, 150, 243)
-                outlinePaint.color = android.graphics.Color.argb(200, 33, 150, 243)
-                outlinePaint.strokeWidth = 3.5f
-                title = place.name
+        if (overlayLat != null && overlayLon != null && overlayRadius != null) {
+            val center = GeoPoint(overlayLat, overlayLon)
+            val polygon = Polygon(map).apply {
+                points = Polygon.pointsAsCircle(center, overlayRadius)
+                fillPaint.color = if (isEditorOverlay) {
+                    android.graphics.Color.argb(46, 33, 150, 243)
+                } else {
+                    android.graphics.Color.argb(38, 33, 150, 243)
+                }
+                outlinePaint.color = if (isEditorOverlay) {
+                    android.graphics.Color.argb(235, 33, 150, 243)
+                } else {
+                    android.graphics.Color.argb(200, 33, 150, 243)
+                }
+                outlinePaint.strokeWidth = if (isEditorOverlay) 4.5f else 3.5f
+                title = overlayTitle
+                // Never consume taps so the user can tap inside the circle to reposition the pin.
+                setOnClickListener { _, _, _ -> false }
             }
             map.overlays.add(polygon)
             activePlacePolygon = polygon
@@ -293,10 +329,36 @@ fun PhotoMapScreen(
             map.invalidate()
         }
     }
+
+    // Resolve a friendly geographic area name for the live editor pin (debounced while panning).
+    LaunchedEffect(placeEditor?.latitude, placeEditor?.longitude) {
+        val editor = placeEditor
+        if (editor == null) {
+            editorAreaLabel = null
+            return@LaunchedEffect
+        }
+        delay(150L)
+        editorAreaLabel = viewModel.getAreaDisplayName(editor.center)
+    }
+
+    val editorMatchingItemCount = remember(
+        uiState.locatedMedia,
+        placeEditor?.latitude,
+        placeEditor?.longitude,
+        placeEditor?.radiusMeters
+    ) {
+        val editor = placeEditor ?: return@remember 0
+        countMediaInRadius(
+            locatedMedia = uiState.locatedMedia,
+            latitude = editor.latitude,
+            longitude = editor.longitude,
+            radiusMeters = editor.radiusMeters
+        )
+    }
+
     var lastFocusedUri by remember { mutableStateOf<String?>(null) }
 
-// Map GPS indexing continues in the background via PhotoMapBackgroundIndexer.
-
+    // Map GPS indexing continues in the background via PhotoMapBackgroundIndexer.
     LaunchedEffect(viewModel, media) {
         viewModel.loadAndScanMedia(media)
     }
@@ -357,30 +419,96 @@ fun PhotoMapScreen(
 
     var selectedTab by rememberSaveable { mutableStateOf(PhotoMapTab.EXPLORE) }
     var isDrawerExpanded by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = selectedTab == PhotoMapTab.PLACES || isDrawerExpanded) {
-        if (isDrawerExpanded) {
-            isDrawerExpanded = false
-        } else {
-            selectedTab = PhotoMapTab.EXPLORE
+
+    BackHandler(enabled = placeEditor != null || selectedTab == PhotoMapTab.PLACES || isDrawerExpanded) {
+        when {
+            placeEditor != null -> placeEditor = null
+            isDrawerExpanded -> isDrawerExpanded = false
+            else -> selectedTab = PhotoMapTab.EXPLORE
         }
     }
 
-    val openAddPlaceDialog: () -> Unit = {
-        val center = mapRef?.mapCenter
-        pendingPlaceCenter = if (center != null) {
-            GeoPoint(center.latitude, center.longitude)
-        } else {
-            uiState.locatedMedia.firstOrNull()?.second ?: GeoPoint(22.5726, 88.3639)
+    val startCreatingPlace: (GeoPoint?) -> Unit = { explicitPoint ->
+        isDrawerExpanded = false
+        val map = mapRef
+        val center = explicitPoint ?: map?.mapCenter?.takeIf {
+            it.latitude.isFinite() && it.longitude.isFinite()
+        }?.let { GeoPoint(it.latitude, it.longitude) }
+            ?: uiState.locatedMedia.firstOrNull()?.second
+            ?: GeoPoint(22.5726, 88.3639)
+
+        val defaultRadius = 500.0
+        placeEditor = CustomPlaceEditorState(
+            editingPlaceId = null,
+            name = "",
+            latitude = center.latitude,
+            longitude = center.longitude,
+            radiusMeters = defaultRadius
+        )
+        if (map != null) {
+            suppressCameraSyncFor(650L)
+            if (explicitPoint != null || map.zoomLevelDouble < 11.0) {
+                fitBounds(
+                    map = map,
+                    bounds = computeRadiusBoundingBox(center.latitude, center.longitude, defaultRadius),
+                    animated = true,
+                    maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
+                )
+            }
         }
-        editingPlace = null
-        showCreatePlaceDialog = true
     }
 
+    val startEditingPlace: (CustomMapPlace) -> Unit = { place ->
+        isDrawerExpanded = false
+        placeEditor = CustomPlaceEditorState(
+            editingPlaceId = place.id,
+            name = place.name,
+            latitude = place.latitude,
+            longitude = place.longitude,
+            radiusMeters = place.radiusMeters
+        )
+        mapRef?.let { map ->
+            suppressCameraSyncFor(650L)
+            fitBounds(
+                map = map,
+                bounds = computeCustomPlaceBoundingBox(place),
+                animated = true,
+                maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
+            )
+        }
+    }
+
+    val deleteCustomPlaceWithUndo: (CustomMapPlace) -> Unit = { place ->
+        viewModel.deleteCustomPlace(place.id)
+        if (placeEditor?.editingPlaceId == place.id) {
+            placeEditor = null
+        }
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = "Deleted \"${place.name}\"",
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.restoreCustomPlace(place)
+                mapRef?.let { map ->
+                    fitBounds(
+                        map = map,
+                        bounds = computeCustomPlaceBoundingBox(place),
+                        animated = true,
+                        maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
+                    )
+                }
+            }
+        }
+    }
 
     val density = LocalDensity.current
     var collapsedDrawerHeightPx by remember { mutableIntStateOf(0) }
+    val effectiveExpanded = isDrawerExpanded && placeEditor == null
     val expansionFraction by animateFloatAsState(
-        targetValue = if (isDrawerExpanded) 1f else 0f,
+        targetValue = if (effectiveExpanded) 1f else 0f,
         animationSpec = spring(dampingRatio = 1f, stiffness = 420f),
         label = "photo_map_drawer_expansion"
     )
@@ -428,7 +556,27 @@ fun PhotoMapScreen(
                             isDrawerExpanded = false
                         }
                     },
-                    onAddPlace = openAddPlaceDialog
+                    onAddPlace = { startCreatingPlace(null) },
+                    isEditingCustomPlace = placeEditor != null,
+                    editingPlaceTitle = if (placeEditor?.isEditing == true) "Edit place" else "New place",
+                    onCancelEditPlace = { placeEditor = null },
+                    onFitEditingPlace = {
+                        val editor = placeEditor
+                        val map = mapRef
+                        if (editor != null && map != null) {
+                            suppressCameraSyncFor(650L)
+                            fitBounds(
+                                map = map,
+                                bounds = computeRadiusBoundingBox(
+                                    editor.latitude,
+                                    editor.longitude,
+                                    editor.radiusMeters
+                                ),
+                                animated = true,
+                                maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
+                            )
+                        }
+                    }
                 )
 
                 // Keep PhotoMapViewContainer mounted at its split-view size so the MapView
@@ -443,6 +591,55 @@ fun PhotoMapScreen(
                             scanTotal = uiState.scanTotal,
                             onMapReady = { map -> mapRef = map },
                             onBoundsChanged = { bounds -> viewModel.updateVisibleMapBounds(bounds) },
+                            isPickingPlaceLocation = placeEditor != null,
+                            onMapUserTouch = {
+                                suppressCameraSyncUntilMs[0] = 0L
+                            },
+                            onMapCenterChanged = { center ->
+                                val current = placeEditor
+                                if (current != null &&
+                                    SystemClock.uptimeMillis() >= suppressCameraSyncUntilMs[0]
+                                ) {
+                                    placeEditor = current.copy(
+                                        latitude = center.latitude,
+                                        longitude = center.longitude
+                                    )
+                                }
+                            },
+                            onMapSingleTap = { tappedPoint ->
+                                val current = placeEditor
+                                if (current != null) {
+                                    placeEditor = current.copy(
+                                        latitude = tappedPoint.latitude,
+                                        longitude = tappedPoint.longitude
+                                    )
+                                    suppressCameraSyncFor(550L)
+                                    mapRef?.controller?.animateTo(tappedPoint)
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                            onMapLongPress = { pressedPoint ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val current = placeEditor
+                                if (current != null) {
+                                    placeEditor = current.copy(
+                                        latitude = pressedPoint.latitude,
+                                        longitude = pressedPoint.longitude
+                                    )
+                                    suppressCameraSyncFor(550L)
+                                    mapRef?.controller?.animateTo(pressedPoint)
+                                } else {
+                                    startCreatingPlace(pressedPoint)
+                                }
+                                true
+                            },
+                            onQuickAddPlace = if (placeEditor == null) {
+                                { startCreatingPlace(null) }
+                            } else {
+                                null
+                            },
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
 
@@ -455,7 +652,6 @@ fun PhotoMapScreen(
                                 }
                         )
                     }
-
                 }
             }
 
@@ -470,164 +666,170 @@ fun PhotoMapScreen(
                 .fillMaxWidth()
                 .height(drawerHeight)
 
-            if (selectedTab == PhotoMapTab.EXPLORE) {
-                PhotoMapDetailsCard(
-                    viewportCount = uiState.viewportMedia.size,
-                    locatedTotal = uiState.filteredLocatedMedia.size,
-                    totalLocatedBeforeFilter = uiState.locatedMedia.size,
-                    loading = uiState.loading,
-                    scanProgress = uiState.scanProgress,
-                    scanTotal = uiState.scanTotal,
-                    dayGroups = uiState.dayGroups,
-                    mediaTypeFilter = uiState.mediaTypeFilter,
-                    selectedYear = uiState.selectedYear,
-                    availableYears = uiState.availableYears,
-                    onSelectMediaType = { viewModel.setMediaTypeFilter(it) },
-                    onSelectYear = { viewModel.setYearFilter(it) },
-                    onClearFilters = { viewModel.clearFilters() },
-                    onPhotoClick = { photo, _ -> onOpen(photo) },
-                    isExpanded = isDrawerExpanded,
-                    onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
-                    onSetExpanded = { isDrawerExpanded = it },
-                    cornerRadius = cornerRadius,
-                    outerPadding = drawerPadding,
-                    modifier = drawerModifier
-                )
-            } else {
-                PhotoMapPlacesTabContent(
-                    customPlaceItems = uiState.customPlaceItems,
-                    geocodedPlaces = uiState.geocodedPlaces,
-                    isResolvingPlaces = uiState.isResolvingPlaces,
-                    focusedCustomPlaceId = uiState.focusedCustomPlaceId,
-                    onAddPlace = openAddPlaceDialog,
-                    onSelectPlace = { place ->
-                        isDrawerExpanded = false
-                        val custom = place.customPlace
-                        if (place.isCustom && custom != null) {
-                            viewModel.focusCustomPlace(custom.id)
-                            mapRef?.let { map ->
-                                fitBounds(map, computeCustomPlaceBoundingBox(custom), animated = true)
-                            }
-                        } else {
-                            viewModel.focusCustomPlace(null)
-                            mapRef?.let { map ->
-                                val points = place.mediaItems.map { it.second }
-                                if (points.isNotEmpty()) {
-                                    fitPointsToMap(map, points, animated = true)
-                                } else {
-                                    focusSinglePhoto(map, GeoPoint(place.latitude, place.longitude), animated = true)
-                                }
-                            }
-                        }
-                    },
-                    onEditPlace = { place ->
-                        editingPlace = place
-                        pendingPlaceCenter = GeoPoint(place.latitude, place.longitude)
-                        showCreatePlaceDialog = true
-                    },
-                    onDeletePlace = { place ->
-                        viewModel.deleteCustomPlace(place.id)
-                    },
-                    isExpanded = isDrawerExpanded,
-                    onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
-                    onSetExpanded = { isDrawerExpanded = it },
-                    cornerRadius = cornerRadius,
-                    outerPadding = drawerPadding,
-                    modifier = drawerModifier
-                )
-            }
-        }
-
-        if (showCreatePlaceDialog) {
-            val targetCenter = pendingPlaceCenter ?: GeoPoint(22.5726, 88.3639)
-            var placeName by remember(editingPlace, targetCenter) { mutableStateOf(editingPlace?.name.orEmpty()) }
-            var radiusMeters by remember(editingPlace) { mutableFloatStateOf((editingPlace?.radiusMeters ?: 500.0).toFloat()) }
-            val radiusLabel = if (radiusMeters >= 1000f) {
-                String.format(java.util.Locale.US, "%.1f km", radiusMeters / 1000f)
-            } else {
-                "${radiusMeters.toInt()} m"
-            }
-
-            AlertDialog(
-                onDismissRequest = { showCreatePlaceDialog = false },
-                title = { Text(if (editingPlace == null) "Set custom place" else "Edit custom place") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(
-                            value = placeName,
-                            onValueChange = { placeName = it },
-                            label = { Text("Place name (e.g. Home, Office)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Text(
-                            text = "Center: ${String.format(java.util.Locale.US, "%.4f, %.4f", targetCenter.latitude, targetCenter.longitude)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Radius", style = MaterialTheme.typography.labelMedium)
-                                Text(radiusLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            }
-                            Slider(
-                                value = radiusMeters,
-                                onValueChange = { radiusMeters = it },
-                                valueRange = 100f..10000f
-                            )
-                        }
+            val activeEditor = placeEditor
+            when {
+                activeEditor != null -> {
+                    val editingExistingPlace = activeEditor.editingPlaceId?.let { id ->
+                        uiState.customPlaces.firstOrNull { it.id == id }
                     }
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = placeName.isNotBlank(),
-                        onClick = {
-                            val existing = editingPlace
-                            if (existing != null) {
-                                viewModel.updateCustomPlace(
-                                    existing.copy(
-                                        name = placeName.trim(),
-                                        radiusMeters = radiusMeters.toDouble()
-                                    )
+                    CustomPlaceEditorCard(
+                        editorState = activeEditor,
+                        areaLabel = editorAreaLabel,
+                        matchingItemCount = editorMatchingItemCount,
+                        onNameChange = { newName ->
+                            placeEditor = placeEditor?.copy(name = newName)
+                        },
+                        onRadiusChange = { newRadius ->
+                            placeEditor = placeEditor?.copy(radiusMeters = newRadius)
+                        },
+                        onSelectRadiusPreset = { presetRadius ->
+                            val updated = placeEditor?.copy(radiusMeters = presetRadius) ?: return@CustomPlaceEditorCard
+                            placeEditor = updated
+                            mapRef?.let { map ->
+                                suppressCameraSyncFor(550L)
+                                fitBounds(
+                                    map = map,
+                                    bounds = computeRadiusBoundingBox(
+                                        updated.latitude,
+                                        updated.longitude,
+                                        updated.radiusMeters
+                                    ),
+                                    animated = true,
+                                    maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
                                 )
+                            }
+                        },
+                        onSave = {
+                            val current = placeEditor ?: return@CustomPlaceEditorCard
+                            val cleanName = current.name.trim()
+                            if (cleanName.isEmpty()) return@CustomPlaceEditorCard
+                            val existingId = current.editingPlaceId
+                            if (existingId != null) {
+                                val updatedPlace = CustomMapPlace(
+                                    id = existingId,
+                                    name = cleanName,
+                                    latitude = current.latitude,
+                                    longitude = current.longitude,
+                                    radiusMeters = current.radiusMeters
+                                )
+                                viewModel.updateCustomPlace(updatedPlace)
+                                mapRef?.let { map ->
+                                    fitBounds(
+                                        map = map,
+                                        bounds = computeCustomPlaceBoundingBox(updatedPlace),
+                                        animated = true,
+                                        maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
+                                    )
+                                }
+                                placeEditor = null
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        message = "Updated \"${updatedPlace.name}\"",
+                                        duration = SnackbarDuration.Short
+                                    )
+                                }
                             } else {
                                 val created = viewModel.addCustomPlace(
-                                    name = placeName.trim(),
-                                    latitude = targetCenter.latitude,
-                                    longitude = targetCenter.longitude,
-                                    radiusMeters = radiusMeters.toDouble()
+                                    name = cleanName,
+                                    latitude = current.latitude,
+                                    longitude = current.longitude,
+                                    radiusMeters = current.radiusMeters
                                 )
                                 mapRef?.let { map ->
-                                    fitBounds(map, computeCustomPlaceBoundingBox(created), animated = true)
+                                    fitBounds(
+                                        map = map,
+                                        bounds = computeCustomPlaceBoundingBox(created),
+                                        animated = true,
+                                        maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
+                                    )
+                                }
+                                placeEditor = null
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        message = "Saved \"${created.name}\"",
+                                        duration = SnackbarDuration.Short
+                                    )
                                 }
                             }
-                            showCreatePlaceDialog = false
-                        }
-                    ) {
-                        Text("Save")
-                    }
-                },
-                dismissButton = {
-                    Row {
-                        editingPlace?.let { existing ->
-                            TextButton(
-                                onClick = {
-                                    viewModel.deleteCustomPlace(existing.id)
-                                    showCreatePlaceDialog = false
-                                }
-                            ) {
-                                Text("Delete", color = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                        TextButton(onClick = { showCreatePlaceDialog = false }) {
-                            Text("Cancel")
-                        }
-                    }
+                        },
+                        onCancel = { placeEditor = null },
+                        onDelete = editingExistingPlace?.let { existing ->
+                            { deleteCustomPlaceWithUndo(existing) }
+                        },
+                        cornerRadius = cornerRadius,
+                        outerPadding = drawerPadding,
+                        modifier = drawerModifier
+                    )
                 }
-            )
+
+                selectedTab == PhotoMapTab.EXPLORE -> {
+                    PhotoMapDetailsCard(
+                        viewportCount = uiState.viewportMedia.size,
+                        locatedTotal = uiState.filteredLocatedMedia.size,
+                        totalLocatedBeforeFilter = uiState.locatedMedia.size,
+                        loading = uiState.loading,
+                        scanProgress = uiState.scanProgress,
+                        scanTotal = uiState.scanTotal,
+                        dayGroups = uiState.dayGroups,
+                        mediaTypeFilter = uiState.mediaTypeFilter,
+                        selectedYear = uiState.selectedYear,
+                        availableYears = uiState.availableYears,
+                        onSelectMediaType = { viewModel.setMediaTypeFilter(it) },
+                        onSelectYear = { viewModel.setYearFilter(it) },
+                        onClearFilters = { viewModel.clearFilters() },
+                        onPhotoClick = { photo, _ -> onOpen(photo) },
+                        isExpanded = isDrawerExpanded,
+                        onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
+                        onSetExpanded = { isDrawerExpanded = it },
+                        cornerRadius = cornerRadius,
+                        outerPadding = drawerPadding,
+                        modifier = drawerModifier
+                    )
+                }
+
+                else -> {
+                    PhotoMapPlacesTabContent(
+                        customPlaceItems = uiState.customPlaceItems,
+                        geocodedPlaces = uiState.geocodedPlaces,
+                        isResolvingPlaces = uiState.isResolvingPlaces,
+                        focusedCustomPlaceId = uiState.focusedCustomPlaceId,
+                        onAddPlace = { startCreatingPlace(null) },
+                        onSelectPlace = { place ->
+                            isDrawerExpanded = false
+                            val custom = place.customPlace
+                            if (place.isCustom && custom != null) {
+                                viewModel.focusCustomPlace(custom.id)
+                                mapRef?.let { map ->
+                                    fitBounds(
+                                        map = map,
+                                        bounds = computeCustomPlaceBoundingBox(custom),
+                                        animated = true,
+                                        maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
+                                    )
+                                }
+                            } else {
+                                viewModel.focusCustomPlace(null)
+                                mapRef?.let { map ->
+                                    val points = place.mediaItems.map { it.second }
+                                    if (points.isNotEmpty()) {
+                                        fitPointsToMap(map, points, animated = true)
+                                    } else {
+                                        focusSinglePhoto(map, GeoPoint(place.latitude, place.longitude), animated = true)
+                                    }
+                                }
+                            }
+                        },
+                        onEditPlace = startEditingPlace,
+                        onDeletePlace = deleteCustomPlaceWithUndo,
+                        isExpanded = isDrawerExpanded,
+                        onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
+                        onSetExpanded = { isDrawerExpanded = it },
+                        cornerRadius = cornerRadius,
+                        outerPadding = drawerPadding,
+                        modifier = drawerModifier
+                    )
+                }
+            }
         }
 
         GalleryFloatingSnackbarHost(

@@ -7,7 +7,10 @@ internal object PythonRuntimeBridge {
 
     fun isStarted(): Boolean = false
 
-    fun callGalleryDlRunner(attrName: String, vararg args: Any?): String {
+    fun callModule(moduleName: String, attrName: String, vararg args: Any?): String {
         throw IllegalStateException("Chaquopy Python runtime is not packaged in this build.")
     }
+
+    fun callGalleryDlRunner(attrName: String, vararg args: Any?): String =
+        callModule("gallery_dl_runner", attrName, *args)
 }

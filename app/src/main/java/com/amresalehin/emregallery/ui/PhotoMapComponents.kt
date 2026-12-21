@@ -1,7 +1,17 @@
 package com.amresalehin.emregallery.ui
 
 import android.content.Context
+import android.view.MotionEvent
 import android.view.View
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -65,7 +75,9 @@ import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.events.MapListener
+import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -103,6 +115,10 @@ fun PhotoMapTopBar(
     selectedTab: PhotoMapTab = PhotoMapTab.EXPLORE,
     onSelectTab: (PhotoMapTab) -> Unit = {},
     onAddPlace: () -> Unit = {},
+    isEditingCustomPlace: Boolean = false,
+    editingPlaceTitle: String = "New place",
+    onCancelEditPlace: () -> Unit = {},
+    onFitEditingPlace: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -111,57 +127,77 @@ fun PhotoMapTopBar(
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Surface(
-            onClick = onBack,
+            onClick = if (isEditingCustomPlace) onCancelEditPlace else onBack,
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .size(42.dp)
+                .testTag(if (isEditingCustomPlace) "custom_place_editor_close_button" else "photo_map_back_button")
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface)
+                Icon(
+                    imageVector = if (isEditingCustomPlace) Icons.Outlined.Close else Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = if (isEditingCustomPlace) "Cancel place editor" else "Back",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
 
-        // Centered Tab Switcher Pill (Explore / Places)
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-            modifier = Modifier
-                .align(Alignment.Center)
-                .height(40.dp)
-                .testTag("photo_map_tab_switcher")
-        ) {
-            Row(
-                modifier = Modifier.padding(3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+        if (isEditingCustomPlace) {
+            Text(
+                text = editingPlaceTitle,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 96.dp)
+                    .testTag("custom_place_editor_title")
+            )
+        } else {
+            // Centered Tab Switcher Pill (Explore / Places)
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .height(40.dp)
+                    .testTag("photo_map_tab_switcher")
             ) {
-                listOf(
-                    PhotoMapTab.EXPLORE to "Explore",
-                    PhotoMapTab.PLACES to "Places"
-                ).forEach { (tab, label) ->
-                    val isSelected = selectedTab == tab
-                    Surface(
-                        onClick = { onSelectTab(tab) },
-                        shape = CircleShape,
-                        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .testTag("photo_map_tab_${label.lowercase(Locale.ROOT)}")
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 14.dp)
+                Row(
+                    modifier = Modifier.padding(3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    listOf(
+                        PhotoMapTab.EXPLORE to "Explore",
+                        PhotoMapTab.PLACES to "Places"
+                    ).forEach { (tab, label) ->
+                        val isSelected = selectedTab == tab
+                        Surface(
+                            onClick = { onSelectTab(tab) },
+                            shape = CircleShape,
+                            color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .testTag("photo_map_tab_${label.lowercase(Locale.ROOT)}")
                         ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -173,7 +209,7 @@ fun PhotoMapTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (selectedTab == PhotoMapTab.EXPLORE) {
+            if (isEditingCustomPlace || selectedTab == PhotoMapTab.EXPLORE) {
                 Box {
                     Surface(
                         onClick = onOpenLayerMenu,
@@ -207,13 +243,18 @@ fun PhotoMapTopBar(
                 }
 
                 Surface(
-                    onClick = onFitAllPhotos,
+                    onClick = if (isEditingCustomPlace) onFitEditingPlace else onFitAllPhotos,
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier.size(38.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.FilterCenterFocus, contentDescription = "Fit all media", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
+                        Icon(
+                            imageVector = Icons.Default.FilterCenterFocus,
+                            contentDescription = if (isEditingCustomPlace) "Fit place radius on map" else "Fit all media",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             } else {
@@ -251,13 +292,32 @@ fun PhotoMapViewContainer(
     scanTotal: Int,
     onMapReady: (MapView) -> Unit,
     onBoundsChanged: (BoundingBox?) -> Unit,
+    isPickingPlaceLocation: Boolean = false,
+    onMapCenterChanged: (GeoPoint) -> Unit = {},
+    onMapUserTouch: () -> Unit = {},
+    onMapSingleTap: (GeoPoint) -> Boolean = { false },
+    onMapLongPress: (GeoPoint) -> Boolean = { false },
+    onQuickAddPlace: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val latestOnMapReady = rememberUpdatedState(onMapReady)
     val latestOnBoundsChanged = rememberUpdatedState(onBoundsChanged)
+    val latestOnMapCenterChanged = rememberUpdatedState(onMapCenterChanged)
+    val latestOnMapUserTouch = rememberUpdatedState(onMapUserTouch)
+    val latestOnMapSingleTap = rememberUpdatedState(onMapSingleTap)
+    val latestOnMapLongPress = rememberUpdatedState(onMapLongPress)
     val heatmapPoints = remember(locatedMedia) { locatedMedia.map { it.second } }
     val heatmapOverlay = remember { PhotoHeatmapOverlay() }
+    val mapEventsOverlay = remember {
+        MapEventsOverlay(object : MapEventsReceiver {
+            override fun singleTapConfirmedHelper(p: GeoPoint): Boolean =
+                latestOnMapSingleTap.value(p)
+
+            override fun longPressHelper(p: GeoPoint): Boolean =
+                latestOnMapLongPress.value(p)
+        })
+    }
     val mapInstance = remember { mutableStateOf<MapView?>(null) }
 
     Card(
@@ -319,9 +379,21 @@ fun PhotoMapViewContainer(
                             }
                         }
 
+                        setOnTouchListener { _, event ->
+                            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                                latestOnMapUserTouch.value()
+                            }
+                            false
+                        }
+                        overlays.add(mapEventsOverlay)
+
                         addMapListener(object : MapListener {
                             override fun onScroll(event: ScrollEvent?): Boolean {
                                 latestOnBoundsChanged.value(calculateMapBounds(this@apply, ctx))
+                                val center = this@apply.mapCenter
+                                if (center.latitude.isFinite() && center.longitude.isFinite()) {
+                                    latestOnMapCenterChanged.value(GeoPoint(center.latitude, center.longitude))
+                                }
                                 if (cameraInitialized) scheduleCameraPersistence()
                                 return true
                             }
@@ -408,20 +480,91 @@ fun PhotoMapViewContainer(
                 Text("© OpenStreetMap", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
             }
 
-            if (loading && scanTotal > 0) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
-                    shadowElevation = 2.dp
+            if (isPickingPlaceLocation) {
+                // Non-touch-blocking center crosshair + pin so the user sees the exact place center
+                // while dragging or tapping the map.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .testTag("custom_place_center_pin"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .padding(2.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.LocationOn,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .offset(y = (-17).dp)
+                            .size(34.dp)
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.88f),
+                    shadowElevation = 3.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .testTag("custom_place_map_hint")
+                ) {
+                    Text(
+                        text = "Drag map or tap to place",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            } else {
+                if (onQuickAddPlace != null) {
+                    Surface(
+                        onClick = onQuickAddPlace,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 12.dp, bottom = 10.dp)
+                            .size(40.dp)
+                            .testTag("map_quick_add_place_button")
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
-                        Text("Indexing coordinates ($scanProgress/$scanTotal)", style = MaterialTheme.typography.labelSmall)
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.AddLocationAlt,
+                                contentDescription = "Add custom place on map",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (loading && scanTotal > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                        modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                        shadowElevation = 2.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+                            Text("Indexing coordinates ($scanProgress/$scanTotal)", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
@@ -1182,6 +1325,304 @@ private fun MapPlaceCoverCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+    }
+}
+
+
+/**
+ * Inline, map-integrated custom place editor displayed below the live interactive MapView
+ * so users can pan, zoom, tap, and see the radius circle update in real time.
+ */
+@Composable
+fun CustomPlaceEditorCard(
+    editorState: CustomPlaceEditorState,
+    areaLabel: String?,
+    matchingItemCount: Int,
+    onNameChange: (String) -> Unit,
+    onRadiusChange: (Double) -> Unit,
+    onSelectRadiusPreset: (Double) -> Unit,
+    onSave: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: (() -> Unit)?,
+    cornerRadius: Dp = 20.dp,
+    outerPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
+    modifier: Modifier = Modifier
+) {
+    val safeCornerRadius = cornerRadius.coerceAtLeast(0.dp)
+    val radiusLabel = formatPlaceRadius(editorState.radiusMeters)
+    val sliderFraction = radiusMetersToSliderFraction(editorState.radiusMeters)
+    val coordsText = String.format(Locale.US, "%.4f, %.4f", editorState.latitude, editorState.longitude)
+    val itemCountLabel = when (matchingItemCount) {
+        0 -> "No items"
+        1 -> "1 item"
+        else -> "%,d items".format(Locale.getDefault(), matchingItemCount)
+    }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(outerPadding)
+            .imePadding()
+            .testTag("custom_place_editor_card"),
+        shape = RoundedCornerShape(safeCornerRadius),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = if (safeCornerRadius > 0.5.dp) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        } else {
+            null
+        },
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Live location & matching item count summary
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.LocationOn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = areaLabel?.takeIf { it.isNotBlank() } ?: coordsText,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!areaLabel.isNullOrBlank()) {
+                        Text(
+                            text = coordsText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("custom_place_editor_match_count")
+                ) {
+                    Text(
+                        text = itemCountLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            // Place name input
+            OutlinedTextField(
+                value = editorState.name,
+                onValueChange = onNameChange,
+                label = { Text("Place name") },
+                placeholder = { Text("e.g. Home, Office, Campus") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                trailingIcon = if (editorState.name.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { onNameChange("") }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Clear place name",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                } else null,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = { if (editorState.name.isNotBlank()) onSave() }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("custom_place_name_field")
+            )
+
+            // Accessible radius controls: step buttons, logarithmic slider, and quick presets
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Radius",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = radiusLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("custom_place_radius_value")
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                onSelectRadiusPreset(
+                                    stepCustomPlaceRadius(editorState.radiusMeters, increase = false)
+                                )
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("custom_place_radius_decrease")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Remove,
+                                    contentDescription = "Decrease radius",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                onSelectRadiusPreset(
+                                    stepCustomPlaceRadius(editorState.radiusMeters, increase = true)
+                                )
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("custom_place_radius_increase")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = "Increase radius",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Slider(
+                    value = sliderFraction,
+                    onValueChange = { onRadiusChange(sliderFractionToRadiusMeters(it)) },
+                    valueRange = 0f..1f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription = "Place radius, $radiusLabel"
+                        }
+                        .testTag("custom_place_radius_slider")
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CUSTOM_PLACE_RADIUS_PRESETS_METERS.forEach { preset ->
+                        val isSelected = abs(editorState.radiusMeters - preset) < 1.0
+                        PhotoMapFilterChip(
+                            label = formatPlaceRadius(preset),
+                            selected = isSelected,
+                            onClick = { onSelectRadiusPreset(preset) }
+                        )
+                    }
+                }
+            }
+
+            // Action buttons
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (onDelete != null) {
+                    TextButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("custom_place_delete_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                    }
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier.testTag("custom_place_cancel_button")
+                    ) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        onClick = onSave,
+                        enabled = editorState.name.isNotBlank(),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        ),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                        modifier = Modifier.testTag("custom_place_save_button")
+                    ) {
+                        Text("Save", fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ui
 
 import com.amresalehin.emregallery.data.CustomMapPlace
+import com.amresalehin.emregallery.data.CustomPlaceStore
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PlaceLocationResolver
 import org.osmdroid.util.BoundingBox
@@ -9,6 +10,102 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.round
+
+val CUSTOM_PLACE_RADIUS_PRESETS_METERS: List<Double> = listOf(
+    100.0,
+    250.0,
+    500.0,
+    1_000.0,
+    2_000.0,
+    5_000.0
+)
+
+private val CUSTOM_PLACE_RADIUS_STEPS_METERS: List<Double> = listOf(
+    50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0, 750.0,
+    1_000.0, 1_500.0, 2_000.0, 3_000.0, 5_000.0, 7_500.0,
+    10_000.0, 15_000.0, 25_000.0, 50_000.0
+)
+
+/**
+ * Interactive editor state for creating or editing a custom place directly on the Photo Map.
+ */
+data class CustomPlaceEditorState(
+    val editingPlaceId: String? = null,
+    val name: String = "",
+    val latitude: Double,
+    val longitude: Double,
+    val radiusMeters: Double = 500.0
+) {
+    val isEditing: Boolean get() = editingPlaceId != null
+    val center: GeoPoint get() = GeoPoint(latitude, longitude)
+}
+
+fun formatPlaceRadius(radiusMeters: Double): String {
+    val clamped = radiusMeters.coerceIn(
+        CustomPlaceStore.MIN_RADIUS_METERS,
+        CustomPlaceStore.MAX_RADIUS_METERS
+    )
+    return if (clamped >= 1000.0) {
+        val km = clamped / 1000.0
+        val roundedTenth = round(km * 10.0) / 10.0
+        if (roundedTenth % 1.0 == 0.0) {
+            "${roundedTenth.toInt()} km"
+        } else {
+            String.format(Locale.US, "%.1f km", roundedTenth)
+        }
+    } else {
+        "${clamped.toInt()} m"
+    }
+}
+
+fun radiusMetersToSliderFraction(radiusMeters: Double): Float {
+    val minR = CustomPlaceStore.MIN_RADIUS_METERS
+    val maxR = CustomPlaceStore.MAX_RADIUS_METERS
+    val clamped = radiusMeters.coerceIn(minR, maxR)
+    val fraction = ln(clamped / minR) / ln(maxR / minR)
+    return fraction.toFloat().coerceIn(0f, 1f)
+}
+
+fun sliderFractionToRadiusMeters(fraction: Float): Double {
+    val minR = CustomPlaceStore.MIN_RADIUS_METERS
+    val maxR = CustomPlaceStore.MAX_RADIUS_METERS
+    val clampedFraction = fraction.coerceIn(0f, 1f).toDouble()
+    val raw = minR * exp(clampedFraction * ln(maxR / minR))
+    val step = when {
+        raw < 500.0 -> 10.0
+        raw < 2_000.0 -> 50.0
+        raw < 10_000.0 -> 100.0
+        else -> 500.0
+    }
+    val snapped = round(raw / step) * step
+    return snapped.coerceIn(minR, maxR)
+}
+
+fun stepCustomPlaceRadius(currentRadiusMeters: Double, increase: Boolean): Double {
+    val clamped = currentRadiusMeters.coerceIn(
+        CustomPlaceStore.MIN_RADIUS_METERS,
+        CustomPlaceStore.MAX_RADIUS_METERS
+    )
+    return if (increase) {
+        CUSTOM_PLACE_RADIUS_STEPS_METERS.firstOrNull { it > clamped + 0.5 }
+            ?: CustomPlaceStore.MAX_RADIUS_METERS
+    } else {
+        CUSTOM_PLACE_RADIUS_STEPS_METERS.lastOrNull { it < clamped - 0.5 }
+            ?: CustomPlaceStore.MIN_RADIUS_METERS
+    }
+}
+
+fun countMediaInRadius(
+    locatedMedia: List<Pair<MediaItem, GeoPoint>>,
+    latitude: Double,
+    longitude: Double,
+    radiusMeters: Double
+): Int = locatedMedia.count { (_, pt) ->
+    CustomMapPlace.haversineMeters(latitude, longitude, pt.latitude, pt.longitude) <= radiusMeters
+}
 
 /**
  * Unified place card model for the Map Places section, covering both
@@ -59,11 +156,7 @@ data class PhotoMapUiState(
                 .sortedByDescending { (item, _) ->
                     if (item.dateTakenMillis > 0L) item.dateTakenMillis else (item.dateAddedSeconds * 1000L)
                 }
-            val radiusLabel = if (place.radiusMeters >= 1000.0) {
-                String.format(Locale.US, "%.1f km", place.radiusMeters / 1000.0)
-            } else {
-                "${place.radiusMeters.toInt()} m"
-            }
+            val radiusLabel = formatPlaceRadius(place.radiusMeters)
             val areaName = PlaceLocationResolver.getCachedPlaceForPoint(place.latitude, place.longitude)
             val subtitle = if (!areaName.isNullOrBlank() && !areaName.equals(place.name, ignoreCase = true)) {
                 "$areaName · $radiusLabel"

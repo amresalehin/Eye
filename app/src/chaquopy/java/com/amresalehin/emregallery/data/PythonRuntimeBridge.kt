@@ -14,9 +14,12 @@ internal object PythonRuntimeBridge {
 
     fun isStarted(): Boolean = Python.isStarted()
 
-    fun callGalleryDlRunner(attrName: String, vararg args: Any?): String {
+    fun callModule(moduleName: String, attrName: String, vararg args: Any?): String {
         val py = Python.getInstance()
-        val runner = py.getModule("gallery_dl_runner")
-        return runner.callAttr(attrName, *args).toString()
+        val module = py.getModule(moduleName)
+        return module.callAttr(attrName, *args).toString()
     }
+
+    fun callGalleryDlRunner(attrName: String, vararg args: Any?): String =
+        callModule("gallery_dl_runner", attrName, *args)
 }

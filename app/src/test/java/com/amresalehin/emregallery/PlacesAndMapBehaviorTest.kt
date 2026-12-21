@@ -6,6 +6,12 @@ import com.amresalehin.emregallery.data.*
 import com.amresalehin.emregallery.ui.MapPlaceItem
 import com.amresalehin.emregallery.ui.PhotoMapUiState
 import com.amresalehin.emregallery.ui.computeCustomPlaceBoundingBox
+import com.amresalehin.emregallery.ui.computeRadiusBoundingBox
+import com.amresalehin.emregallery.ui.countMediaInRadius
+import com.amresalehin.emregallery.ui.formatPlaceRadius
+import com.amresalehin.emregallery.ui.radiusMetersToSliderFraction
+import com.amresalehin.emregallery.ui.sliderFractionToRadiusMeters
+import com.amresalehin.emregallery.ui.stepCustomPlaceRadius
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -246,5 +252,67 @@ class PlacesAndMapBehaviorTest {
             favourites = emptySet()
         )
         assertEquals(3, hasPlaceResults.items.size)
+    }
+
+    @Test
+    fun editingCustomPlaceRelocatesCoordinatesAndUndoRestoresOriginalId() {
+        val created = customPlaceStore.addPlace("Home", 22.5280, 88.3650, 500.0)
+
+        val relocated = created.copy(
+            name = "New Home",
+            latitude = 22.5726,
+            longitude = 88.3639,
+            radiusMeters = 1200.0
+        )
+        customPlaceStore.updatePlace(relocated)
+
+        val afterUpdate = customPlaceStore.getPlaces().single()
+        assertEquals(created.id, afterUpdate.id)
+        assertEquals("New Home", afterUpdate.name)
+        assertEquals(22.5726, afterUpdate.latitude, 1e-6)
+        assertEquals(88.3639, afterUpdate.longitude, 1e-6)
+        assertEquals(1200.0, afterUpdate.radiusMeters, 1e-3)
+
+        customPlaceStore.deletePlace(afterUpdate.id)
+        assertTrue(customPlaceStore.getPlaces().isEmpty())
+
+        customPlaceStore.restorePlace(afterUpdate)
+        val restored = customPlaceStore.getPlaces().single()
+        assertEquals(afterUpdate, restored)
+    }
+
+    @Test
+    fun radiusHelpersFormatStepScaleAndCountMediaAccurately() {
+        assertEquals("50 m", formatPlaceRadius(50.0))
+        assertEquals("500 m", formatPlaceRadius(500.0))
+        assertEquals("1 km", formatPlaceRadius(1_000.0))
+        assertEquals("1.5 km", formatPlaceRadius(1_500.0))
+        assertEquals("50 km", formatPlaceRadius(50_000.0))
+
+        // Logarithmic slider covers full CustomPlaceStore range [50 m, 50 km]
+        assertEquals(0f, radiusMetersToSliderFraction(CustomPlaceStore.MIN_RADIUS_METERS), 1e-4f)
+        assertEquals(1f, radiusMetersToSliderFraction(CustomPlaceStore.MAX_RADIUS_METERS), 1e-4f)
+        assertEquals(CustomPlaceStore.MIN_RADIUS_METERS, sliderFractionToRadiusMeters(0f), 1e-3)
+        assertEquals(CustomPlaceStore.MAX_RADIUS_METERS, sliderFractionToRadiusMeters(1f), 1e-3)
+        val midFraction = radiusMetersToSliderFraction(500.0)
+        assertTrue("Expected 500 m to sit in comfortable lower-middle range: $midFraction", midFraction in 0.25f..0.45f)
+
+        // Accessible step buttons traverse presets and clamp at bounds
+        assertEquals(50.0, stepCustomPlaceRadius(50.0, increase = false), 1e-3)
+        assertEquals(100.0, stepCustomPlaceRadius(50.0, increase = true), 1e-3)
+        assertEquals(750.0, stepCustomPlaceRadius(500.0, increase = true), 1e-3)
+        assertEquals(400.0, stepCustomPlaceRadius(500.0, increase = false), 1e-3)
+        assertEquals(50_000.0, stepCustomPlaceRadius(50_000.0, increase = true), 1e-3)
+
+        // Live match counting and radius bounding box
+        val homePoint = GeoPoint(22.5280, 88.3650)
+        val parisPoint = GeoPoint(48.8566, 2.3522)
+        val located = listOf(homePhotoOld to homePoint, homePhotoNew to homePoint, parisPhoto to parisPoint)
+        assertEquals(2, countMediaInRadius(located, homePoint.latitude, homePoint.longitude, 500.0))
+        assertEquals(1, countMediaInRadius(located, parisPoint.latitude, parisPoint.longitude, 500.0))
+
+        val bounds = computeRadiusBoundingBox(homePoint.latitude, homePoint.longitude, 250.0)
+        assertTrue(bounds.latNorth > homePoint.latitude && bounds.latSouth < homePoint.latitude)
+        assertTrue(bounds.lonEast > homePoint.longitude && bounds.lonWest < homePoint.longitude)
     }
 }

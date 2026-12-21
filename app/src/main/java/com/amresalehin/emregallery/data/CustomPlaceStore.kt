@@ -47,7 +47,7 @@ class CustomPlaceStore private constructor(context: Context) {
             name = cleanName,
             latitude = latitude,
             longitude = longitude,
-            radiusMeters = radiusMeters.coerceIn(50.0, 50_000.0)
+            radiusMeters = radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS)
         )
         val updated = _places.value + place
         persist(updated)
@@ -59,9 +59,23 @@ class CustomPlaceStore private constructor(context: Context) {
             if (it.id == updatedPlace.id) {
                 updatedPlace.copy(
                     name = updatedPlace.name.trim().ifBlank { it.name },
-                    radiusMeters = updatedPlace.radiusMeters.coerceIn(50.0, 50_000.0)
+                    radiusMeters = updatedPlace.radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS)
                 )
             } else it
+        }
+        persist(updated)
+    }
+
+    fun restorePlace(place: CustomMapPlace) {
+        val sanitized = place.copy(
+            name = place.name.trim().ifBlank { "Custom Place" },
+            radiusMeters = place.radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS)
+        )
+        val existing = _places.value
+        val updated = if (existing.any { it.id == sanitized.id }) {
+            existing.map { if (it.id == sanitized.id) sanitized else it }
+        } else {
+            existing + sanitized
         }
         persist(updated)
     }
@@ -110,7 +124,15 @@ class CustomPlaceStore private constructor(context: Context) {
                     val lon = obj.optDouble("lon", Double.NaN)
                     val radius = obj.optDouble("radius", 500.0)
                     if (lat.isFinite() && lon.isFinite()) {
-                        add(CustomMapPlace(id, name, lat, lon, radius.coerceIn(50.0, 50_000.0)))
+                        add(
+                            CustomMapPlace(
+                                id = id,
+                                name = name,
+                                latitude = lat,
+                                longitude = lon,
+                                radiusMeters = radius.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS)
+                            )
+                        )
                     }
                 }
             }
@@ -135,6 +157,9 @@ class CustomPlaceStore private constructor(context: Context) {
     }
 
     companion object {
+        const val MIN_RADIUS_METERS = 50.0
+        const val MAX_RADIUS_METERS = 50_000.0
+
         private const val PREFS_NAME = "emre_custom_map_places"
         private const val KEY_PLACES_JSON = "places_json"
 

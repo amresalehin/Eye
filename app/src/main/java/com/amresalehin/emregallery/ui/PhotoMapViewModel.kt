@@ -204,13 +204,25 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
         customPlaceStore.findMatchingPlace(point.latitude, point.longitude)?.name?.let {
             return@withContext it
         }
+        getAreaDisplayName(point)
+    }
+
+    /**
+     * Resolves the geographic area name for a coordinate without substituting a custom place name,
+     * useful while positioning a custom place pin on the map.
+     */
+    suspend fun getAreaDisplayName(point: GeoPoint): String? = withContext(Dispatchers.IO) {
+        PlaceLocationResolver.getCachedPlaceForPoint(point.latitude, point.longitude)?.let {
+            return@withContext it
+        }
         val cacheKey = String.format(Locale.US, "%.4f,%.4f", point.latitude, point.longitude)
         placeNameCache[cacheKey]?.let { return@withContext it }
 
         val resolved = getPlaceDisplayName(getApplication(), point.latitude, point.longitude)
             ?: reverseGeocodeLocation(getApplication(), point.latitude, point.longitude)
-            ?: String.format(Locale.US, "%.3f°, %.3f°", point.latitude, point.longitude)
-        placeNameCache[cacheKey] = resolved
+        if (!resolved.isNullOrBlank()) {
+            placeNameCache[cacheKey] = resolved
+        }
         resolved
     }
 
@@ -399,6 +411,12 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
 
     fun updateCustomPlace(place: CustomMapPlace) {
         customPlaceStore.updatePlace(place)
+        _uiState.update { it.copy(focusedCustomPlaceId = place.id) }
+    }
+
+    fun restoreCustomPlace(place: CustomMapPlace) {
+        customPlaceStore.restorePlace(place)
+        _uiState.update { it.copy(focusedCustomPlaceId = place.id) }
     }
 
     fun deleteCustomPlace(placeId: String) {

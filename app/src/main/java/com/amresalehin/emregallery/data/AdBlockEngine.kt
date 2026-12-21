@@ -903,9 +903,14 @@ object AdBlockEngine {
             "}catch(e){}})();"
 
     fun getForceZoomScript(): String =
-        "(function(){try{var m=document.querySelector('meta[name=viewport]');" +
+        "(function(){try{var ms=document.querySelectorAll('meta[name=viewport],meta[name=VIEWPORT]');" +
+            "var m=ms.length?ms[ms.length-1]:null;" +
+            "for(var i=0;i<ms.length-1;i++){if(ms[i].parentNode)ms[i].parentNode.removeChild(ms[i]);}" +
             "if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}" +
-            "m.content='width=device-width,initial-scale=1.0,maximum-scale=5.0,user-scalable=yes';}catch(e){}})();"
+            "m.content='width=device-width,initial-scale=1.0,maximum-scale=5.0,user-scalable=yes';" +
+            "if(document.documentElement)document.documentElement.style.touchAction='auto';" +
+            "if(document.body)document.body.style.touchAction='auto';" +
+            "}catch(e){}})();"
 
     /**
      * Brave Accessibility "Simplified view / Reader mode" toggle script.

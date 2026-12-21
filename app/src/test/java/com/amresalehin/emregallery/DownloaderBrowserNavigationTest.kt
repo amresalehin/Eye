@@ -111,4 +111,15 @@ class DownloaderBrowserNavigationTest {
         assertTrue(com.amresalehin.emregallery.ui.buildDesktopViewportScript(true).contains("width=1280"))
         assertEquals("", com.amresalehin.emregallery.ui.buildDesktopViewportScript(false))
     }
+
+    @Test
+    fun mobilePinchZoomViewportScriptUnlocksZoomWhilePreservingMobileLayout() {
+        val script = com.amresalehin.emregallery.ui.buildMobilePinchZoomViewportScript(true)
+        assertTrue(script.contains("width=device-width"))
+        assertTrue(script.contains("user-scalable=yes"))
+        assertTrue(script.contains("maximum-scale=5.0"))
+        assertTrue(script.contains("touchAction"))
+        assertTrue(script.contains("MutationObserver"))
+        assertEquals("", com.amresalehin.emregallery.ui.buildMobilePinchZoomViewportScript(false))
+    }
 }

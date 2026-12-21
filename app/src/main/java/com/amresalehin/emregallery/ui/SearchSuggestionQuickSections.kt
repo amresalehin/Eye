@@ -755,15 +755,15 @@ private fun LibraryHealthPill(
 enum class SearchSuggestionSectionId(val label: String) {
     RECENT_SEARCHES("Recent Searches"),
     MEMORIES_SERENDIPITY("Rediscover"),
-    MEDIA_TYPES("Media Types"),
     CATEGORIES("Categories"),
-    VAULT_NOTES("Vault & Notes"),
     COLORS("Colors"),
     PEOPLE("People"),
     PLACES("Places"),
     ALBUMS("Albums"),
     FOLDERS("Folders"),
     TAGS("Tags"),
+    MEDIA_TYPES("Media Types"),
+    VAULT_NOTES("Vault & Notes"),
     LIBRARY_HEALTH("Library Health");
 
     companion object {
@@ -792,7 +792,28 @@ object SearchSuggestionLayoutPrefs {
             ?.mapNotNull { name -> SearchSuggestionSectionId.entries.firstOrNull { it.name == name.trim() } }
             ?.distinct()
             .orEmpty()
-        val completeOrder = parsedOrder + SearchSuggestionSectionId.defaultOrder.filter { it !in parsedOrder }
+        // Migrate a previously saved untouched default order to the new default while
+        // preserving any deliberate user-defined section ordering.
+        val previousDefaultOrder = listOf(
+            SearchSuggestionSectionId.RECENT_SEARCHES,
+            SearchSuggestionSectionId.MEMORIES_SERENDIPITY,
+            SearchSuggestionSectionId.MEDIA_TYPES,
+            SearchSuggestionSectionId.CATEGORIES,
+            SearchSuggestionSectionId.VAULT_NOTES,
+            SearchSuggestionSectionId.COLORS,
+            SearchSuggestionSectionId.PEOPLE,
+            SearchSuggestionSectionId.PLACES,
+            SearchSuggestionSectionId.ALBUMS,
+            SearchSuggestionSectionId.FOLDERS,
+            SearchSuggestionSectionId.TAGS,
+            SearchSuggestionSectionId.LIBRARY_HEALTH
+        )
+        val effectiveOrder = if (parsedOrder == previousDefaultOrder) {
+            SearchSuggestionSectionId.defaultOrder
+        } else {
+            parsedOrder
+        }
+        val completeOrder = effectiveOrder + SearchSuggestionSectionId.defaultOrder.filter { it !in effectiveOrder }
         val hiddenNames = prefs.getStringSet(KEY_HIDDEN, emptySet()).orEmpty()
         val hiddenSet = hiddenNames
             .mapNotNull { name -> SearchSuggestionSectionId.entries.firstOrNull { it.name == name } }

@@ -327,7 +327,7 @@ object ReadItLaterParsers {
                 .header("Accept", "application/pdf,*/*;q=0.8")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
+            (WebClipperEngine.executeSafeRequest(req, client = httpClient) ?: return null).use { resp ->
                 if (!resp.isSuccessful) return null
                 val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
                 if (ct.isNotEmpty() && !ct.contains("pdf") && !ct.contains("octet-stream")) {
@@ -1036,7 +1036,7 @@ object ReadItLaterParsers {
                     .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
                     .get()
                     .build()
-                httpClient.newCall(req).execute().use { resp ->
+                (WebClipperEngine.executeSafeRequest(req, client = httpClient) ?: return null).use { resp ->
                     if (!resp.isSuccessful) return null
                     val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
                     if (ct.isNotEmpty() && !ct.contains("image")) return null
@@ -1103,9 +1103,159 @@ object ReadItLaterParsers {
     // 5. Lossless Highlight & Personal Note Preservation + Parsing
     // -------------------------------------------------------------------------
 
+    const val USER_HIGHLIGHTS_MARKER = "<!-- emre-user-highlights -->"
+    const val USER_NOTES_MARKER = "<!-- emre-user-notes -->"
+
+    private data class SectionBounds(val startIdx: Int, val endIdx: Int, val hasMarker: Boolean)
+
+    private fun isHighlightCalloutLine(line: String): Boolean {
+        val t = line.trim()
+        return t.startsWith("> [!") || t.startsWith("> ==")
+    }
+
+    private fun findUserSectionBounds(
+        lines: List<String>,
+        heading: String,
+        marker: String,
+        requireCalloutOnLegacyFallback: Boolean
+    ): SectionBounds? {
+        // 1. Prefer explicitly keyed marker so article headings named "## Highlights" or "## Personal Notes" never collide.
+        val markerIdx = lines.indexOfLast { it.trim().equals(marker, ignoreCase = true) }
+        if (markerIdx >= 0) {
+            var headingIdx = markerIdx
+            for (i in (markerIdx + 1) until minOf(lines.size, markerIdx + 4)) {
+                val t = lines[i].trim()
+                if (t.isEmpty()) continue
+                if (t.equals("## $heading", ignoreCase = true)) {
+                    headingIdx = i
+                }
+                break
+            }
+            var endIdx = lines.size
+            for (i in (headingIdx + 1) until lines.size) {
+                val t = lines[i].trim()
+                if (t.startsWith("## ") || t.equals(USER_HIGHLIGHTS_MARKER, ignoreCase = true) || t.equals(USER_NOTES_MARKER, ignoreCase = true)) {
+                    endIdx = i
+                    break
+                }
+            }
+            return SectionBounds(startIdx = markerIdx, endIdx = endIdx, hasMarker = true)
+        }
+
+        // 2. Legacy fallback for notes created before markers existed: scan from the bottom up.
+        val candidates = ArrayList<SectionBounds>()
+        for (i in lines.indices) {
+            if (lines[i].trim().equals("## $heading", ignoreCase = true)) {
+                var endIdx = lines.size
+                for (j in (i + 1) until lines.size) {
+                    val t = lines[j].trim()
+                    if (t.startsWith("## ") || t.equals(USER_HIGHLIGHTS_MARKER, ignoreCase = true) || t.equals(USER_NOTES_MARKER, ignoreCase = true)) {
+                        endIdx = j
+                        break
+                    }
+                }
+                candidates.add(SectionBounds(startIdx = i, endIdx = endIdx, hasMarker = false))
+            }
+        }
+        if (candidates.isEmpty()) return null
+        if (requireCalloutOnLegacyFallback) {
+            return candidates.lastOrNull { b ->
+                lines.subList(b.startIdx + 1, b.endIdx).any(::isHighlightCalloutLine)
+            }
+        }
+        return candidates.last()
+    }
+
+    private fun extractUserSection(
+        body: String,
+        heading: String,
+        marker: String,
+        requireCalloutOnLegacyFallback: Boolean
+    ): String? {
+        val lines = body.replace("\r\n", "\n").lines()
+        val bounds = findUserSectionBounds(lines, heading, marker, requireCalloutOnLegacyFallback) ?: return null
+        val content = lines.subList(bounds.startIdx, bounds.endIdx).joinToString("\n").trim()
+        return if (bounds.hasMarker) content else "$marker\n$content"
+    }
+
+    private fun removeUserSection(
+        body: String,
+        heading: String,
+        marker: String,
+        requireCalloutOnLegacyFallback: Boolean
+    ): String {
+        val lines = body.replace("\r\n", "\n").lines()
+        val bounds = findUserSectionBounds(lines, heading, marker, requireCalloutOnLegacyFallback) ?: return body
+        val kept = lines.subList(0, bounds.startIdx) + lines.subList(bounds.endIdx, lines.size)
+        return kept.joinToString("\n").replace(Regex("\\n{3,}"), "\n\n").trim()
+    }
+
+    /**
+     * Inserts a highlight block directly inside the keyed user `## Highlights` section
+     * (before any following H2), upgrading legacy sections with [USER_HIGHLIGHTS_MARKER]
+     * and never colliding with an article's own `## Highlights` heading.
+     */
+    fun insertHighlightIntoBody(
+        body: String,
+        highlightText: String,
+        note: String? = null,
+        color: String = "yellow"
+    ): String {
+        val clean = highlightText.trim()
+        if (clean.isEmpty()) return body
+        val safeColor = color.lowercase(Locale.ROOT).takeIf { it in setOf("yellow", "green", "blue", "pink") } ?: "yellow"
+        val cleanNote = note?.trim().orEmpty()
+        val entryLines = buildList {
+            add("> [!$safeColor] ==$clean==")
+            if (cleanNote.isNotEmpty()) {
+                add("> Note: $cleanNote")
+            }
+        }
+
+        val normalized = body.replace("\r\n", "\n")
+        val lines = normalized.lines()
+        val bounds = findUserSectionBounds(lines, "Highlights", USER_HIGHLIGHTS_MARKER, requireCalloutOnLegacyFallback = true)
+            ?: return buildString {
+                append(normalized.trimEnd())
+                if (isNotEmpty()) append("\n\n")
+                append(USER_HIGHLIGHTS_MARKER)
+                append("\n## Highlights\n\n")
+                entryLines.forEach { appendLine(it) }
+            }.trimEnd() + "\n"
+
+        val before = lines.subList(0, bounds.startIdx).toMutableList()
+        val section = lines.subList(bounds.startIdx, bounds.endIdx).toMutableList()
+        val after = lines.subList(bounds.endIdx, lines.size)
+
+        while (section.isNotEmpty() && section.last().isBlank()) {
+            section.removeAt(section.lastIndex)
+        }
+        if (!bounds.hasMarker) {
+            section.add(0, USER_HIGHLIGHTS_MARKER)
+        }
+        section.add("")
+        section.addAll(entryLines)
+
+        val rebuilt = buildString {
+            val beforeText = before.joinToString("\n").trimEnd()
+            if (beforeText.isNotEmpty()) {
+                append(beforeText)
+                append("\n\n")
+            }
+            append(section.joinToString("\n").trimEnd())
+            val afterText = after.joinToString("\n").trimStart()
+            if (afterText.isNotEmpty()) {
+                append("\n\n")
+                append(afterText)
+            }
+            append("\n")
+        }
+        return rebuilt
+    }
+
     fun extractUserAnnotations(body: String): PreservedUserAnnotations {
-        val personalNotes = extractH2Section(body, "Personal Notes")
-        val highlights = extractH2Section(body, "Highlights")
+        val personalNotes = extractUserSection(body, "Personal Notes", USER_NOTES_MARKER, requireCalloutOnLegacyFallback = false)
+        val highlights = extractUserSection(body, "Highlights", USER_HIGHLIGHTS_MARKER, requireCalloutOnLegacyFallback = true)
         return PreservedUserAnnotations(
             personalNotesSection = personalNotes,
             highlightsSection = highlights
@@ -1115,11 +1265,15 @@ object ReadItLaterParsers {
     fun mergeUserAnnotations(freshBody: String, preserved: PreservedUserAnnotations?): String {
         if (preserved == null) return freshBody
         var result = freshBody.trimEnd()
-        if (!preserved.personalNotesSection.isNullOrBlank() && !result.contains("## Personal Notes")) {
-            result = "$result\n\n${preserved.personalNotesSection.trim()}"
+        if (!preserved.personalNotesSection.isNullOrBlank() && !result.contains(USER_NOTES_MARKER, ignoreCase = true)) {
+            val section = preserved.personalNotesSection.trim()
+            val tagged = if (section.startsWith(USER_NOTES_MARKER, ignoreCase = true)) section else "$USER_NOTES_MARKER\n$section"
+            result = "$result\n\n$tagged"
         }
-        if (!preserved.highlightsSection.isNullOrBlank() && !result.contains("## Highlights")) {
-            result = "$result\n\n${preserved.highlightsSection.trim()}"
+        if (!preserved.highlightsSection.isNullOrBlank() && !result.contains(USER_HIGHLIGHTS_MARKER, ignoreCase = true)) {
+            val section = preserved.highlightsSection.trim()
+            val tagged = if (section.startsWith(USER_HIGHLIGHTS_MARKER, ignoreCase = true)) section else "$USER_HIGHLIGHTS_MARKER\n$section"
+            result = "$result\n\n$tagged"
         }
         return result
     }
@@ -1131,9 +1285,12 @@ object ReadItLaterParsers {
         clipDomain: String = "",
         clipUrl: String? = null
     ): List<ClipHighlight> {
-        val section = extractH2Section(body, "Highlights") ?: return emptyList()
+        val section = extractUserSection(body, "Highlights", USER_HIGHLIGHTS_MARKER, requireCalloutOnLegacyFallback = true)
+            ?: return emptyList()
         val results = ArrayList<ClipHighlight>()
-        val lines = section.lines().drop(1) // drop "## Highlights"
+        val lines = section.lines()
+            .dropWhile { it.trim().equals(USER_HIGHLIGHTS_MARKER, ignoreCase = true) || it.trim().isEmpty() }
+            .let { if (it.firstOrNull()?.trim()?.equals("## Highlights", ignoreCase = true) == true) it.drop(1) else it }
         var i = 0
         while (i < lines.size) {
             val trimmed = lines[i].trim()
@@ -1178,54 +1335,35 @@ object ReadItLaterParsers {
     }
 
     fun extractPersonalNoteText(body: String): String {
-        val section = extractH2Section(body, "Personal Notes") ?: return ""
-        return section.lines().drop(1).joinToString("\n").trim()
+        val section = extractUserSection(body, "Personal Notes", USER_NOTES_MARKER, requireCalloutOnLegacyFallback = false) ?: return ""
+        return section.lines()
+            .dropWhile { it.trim().equals(USER_NOTES_MARKER, ignoreCase = true) || it.trim().isEmpty() }
+            .let { if (it.firstOrNull()?.trim()?.equals("## Personal Notes", ignoreCase = true) == true) it.drop(1) else it }
+            .joinToString("\n")
+            .trim()
     }
 
     fun replacePersonalNoteInBody(body: String, newNote: String): String {
         val clean = newNote.trim()
-        val stripped = removeH2Section(body, "Personal Notes").trimEnd()
+        val stripped = removeUserSection(body, "Personal Notes", USER_NOTES_MARKER, requireCalloutOnLegacyFallback = false).trimEnd()
         if (clean.isEmpty()) return stripped
-        val highlights = extractH2Section(stripped, "Highlights")
-        val withoutHighlights = if (highlights != null) removeH2Section(stripped, "Highlights").trimEnd() else stripped
+        val highlights = extractUserSection(stripped, "Highlights", USER_HIGHLIGHTS_MARKER, requireCalloutOnLegacyFallback = true)
+        val withoutHighlights = if (highlights != null) {
+            removeUserSection(stripped, "Highlights", USER_HIGHLIGHTS_MARKER, requireCalloutOnLegacyFallback = true).trimEnd()
+        } else {
+            stripped
+        }
         return buildString {
             append(withoutHighlights)
-            append("\n\n## Personal Notes\n\n")
+            append("\n\n")
+            append(USER_NOTES_MARKER)
+            append("\n## Personal Notes\n\n")
             append(clean)
             if (!highlights.isNullOrBlank()) {
                 append("\n\n")
                 append(highlights.trim())
             }
         }
-    }
-
-    private fun extractH2Section(body: String, heading: String): String? {
-        val lines = body.replace("\r\n", "\n").lines()
-        val startIdx = lines.indexOfFirst { it.trim().equals("## $heading", ignoreCase = true) }
-        if (startIdx < 0) return null
-        var endIdx = lines.size
-        for (i in (startIdx + 1) until lines.size) {
-            if (lines[i].trim().startsWith("## ")) {
-                endIdx = i
-                break
-            }
-        }
-        return lines.subList(startIdx, endIdx).joinToString("\n").trim()
-    }
-
-    private fun removeH2Section(body: String, heading: String): String {
-        val lines = body.replace("\r\n", "\n").lines()
-        val startIdx = lines.indexOfFirst { it.trim().equals("## $heading", ignoreCase = true) }
-        if (startIdx < 0) return body
-        var endIdx = lines.size
-        for (i in (startIdx + 1) until lines.size) {
-            if (lines[i].trim().startsWith("## ")) {
-                endIdx = i
-                break
-            }
-        }
-        val kept = lines.subList(0, startIdx) + lines.subList(endIdx, lines.size)
-        return kept.joinToString("\n").replace(Regex("\\n{3,}"), "\n\n").trim()
     }
 
     // -------------------------------------------------------------------------
@@ -1254,7 +1392,7 @@ object ReadItLaterParsers {
                 .header("Accept", accept)
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
+            (WebClipperEngine.executeSafeRequest(req, client = httpClient) ?: return null).use { resp ->
                 if (!resp.isSuccessful) return null
                 val body = resp.body ?: return null
                 val stream = body.byteStream()

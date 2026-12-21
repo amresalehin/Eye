@@ -97,6 +97,54 @@ class WebClipWorker(
         private const val KEY_BATCH_URLS = "clip_batch_urls"
         private const val WORK_TAG = "emre_web_clip_worker"
 
+        // WorkManager Data.MAX_DATA_BYTES is 10,240 bytes; reserve generous headroom for
+        // ObjectOutputStream/Data framing and key overhead.
+        internal const val MAX_BATCH_DATA_BYTES = 7_500
+        internal const val MAX_BATCH_URL_COUNT = 25
+        private const val PER_URL_OVERHEAD_BYTES = 24
+
+        /**
+         * Splits [urls] into chunks guaranteed to fit safely below WorkManager's 10,240-byte
+         * [Data] serialization limit even when URLs are very long (e.g. Google/Amazon links).
+         */
+        internal fun chunkUrlsForWorkData(
+            urls: List<String>,
+            maxBytes: Int = MAX_BATCH_DATA_BYTES,
+            maxCount: Int = MAX_BATCH_URL_COUNT
+        ): List<List<String>> {
+            val distinct = urls.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            if (distinct.isEmpty()) return emptyList()
+
+            val chunks = ArrayList<List<String>>()
+            var current = ArrayList<String>()
+            var currentBytes = 0
+
+            for (url in distinct) {
+                val urlBytes = url.toByteArray(Charsets.UTF_8).size + PER_URL_OVERHEAD_BYTES
+                if (urlBytes > maxBytes) {
+                    // Single URL exceeds safe WorkManager Data budget; flush current chunk and skip
+                    // oversized entry so enqueueBatchEnrichment never throws IllegalStateException.
+                    if (current.isNotEmpty()) {
+                        chunks.add(current)
+                        current = ArrayList()
+                        currentBytes = 0
+                    }
+                    continue
+                }
+                if (current.isNotEmpty() && (current.size >= maxCount || currentBytes + urlBytes > maxBytes)) {
+                    chunks.add(current)
+                    current = ArrayList()
+                    currentBytes = 0
+                }
+                current.add(url)
+                currentBytes += urlBytes
+            }
+            if (current.isNotEmpty()) {
+                chunks.add(current)
+            }
+            return chunks
+        }
+
         fun enqueueUrlClip(
             context: Context,
             url: String,
@@ -134,23 +182,26 @@ class WebClipWorker(
         }
 
         fun enqueueBatchEnrichment(context: Context, urls: List<String>) {
-            val distinct = urls.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-            if (distinct.isEmpty()) return
+            val chunks = chunkUrlsForWorkData(urls)
+            if (chunks.isEmpty()) return
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
             val wm = WorkManager.getInstance(context.applicationContext)
-            distinct.chunked(25).forEachIndexed { idx, chunk ->
-                val data = Data.Builder()
-                    .putStringArray(KEY_BATCH_URLS, chunk.toTypedArray())
-                    .build()
+            val stamp = System.currentTimeMillis()
+            chunks.forEachIndexed { idx, chunk ->
+                val data = runCatching {
+                    Data.Builder()
+                        .putStringArray(KEY_BATCH_URLS, chunk.toTypedArray())
+                        .build()
+                }.getOrNull() ?: return@forEachIndexed
                 val req = OneTimeWorkRequestBuilder<WebClipWorker>()
                     .setInputData(data)
                     .setConstraints(constraints)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
                     .addTag(WORK_TAG)
                     .build()
-                wm.enqueueUniqueWork("webclip_import_batch_${System.currentTimeMillis()}_$idx", ExistingWorkPolicy.APPEND_OR_REPLACE, req)
+                wm.enqueueUniqueWork("webclip_import_batch_${stamp}_$idx", ExistingWorkPolicy.APPEND_OR_REPLACE, req)
             }
         }
     }

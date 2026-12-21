@@ -8,6 +8,7 @@ import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -19,7 +20,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Request
 import org.json.JSONTokener
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
@@ -37,6 +40,14 @@ data class HeadlessWebViewCaptureResult(
  * 2. Background `.mht` offline archiving (`WebView.saveWebArchive`) for clips saved via
  *    Share Sheet, Quick-Add URL, or HTML bookmark import when `saveOfflineArchive` is enabled.
  *
+ * Security invariants:
+ * - Every initial URL, redirect, and subresource request is validated against
+ *   [WebClipperEngine.isSafePublicHttpUrl] and executed via [WebClipperEngine.executeSafeRequest]
+ *   with an isolated cookie-free OkHttp client (`CookieJar.NO_COOKIES`) and DNS-pinned public-IP
+ *   validation, so the headless clipper never reads or mutates the in-app browser's [CookieManager]
+ *   cookies and cannot access loopback, RFC1918, link-local, metadata, or IPv6 ULA hosts.
+ * - Local file and content URI access are explicitly disabled on the WebView.
+ *
  * Serialized behind a [Mutex] with strict timeouts and guaranteed `WebView.destroy()` cleanup.
  */
 object HeadlessWebViewClipper {
@@ -45,6 +56,7 @@ object HeadlessWebViewClipper {
     private const val JS_HYDRATION_DELAY_MS = 1_200L
     private const val EVAL_TIMEOUT_MS = 5_000L
     private const val ARCHIVE_TIMEOUT_MS = 8_000L
+    private const val MAX_INTERCEPTED_RESPONSE_BYTES = 5 * 1024 * 1024
 
     private val webViewMutex = Mutex()
 
@@ -58,6 +70,16 @@ object HeadlessWebViewClipper {
         "just a moment...",
         "requires javascript"
     )
+
+    private fun blockedWebResourceResponse(): WebResourceResponse =
+        WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            403,
+            "Blocked",
+            emptyMap(),
+            ByteArrayInputStream(ByteArray(0))
+        )
 
     /**
      * Heuristic to decide if a raw OkHttp + Jsoup extraction likely hit a JS-rendered SPA
@@ -83,6 +105,11 @@ object HeadlessWebViewClipper {
         saveArchiveFile: File? = null,
         saveScreenshotFile: File? = null
     ): HeadlessWebViewCaptureResult? = webViewMutex.withLock {
+        val isPublic = withContext(Dispatchers.IO) {
+            WebClipperEngine.isSafePublicHttpUrl(url)
+        }
+        if (!isPublic) return@withLock null
+
         val appCtx = context.applicationContext
         val loadImages = saveArchiveFile != null || saveScreenshotFile != null
 
@@ -92,24 +119,114 @@ object HeadlessWebViewClipper {
                 try {
                     val wv = WebView(appCtx)
                     webView = wv
+                    @Suppress("DEPRECATION")
                     wv.settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true
-                        databaseEnabled = true
+                        databaseEnabled = false
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        allowFileAccessFromFileURLs = false
+                        allowUniversalAccessFromFileURLs = false
                         loadsImagesAutomatically = loadImages
                         blockNetworkImage = !loadImages
-                        cacheMode = WebSettings.LOAD_DEFAULT
+                        cacheMode = WebSettings.LOAD_NO_CACHE
                         userAgentString = OkHttpDownloader.DEFAULT_USER_AGENT
-                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     }
+                    // Never enable or mutate global CookieManager.setAcceptCookie (shared with DirectBrowserView).
+                    // Explicitly disable third-party cookies for this WebView instance.
                     runCatching {
-                        val cm = CookieManager.getInstance()
-                        cm.setAcceptCookie(true)
-                        cm.setAcceptThirdPartyCookies(wv, true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, false)
                     }
 
                     val pageFinished = CompletableDeferred<Boolean>()
                     wv.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): Boolean {
+                            val target = request?.url?.toString().orEmpty()
+                            // Synchronous syntax/literal-host guard on main thread; full DNS check runs in shouldInterceptRequest.
+                            return !WebClipperEngine.isSafePublicHttpUrlSyntax(target)
+                        }
+
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): WebResourceResponse? {
+                            val req = request ?: return blockedWebResourceResponse()
+                            val reqUrl = req.url?.toString().orEmpty()
+                            if (!WebClipperEngine.isSafePublicHttpUrl(reqUrl)) {
+                                return blockedWebResourceResponse()
+                            }
+                            // Proxy GET requests through the cookie-free, DNS-pinned safe OkHttp client
+                            // so DirectBrowserView's CookieManager cookies are never sent to clipped pages
+                            // and DNS rebinding / redirect SSRF is blocked for every subresource.
+                            if (!req.method.equals("GET", ignoreCase = true)) {
+                                return blockedWebResourceResponse()
+                            }
+                            val okReqBuilder = Request.Builder()
+                                .url(reqUrl)
+                                .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
+                                .get()
+                            req.requestHeaders?.forEach { (k, v) ->
+                                if (k.equals("Accept", ignoreCase = true) ||
+                                    k.equals("Accept-Language", ignoreCase = true) ||
+                                    k.equals("Referer", ignoreCase = true)
+                                ) {
+                                    okReqBuilder.header(k, v)
+                                }
+                            }
+                            val resp = runCatching {
+                                WebClipperEngine.executeSafeRequest(okReqBuilder.build())
+                            }.getOrNull() ?: return blockedWebResourceResponse()
+
+                            return resp.use { r ->
+                                val ctHeader = r.header("Content-Type").orEmpty()
+                                val mimeType = ctHeader.substringBefore(';').trim()
+                                    .ifEmpty { "application/octet-stream" }
+                                val charset = ctHeader.split(';')
+                                    .drop(1)
+                                    .map { it.trim() }
+                                    .firstOrNull { it.startsWith("charset=", ignoreCase = true) }
+                                    ?.substringAfter('=')
+                                    ?.trim()
+                                    ?.removeSurrounding("\"")
+                                    ?.ifEmpty { null }
+                                    ?: "utf-8"
+
+                                val bodyBytes = r.body?.byteStream()?.use { input ->
+                                    val out = java.io.ByteArrayOutputStream()
+                                    val buf = ByteArray(8192)
+                                    var total = 0
+                                    while (total < MAX_INTERCEPTED_RESPONSE_BYTES) {
+                                        val read = input.read(buf, 0, minOf(buf.size, MAX_INTERCEPTED_RESPONSE_BYTES - total))
+                                        if (read <= 0) break
+                                        out.write(buf, 0, read)
+                                        total += read
+                                    }
+                                    out.toByteArray()
+                                } ?: ByteArray(0)
+
+                                val headers = LinkedHashMap<String, String>()
+                                r.headers.names().forEach { name ->
+                                    if (!name.equals("Set-Cookie", ignoreCase = true)) {
+                                        r.header(name)?.let { headers[name] = it }
+                                    }
+                                }
+                                val reason = r.message.ifBlank { if (r.isSuccessful) "OK" else "Error" }
+                                WebResourceResponse(
+                                    mimeType,
+                                    charset,
+                                    r.code,
+                                    reason,
+                                    headers,
+                                    ByteArrayInputStream(bodyBytes)
+                                )
+                            }
+                        }
+
                         override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                             if (!pageFinished.isCompleted && finishedUrl != null && finishedUrl != "about:blank") {
                                 pageFinished.complete(true)

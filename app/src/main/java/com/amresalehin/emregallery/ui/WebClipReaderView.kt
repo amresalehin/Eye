@@ -36,7 +36,7 @@ import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.Stop
@@ -102,6 +102,7 @@ import com.amresalehin.emregallery.pkm.ReaderFontOption
 import com.amresalehin.emregallery.pkm.ReaderThemeOption
 import com.amresalehin.emregallery.pkm.WaybackLookupResult
 import com.amresalehin.emregallery.pkm.WebClipRecord
+import com.amresalehin.emregallery.pkm.WebClipResult
 import com.amresalehin.emregallery.pkm.WebClipperEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -581,8 +582,7 @@ internal fun WebClipReaderOverlay(
                         icon = Icons.Outlined.Edit,
                         palette = palette,
                         onClick = {
-                            val clipText = clipboard.getText()?.text?.trim().orEmpty()
-                            highlightPrefill = if (clipText.length in 6..1200 && !clipText.startsWith("http")) clipText else ""
+                            highlightPrefill = ""
                             showHighlightDialog = true
                         }
                     )
@@ -594,7 +594,7 @@ internal fun WebClipReaderOverlay(
                     )
                     ReaderPill(
                         label = if (clip.isPinned) "Pinned" else "Pin",
-                        icon = Icons.Default.Favorite,
+                        icon = Icons.Default.PushPin,
                         palette = palette,
                         onClick = {
                             scope.launch(Dispatchers.IO) { WebClipperEngine.togglePin(context, clip.file) }
@@ -624,7 +624,7 @@ internal fun WebClipReaderOverlay(
                                 if (!isRefreshing) {
                                     isRefreshing = true
                                     scope.launch {
-                                        WebClipperEngine.clipUrl(
+                                        val res = WebClipperEngine.clipUrl(
                                             context = context,
                                             url = clip.url,
                                             fallbackTitle = clip.title,
@@ -633,9 +633,19 @@ internal fun WebClipReaderOverlay(
                                             categoryOverride = clip.category
                                         )
                                         isRefreshing = false
-                                        bodyMarkdown = withContext(Dispatchers.IO) { WebClipperEngine.readClipBody(clip.file) }
-                                        Toast.makeText(context, "Refreshed (highlights preserved)", Toast.LENGTH_SHORT).show()
-                                        onUpdated()
+                                        when (res) {
+                                            is WebClipResult.Saved -> {
+                                                bodyMarkdown = withContext(Dispatchers.IO) { WebClipperEngine.readClipBody(clip.file) }
+                                                Toast.makeText(context, "Refreshed (highlights preserved)", Toast.LENGTH_SHORT).show()
+                                                onUpdated()
+                                            }
+                                            is WebClipResult.DuplicateSkipped -> {
+                                                Toast.makeText(context, "Already up to date", Toast.LENGTH_SHORT).show()
+                                            }
+                                            is WebClipResult.Failed -> {
+                                                Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1292,6 +1302,18 @@ internal fun WebClipReaderOverlay(
                         label = { Text("Passage") },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    TextButton(
+                        onClick = {
+                            val clipText = clipboard.getText()?.text?.trim().orEmpty()
+                            if (clipText.isNotEmpty()) {
+                                highlightText = clipText
+                            } else {
+                                Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    ) {
+                        Text("Paste from clipboard")
+                    }
                     OutlinedTextField(
                         value = noteText,
                         onValueChange = { noteText = it },

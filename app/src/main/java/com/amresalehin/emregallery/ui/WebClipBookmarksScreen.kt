@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
@@ -104,14 +105,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.amresalehin.emregallery.pkm.BookmarkList
 import com.amresalehin.emregallery.pkm.BookmarkSearchMode
 import com.amresalehin.emregallery.pkm.ClipHighlight
 import com.amresalehin.emregallery.pkm.DuplicateClipPolicy
+import com.amresalehin.emregallery.pkm.SmartBookmarkList
+import com.amresalehin.emregallery.pkm.TagTidyPlan
 import com.amresalehin.emregallery.pkm.WebClipRecord
 import com.amresalehin.emregallery.pkm.WebClipResult
+import com.amresalehin.emregallery.pkm.WebClipRule
 import com.amresalehin.emregallery.pkm.WebClipRuleTrigger
 import com.amresalehin.emregallery.pkm.WebClipperEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -156,8 +162,12 @@ fun WebClipBookmarksScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showAddUrlDialog by remember { mutableStateOf(false) }
     var showAddRuleDialog by remember { mutableStateOf(false) }
+    var editingRule by remember { mutableStateOf<WebClipRule?>(null) }
     var showAddListDialog by remember { mutableStateOf(false) }
+    var editingList by remember { mutableStateOf<BookmarkList?>(null) }
     var showAddSmartListDialog by remember { mutableStateOf(false) }
+    var editingSmartList by remember { mutableStateOf<SmartBookmarkList?>(null) }
+    var pendingTidyPlan by remember { mutableStateOf<TagTidyPlan?>(null) }
     var showBulkTagDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
@@ -191,6 +201,12 @@ fun WebClipBookmarksScreen(
             activeReaderClip?.let { current ->
                 activeReaderClip = (loaded + trashed).firstOrNull { it.file.absolutePath == current.file.absolutePath }
             }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            WebClipperEngine.purgeExpiredTrash(context)
         }
     }
 
@@ -351,6 +367,9 @@ fun WebClipBookmarksScreen(
     // Async Keyword / Hybrid / Semantic search across metadata + article bodies + embeddings
     var displayedResults by remember { mutableStateOf<List<Pair<WebClipRecord, String?>>>(emptyList()) }
     LaunchedEffect(clips, trashedClips, searchQuery, searchMode, sortOrder, activeFilter, activeTagFilter, settings.lists, settings.smartLists) {
+        if (searchQuery.isNotBlank()) {
+            delay(220L)
+        }
         val baseScoped = when {
             activeFilter == "All" -> clips.filterNot { it.isArchived }
             activeFilter == "Unread" -> clips.filter { !it.isRead && !it.isArchived }
@@ -381,7 +400,7 @@ fun WebClipBookmarksScreen(
         val matched = withContext(Dispatchers.IO) {
             WebClipperEngine.searchClips(context, tagScoped, searchQuery, searchMode)
         }
-        displayedResults = if (searchQuery.isNotBlank() && searchMode != BookmarkSearchMode.KEYWORD) {
+        displayedResults = if (searchQuery.isNotBlank() && sortOrder == "Relevance") {
             matched
         } else {
             when (sortOrder) {
@@ -1309,7 +1328,7 @@ fun WebClipBookmarksScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    listOf("Newest", "Oldest", "Unread First", "Shortest Read", "Longest Read", "Title A–Z").forEach { option ->
+                    listOf("Relevance", "Newest", "Oldest", "Unread First", "Shortest Read", "Longest Read", "Title A–Z").forEach { option ->
                         val selected = sortOrder == option
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -1545,7 +1564,7 @@ fun WebClipBookmarksScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             SettingsSectionHeader("Lists (${settings.lists.size})")
                         }
-                        TextButton(onClick = { showAddListDialog = true }) {
+                        TextButton(onClick = { editingList = null; showAddListDialog = true }) {
                             Text("Add list", color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
@@ -1571,7 +1590,26 @@ fun WebClipBookmarksScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
-                                    onClick = { WebClipperEngine.deleteList(context, list.id) },
+                                    onClick = {
+                                        editingList = list
+                                        showAddListDialog = true
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = "Edit list",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) { WebClipperEngine.deleteList(context, list.id) }
+                                            refreshClips()
+                                        }
+                                    },
                                     modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(
@@ -1595,7 +1633,7 @@ fun WebClipBookmarksScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             SettingsSectionHeader("Smart Lists (${settings.smartLists.size})")
                         }
-                        TextButton(onClick = { showAddSmartListDialog = true }) {
+                        TextButton(onClick = { editingSmartList = null; showAddSmartListDialog = true }) {
                             Text("Add smart list", color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
@@ -1637,6 +1675,20 @@ fun WebClipBookmarksScreen(
                                     }
                                 }
                                 IconButton(
+                                    onClick = {
+                                        editingSmartList = smart
+                                        showAddSmartListDialog = true
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = "Edit smart list",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
                                     onClick = { WebClipperEngine.deleteSmartList(context, smart.id) },
                                     modifier = Modifier.size(32.dp)
                                 ) {
@@ -1661,7 +1713,7 @@ fun WebClipBookmarksScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             SettingsSectionHeader("Auto-Rules (${settings.rules.size})")
                         }
-                        TextButton(onClick = { showAddRuleDialog = true }) {
+                        TextButton(onClick = { editingRule = null; showAddRuleDialog = true }) {
                             Text("Add rule", color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
@@ -1712,6 +1764,20 @@ fun WebClipBookmarksScreen(
                                     }
                                 }
                                 IconButton(
+                                    onClick = {
+                                        editingRule = rule
+                                        showAddRuleDialog = true
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = "Edit rule",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
                                     onClick = { WebClipperEngine.deleteRule(context, rule.id) },
                                     modifier = Modifier.size(32.dp)
                                 ) {
@@ -1750,13 +1816,12 @@ fun WebClipBookmarksScreen(
                         title = "Tidy Up Tags",
                         onClick = {
                             scope.launch {
-                                val res = WebClipperEngine.tidyUpTags(context)
-                                Toast.makeText(
-                                    context,
-                                    "Tidied ${res.mergedTagCount} tag(s)",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                refreshClips()
+                                val plan = WebClipperEngine.previewTidyUpTags(context)
+                                if (plan.affectedClipCount == 0 && plan.merges.isEmpty()) {
+                                    Toast.makeText(context, "All tags are already tidy", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    pendingTidyPlan = plan
+                                }
                             }
                         }
                     )
@@ -1775,13 +1840,14 @@ fun WebClipBookmarksScreen(
     }
 
     if (showAddListDialog) {
-        var listName by remember { mutableStateOf("") }
-        var parentListId by remember { mutableStateOf<String?>(null) }
+        val currentEditList = editingList
+        var listName by remember(currentEditList) { mutableStateOf(currentEditList?.name.orEmpty()) }
+        var parentListId by remember(currentEditList) { mutableStateOf(currentEditList?.parentId) }
         AlertDialog(
-            onDismissRequest = { showAddListDialog = false },
+            onDismissRequest = { showAddListDialog = false; editingList = null },
             shape = RoundedCornerShape(24.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("New List", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
+            title = { Text(if (currentEditList != null) "Edit List" else "New List", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -1823,30 +1889,36 @@ fun WebClipBookmarksScreen(
                 TextButton(
                     enabled = listName.trim().isNotEmpty(),
                     onClick = {
-                        WebClipperEngine.addList(context, listName, parentListId)
+                        if (currentEditList != null) {
+                            WebClipperEngine.updateList(context, currentEditList.id, listName, parentListId)
+                        } else {
+                            WebClipperEngine.addList(context, listName, parentListId)
+                        }
+                        editingList = null
                         showAddListDialog = false
                     }
-                ) { Text("Create", fontWeight = FontWeight.SemiBold) }
+                ) { Text(if (currentEditList != null) "Save" else "Create", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { showAddListDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { editingList = null; showAddListDialog = false }) { Text("Cancel") }
             }
         )
     }
 
     if (showAddSmartListDialog) {
-        var smartName by remember { mutableStateOf("") }
-        var smartQuery by remember { mutableStateOf("") }
-        var smartTag by remember { mutableStateOf("") }
-        var smartCategory by remember { mutableStateOf("") }
-        var smartMaxMin by remember { mutableStateOf("") }
-        var smartUnread by remember { mutableStateOf(false) }
-        var smartPinned by remember { mutableStateOf(false) }
+        val currentEditSmart = editingSmartList
+        var smartName by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.name.orEmpty()) }
+        var smartQuery by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.query.orEmpty()) }
+        var smartTag by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.tag.orEmpty()) }
+        var smartCategory by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.category.orEmpty()) }
+        var smartMaxMin by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.maxReadingMinutes?.toString().orEmpty()) }
+        var smartUnread by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.unreadOnly ?: false) }
+        var smartPinned by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.pinnedOnly ?: false) }
         AlertDialog(
-            onDismissRequest = { showAddSmartListDialog = false },
+            onDismissRequest = { editingSmartList = null; showAddSmartListDialog = false },
             shape = RoundedCornerShape(24.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("New Smart List", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
+            title = { Text(if (currentEditSmart != null) "Edit Smart List" else "New Smart List", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1905,47 +1977,64 @@ fun WebClipBookmarksScreen(
                 TextButton(
                     enabled = smartName.trim().isNotEmpty(),
                     onClick = {
-                        WebClipperEngine.addSmartList(
-                            context = context,
-                            name = smartName,
-                            query = smartQuery,
-                            category = smartCategory.trim().ifEmpty { null },
-                            tag = smartTag.trim().ifEmpty { null },
-                            unreadOnly = smartUnread,
-                            pinnedOnly = smartPinned,
-                            maxReadingMinutes = smartMaxMin.toIntOrNull()
-                        )
+                        if (currentEditSmart != null) {
+                            WebClipperEngine.updateSmartList(
+                                context = context,
+                                smartListId = currentEditSmart.id,
+                                name = smartName,
+                                query = smartQuery,
+                                category = smartCategory.trim().ifEmpty { null },
+                                tag = smartTag.trim().ifEmpty { null },
+                                clipType = currentEditSmart.clipType,
+                                unreadOnly = smartUnread,
+                                pinnedOnly = smartPinned,
+                                maxReadingMinutes = smartMaxMin.toIntOrNull()
+                            )
+                        } else {
+                            WebClipperEngine.addSmartList(
+                                context = context,
+                                name = smartName,
+                                query = smartQuery,
+                                category = smartCategory.trim().ifEmpty { null },
+                                tag = smartTag.trim().ifEmpty { null },
+                                unreadOnly = smartUnread,
+                                pinnedOnly = smartPinned,
+                                maxReadingMinutes = smartMaxMin.toIntOrNull()
+                            )
+                        }
+                        editingSmartList = null
                         showAddSmartListDialog = false
                     }
-                ) { Text("Create", fontWeight = FontWeight.SemiBold) }
+                ) { Text(if (currentEditSmart != null) "Save" else "Create", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { showAddSmartListDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { editingSmartList = null; showAddSmartListDialog = false }) { Text("Cancel") }
             }
         )
     }
 
     if (showAddRuleDialog) {
-        var selectedTrigger by remember { mutableStateOf(WebClipRuleTrigger.ON_SAVE) }
-        var urlPattern by remember { mutableStateOf("") }
-        var titlePattern by remember { mutableStateOf("") }
-        var hasTagPattern by remember { mutableStateOf("") }
-        var clipTypeFilter by remember { mutableStateOf<String?>(null) }
-        var tagsText by remember { mutableStateOf("") }
-        var categoryText by remember { mutableStateOf("") }
-        var selectedListId by remember { mutableStateOf<String?>(null) }
-        var autoPin by remember { mutableStateOf(false) }
-        var autoArchive by remember { mutableStateOf(false) }
-        var saveOfflineMht by remember { mutableStateOf(false) }
+        val currentEditRule = editingRule
+        var selectedTrigger by remember(currentEditRule) { mutableStateOf(currentEditRule?.trigger ?: WebClipRuleTrigger.ON_SAVE) }
+        var urlPattern by remember(currentEditRule) { mutableStateOf(currentEditRule?.urlContains.orEmpty()) }
+        var titlePattern by remember(currentEditRule) { mutableStateOf(currentEditRule?.titleContains.orEmpty()) }
+        var hasTagPattern by remember(currentEditRule) { mutableStateOf(currentEditRule?.hasTag.orEmpty()) }
+        var clipTypeFilter by remember(currentEditRule) { mutableStateOf(currentEditRule?.clipTypeFilter) }
+        var tagsText by remember(currentEditRule) { mutableStateOf(currentEditRule?.addTags?.joinToString(", ").orEmpty()) }
+        var categoryText by remember(currentEditRule) { mutableStateOf(currentEditRule?.setCategory.orEmpty()) }
+        var selectedListId by remember(currentEditRule) { mutableStateOf(currentEditRule?.addToListId) }
+        var autoPin by remember(currentEditRule) { mutableStateOf(currentEditRule?.autoPin ?: false) }
+        var autoArchive by remember(currentEditRule) { mutableStateOf(currentEditRule?.autoArchive ?: false) }
+        var saveOfflineMht by remember(currentEditRule) { mutableStateOf(currentEditRule?.saveOfflineArchive ?: false) }
         val hasCondition = urlPattern.isNotBlank() || titlePattern.isNotBlank() || hasTagPattern.isNotBlank() || clipTypeFilter != null
 
         AlertDialog(
-            onDismissRequest = { showAddRuleDialog = false },
+            onDismissRequest = { editingRule = null; showAddRuleDialog = false },
             shape = RoundedCornerShape(24.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = {
                 Text(
-                    text = "Add Auto-Rule",
+                    text = if (currentEditRule != null) "Edit Auto-Rule" else "Add Auto-Rule",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -2076,26 +2165,112 @@ fun WebClipBookmarksScreen(
                     enabled = hasCondition,
                     onClick = {
                         val tags = tagsText.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-                        WebClipperEngine.addRule(
-                            context = context,
-                            urlContains = urlPattern,
-                            tags = tags,
-                            category = categoryText.trim().ifEmpty { null },
-                            autoPin = autoPin,
-                            trigger = selectedTrigger,
-                            titleContains = titlePattern,
-                            hasTag = hasTagPattern,
-                            clipTypeFilter = clipTypeFilter,
-                            addToListId = selectedListId,
-                            autoArchive = autoArchive,
-                            saveOfflineArchive = saveOfflineMht
-                        )
+                        if (currentEditRule != null) {
+                            WebClipperEngine.updateRule(
+                                context = context,
+                                ruleId = currentEditRule.id,
+                                urlContains = urlPattern,
+                                tags = tags,
+                                category = categoryText.trim().ifEmpty { null },
+                                autoPin = autoPin,
+                                trigger = selectedTrigger,
+                                titleContains = titlePattern,
+                                hasTag = hasTagPattern,
+                                clipTypeFilter = clipTypeFilter,
+                                addToListId = selectedListId,
+                                autoArchive = autoArchive,
+                                saveOfflineArchive = saveOfflineMht
+                            )
+                        } else {
+                            WebClipperEngine.addRule(
+                                context = context,
+                                urlContains = urlPattern,
+                                tags = tags,
+                                category = categoryText.trim().ifEmpty { null },
+                                autoPin = autoPin,
+                                trigger = selectedTrigger,
+                                titleContains = titlePattern,
+                                hasTag = hasTagPattern,
+                                clipTypeFilter = clipTypeFilter,
+                                addToListId = selectedListId,
+                                autoArchive = autoArchive,
+                                saveOfflineArchive = saveOfflineMht
+                            )
+                        }
+                        editingRule = null
                         showAddRuleDialog = false
                     }
                 ) { Text("Save", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { showAddRuleDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { editingRule = null; showAddRuleDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingTidyPlan?.let { plan ->
+        AlertDialog(
+            onDismissRequest = { pendingTidyPlan = null },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Preview Tag Cleanup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "${plan.affectedClipCount} bookmark(s) will be updated.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (plan.merges.isNotEmpty()) {
+                        plan.merges.entries.take(25).forEach { (from, to) ->
+                            Text(
+                                text = "#$from → #$to",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (plan.merges.size > 25) {
+                            Text(
+                                text = "…and ${plan.merges.size - 25} more merge(s)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Normalizes tag casing and separators.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingTidyPlan = null
+                        showSettingsSheet = false
+                        scope.launch {
+                            val res = WebClipperEngine.applyTidyUpTags(context, plan)
+                            refreshClips()
+                            val snackRes = snackbarHostState.showSnackbar(
+                                message = "Tidied ${res.mergedTagCount} tag(s) across ${res.updatedClipCount} clip(s)",
+                                actionLabel = if (res.previousTagsByPath.isNotEmpty()) "Undo" else null,
+                                duration = SnackbarDuration.Long
+                            )
+                            if (snackRes == SnackbarResult.ActionPerformed && res.previousTagsByPath.isNotEmpty()) {
+                                WebClipperEngine.undoTidyUpTags(context, res.previousTagsByPath)
+                                refreshClips()
+                            }
+                        }
+                    }
+                ) { Text("Apply", fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingTidyPlan = null }) { Text("Cancel") }
             }
         )
     }

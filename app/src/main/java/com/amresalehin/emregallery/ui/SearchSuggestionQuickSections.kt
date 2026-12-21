@@ -239,7 +239,7 @@ internal fun SearchRediscoverSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (hasOnThisDay) "On this day" else "Rediscover",
+                text = if (hasOnThisDay) "On This Day" else "Rediscover",
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp
@@ -407,7 +407,7 @@ internal fun SearchMediaTypesSection(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = "Media types & utilities",
+            text = "Media Types",
             style = MaterialTheme.typography.titleMedium.copy(
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp
@@ -468,7 +468,7 @@ internal fun SearchColorsSection(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = "Search by colour",
+            text = "Colors",
             style = MaterialTheme.typography.titleMedium.copy(
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp
@@ -533,7 +533,7 @@ internal fun SearchVaultNotesSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Vault & notes",
+                text = "Vault & Notes",
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp
@@ -636,7 +636,7 @@ internal fun SearchLibraryHealthSection(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = "Library health",
+            text = "Library Health",
             style = MaterialTheme.typography.titleMedium.copy(
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp
@@ -757,18 +757,18 @@ private fun LibraryHealthPill(
  * supporting user reordering and show/hide.
  */
 enum class SearchSuggestionSectionId(val label: String) {
-    RECENT_SEARCHES("Recent searches"),
-    MEMORIES_SERENDIPITY("On this day & rediscover"),
-    MEDIA_TYPES("Media types & utilities"),
-    CATEGORIES("Search by category"),
-    VAULT_NOTES("Vault & notes"),
-    COLORS("Search by colour"),
+    RECENT_SEARCHES("Recent Searches"),
+    MEMORIES_SERENDIPITY("Rediscover"),
+    MEDIA_TYPES("Media Types"),
+    CATEGORIES("Categories"),
+    VAULT_NOTES("Vault & Notes"),
+    COLORS("Colors"),
     PEOPLE("People"),
     PLACES("Places"),
     ALBUMS("Albums"),
-    FOLDERS("Device folders"),
+    FOLDERS("Folders"),
     TAGS("Tags"),
-    LIBRARY_HEALTH("Library health");
+    LIBRARY_HEALTH("Library Health");
 
     companion object {
         val defaultOrder: List<SearchSuggestionSectionId> = entries.toList()
@@ -856,7 +856,7 @@ internal fun CustomizeSearchSuggestionsFooterButton(
                     modifier = Modifier.size(15.dp)
                 )
                 Text(
-                    text = "Customize suggestions",
+                    text = "Customize Suggestions",
                     style = MaterialTheme.typography.labelMedium,
                     color = textColor
                 )
@@ -878,7 +878,7 @@ internal fun CustomizeSearchSuggestionsDialog(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
             Text(
-                text = "Customize Search Suggestions",
+                text = "Customize Suggestions",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface

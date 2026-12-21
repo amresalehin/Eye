@@ -152,10 +152,11 @@ object ChatAttachmentParser {
         }
         if (fromKnownMime != null) return fromKnownMime
 
-        return MimeTypeMap.getSingleton()
-            .getExtensionFromMimeType(normalizedMime)
-            ?.lowercase(Locale.ROOT)
-            ?.takeIf { it.isNotBlank() }
-            ?: "txt"
+        return runCatching {
+            MimeTypeMap.getSingleton()
+                ?.getExtensionFromMimeType(normalizedMime)
+                ?.lowercase(Locale.ROOT)
+                ?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: "txt"
     }
 }

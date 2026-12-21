@@ -14,10 +14,12 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.net.InetAddress
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class VaultToolAndAgentLoopTest {
 
     @get:Rule

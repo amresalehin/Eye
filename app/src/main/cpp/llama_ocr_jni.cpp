@@ -971,6 +971,25 @@ std::string run_text_inference_locked(
 }
 
 
+bool trim_repeating_tail_if_looping(std::string & text) {
+    const size_t n = text.size();
+    if (n < 48) return false;
+    const size_t max_period = std::min<size_t>(400, n / 3);
+    for (size_t period = 16; period <= max_period; ++period) {
+        const size_t base = n - 3 * period;
+        if (std::memcmp(text.data() + base, text.data() + base + period, period) == 0 &&
+            std::memcmp(text.data() + base, text.data() + base + 2 * period, period) == 0) {
+            size_t cut = base + period;
+            while (cut > 0 && (static_cast<uint8_t>(text[cut]) & 0xC0) == 0x80) {
+                --cut;
+            }
+            text.resize(cut);
+            return true;
+        }
+    }
+    return false;
+}
+
 constexpr std::array<const char *, 5> kDefaultStopMarkers = {
     "\nUser:",
     "\nHuman:",

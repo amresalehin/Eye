@@ -308,7 +308,16 @@ object VaultToolRegistry {
                     VaultQaCitation(
                         index = 1,
                         title = file.name,
-                        uri = KnowledgeUri.forLocalFile(file.absolutePath),
+                        uri = if ((ext == "md" || ext == "markdown") &&
+                            UnifiedKnowledgeIndexer.isPathInsideRoot(
+                                file.absolutePath,
+                                KnowledgeVaultManager.resolveVaultRoot(context).absolutePath
+                            )
+                        ) {
+                            KnowledgeUri.forNote(file.absolutePath)
+                        } else {
+                            KnowledgeUri.forFile(file.absolutePath)
+                        },
                         localPath = file.absolutePath
                     )
                 )

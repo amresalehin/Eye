@@ -585,7 +585,6 @@ internal fun VaultWorkspaceEditorDialog(
                         value = name,
                         onValueChange = { name = it },
                         label = { Text("Workspace name") },
-                        placeholder = { Text("e.g., Medical Notes, Research") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -595,17 +594,10 @@ internal fun VaultWorkspaceEditorDialog(
                     value = systemPrompt,
                     onValueChange = { systemPrompt = it },
                     label = { Text("Workspace instructions (optional)") },
-                    placeholder = { Text("e.g., Focus on my medical notes and cite exact sections.") },
                     minLines = 2,
                     maxLines = 4,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
-                )
-
-                Text(
-                    text = "These instructions are appended to the global AI system prompt for this workspace.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

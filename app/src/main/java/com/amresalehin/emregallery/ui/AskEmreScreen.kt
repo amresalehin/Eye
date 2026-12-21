@@ -131,6 +131,7 @@ import androidx.compose.ui.unit.sp
 import com.amresalehin.emregallery.pkm.AskLlmEngineMode
 import com.amresalehin.emregallery.pkm.AskLlmEngineSummary
 import com.amresalehin.emregallery.pkm.KnowledgeVaultManager
+import com.amresalehin.emregallery.pkm.KnowledgeIndexingSettings
 import com.amresalehin.emregallery.pkm.VaultActionType
 import com.amresalehin.emregallery.pkm.VaultAiRequestDraft
 import com.amresalehin.emregallery.pkm.VaultAssistantAction
@@ -277,6 +278,9 @@ fun AskEmreScreen(
     var useVaultContext by rememberSaveable {
         mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_USE_VAULT_CONTEXT_KEY, true))
     }
+    var globalSystemPrompt by rememberSaveable {
+        mutableStateOf(KnowledgeIndexingSettings.load(context.applicationContext).qaSystemPrompt)
+    }
     var showBottomNavBar by rememberSaveable {
         mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_SHOW_BOTTOM_NAV_KEY, false))
     }
@@ -418,6 +422,9 @@ fun AskEmreScreen(
     LaunchedEffect(engineMode, resumeNonce) {
         engineSummary = withContext(Dispatchers.IO) {
             VaultGroundedQaEngine.resolveActiveEngineSummary(context.applicationContext, engineMode)
+        }
+        globalSystemPrompt = withContext(Dispatchers.IO) {
+            KnowledgeIndexingSettings.load(context.applicationContext).qaSystemPrompt
         }
     }
 
@@ -1038,8 +1045,10 @@ fun AskEmreScreen(
 
     if (showChatOptionsSheet) {
         var selectedEngineMode by remember(engineMode) { mutableStateOf(engineMode) }
-        // Model mode is applied when the sheet closes. The switches below update their
-        // backing state immediately so they take effect without dismissing the sheet.
+        var editedGlobalSystemPrompt by remember(globalSystemPrompt) {
+            mutableStateOf(globalSystemPrompt)
+        }
+        var systemPromptDirty by remember(globalSystemPrompt) { mutableStateOf(false) }
         val applyChatOptions = {
             engineMode = selectedEngineMode
         }
@@ -1114,17 +1123,54 @@ fun AskEmreScreen(
                         onSelect = { selectedEngineMode = it },
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = if (selectedEngineMode == engineMode) {
-                            "Active: ${engineSummary.activeLabel}"
-                        } else {
-                            "Selected: ${selectedEngineMode.label}"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = "System Prompt",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
+                    OutlinedTextField(
+                        value = editedGlobalSystemPrompt,
+                        onValueChange = {
+                            editedGlobalSystemPrompt = it
+                            systemPromptDirty = it != globalSystemPrompt
+                        },
+                        minLines = 4,
+                        maxLines = 9,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ask_emre_global_system_prompt")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Button(
+                            onClick = {
+                                val current = KnowledgeIndexingSettings.load(context.applicationContext)
+                                val cleaned = editedGlobalSystemPrompt.trim().ifBlank {
+                                    KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT
+                                }
+                                KnowledgeIndexingSettings.saveQaTuning(
+                                    context = context.applicationContext,
+                                    contextWindowTokens = current.qaContextWindowTokens,
+                                    maxSourceChunks = current.qaMaxSourceChunks,
+                                    maxResponseTokens = current.qaMaxResponseTokens,
+                                    systemPrompt = cleaned
+                                )
+                                globalSystemPrompt = cleaned
+                                editedGlobalSystemPrompt = cleaned
+                                systemPromptDirty = false
+                                Toast.makeText(context, "System prompt saved", Toast.LENGTH_SHORT).show()
+                            },
+                            enabled = systemPromptDirty,
+                            modifier = Modifier.testTag("ask_emre_global_system_prompt_save")
+                        ) { Text("Save Prompt") }
+                    }
                 }
 
                 Row(
@@ -1141,15 +1187,6 @@ fun AskEmreScreen(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = when {
-                                activeWorkspace.isStrictQueryMode -> "Required by this workspace because Query mode only answers from documents."
-                                useVaultContext -> "Use indexed files and notes as context."
-                                else -> "Use the selected language model without Vault retrieval."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(
@@ -1175,15 +1212,6 @@ fun AskEmreScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Text(
-                            text = if (reviewRequestsBeforeSend) {
-                                "Inspect and edit the assembled system prompt before every model call, including retrieval and agent steps."
-                            } else {
-                                "Send requests directly. Enable review to inspect and edit the exact prompt and role-separated messages first."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                     Switch(
                         checked = reviewRequestsBeforeSend,
@@ -1206,15 +1234,6 @@ fun AskEmreScreen(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (showBottomNavBar) {
-                                "Show floating navigation bar (auto-hides with keyboard)."
-                            } else {
-                                "Hide floating navigation bar for full-screen chat."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(
@@ -1438,12 +1457,6 @@ fun AskEmreScreen(
                             .testTag("ask_emre_request_system_prompt")
                     )
                     Text(
-                        text = "Request settings",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
                         text = "Temperature: ${review.draft.temperature} · Max output: ${review.draft.maxTokens} tokens · Vault grounding: ${if (review.draft.vaultGroundingEnabled) "On" else "Off"} · Agent tools: ${if (review.draft.agentToolsEnabled) "On" else "Off"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1481,11 +1494,6 @@ fun AskEmreScreen(
                             }
                         }
                     }
-                    Text(
-                        text = "The system prompt is editable here. Message history and image payloads remain role-separated and are shown without exposing encoded image data.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             },
             confirmButton = {

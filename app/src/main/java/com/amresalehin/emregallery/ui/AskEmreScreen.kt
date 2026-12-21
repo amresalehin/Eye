@@ -55,6 +55,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Settings
@@ -62,9 +63,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -106,9 +112,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.amresalehin.emregallery.pkm.AskLlmEngineMode
 import com.amresalehin.emregallery.pkm.AskLlmEngineSummary
-import com.amresalehin.emregallery.pkm.KnowledgeLinkEvents
 import com.amresalehin.emregallery.pkm.KnowledgeVaultManager
-import com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
 import com.amresalehin.emregallery.pkm.VaultActionType
 import com.amresalehin.emregallery.pkm.VaultAssistantAction
 import com.amresalehin.emregallery.pkm.VaultAssistantActions
@@ -250,7 +254,6 @@ fun AskEmreScreen(
             )
         )
     }
-    var totalIndexedFiles by remember { mutableStateOf(0) }
 
     var workspaces by remember { mutableStateOf<List<VaultWorkspace>>(emptyList()) }
     var activeWorkspaceId by rememberSaveable {
@@ -286,6 +289,7 @@ fun AskEmreScreen(
 
     var busyActionKey by remember { mutableStateOf<String?>(null) }
     var showHistoryDialog by remember { mutableStateOf(false) }
+    var showChatOptionsSheet by remember { mutableStateOf(false) }
     var editingWorkspace by remember { mutableStateOf<VaultWorkspace?>(null) }
     var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
     var tagDialogCitations by remember { mutableStateOf<List<VaultQaCitation>?>(null) }
@@ -340,8 +344,6 @@ fun AskEmreScreen(
         onExternalAskEmreRequestConsumed?.invoke(req.requestId)
     }
 
-    val knowledgeVersion by KnowledgeLinkEvents.version.collectAsState()
-
     val activeWorkspace = remember(workspaces, activeWorkspaceId) {
         workspaces.firstOrNull { it.id == activeWorkspaceId }
             ?: workspaces.firstOrNull()
@@ -369,12 +371,6 @@ fun AskEmreScreen(
         val loaded = withContext(Dispatchers.IO) { workspaceStore.loadTurns(id) }
         if (activeThreadId == id) {
             chatTurns = loaded
-        }
-    }
-
-    LaunchedEffect(knowledgeVersion) {
-        totalIndexedFiles = withContext(Dispatchers.IO) {
-            UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context.applicationContext)
         }
     }
 
@@ -702,11 +698,13 @@ fun AskEmreScreen(
             .statusBarsPadding()
             .imePadding()
     ) {
-        // 1. Floating 52dp Monochrome Top Capsule
+        // Keep the conversation as the primary surface. Workspace, model and grounding
+        // controls live in the Chat Options sheet instead of occupying permanent rows.
         AskEmreChatTopBar(
             engineSummary = engineSummary,
             onOpenMenu = onOpenMenu,
             onOpenAiSettings = onOpenAiSettings,
+            onOpenChatOptions = { showChatOptionsSheet = true },
             onOpenHistory = { showHistoryDialog = true },
             onNewChat = {
                 if (isStreaming) stopStreaming()
@@ -716,97 +714,7 @@ fun AskEmreScreen(
             }
         )
 
-        Spacer(Modifier.height(6.dp))
-
-        // 2. Workspace Pills (centered inside standard CenteredScrollablePillRow)
-        AskEmreWorkspaceBar(
-            workspaces = workspaces,
-            activeWorkspace = activeWorkspace,
-            onSelectWorkspace = { ws ->
-                if (ws.id == activeWorkspace.id) {
-                    editingWorkspace = ws
-                } else {
-                    if (isStreaming) stopStreaming()
-                    activeWorkspaceId = ws.id
-                    activeThreadId = null
-                    chatTurns = emptyList()
-                }
-            },
-            onCreateWorkspace = { showCreateWorkspaceDialog = true }
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        // 3. Engine Mode Segmented Pill Row + Vault RAG Grounding Toggle
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FileToolScrollableChoicePillRow(
-                options = AskLlmEngineMode.entries,
-                selectedOption = engineMode,
-                labelFor = { it.label },
-                onSelect = { engineMode = it },
-                modifier = Modifier.weight(1f)
-            )
-
-            Surface(
-                shape = CircleShape,
-                color = if (useVaultContext) {
-                    MaterialTheme.colorScheme.inverseSurface
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                border = BorderStroke(
-                    1.dp,
-                    if (useVaultContext) {
-                        MaterialTheme.colorScheme.inverseSurface
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-                    }
-                ),
-                modifier = Modifier
-                    .height(40.dp)
-                    .clip(CircleShape)
-                    .clickable { useVaultContext = !useVaultContext }
-                    .testTag("ask_emre_vault_rag_toggle")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Folder,
-                        contentDescription = "Toggle Vault RAG",
-                        tint = if (useVaultContext) {
-                            MaterialTheme.colorScheme.inverseOnSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = if (useVaultContext) "Vault" else "Pure",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (useVaultContext) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (useVaultContext) {
-                            MaterialTheme.colorScheme.inverseOnSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
 
         // 4. Full-Height Chat Message Stream
         if (chatTurns.isEmpty() && pendingUserPrompt == null) {
@@ -814,10 +722,7 @@ fun AskEmreScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                engineSummary = engineSummary,
-                workspaceName = activeWorkspace.name,
-                useVaultContext = useVaultContext,
-                totalIndexedFiles = totalIndexedFiles,
+                hasAnyLlm = engineSummary.hasAnyLlm,
                 onOpenAiSettings = onOpenAiSettings,
                 onPickStarter = { prompt -> sendMessage(prompt) }
             )
@@ -1039,6 +944,135 @@ fun AskEmreScreen(
         )
     }
 
+    if (showChatOptionsSheet) {
+        val chatOptionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            sheetState = chatOptionsSheetState,
+            onDismissRequest = { showChatOptionsSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "Chat Options",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Workspace",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    AskEmreWorkspaceBar(
+                        workspaces = workspaces,
+                        activeWorkspace = activeWorkspace,
+                        onSelectWorkspace = { ws ->
+                            showChatOptionsSheet = false
+                            if (ws.id == activeWorkspace.id) {
+                                editingWorkspace = ws
+                            } else {
+                                if (isStreaming) stopStreaming()
+                                activeWorkspaceId = ws.id
+                                activeThreadId = null
+                                chatTurns = emptyList()
+                            }
+                        },
+                        onCreateWorkspace = {
+                            showChatOptionsSheet = false
+                            showCreateWorkspaceDialog = true
+                        }
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Model",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    FileToolScrollableChoicePillRow(
+                        options = AskLlmEngineMode.entries,
+                        selectedOption = engineMode,
+                        labelFor = { it.label },
+                        onSelect = { engineMode = it },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Active: ${engineSummary.activeLabel}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "Vault Grounding",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (useVaultContext) {
+                                "Use indexed files and notes as context."
+                            } else {
+                                "Use the selected language model without Vault retrieval."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = useVaultContext,
+                        onCheckedChange = { useVaultContext = it },
+                        modifier = Modifier.testTag("ask_emre_vault_rag_toggle")
+                    )
+                }
+
+                TextButton(
+                    onClick = {
+                        showChatOptionsSheet = false
+                        onOpenAiSettings()
+                    },
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("AI Settings")
+                }
+            }
+        }
+    }
+
     if (showHistoryDialog) {
         VaultChatHistoryDialog(
             workspaceName = activeWorkspace.name,
@@ -1250,6 +1284,7 @@ private fun AskEmreChatTopBar(
     engineSummary: AskLlmEngineSummary,
     onOpenMenu: () -> Unit,
     onOpenAiSettings: () -> Unit,
+    onOpenChatOptions: () -> Unit,
     onOpenHistory: () -> Unit,
     onNewChat: () -> Unit
 ) {
@@ -1314,6 +1349,18 @@ private fun AskEmreChatTopBar(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onOpenChatOptions,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Settings,
+                    contentDescription = "Chat options",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
@@ -1444,10 +1491,7 @@ private fun AskEmreWorkspaceBar(
 @Composable
 private fun AskEmreEmptyChatState(
     modifier: Modifier,
-    engineSummary: AskLlmEngineSummary,
-    workspaceName: String,
-    useVaultContext: Boolean,
-    totalIndexedFiles: Int,
+    hasAnyLlm: Boolean,
     onOpenAiSettings: () -> Unit,
     onPickStarter: (String) -> Unit
 ) {
@@ -1483,22 +1527,14 @@ private fun AskEmreEmptyChatState(
 
         Spacer(Modifier.height(6.dp))
 
-        val subtitle = buildString {
-            append(engineSummary.activeLabel)
-            if (useVaultContext && totalIndexedFiles > 0) {
-                append(" · $totalIndexedFiles docs in $workspaceName")
-            } else if (!useVaultContext) {
-                append(" · Pure LLM chat")
-            }
-        }
         Text(
-            text = subtitle,
+            text = "Start with a question, or choose a prompt below.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2
         )
 
-        if (!engineSummary.hasAnyLlm) {
+        if (!hasAnyLlm) {
             Spacer(Modifier.height(14.dp))
             Surface(
                 shape = CircleShape,
@@ -1575,6 +1611,9 @@ private fun AskEmreChatTurnItem(
     onOpenAiSettings: () -> Unit,
     onRunAction: (String, VaultQaTurn, VaultAssistantAction) -> Unit
 ) {
+    var sourcesExpanded by remember(turnIndex, turn.answer.citations) { mutableStateOf(false) }
+    var actionsMenuExpanded by remember(turnIndex) { mutableStateOf(false) }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1641,49 +1680,65 @@ private fun AskEmreChatTurnItem(
 
                 AskEmreMarkdownContent(text = turn.answer.answerText, selectable = true)
 
-                // Passage-Level Citation Pills when Vault RAG contributed sources
+                // Sources remain available without taking permanent space in every response.
                 if (turn.answer.citations.isNotEmpty()) {
-                    CenteredScrollablePillRow(
-                        spacing = 6.dp,
-                        outlinedRow = false
+                    TextButton(
+                        onClick = { sourcesExpanded = !sourcesExpanded },
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
                     ) {
-                        turn.answer.citations.forEach { citation ->
-                            val section = citation.sectionLabel
-                                ?.takeIf { it.isNotBlank() }
-                                ?.let { " · $it" }
-                                .orEmpty()
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                ),
-                                modifier = Modifier
-                                    .height(28.dp)
-                                    .clip(CircleShape)
-                                    .clickable(enabled = !citation.localPath.isNullOrBlank()) {
-                                        onOpenCitation(citation)
-                                    }
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 10.dp)
+                        Text(
+                            text = if (sourcesExpanded) {
+                                "Hide sources · ${turn.answer.citations.size}"
+                            } else {
+                                "Sources · ${turn.answer.citations.size}"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (sourcesExpanded) {
+                        CenteredScrollablePillRow(
+                            spacing = 6.dp,
+                            outlinedRow = false
+                        ) {
+                            turn.answer.citations.forEach { citation ->
+                                val section = citation.sectionLabel
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?.let { " · $it" }
+                                    .orEmpty()
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                    ),
+                                    modifier = Modifier
+                                        .height(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable(enabled = !citation.localPath.isNullOrBlank()) {
+                                            onOpenCitation(citation)
+                                        }
                                 ) {
-                                    Text(
-                                        text = "[${citation.index}] ${citation.title.take(22)}$section",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    ) {
+                                        Text(
+                                            text = "[${citation.index}] ${citation.title.take(22)}$section",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // Message Actions Row (Copy, Regenerate, Save Note, Daily Note, Tag Sources)
+                // Keep the frequent action visible; move all secondary actions into More.
                 val pkmActions = remember(turn) {
                     buildList {
                         addAll(turn.answer.suggestedActions)
@@ -1701,47 +1756,103 @@ private fun AskEmreChatTurnItem(
                     }
                 }
 
-                CenteredScrollablePillRow(
-                    spacing = 6.dp,
-                    outlinedRow = false
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     AskEmreMiniActionPill(
                         label = "Copy",
                         icon = Icons.Default.ContentCopy,
                         onClick = onCopy
                     )
-                    if (isLatestTurn) {
-                        AskEmreMiniActionPill(
-                            label = "Retry",
-                            icon = Icons.Outlined.Refresh,
-                            onClick = onRegenerate
-                        )
-                    }
-                    AskEmreMiniActionPill(
-                        label = "Edit",
-                        icon = Icons.Outlined.Edit,
-                        onClick = onEditPrompt
-                    )
-                    AskEmreMiniActionPill(
-                        label = "Fork",
-                        onClick = onForkTurn
-                    )
-                    if (turn.answer.isExtractiveFallback) {
-                        AskEmreMiniActionPill(
-                            label = "Configure AI",
-                            icon = Icons.Outlined.Settings,
-                            onClick = onOpenAiSettings
-                        )
-                    }
-                    pkmActions.forEachIndexed { aIdx, action ->
-                        val key = "$turnIndex:$aIdx:${action.type.wire}"
-                        val busy = busyActionKey == key
-                        AskEmreMiniActionPill(
-                            label = action.label,
-                            isBusy = busy,
-                            enabled = busyActionKey == null,
-                            onClick = { onRunAction(key, turn, action) }
-                        )
+
+                    Box {
+                        IconButton(
+                            onClick = { actionsMenuExpanded = true },
+                            modifier = Modifier
+                                .size(32.dp)
+                                .testTag("ask_emre_message_more_actions")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MoreVert,
+                                contentDescription = "More message actions",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = actionsMenuExpanded,
+                            onDismissRequest = { actionsMenuExpanded = false }
+                        ) {
+                            if (isLatestTurn) {
+                                DropdownMenuItem(
+                                    text = { Text("Retry response") },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.Refresh, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        actionsMenuExpanded = false
+                                        onRegenerate()
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Edit prompt") },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Edit, contentDescription = null)
+                                },
+                                onClick = {
+                                    actionsMenuExpanded = false
+                                    onEditPrompt()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Fork conversation") },
+                                onClick = {
+                                    actionsMenuExpanded = false
+                                    onForkTurn()
+                                }
+                            )
+                            if (turn.answer.isExtractiveFallback) {
+                                DropdownMenuItem(
+                                    text = { Text("Configure AI") },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.Settings, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        actionsMenuExpanded = false
+                                        onOpenAiSettings()
+                                    }
+                                )
+                            }
+
+                            if (pkmActions.isNotEmpty()) {
+                                HorizontalDivider()
+                                pkmActions.forEachIndexed { aIdx, action ->
+                                    val key = "$turnIndex:$aIdx:${action.type.wire}"
+                                    val busy = busyActionKey == key
+                                    DropdownMenuItem(
+                                        text = { Text(action.label) },
+                                        enabled = busyActionKey == null,
+                                        leadingIcon = if (busy) {
+                                            {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 1.8.dp
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            actionsMenuExpanded = false
+                                            onRunAction(key, turn, action)
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

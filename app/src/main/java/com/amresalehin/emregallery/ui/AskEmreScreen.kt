@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -947,10 +948,20 @@ fun AskEmreScreen(
     }
 
     if (showChatOptionsSheet) {
+        var selectedEngineMode by remember(engineMode) { mutableStateOf(engineMode) }
+        var selectedUseVaultContext by remember(useVaultContext) { mutableStateOf(useVaultContext) }
+        val applyChatOptions = {
+            engineMode = selectedEngineMode
+            useVaultContext = selectedUseVaultContext
+        }
         val chatOptionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
         ModalBottomSheet(
             sheetState = chatOptionsSheetState,
-            onDismissRequest = { showChatOptionsSheet = false },
+            onDismissRequest = {
+                applyChatOptions()
+                showChatOptionsSheet = false
+            },
             containerColor = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
             dragHandle = { BottomSheetDefaults.DragHandle() }
@@ -958,13 +969,14 @@ fun AskEmreScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(bottom = 36.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 Text(
                     text = "Chat Options",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -980,6 +992,7 @@ fun AskEmreScreen(
                         workspaces = workspaces,
                         activeWorkspace = activeWorkspace,
                         onSelectWorkspace = { ws ->
+                            applyChatOptions()
                             showChatOptionsSheet = false
                             if (ws.id == activeWorkspace.id) {
                                 editingWorkspace = ws
@@ -991,13 +1004,12 @@ fun AskEmreScreen(
                             }
                         },
                         onCreateWorkspace = {
+                            applyChatOptions()
                             showChatOptionsSheet = false
                             showCreateWorkspaceDialog = true
                         }
                     )
                 }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -1008,21 +1020,23 @@ fun AskEmreScreen(
                     )
                     FileToolScrollableChoicePillRow(
                         options = AskLlmEngineMode.entries,
-                        selectedOption = engineMode,
+                        selectedOption = selectedEngineMode,
                         labelFor = { it.label },
-                        onSelect = { engineMode = it },
+                        onSelect = { selectedEngineMode = it },
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
-                        text = "Active: ${engineSummary.activeLabel}",
+                        text = if (selectedEngineMode == engineMode) {
+                            "Active: ${engineSummary.activeLabel}"
+                        } else {
+                            "Selected: ${selectedEngineMode.label}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1040,7 +1054,7 @@ fun AskEmreScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (useVaultContext) {
+                            text = if (selectedUseVaultContext) {
                                 "Use indexed files and notes as context."
                             } else {
                                 "Use the selected language model without Vault retrieval."
@@ -1050,14 +1064,15 @@ fun AskEmreScreen(
                         )
                     }
                     Switch(
-                        checked = useVaultContext,
-                        onCheckedChange = { useVaultContext = it },
+                        checked = selectedUseVaultContext,
+                        onCheckedChange = { selectedUseVaultContext = it },
                         modifier = Modifier.testTag("ask_emre_vault_rag_toggle")
                     )
                 }
 
                 TextButton(
                     onClick = {
+                        applyChatOptions()
                         showChatOptionsSheet = false
                         onOpenAiSettings()
                     },
@@ -1401,7 +1416,6 @@ private fun AskEmreWorkspaceBar(
     onCreateWorkspace: () -> Unit
 ) {
     CenteredScrollablePillRow(
-        modifier = Modifier.padding(horizontal = 16.dp),
         spacing = 6.dp
     ) {
         workspaces.forEach { ws ->

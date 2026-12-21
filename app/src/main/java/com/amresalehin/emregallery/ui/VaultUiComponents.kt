@@ -594,12 +594,18 @@ internal fun VaultWorkspaceEditorDialog(
                 OutlinedTextField(
                     value = systemPrompt,
                     onValueChange = { systemPrompt = it },
-                    label = { Text("Custom system prompt (optional)") },
-                    placeholder = { Text("e.g., Answer concisely with bullet points and cite exact sections.") },
+                    label = { Text("Workspace instructions (optional)") },
+                    placeholder = { Text("e.g., Focus on my medical notes and cite exact sections.") },
                     minLines = 2,
                     maxLines = 4,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    text = "These instructions are appended to the global AI system prompt for this workspace.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

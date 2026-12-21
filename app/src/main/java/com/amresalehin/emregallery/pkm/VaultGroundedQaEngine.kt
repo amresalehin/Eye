@@ -67,6 +67,21 @@ data class VaultQaTurn(
 )
 
 /**
+ * Semantic request snapshot shown by Ask Emre before a model call.
+ * Messages remain role-separated so provider adapters can serialize them correctly.
+ */
+data class VaultAiRequestDraft(
+    val systemPrompt: String,
+    val messages: List<AiChatMessage>,
+    val modelLabel: String,
+    val temperature: Double,
+    val maxTokens: Int,
+    val vaultGroundingEnabled: Boolean,
+    val agentToolsEnabled: Boolean,
+    val requestPurpose: String = "Chat response"
+)
+
+/**
  * True multi-turn streaming LLM chat engine with optional Vault RAG grounding.
  *
  * Supports OpenAI-compatible/Ollama, Gemini native, Anthropic native (via [CustomAiClient.streamChat]),
@@ -236,6 +251,7 @@ object VaultGroundedQaEngine {
         attachedImages: List<Pair<String, String>> = emptyList(),
         attachedFilesContext: String = "",
         enableAgentTools: Boolean = true,
+        onRequestReview: suspend (VaultAiRequestDraft) -> VaultAiRequestDraft? = { it },
         onStatus: suspend (String) -> Unit = {},
         onDelta: suspend (String) -> Unit = {}
     ): VaultQaAnswer = withContext(Dispatchers.IO) {
@@ -282,7 +298,8 @@ object VaultGroundedQaEngine {
             val retrievalQuery = rewriteQueryForRetrieval(
                 cleanQuery = cleanQuery,
                 conversationHistory = conversationHistory,
-                cloudConfig = if (usingCloud) remoteConfig else null
+                cloudConfig = if (usingCloud) remoteConfig else null,
+                onRequestReview = onRequestReview
             )
 
             onStatus("Searching Vault context…")
@@ -391,15 +408,16 @@ object VaultGroundedQaEngine {
             }
         }
 
+        val globalSystemPrompt = tuning.qaSystemPrompt.trim()
+            .ifBlank { KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT }
         val workspacePrompt = workspace?.systemPrompt?.trim()?.takeIf { it.isNotEmpty() }
         val baseSystemPrompt = buildString {
-            appendLine(
-                workspacePrompt
-                    ?: "You are Emre, a sharp, helpful personal AI assistant built into Emre Gallery. " +
-                    "Answer clearly and naturally using Markdown when helpful (headings, bullet lists, fenced code blocks). " +
-                    "If Vault notes are provided below and relevant, ground your answer in them with [1], [2] citations; " +
-                    "otherwise answer directly from your own knowledge without inventing citations."
-            )
+            appendLine(globalSystemPrompt)
+            if (workspacePrompt != null) {
+                appendLine()
+                appendLine("Workspace-specific instructions:")
+                appendLine(workspacePrompt)
+            }
             if (isStrictQueryMode) {
                 appendLine()
                 appendLine(
@@ -449,6 +467,28 @@ object VaultGroundedQaEngine {
         } else {
             emptyList()
         }
+
+        var effectiveSystemPrompt = baseSystemPrompt
+        suspend fun prepareRequest(
+            messages: List<AiChatMessage>,
+            modelLabel: String,
+            maxTokens: Int,
+            agentToolsEnabled: Boolean
+        ): VaultAiRequestDraft {
+            val reviewed = onRequestReview(
+                VaultAiRequestDraft(
+                    systemPrompt = effectiveSystemPrompt,
+                    messages = messages,
+                    modelLabel = modelLabel,
+                    temperature = wsTemperature,
+                    maxTokens = maxTokens,
+                    vaultGroundingEnabled = effectiveUseVault,
+                    agentToolsEnabled = agentToolsEnabled
+                )
+            ) ?: throw CancellationException("AI request cancelled before sending")
+            effectiveSystemPrompt = reviewed.systemPrompt
+            return reviewed.copy(systemPrompt = effectiveSystemPrompt)
+        }
         val toolScope = ToolExecutionScope(
             workspaceName = workspace?.name,
             citations = citations
@@ -460,12 +500,19 @@ object VaultGroundedQaEngine {
             onStatus("Streaming from $label…")
             val loopAttempt = suspendRunCatching {
                 if (activeTools.isEmpty()) {
+                    val cloudMaxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(2048)
+                    val request = prepareRequest(
+                        messages = chatMessages,
+                        modelLabel = label,
+                        maxTokens = cloudMaxTokens,
+                        agentToolsEnabled = false
+                    )
                     val raw = CustomAiClient.shared.streamChat(
                         config = remoteConfig,
-                        messages = chatMessages,
-                        systemPrompt = baseSystemPrompt,
-                        temperature = wsTemperature,
-                        maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(2048),
+                        messages = request.messages,
+                        systemPrompt = request.systemPrompt,
+                        temperature = request.temperature,
+                        maxTokens = request.maxTokens,
                         onDelta = onDelta
                     ).getOrThrow()
                     val (cleanAnswer, actions) = VaultAssistantActions.parseActionsFromAnswer(raw)
@@ -484,12 +531,18 @@ object VaultGroundedQaEngine {
                         onStatus = onStatus,
                         onDelta = onDelta
                     ) { turnMessages, streamToUser ->
+                        val request = prepareRequest(
+                            messages = turnMessages,
+                            modelLabel = label,
+                            maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(2048),
+                            agentToolsEnabled = true
+                        )
                         CustomAiClient.shared.streamChat(
                             config = remoteConfig,
-                            messages = turnMessages,
-                            systemPrompt = baseSystemPrompt,
-                            temperature = wsTemperature,
-                            maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(2048),
+                            messages = request.messages,
+                            systemPrompt = request.systemPrompt,
+                            temperature = request.temperature,
+                            maxTokens = request.maxTokens,
                             onDelta = { delta -> if (streamToUser) onDelta(delta) }
                         ).getOrThrow()
                     }
@@ -521,20 +574,33 @@ object VaultGroundedQaEngine {
                 maxTurns = wsHistoryDepth.coerceAtMost(6),
                 maxChars = LOCAL_HISTORY_CHAR_BUDGET
             )
-            val localPrompt = buildString {
-                appendLine("System: $baseSystemPrompt")
-                appendLine()
+            val localMessages = buildList {
                 budgetedLocalHistory.forEach { (userTurn, assistantTurn) ->
-                    if (userTurn.isNotBlank()) {
-                        appendLine("User: $userTurn")
-                        appendLine()
-                    }
-                    if (assistantTurn.isNotBlank()) {
-                        appendLine("Assistant: $assistantTurn")
+                    if (userTurn.isNotBlank()) add(AiChatMessage("user", userTurn))
+                    if (assistantTurn.isNotBlank()) add(AiChatMessage("assistant", assistantTurn))
+                }
+                add(AiChatMessage("user", cleanQuery, images = attachedImages))
+            }
+            val localMaxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(512)
+            val localRequest = prepareRequest(
+                messages = localMessages,
+                modelLabel = model.shortName,
+                maxTokens = localMaxTokens,
+                agentToolsEnabled = false
+            )
+            val localPrompt = buildString {
+                appendLine("System: ${localRequest.systemPrompt}")
+                appendLine()
+                localRequest.messages.dropLast(1).forEach { message ->
+                    val roleLabel = if (message.role == "assistant") "Assistant" else "User"
+                    if (message.content.isNotBlank()) {
+                        appendLine("$roleLabel: ${message.content}")
                         appendLine()
                     }
                 }
-                appendLine("User: $cleanQuery")
+                val currentMessage = localRequest.messages.lastOrNull { it.role == "user" }?.content
+                    ?: cleanQuery
+                appendLine("User: $currentMessage")
                 appendLine()
                 append("Assistant:")
             }
@@ -690,7 +756,8 @@ object VaultGroundedQaEngine {
     private suspend fun rewriteQueryForRetrieval(
         cleanQuery: String,
         conversationHistory: List<Pair<String, String>>,
-        cloudConfig: AiConfig?
+        cloudConfig: AiConfig?,
+        onRequestReview: suspend (VaultAiRequestDraft) -> VaultAiRequestDraft? = { it }
     ): String {
         if (conversationHistory.isEmpty()) return cleanQuery
         val words = cleanQuery.lowercase(Locale.US)
@@ -707,20 +774,33 @@ object VaultGroundedQaEngine {
             val recentContext = conversationHistory.takeLast(2).joinToString("\n") { (u, a) ->
                 "User: ${u.take(200)}\nAssistant: ${a.take(240)}"
             }
+            val rewriteMessages = listOf(
+                AiChatMessage(
+                    role = "user",
+                    content = "Conversation:\n$recentContext\n\nFollow-up: $cleanQuery\n\n" +
+                        "Rewrite the follow-up into a single self-contained search query (max 15 words, no quotes or commentary):"
+                )
+            )
+            val rewriteDraft = onRequestReview(
+                VaultAiRequestDraft(
+                    systemPrompt = "You rewrite conversational follow-up questions into concise standalone search queries.",
+                    messages = rewriteMessages,
+                    modelLabel = cloudConfig.modelId,
+                    temperature = 0.0,
+                    maxTokens = 64,
+                    vaultGroundingEnabled = false,
+                    agentToolsEnabled = false,
+                    requestPurpose = "Vault retrieval query rewrite"
+                )
+            ) ?: throw CancellationException("AI request cancelled before sending")
             val rewritten = withTimeoutOrNull(1_800L) {
                 suspendRunCatching {
                     CustomAiClient.shared.streamChat(
                         config = cloudConfig,
-                        messages = listOf(
-                            AiChatMessage(
-                                role = "user",
-                                content = "Conversation:\n$recentContext\n\nFollow-up: $cleanQuery\n\n" +
-                                    "Rewrite the follow-up into a single self-contained search query (max 15 words, no quotes or commentary):"
-                            )
-                        ),
-                        systemPrompt = "You rewrite conversational follow-up questions into concise standalone search queries.",
-                        temperature = 0.0,
-                        maxTokens = 64,
+                        messages = rewriteDraft.messages,
+                        systemPrompt = rewriteDraft.systemPrompt,
+                        temperature = rewriteDraft.temperature,
+                        maxTokens = rewriteDraft.maxTokens,
                         onDelta = {}
                     ).getOrNull()
                 }.getOrNull()

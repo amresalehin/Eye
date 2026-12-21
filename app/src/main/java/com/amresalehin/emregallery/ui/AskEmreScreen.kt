@@ -131,6 +131,7 @@ import com.amresalehin.emregallery.pkm.AskLlmEngineMode
 import com.amresalehin.emregallery.pkm.AskLlmEngineSummary
 import com.amresalehin.emregallery.pkm.KnowledgeVaultManager
 import com.amresalehin.emregallery.pkm.VaultActionType
+import com.amresalehin.emregallery.pkm.VaultAiRequestDraft
 import com.amresalehin.emregallery.pkm.VaultAssistantAction
 import com.amresalehin.emregallery.pkm.VaultAssistantActions
 import com.amresalehin.emregallery.AskEmreOpenRequest
@@ -143,6 +144,7 @@ import com.amresalehin.emregallery.pkm.VaultQaTurn
 import com.amresalehin.emregallery.pkm.VaultWorkspace
 import com.amresalehin.emregallery.pkm.VaultWorkspaceStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -172,6 +174,13 @@ private data class AskEmrePendingAttachment(
     val displayName: String,
     val mimeType: String,
     val isImage: Boolean
+)
+
+private data class AskEmrePendingRequestReview(
+    val draft: VaultAiRequestDraft,
+    val completion: CompletableDeferred<VaultAiRequestDraft?>,
+    val restorePrompt: String,
+    val restoreAttachments: List<AskEmrePendingAttachment>
 )
 
 private fun resolveAttachmentMeta(context: android.content.Context, uri: Uri): AskEmrePendingAttachment {
@@ -232,6 +241,7 @@ private const val ASK_EMRE_UI_PREFS_NAME = "ask_emre_ui_state"
 private const val ASK_EMRE_ACTIVE_WORKSPACE_KEY = "active_workspace_id"
 private const val ASK_EMRE_ACTIVE_THREAD_KEY = "active_thread_id"
 private const val ASK_EMRE_SHOW_BOTTOM_NAV_KEY = "show_bottom_nav_bar"
+private const val ASK_EMRE_REVIEW_REQUESTS_KEY = "review_ai_requests_before_send"
 
 /**
  * True multi-turn streaming LLM chat screen ("Ask Emre") with optional Vault RAG grounding,
@@ -265,6 +275,9 @@ fun AskEmreScreen(
     var showBottomNavBar by rememberSaveable {
         mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_SHOW_BOTTOM_NAV_KEY, false))
     }
+    var reviewRequestsBeforeSend by rememberSaveable {
+        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_REVIEW_REQUESTS_KEY, false))
+    }
     var engineMode by rememberSaveable { mutableStateOf(AskLlmEngineMode.AUTO) }
 
     var engineSummary by remember {
@@ -296,6 +309,12 @@ fun AskEmreScreen(
         onGlobalNavigationVisibilityChanged(showBottomNavBar)
     }
 
+    LaunchedEffect(reviewRequestsBeforeSend) {
+        askEmreUiPrefs.edit()
+            .putBoolean(ASK_EMRE_REVIEW_REQUESTS_KEY, reviewRequestsBeforeSend)
+            .apply()
+    }
+
     LaunchedEffect(activeWorkspaceId, activeThreadId) {
         askEmreUiPrefs.edit().apply {
             putString(ASK_EMRE_ACTIVE_WORKSPACE_KEY, activeWorkspaceId)
@@ -322,6 +341,7 @@ fun AskEmreScreen(
     var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
     var tagDialogCitations by remember { mutableStateOf<List<VaultQaCitation>?>(null) }
     var pendingAttachments by remember { mutableStateOf<List<AskEmrePendingAttachment>>(emptyList()) }
+    var pendingRequestReview by remember { mutableStateOf<AskEmrePendingRequestReview?>(null) }
     var editingTurn by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var resumeNonce by remember { mutableStateOf(0) }
 
@@ -610,6 +630,30 @@ fun AskEmreScreen(
                     engineMode = mode,
                     attachedImages = encodedImages,
                     attachedFilesContext = filesContext,
+                    onRequestReview = { draft ->
+                        if (!reviewRequestsBeforeSend) {
+                            draft
+                        } else {
+                            val review = AskEmrePendingRequestReview(
+                                draft = draft,
+                                completion = CompletableDeferred(),
+                                restorePrompt = cleanPrompt,
+                                restoreAttachments = attachmentsSnapshot
+                            )
+                            withContext(Dispatchers.Main.immediate) {
+                                pendingRequestReview = review
+                            }
+                            try {
+                                review.completion.await()
+                            } finally {
+                                withContext(Dispatchers.Main.immediate) {
+                                    if (pendingRequestReview === review) {
+                                        pendingRequestReview = null
+                                    }
+                                }
+                            }
+                        }
+                    },
                     onStatus = { status ->
                         withContext(Dispatchers.Main) {
                             if (streamingJob === selfJob) {
@@ -978,9 +1022,13 @@ fun AskEmreScreen(
     if (showChatOptionsSheet) {
         var selectedEngineMode by remember(engineMode) { mutableStateOf(engineMode) }
         var selectedUseVaultContext by remember(useVaultContext) { mutableStateOf(useVaultContext) }
+        var selectedReviewRequests by remember(reviewRequestsBeforeSend) {
+            mutableStateOf(reviewRequestsBeforeSend)
+        }
         val applyChatOptions = {
             engineMode = selectedEngineMode
             useVaultContext = selectedUseVaultContext
+            reviewRequestsBeforeSend = selectedReviewRequests
         }
         val chatOptionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -1095,6 +1143,38 @@ fun AskEmreScreen(
                         checked = selectedUseVaultContext,
                         onCheckedChange = { selectedUseVaultContext = it },
                         modifier = Modifier.testTag("ask_emre_vault_rag_toggle")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "Review AI Requests",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (selectedReviewRequests) {
+                                "Inspect and edit the assembled system prompt before every model call, including retrieval and agent steps."
+                            } else {
+                                "Send requests directly. Enable review to inspect and edit the exact prompt and role-separated messages first."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = selectedReviewRequests,
+                        onCheckedChange = { selectedReviewRequests = it },
+                        modifier = Modifier.testTag("ask_emre_request_review_toggle")
                     )
                 }
 
@@ -1289,6 +1369,136 @@ fun AskEmreScreen(
                         )
                     }
                     Toast.makeText(context, outcome.message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
+    pendingRequestReview?.let { review ->
+        var editedSystemPrompt by remember(review) {
+            mutableStateOf(review.draft.systemPrompt)
+        }
+        AlertDialog(
+            onDismissRequest = {
+                composerText = review.restorePrompt
+                pendingAttachments = review.restoreAttachments
+                review.completion.complete(null)
+            },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = {
+                Text(
+                    text = "Review AI Request",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 520.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "${review.draft.requestPurpose} · ${review.draft.modelLabel}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "System prompt",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    OutlinedTextField(
+                        value = editedSystemPrompt,
+                        onValueChange = { editedSystemPrompt = it },
+                        minLines = 5,
+                        maxLines = 12,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ask_emre_request_system_prompt")
+                    )
+                    Text(
+                        text = "Request settings",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Temperature: ${review.draft.temperature} · Max output: ${review.draft.maxTokens} tokens · Vault grounding: ${if (review.draft.vaultGroundingEnabled) "On" else "Off"} · Agent tools: ${if (review.draft.agentToolsEnabled) "On" else "Off"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Messages (${review.draft.messages.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    review.draft.messages.forEachIndexed { index, message ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = message.role.replaceFirstChar { it.uppercase() } +
+                                    if (message.images.isNotEmpty()) " · ${message.images.size} image(s)" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            SelectionContainer {
+                                Text(
+                                    text = message.content.ifBlank {
+                                        if (message.images.isNotEmpty()) "[Image attachment]" else "[Empty message]"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "The system prompt is editable here. Message history and image payloads remain role-separated and are shown without exposing encoded image data.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        review.completion.complete(
+                            review.draft.copy(systemPrompt = editedSystemPrompt)
+                        )
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                    )
+                ) {
+                    Text("Send Request")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        composerText = review.restorePrompt
+                        pendingAttachments = review.restoreAttachments
+                        review.completion.complete(null)
+                    }
+                ) {
+                    Text("Cancel Request", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         )

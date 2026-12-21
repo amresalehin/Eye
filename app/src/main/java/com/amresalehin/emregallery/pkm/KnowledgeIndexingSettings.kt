@@ -32,7 +32,7 @@ data class KnowledgeIndexingConfig(
 }
 
 /**
- * Persistent fine-tuning settings for Knowledge & Vault indexing and Ask Vault Q&A.
+ * Persistent fine-tuning settings for Knowledge & Vault indexing and Ask Emre Q&A.
  * Stored in the same `emre_pkm_prefs` SharedPreferences file as [KnowledgeVaultManager].
  */
 object KnowledgeIndexingSettings {
@@ -73,7 +73,7 @@ object KnowledgeIndexingSettings {
     const val MAX_QA_RESPONSE_TOKENS = 1024
 
     const val DEFAULT_QA_SYSTEM_PROMPT =
-        "Answer using only the provided Vault context. Cite supporting notes with [1], [2], etc. If the context does not contain the answer, say so concisely."
+        "You are Emre, a helpful personal AI assistant built into Emre Gallery. Answer clearly and accurately, using Markdown when it improves readability. Use relevant Vault context and attached documents when provided, cite supporting sources with [1], [2], etc., and never invent facts or citations. When the user asks beyond the available documents, distinguish general knowledge from information found in their files."
 
     fun load(context: Context): KnowledgeIndexingConfig {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

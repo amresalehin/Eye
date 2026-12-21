@@ -1822,7 +1822,7 @@ fun AiSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Ask Vault prompt & context",
+                        text = "Ask Emre prompt & Vault context",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1960,13 +1960,23 @@ fun AiSettingsScreen(
                         }
                     }
 
+                    Text(
+                        text = "Global system instructions",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Applied to Ask Emre requests across workspaces. Workspace instructions are appended to these global instructions. Use Ask Emre's request review to inspect or override the assembled prompt for an individual model call.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(
                         value = qaPromptInput,
                         onValueChange = {
                             qaPromptInput = it
                             qaSaveMessage = null
                         },
-                        label = { Text("Editable Ask Vault prompt") },
+                        label = { Text("Global system prompt") },
                         minLines = 3,
                         maxLines = 8,
                         shape = RoundedCornerShape(14.dp),
@@ -1987,7 +1997,7 @@ fun AiSettingsScreen(
                                 qaMaxSources = KnowledgeIndexingSettings.DEFAULT_QA_MAX_SOURCE_CHUNKS
                                 qaMaxTokens = KnowledgeIndexingSettings.DEFAULT_QA_MAX_RESPONSE_TOKENS
                                 qaPromptInput = KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT
-                                qaSaveMessage = "Default Ask Vault settings restored"
+                                qaSaveMessage = "Default AI prompt and Vault settings restored"
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -2008,7 +2018,7 @@ fun AiSettingsScreen(
                                 if (qaPromptInput.isBlank()) {
                                     qaPromptInput = KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT
                                 }
-                                qaSaveMessage = "Ask Vault settings saved"
+                                qaSaveMessage = "AI prompt and Vault settings saved"
                             },
                             modifier = Modifier
                                 .weight(1f)

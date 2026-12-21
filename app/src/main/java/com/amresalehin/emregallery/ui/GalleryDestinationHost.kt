@@ -149,9 +149,7 @@ fun GalleryDestinationHost(
             viewModel = viewModel,
             actions = actions,
             onOpenInViewer = onOpenInViewer,
-            onBack = onBack,
-            externalAskEmreRequest = externalAskEmreRequest,
-            onExternalAskEmreRequestConsumed = onExternalAskEmreRequestConsumed
+            onBack = onBack
         )
     }
 
@@ -668,7 +666,9 @@ fun GalleryDestinationHost(
             actions = actions,
             modalState = modalState,
             onOpenInViewer = onOpenInViewer,
-            onBack = onBack
+            onBack = onBack,
+            externalAskEmreRequest = externalAskEmreRequest,
+            onExternalAskEmreRequestConsumed = onExternalAskEmreRequestConsumed
         )
     }
         }

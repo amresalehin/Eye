@@ -626,7 +626,13 @@ object FileConverterEngine {
     ): File {
         val safeBaseName = baseName.replace('/', '_').replace('\\', '_').replace('\u0000', '_').replace("..", "_")
         val safeSuffix = options.filenameSuffix.replace('/', '_').replace('\\', '_').replace('\u0000', '_').replace("..", "_")
-        val safeExt = targetExt.replace('/', '_').replace('\\', '_').replace('\u0000', '_').replace(".", "")
+        // Keep compound extensions such as "tar.gz" intact; only sanitize path separators.
+        val safeExt = targetExt
+            .replace('/', '_')
+            .replace('\\', '_')
+            .replace('\u0000', '_')
+            .trim()
+            .trim('.')
         val cleanBase = "$safeBaseName$safeSuffix"
         val canonicalOutDir = outDir.canonicalPath
         fun ensureInside(file: File): File {

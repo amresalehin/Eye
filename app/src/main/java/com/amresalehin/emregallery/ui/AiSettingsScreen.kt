@@ -40,6 +40,8 @@ import com.amresalehin.emregallery.data.preferences.isOllamaEndpoint
 import com.amresalehin.emregallery.pkm.AskEmrePromptProfile
 import com.amresalehin.emregallery.pkm.KnowledgeIndexingSettings
 import com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
+import com.amresalehin.emregallery.pkm.WebClipperEngine
+import com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,6 +74,10 @@ fun AiSettingsScreen(
     val modelFocusRequester = remember { FocusRequester() }
     val prefs = remember { PreferencesRepository.getInstance(context.applicationContext) }
     val aiClient = CustomAiClient.shared
+    val initialBookmarkSettings = remember(context) { WebClipperEngine.getSettings(context) }
+    val bookmarkSettings by WebClipperEngine.settingsFlow.collectAsStateWithLifecycle(
+        initialValue = initialBookmarkSettings
+    )
     val config by (preloadedConfigFlow ?: prefs.aiConfig).collectAsStateWithLifecycle(
         initialValue = preloadedConfigFlow?.value ?: AiConfig()
     )
@@ -1805,6 +1811,10 @@ fun AiSettingsScreen(
                 }
             }
 
+            var bookmarkEnhancementPromptInput by remember(bookmarkSettings.aiEnrichmentPrompt) {
+                mutableStateOf(bookmarkSettings.aiEnrichmentPrompt)
+            }
+            var bookmarkEnhancementPromptSaveMessage by remember { mutableStateOf<String?>(null) }
             var qaContextWindow by remember { mutableIntStateOf(initialKnowledgeConfig.qaContextWindowTokens) }
             var qaMaxSources by remember { mutableIntStateOf(initialKnowledgeConfig.qaMaxSourceChunks) }
             var qaMaxTokens by remember { mutableIntStateOf(initialKnowledgeConfig.qaMaxResponseTokens) }
@@ -1954,6 +1964,83 @@ fun AiSettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.testTag("ai_prompt_profile_feedback")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                    Text(
+                        text = "Bookmark Enhancement",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Used by the Bookmarks background enrichment task. This prompt is separate from Ask Emre chat profiles.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = bookmarkEnhancementPromptInput,
+                        onValueChange = {
+                            bookmarkEnhancementPromptInput = it
+                            bookmarkEnhancementPromptSaveMessage = null
+                        },
+                        label = { Text("Bookmark enhancement prompt") },
+                        supportingText = {
+                            Text("Placeholders: {{title}}, {{content}}, {{categories}}")
+                        },
+                        minLines = 5,
+                        maxLines = 12,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_bookmark_enrichment_prompt_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                keyboardController?.hide()
+                                WebClipperEngine.updateSettings(context) {
+                                    it.copy(aiEnrichmentPrompt = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT)
+                                }
+                                bookmarkEnhancementPromptInput = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+                                bookmarkEnhancementPromptSaveMessage = "Default restored"
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_bookmark_enrichment_prompt_reset")
+                        ) {
+                            Text("Reset")
+                        }
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                val savedPrompt = bookmarkEnhancementPromptInput.trim().ifBlank {
+                                    DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+                                }
+                                WebClipperEngine.updateSettings(context) {
+                                    it.copy(aiEnrichmentPrompt = savedPrompt)
+                                }
+                                bookmarkEnhancementPromptInput = savedPrompt
+                                bookmarkEnhancementPromptSaveMessage = "Saved"
+                            },
+                            enabled = bookmarkEnhancementPromptInput.trim() != bookmarkSettings.aiEnrichmentPrompt.trim(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_bookmark_enrichment_prompt_save")
+                        ) {
+                            Text("Save")
+                        }
+                    }
+                    bookmarkEnhancementPromptSaveMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("ai_bookmark_enrichment_prompt_feedback")
                         )
                     }
 

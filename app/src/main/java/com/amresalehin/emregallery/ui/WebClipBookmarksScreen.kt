@@ -153,6 +153,10 @@ fun WebClipBookmarksScreen(
     val isSelectionMode = selectedPaths.isNotEmpty()
     val isInTrashView = activeFilter == "Trash"
     val settings by WebClipperEngine.settingsFlow.collectAsState()
+    var bookmarkPromptInput by remember(settings.aiEnrichmentPrompt) {
+        mutableStateOf(settings.aiEnrichmentPrompt)
+    }
+    var bookmarkPromptSaveMessage by remember { mutableStateOf<String?>(null) }
     val clipsVersion by WebClipperEngine.clipsVersion.collectAsState()
 
     fun refreshClips() {
@@ -886,6 +890,83 @@ fun WebClipBookmarksScreen(
                             WebClipperEngine.updateSettings(context) { it.copy(autoAiEnrichment = enabled) }
                         }
                     )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Bookmark Enhancement Prompt",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Customize the instructions used to generate each bookmark summary, category, and tags.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = bookmarkPromptInput,
+                        onValueChange = {
+                            bookmarkPromptInput = it
+                            bookmarkPromptSaveMessage = null
+                        },
+                        label = { Text("AI enhancement prompt") },
+                        supportingText = {
+                            Text("Placeholders: {{title}}, {{content}}, {{categories}}")
+                        },
+                        minLines = 5,
+                        maxLines = 12,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bookmark_ai_enrichment_prompt_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(
+                            onClick = {
+                                keyboardController?.hide()
+                                WebClipperEngine.updateSettings(context) {
+                                    it.copy(aiEnrichmentPrompt = com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT)
+                                }
+                                bookmarkPromptInput = com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+                                bookmarkPromptSaveMessage = "Default restored"
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("bookmark_ai_enrichment_prompt_reset")
+                        ) {
+                            Text("Reset to Default")
+                        }
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                val saved = bookmarkPromptInput.trim().ifBlank {
+                                    com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+                                }
+                                WebClipperEngine.updateSettings(context) {
+                                    it.copy(aiEnrichmentPrompt = saved)
+                                }
+                                bookmarkPromptInput = saved
+                                bookmarkPromptSaveMessage = "Saved"
+                            },
+                            enabled = bookmarkPromptInput.trim() != settings.aiEnrichmentPrompt.trim(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("bookmark_ai_enrichment_prompt_save")
+                        ) {
+                            Text("Save")
+                        }
+                    }
+                    bookmarkPromptSaveMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("bookmark_ai_enrichment_prompt_feedback")
+                        )
+                    }
                 }
 
                 Row(

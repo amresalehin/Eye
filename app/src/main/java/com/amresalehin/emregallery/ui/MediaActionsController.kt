@@ -131,17 +131,22 @@ class MediaActionsController(
         val uris = items.map { it.uri }.distinct()
         if (hasAllFilesAccess()) {
             scope.launch {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val restoredUris = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     val cv = ContentValues().apply {
                         put(MediaStore.MediaColumns.IS_TRASHED, 0)
                     }
                     withContext(Dispatchers.IO) {
-                        uris.forEach { u ->
-                            runCatching { context.contentResolver.update(Uri.parse(u), cv, null, null) }
-                        }
+                        uris.filter { u ->
+                            runCatching { context.contentResolver.update(Uri.parse(u), cv, null, null) > 0 }
+                                .getOrDefault(false)
+                        }.toSet()
                     }
+                } else {
+                    uris.toSet()
                 }
-                prefs.setInBinBatch(uris.toSet(), false)
+                if (restoredUris.isNotEmpty()) {
+                    prefs.setInBinBatch(restoredUris, false)
+                }
                 onRefreshMedia()
             }
             return
@@ -160,10 +165,7 @@ class MediaActionsController(
             }.getOrDefault(false)
 
             if (!requestLaunched) {
-                scope.launch {
-                    prefs.setInBinBatch(uris.toSet(), false)
-                    onRefreshMedia()
-                }
+                onRefreshMedia()
             }
         } else {
             scope.launch {

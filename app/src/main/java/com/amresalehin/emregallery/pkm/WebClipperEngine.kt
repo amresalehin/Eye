@@ -15,6 +15,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.InetAddress
 import java.net.URI
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
@@ -237,11 +238,61 @@ object WebClipperEngine {
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .cookieJar(OkHttpDownloader.sharedCookieJar)
-            .followRedirects(true)
-            .followSslRedirects(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .build()
+    }
+
+    internal fun isSafePublicHttpUrl(rawUrl: String): Boolean {
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        val host = uri.host?.trim()?.lowercase(Locale.ROOT)?.removePrefix("[")?.removeSuffix("]") ?: return false
+        if (host.isBlank() || host == "localhost" || host.endsWith(".local")) return false
+        val addresses = runCatching { InetAddress.getAllByName(host) }.getOrNull() ?: return false
+        if (addresses.isEmpty()) return false
+        return addresses.none { addr ->
+            addr.isAnyLocalAddress ||
+                addr.isLoopbackAddress ||
+                addr.isLinkLocalAddress ||
+                addr.isSiteLocalAddress ||
+                addr.isMulticastAddress ||
+                isCarrierGradeNatOrReservedIpv4(addr)
+        }
+    }
+
+    private fun isCarrierGradeNatOrReservedIpv4(addr: InetAddress): Boolean {
+        val b = addr.address
+        if (b.size != 4) return false
+        val o0 = b[0].toInt() and 0xFF
+        val o1 = b[1].toInt() and 0xFF
+        if (o0 == 0 || o0 == 127) return true
+        if (o0 == 100 && o1 in 64..127) return true
+        if (o0 == 169 && o1 == 254) return true
+        if (o0 == 10 || (o0 == 172 && o1 in 16..31) || (o0 == 192 && o1 == 168)) return true
+        return false
+    }
+
+    private fun executeSafeRequest(initialRequest: Request, maxRedirects: Int = 5): okhttp3.Response? {
+        var currentReq = initialRequest
+        repeat(maxRedirects + 1) {
+            if (!isSafePublicHttpUrl(currentReq.url.toString())) return null
+            val resp = httpClient.newCall(currentReq).execute()
+            val code = resp.code
+            if (code in 300..308 && code != 304) {
+                val location = resp.header("Location")?.trim()
+                resp.close()
+                if (location.isNullOrBlank()) return null
+                val nextUrl = currentReq.url.resolve(location) ?: return null
+                if (!isSafePublicHttpUrl(nextUrl.toString())) return null
+                currentReq = currentReq.newBuilder().url(nextUrl).build()
+            } else {
+                return resp
+            }
+        }
+        return null
     }
 
     const val DOM_MARKDOWN_EXTRACTOR_JS: String = """
@@ -1445,13 +1496,31 @@ object WebClipperEngine {
             ?.forEach { file ->
                 val parsed = parseClipFile(file)
                 if (file.lastModified() in 1L until cutoff) {
-                    parsed?.archivePath?.let { path -> runCatching { File(path).delete() } }
-                    runCatching { file.delete() }
+                    cleanupClipArtifacts(context, file, parsed)
                 } else if (parsed != null) {
                     result.add(parsed)
                 }
             }
         return result.sortedByDescending { it.file.lastModified() }
+    }
+
+    private fun cleanupClipArtifacts(context: Context, file: File, record: WebClipRecord?): Boolean {
+        runCatching {
+            record?.archivePath?.let { path ->
+                val f = File(path)
+                if (f.exists()) f.delete()
+            }
+            val clipId = record?.id
+            if (!clipId.isNullOrBlank()) {
+                val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/assets/$clipId")
+                if (assetsDir.exists()) assetsDir.deleteRecursively()
+            }
+            invalidateCacheFor(file)
+            record?.canonicalUrl?.lowercase(Locale.ROOT)?.let { canonicalPathIndex.remove(it) }
+            KnowledgeLinkStore.getInstance(context).deleteSource(KnowledgeUri.forNote(file.absolutePath))
+            KnowledgeLinkEvents.notifyChanged()
+        }
+        return !file.exists() || runCatching { file.delete() }.getOrDefault(false)
     }
 
     fun emptyTrash(context: Context): Int {
@@ -1460,8 +1529,7 @@ object WebClipperEngine {
         var removed = 0
         trashDir.listFiles()?.forEach { file ->
             if (file.isFile) {
-                parseClipFile(file)?.archivePath?.let { path -> runCatching { File(path).delete() } }
-                if (file.delete()) removed++
+                if (cleanupClipArtifacts(context, file, parseClipFile(file))) removed++
             }
         }
         if (removed > 0) notifyClipsChanged()
@@ -1493,7 +1561,7 @@ object WebClipperEngine {
                 .url("https://archive.org/wayback/available?url=$encoded")
                 .header("User-Agent", "EmreGallery-WebClipper/1.0")
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
+            (executeSafeRequest(req) ?: return@withContext WaybackLookupResult(false, null, null, saveUrl)).use { resp ->
                 if (!resp.isSuccessful) {
                     return@withContext WaybackLookupResult(false, null, null, saveUrl)
                 }
@@ -1546,7 +1614,7 @@ object WebClipperEngine {
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "EmreGallery-WebClipper/1.0")
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
+            (executeSafeRequest(req) ?: return@withContext null).use { resp ->
                 if (!resp.isSuccessful) return@withContext null
                 val json = JSONObject(resp.body?.string().orEmpty())
                 val fullName = json.optString("full_name", "$owner/$repoName")
@@ -1673,7 +1741,7 @@ object WebClipperEngine {
             .header("Accept", "text/html,application/xhtml+xml,application/pdf,application/xml;q=0.9,*/*;q=0.8")
             .get()
             .build()
-        httpClient.newCall(request).execute().use { response ->
+        (executeSafeRequest(request) ?: return null).use { response ->
             if (!response.isSuccessful) return null
             val contentType = response.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
             val isPdfHeader = contentType.contains("application/pdf") || contentType.contains("application/x-pdf")

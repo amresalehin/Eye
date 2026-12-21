@@ -386,6 +386,8 @@ object UnifiedKnowledgeIndexer {
             val vec = vecResult.getOrNull()
             if (vec == null) {
                 runCatching {
+                    knowledgeStore.deleteBatch(listOf(doc.mediaUri), modelId = profile.knowledgeModelId)
+                    fastFingerprintCache.remove(fpKey)
                     knowledgeStore.recordFailure(
                         mediaUri = doc.mediaUri,
                         modelId = profile.knowledgeModelId,

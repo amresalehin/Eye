@@ -624,18 +624,29 @@ object FileConverterEngine {
         targetExt: String,
         options: ConversionOptions
     ): File {
-        val cleanBase = "$baseName${options.filenameSuffix}"
-        val candidate = File(outDir, "$cleanBase.$targetExt")
+        val safeBaseName = baseName.replace('/', '_').replace('\\', '_').replace('\u0000', '_').replace("..", "_")
+        val safeSuffix = options.filenameSuffix.replace('/', '_').replace('\\', '_').replace('\u0000', '_').replace("..", "_")
+        val safeExt = targetExt.replace('/', '_').replace('\\', '_').replace('\u0000', '_').replace(".", "")
+        val cleanBase = "$safeBaseName$safeSuffix"
+        val canonicalOutDir = outDir.canonicalPath
+        fun ensureInside(file: File): File {
+            val canonical = file.canonicalPath
+            if (!canonical.startsWith("$canonicalOutDir${File.separator}") && canonical != canonicalOutDir) {
+                throw SecurityException("Blocked output path outside target directory: ${file.name}")
+            }
+            return file
+        }
+        val candidate = ensureInside(File(outDir, "$cleanBase.$safeExt"))
         if (options.overwriteExisting || !candidate.exists()) {
             return candidate
         }
         var counter = 1
         while (counter < 10_000) {
-            val numbered = File(outDir, "$cleanBase ($counter).$targetExt")
+            val numbered = ensureInside(File(outDir, "$cleanBase ($counter).$safeExt"))
             if (!numbered.exists()) return numbered
             counter++
         }
-        return File(outDir, "${cleanBase}_${System.currentTimeMillis()}.$targetExt")
+        return ensureInside(File(outDir, "${cleanBase}_${System.currentTimeMillis()}.$safeExt"))
     }
 
     // -------------------------------------------------------------------------

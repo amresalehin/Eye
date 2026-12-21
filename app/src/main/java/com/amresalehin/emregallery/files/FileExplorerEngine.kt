@@ -1803,11 +1803,6 @@ object FileExplorerEngine {
                         if (rawTarget.canonicalPath == canonicalSrc) {
                             resolvedTarget = resolveNonConflictingTarget(destDir, src.name, isDirectory = src.isDirectory)
                         } else {
-                            val deletedOld = if (rawTarget.isDirectory) rawTarget.deleteRecursively() else rawTarget.delete()
-                            if (!deletedOld && rawTarget.exists()) {
-                                failure++
-                                continue
-                            }
                             resolvedTarget = rawTarget
                         }
                     }
@@ -1818,7 +1813,6 @@ object FileExplorerEngine {
                         } else if (rawTarget.canonicalPath == canonicalSrc) {
                             resolvedTarget = resolveNonConflictingTarget(destDir, src.name, isDirectory = src.isDirectory)
                         } else {
-                            if (rawTarget.isDirectory) rawTarget.deleteRecursively() else rawTarget.delete()
                             resolvedTarget = rawTarget
                         }
                     }
@@ -1830,21 +1824,46 @@ object FileExplorerEngine {
                 onProgress?.invoke(src.name, index, totalItems, bytesDone, totalBytes)
             }
 
-            val ok = when (clipboard.operation) {
-                ClipboardOperation.COPY -> copyRecursivelySafeSuspend(
-                    source = src,
-                    target = resolvedTarget,
-                    mergeExistingDir = mergeDirectory,
-                    onBytesCopied = onBytesChunk
-                )
-                ClipboardOperation.MOVE -> moveRecursivelySafeSuspend(
-                    source = src,
-                    target = resolvedTarget,
-                    mergeExistingDir = mergeDirectory,
-                    onBytesCopied = onBytesChunk
-                )
+            // Stage existing destination aside before overwriting so a failed copy/move restores it.
+            var overwriteBackup: File? = null
+            if (!mergeDirectory && resolvedTarget.exists() && resolvedTarget.canonicalPath != canonicalSrc) {
+                val bak = File(destDir, ".eye_overwrite_bak_${System.nanoTime()}_${resolvedTarget.name}")
+                if (resolvedTarget.renameTo(bak)) {
+                    overwriteBackup = bak
+                } else {
+                    failure++
+                    continue
+                }
+            }
+
+            val ok = try {
+                when (clipboard.operation) {
+                    ClipboardOperation.COPY -> copyRecursivelySafeSuspend(
+                        source = src,
+                        target = resolvedTarget,
+                        mergeExistingDir = mergeDirectory,
+                        onBytesCopied = onBytesChunk
+                    )
+                    ClipboardOperation.MOVE -> moveRecursivelySafeSuspend(
+                        source = src,
+                        target = resolvedTarget,
+                        mergeExistingDir = mergeDirectory,
+                        onBytesCopied = onBytesChunk
+                    )
+                }
+            } catch (t: Throwable) {
+                if (overwriteBackup != null) {
+                    if (resolvedTarget.exists()) {
+                        if (resolvedTarget.isDirectory) resolvedTarget.deleteRecursively() else resolvedTarget.delete()
+                    }
+                    overwriteBackup.renameTo(resolvedTarget)
+                }
+                throw t
             }
             if (ok) {
+                overwriteBackup?.let { bak ->
+                    if (bak.isDirectory) bak.deleteRecursively() else bak.delete()
+                }
                 success++
                 affected.addAll(collectAffectedFilePaths(resolvedTarget))
                 if (clipboard.operation == ClipboardOperation.MOVE) {
@@ -1853,6 +1872,12 @@ object FileExplorerEngine {
                 }
                 invalidateSearchIndex(destDir.absolutePath)
             } else {
+                if (overwriteBackup != null) {
+                    if (resolvedTarget.exists()) {
+                        if (resolvedTarget.isDirectory) resolvedTarget.deleteRecursively() else resolvedTarget.delete()
+                    }
+                    overwriteBackup.renameTo(resolvedTarget)
+                }
                 failure++
             }
         }

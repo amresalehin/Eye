@@ -179,19 +179,19 @@ object DownloadQueueManager {
         val existingWorkId = activeWorkIdsByUniqueName[uniqueWorkName]
         val isAlreadyActiveInMemory = existingWorkId != null && !isRetry
 
-        val finalWorkId: UUID = if (isAlreadyActiveInMemory && existingWorkId != null) {
-            existingWorkId
-        } else {
-            activeWorkIdsByUniqueName[uniqueWorkName] = request.id
-            uniqueNameByItemId[item.id] = uniqueWorkName
-            workManager.enqueueUniqueWork(
-                uniqueWorkName,
-                if (isRetry) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
-                request
-            )
-            markDownloadStarted(count = 1, itemId = item.id)
-            request.id
+        if (isAlreadyActiveInMemory && existingWorkId != null) {
+            return existingWorkId
         }
+
+        activeWorkIdsByUniqueName[uniqueWorkName] = request.id
+        uniqueNameByItemId[item.id] = uniqueWorkName
+        workManager.enqueueUniqueWork(
+            uniqueWorkName,
+            if (isRetry) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+            request
+        )
+        markDownloadStarted(count = 1, itemId = item.id)
+        val finalWorkId: UUID = request.id
 
         DownloadActivityManager.initialize(context)
         DownloadActivityManager.recordQueued(

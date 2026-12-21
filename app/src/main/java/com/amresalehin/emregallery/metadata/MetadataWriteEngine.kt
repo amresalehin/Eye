@@ -304,8 +304,10 @@ object MetadataWriteEngine {
             )
         }
 
-        // 3. Sync MediaStore DATE_TAKEN & file mtime when capture date changed or explicitly requested
-        if (newDateMillis != null && (newDateMillis != current.captureDateMillis || patch.syncFileMtimeToExif)) {
+        // 3. Sync MediaStore DATE_TAKEN & file mtime when capture date changed, stripped, or explicitly requested
+        if (stripDates && newDateMillis == null) {
+            syncMediaStoreDate(context, item, null)
+        } else if (newDateMillis != null && (newDateMillis != current.captureDateMillis || patch.syncFileMtimeToExif)) {
             syncMediaStoreDate(context, item, newDateMillis)
         }
 
@@ -742,15 +744,21 @@ object MetadataWriteEngine {
         }
     }
 
-    private fun syncMediaStoreDate(context: Context, item: MediaItem, captureDateMillis: Long) {
+    private fun syncMediaStoreDate(context: Context, item: MediaItem, captureDateMillis: Long?) {
         runCatching {
             val cv = ContentValues().apply {
-                put(MediaStore.MediaColumns.DATE_TAKEN, captureDateMillis)
+                if (captureDateMillis != null) {
+                    put(MediaStore.MediaColumns.DATE_TAKEN, captureDateMillis)
+                } else {
+                    putNull(MediaStore.MediaColumns.DATE_TAKEN)
+                }
             }
             context.contentResolver.update(Uri.parse(item.uri), cv, null, null)
         }
-        runCatching {
-            resolveDirectWritableFile(item)?.setLastModified(captureDateMillis)
+        if (captureDateMillis != null) {
+            runCatching {
+                resolveDirectWritableFile(item)?.setLastModified(captureDateMillis)
+            }
         }
     }
 

@@ -414,8 +414,8 @@ object FileExplorerToolsEngine {
                         val outFile = File(targetDir, combinedName)
                         ensureWithinDirectory(outFile, canonicalTarget, combinedName)
                         outFile.parentFile?.mkdirs()
+                        var remaining = size
                         BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
-                            var remaining = size
                             while (remaining > 0L) {
                                 val toRead = minOf(copyBuffer.size.toLong(), remaining).toInt()
                                 val n = input.read(copyBuffer, 0, toRead)
@@ -423,6 +423,10 @@ object FileExplorerToolsEngine {
                                 bos.write(copyBuffer, 0, n)
                                 remaining -= n
                             }
+                        }
+                        if (remaining > 0L) {
+                            runCatching { outFile.delete() }
+                            throw java.io.IOException("Truncated TAR entry: $combinedName ($remaining bytes missing)")
                         }
                         if (mtimeSeconds > 0L) {
                             runCatching { outFile.setLastModified(mtimeSeconds * 1000L) }

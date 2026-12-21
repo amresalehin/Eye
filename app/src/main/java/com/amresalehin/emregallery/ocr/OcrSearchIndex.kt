@@ -213,7 +213,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
                             while (cursor.moveToNext()) results.add(cursor.getString(0))
                         }
                     }.onFailure { err ->
-                        runCatching { android.util.Log.w("OcrSearchIndex", "FTS query failed for '$matchQuery': ${err.message}", err) }
+                        runCatching { android.util.Log.w("OcrSearchIndex", "FTS query failed: ${err.message}", err) }
                     }.isSuccess
                     if (ftsSucceeded && results.isNotEmpty()) return results
                 }

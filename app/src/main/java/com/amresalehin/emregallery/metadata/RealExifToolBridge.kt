@@ -329,14 +329,26 @@ object RealExifToolBridge {
         val res = runRawArgs(context, normalizedArgs + allTargets)
 
         // Write modified staged files back through MediaStore ContentResolver
+        val copyBackFailures = ArrayList<String>()
+        val failedCopyBackUris = HashSet<String>()
         if (!hasReadOnlyFlag && res.isSuccess) {
             for ((item, tmp) in stagedItems) {
-                if (tmp.isFile && tmp.length() > 0L) {
-                    runCatching {
-                        context.contentResolver.openOutputStream(Uri.parse(item.uri), "wt")?.use { out ->
-                            tmp.inputStream().use { inp -> inp.copyTo(out) }
-                        }
+                if (!tmp.isFile || tmp.length() <= 0L) {
+                    copyBackFailures.add("${item.name}: staged output missing or empty")
+                    failedCopyBackUris.add(item.uri)
+                    continue
+                }
+                val copyResult = runCatching {
+                    val out = context.contentResolver.openOutputStream(Uri.parse(item.uri), "wt")
+                        ?: throw java.io.IOException("Could not open output stream")
+                    out.use { stream ->
+                        tmp.inputStream().use { inp -> inp.copyTo(stream) }
                     }
+                }
+                if (copyResult.isFailure) {
+                    val reason = copyResult.exceptionOrNull()?.message ?: "copy-back failed"
+                    copyBackFailures.add("${item.name}: $reason")
+                    failedCopyBackUris.add(item.uri)
                 }
             }
         }
@@ -344,10 +356,23 @@ object RealExifToolBridge {
         stagedItems.forEach { (_, tmp) -> runCatching { tmp.delete() } }
 
         if (!hasReadOnlyFlag && res.isSuccess) {
-            refreshStoresAfterExternalWrite(context, items)
+            val succeededItems = if (failedCopyBackUris.isEmpty()) items else items.filterNot { it.uri in failedCopyBackUris }
+            if (succeededItems.isNotEmpty()) {
+                refreshStoresAfterExternalWrite(context, succeededItems)
+            }
         }
         onProgress?.invoke(items.size, items.size)
-        res
+        if (copyBackFailures.isNotEmpty()) {
+            val detail = copyBackFailures.joinToString("; ")
+            val combinedErr = listOf(res.stderr.trim(), "Copy-back failed: $detail").filter { it.isNotEmpty() }.joinToString("\n")
+            ExecutionResult(
+                exitCode = if (res.exitCode != 0) res.exitCode else -4,
+                stdout = res.stdout,
+                stderr = combinedErr
+            )
+        } else {
+            res
+        }
     }
 
     private fun refreshStoresAfterExternalWrite(context: Context, items: List<MediaItem>) {

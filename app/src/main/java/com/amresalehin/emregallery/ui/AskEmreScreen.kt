@@ -110,6 +110,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -242,6 +243,7 @@ private const val ASK_EMRE_ACTIVE_WORKSPACE_KEY = "active_workspace_id"
 private const val ASK_EMRE_ACTIVE_THREAD_KEY = "active_thread_id"
 private const val ASK_EMRE_SHOW_BOTTOM_NAV_KEY = "show_bottom_nav_bar"
 private const val ASK_EMRE_REVIEW_REQUESTS_KEY = "review_ai_requests_before_send"
+private const val ASK_EMRE_USE_VAULT_CONTEXT_KEY = "use_vault_context"
 
 /**
  * True multi-turn streaming LLM chat screen ("Ask Emre") with optional Vault RAG grounding,
@@ -266,12 +268,15 @@ fun AskEmreScreen(
     }
     val clipboard = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val workspaceStore = remember(context) { VaultWorkspaceStore.getInstance(context) }
 
     var composerText by rememberSaveable { mutableStateOf("") }
-    var useVaultContext by rememberSaveable { mutableStateOf(true) }
+    var useVaultContext by rememberSaveable {
+        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_USE_VAULT_CONTEXT_KEY, true))
+    }
     var showBottomNavBar by rememberSaveable {
         mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_SHOW_BOTTOM_NAV_KEY, false))
     }
@@ -312,6 +317,12 @@ fun AskEmreScreen(
     LaunchedEffect(reviewRequestsBeforeSend) {
         askEmreUiPrefs.edit()
             .putBoolean(ASK_EMRE_REVIEW_REQUESTS_KEY, reviewRequestsBeforeSend)
+            .apply()
+    }
+
+    LaunchedEffect(useVaultContext) {
+        askEmreUiPrefs.edit()
+            .putBoolean(ASK_EMRE_USE_VAULT_CONTEXT_KEY, useVaultContext)
             .apply()
     }
 
@@ -397,6 +408,8 @@ fun AskEmreScreen(
             ?: workspaces.firstOrNull()
             ?: VaultWorkspace(id = VaultWorkspace.DEFAULT_WORKSPACE_ID, name = "All Vault")
     }
+    // Query (Docs only) workspaces require retrieval regardless of the global toggle.
+    val effectiveVaultGrounding = useVaultContext || activeWorkspace.isStrictQueryMode
 
     LaunchedEffect(Unit) {
         workspaces = withContext(Dispatchers.IO) { workspaceStore.listWorkspaces() }
@@ -437,8 +450,9 @@ fun AskEmreScreen(
 
     val isImeVisible = WindowInsets.isImeVisible
 
-    // Auto-scroll to bottom when near bottom and not actively dragging (including when IME opens)
-    LaunchedEffect(chatTurns.size, pendingUserPrompt, streamingBuffer.length / 120, isImeVisible) {
+    // Follow live output in larger increments. IME visibility is deliberately not a key:
+    // keyboard transitions must not trigger a second scroll or disturb the user's viewport.
+    LaunchedEffect(chatTurns.size, pendingUserPrompt, streamingBuffer.length / 360) {
         val itemCount = chatTurns.size + if (pendingUserPrompt != null) 1 else 0
         if (itemCount > 0 && shouldAutoScroll && !listState.isScrollInProgress) {
             runCatching { listState.scrollToItem(itemCount - 1) }
@@ -510,7 +524,10 @@ fun AskEmreScreen(
     fun sendMessage(rawPrompt: String, replaceLastTurn: Boolean = false) {
         val trimmed = rawPrompt.trim()
         if (trimmed.isEmpty() || isStreaming) return
-        focusManager.clearFocus()
+        // Sending explicitly dismisses the keyboard. Streaming/layout changes must never
+        // cause the composer to regain focus or reopen the IME.
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
 
         var effectivePrompt = trimmed
         var ragOverride: Boolean? = null
@@ -570,7 +587,7 @@ fun AskEmreScreen(
 
         val history = baseTurns.map { it.question to it.answer.answerText }
         val ws = activeWorkspace
-        val ragEnabled = ragOverride ?: useVaultContext
+        val ragEnabled = ragOverride ?: (useVaultContext || ws.isStrictQueryMode)
         val mode = engineMode
         val existingThreadId = activeThreadId
         val attachmentsSnapshot = if (replaceLastTurn) emptyList() else pendingAttachments
@@ -664,7 +681,7 @@ fun AskEmreScreen(
                     onDelta = { chunk ->
                         streamDeltaAccumulator.append(chunk)
                         val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastUiDeltaFlushMs >= 50L) {
+                        if (nowMs - lastUiDeltaFlushMs >= 80L) {
                             lastUiDeltaFlushMs = nowMs
                             val snapshot = streamDeltaAccumulator.toString()
                             withContext(Dispatchers.Main) {
@@ -984,7 +1001,7 @@ fun AskEmreScreen(
             onValueChange = { composerText = it },
             placeholder = when {
                 voiceInput.isListening -> "Listening…"
-                useVaultContext -> "Message Emre with Vault…"
+                effectiveVaultGrounding -> "Message Emre with Vault…"
                 else -> "Message Emre…"
             },
             isStreaming = isStreaming,
@@ -1021,14 +1038,10 @@ fun AskEmreScreen(
 
     if (showChatOptionsSheet) {
         var selectedEngineMode by remember(engineMode) { mutableStateOf(engineMode) }
-        var selectedUseVaultContext by remember(useVaultContext) { mutableStateOf(useVaultContext) }
-        var selectedReviewRequests by remember(reviewRequestsBeforeSend) {
-            mutableStateOf(reviewRequestsBeforeSend)
-        }
+        // Model mode is applied when the sheet closes. The switches below update their
+        // backing state immediately so they take effect without dismissing the sheet.
         val applyChatOptions = {
             engineMode = selectedEngineMode
-            useVaultContext = selectedUseVaultContext
-            reviewRequestsBeforeSend = selectedReviewRequests
         }
         val chatOptionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -1130,18 +1143,19 @@ fun AskEmreScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (selectedUseVaultContext) {
-                                "Use indexed files and notes as context."
-                            } else {
-                                "Use the selected language model without Vault retrieval."
+                            text = when {
+                                activeWorkspace.isStrictQueryMode -> "Required by this workspace because Query mode only answers from documents."
+                                useVaultContext -> "Use indexed files and notes as context."
+                                else -> "Use the selected language model without Vault retrieval."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(
-                        checked = selectedUseVaultContext,
-                        onCheckedChange = { selectedUseVaultContext = it },
+                        checked = effectiveVaultGrounding,
+                        enabled = !activeWorkspace.isStrictQueryMode,
+                        onCheckedChange = { useVaultContext = it },
                         modifier = Modifier.testTag("ask_emre_vault_rag_toggle")
                     )
                 }
@@ -1162,7 +1176,7 @@ fun AskEmreScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (selectedReviewRequests) {
+                            text = if (reviewRequestsBeforeSend) {
                                 "Inspect and edit the assembled system prompt before every model call, including retrieval and agent steps."
                             } else {
                                 "Send requests directly. Enable review to inspect and edit the exact prompt and role-separated messages first."
@@ -1172,8 +1186,8 @@ fun AskEmreScreen(
                         )
                     }
                     Switch(
-                        checked = selectedReviewRequests,
-                        onCheckedChange = { selectedReviewRequests = it },
+                        checked = reviewRequestsBeforeSend,
+                        onCheckedChange = { reviewRequestsBeforeSend = it },
                         modifier = Modifier.testTag("ask_emre_request_review_toggle")
                     )
                 }
@@ -2220,7 +2234,12 @@ private fun AskEmreStreamingTurnItem(
                     streamedText.replace(TRAILING_ACTION_FRAGMENT_REGEX, "")
                 }
                 if (visibleStreamed.isNotEmpty()) {
-                    AskEmreMarkdownContent(text = "$visibleStreamed▍", selectable = false)
+                    Text(
+                        text = "$visibleStreamed▍",
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }

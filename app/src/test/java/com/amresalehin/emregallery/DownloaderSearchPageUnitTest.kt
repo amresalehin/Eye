@@ -26,10 +26,11 @@ class DownloaderSearchPageUnitTest {
         assertTrue(modes.contains("DOWNLOADER_PAGE"))
         assertTrue(modes.contains("SAVED_LIBRARY"))
         assertTrue(modes.contains("ACTIVITY_PAGE"))
-        assertTrue(modes.contains("BOOKMARKS"))
+        assertFalse(modes.contains("BOOKMARKS"))
         assertTrue(modes.contains("SEARCH_HISTORY_PAGE"))
         assertFalse(modes.contains("BROWSER_PAGE"))
-        assertEquals(6, modes.size)
+        assertEquals(5, modes.size)
+        assertTrue(Destination.entries.contains(Destination.BOOKMARKS))
     }
 
     @Test

@@ -1543,28 +1543,36 @@ fun FilesScreen(
                                     },
                                     vaultNoteCount = vaultNoteCount,
                                     onOpenVault = {
-                                        val vaultRoot = com.amresalehin.emregallery.pkm.KnowledgeVaultManager.resolveVaultRoot(context)
-                                        val matchingVolume = storageVolumes.firstOrNull {
-                                            !SafStorageBridge.isSafPath(it.rootPath) &&
-                                                FileExplorerHardening.isWithinRoot(vaultRoot.absolutePath, it.rootPath)
+                                        scope.launch {
+                                            val vaultRoot = withContext(Dispatchers.IO) {
+                                                com.amresalehin.emregallery.pkm.KnowledgeVaultManager.resolveVaultRoot(context.applicationContext)
+                                            }
+                                            val matchingVolume = storageVolumes.firstOrNull {
+                                                !SafStorageBridge.isSafPath(it.rootPath) &&
+                                                    FileExplorerHardening.isWithinRoot(vaultRoot.absolutePath, it.rootPath)
+                                            }
+                                            navigateToPath(
+                                                targetPath = vaultRoot.absolutePath,
+                                                newVolumeRoot = matchingVolume?.rootPath ?: "/"
+                                            )
                                         }
-                                        navigateToPath(
-                                            targetPath = vaultRoot.absolutePath,
-                                            newVolumeRoot = matchingVolume?.rootPath ?: "/"
-                                        )
                                     },
                                     onOpenDailyNote = {
                                         scope.launch {
-                                            val dailyFile = withContext(Dispatchers.IO) {
-                                                com.amresalehin.emregallery.pkm.KnowledgeVaultManager.ensureDailyNoteFile(context)
+                                            val result = withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    val dailyFile = com.amresalehin.emregallery.pkm.KnowledgeVaultManager.ensureDailyNoteFile(context.applicationContext)
+                                                    val dailyEntry = FileExplorerEngine.toFileEntry(dailyFile)
+                                                    val count = com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.countVaultNotes(context.applicationContext)
+                                                    dailyEntry to count
+                                                }.getOrNull()
                                             }
-                                            val dailyEntry = withContext(Dispatchers.IO) {
-                                                FileExplorerEngine.toFileEntry(dailyFile)
+                                            if (result != null) {
+                                                vaultNoteCount = result.second
+                                                onOpenFileInViewer(result.first, FileViewerMode.TEXT)
+                                            } else {
+                                                Toast.makeText(context, "Could not open Daily Note", Toast.LENGTH_SHORT).show()
                                             }
-                                            vaultNoteCount = withContext(Dispatchers.IO) {
-                                                com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.countVaultNotes(context)
-                                            }
-                                            onOpenFileInViewer(dailyEntry, FileViewerMode.TEXT)
                                         }
                                     }
                                 )

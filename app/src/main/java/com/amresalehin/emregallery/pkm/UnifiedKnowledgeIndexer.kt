@@ -411,24 +411,50 @@ object UnifiedKnowledgeIndexer {
         )
     }
 
-    fun countAllKnowledgeFiles(context: Context): Int {
+    private const val COUNT_CACHE_TTL_MS = 15_000L
+    private const val MAX_COUNT_DIRS = 4_000
+    private const val MAX_COUNT_DEPTH = 10
+
+    @Volatile
+    private var cachedAllFilesCount: Int = -1
+
+    @Volatile
+    private var cachedAllFilesAtMs: Long = 0L
+
+    fun invalidateCountCache() {
+        cachedAllFilesAtMs = 0L
+    }
+
+    fun countAllKnowledgeFiles(context: Context, forceRefresh: Boolean = false): Int {
+        val now = System.currentTimeMillis()
+        val cached = cachedAllFilesCount
+        if (!forceRefresh && cached >= 0 && (now - cachedAllFilesAtMs) < COUNT_CACHE_TTL_MS) {
+            return cached
+        }
         val appCtx = context.applicationContext
         val tuning = KnowledgeIndexingSettings.load(appCtx)
         val effectiveIgnored = tuning.effectiveIgnoredDirectories
         val effectiveExtensions = tuning.effectiveExtensions
         val maxFileSizeBytes = tuning.maxFileSizeBytes
         val seenPaths = HashSet<String>()
+        val visitedDirs = HashSet<String>()
+        var scannedDirs = 0
         var count = 0
         for ((root, _) in KnowledgeVaultManager.getAllKnowledgeRoots(appCtx)) {
             if (!root.exists() || !root.isDirectory) continue
-            val stack = ArrayDeque<File>()
-            stack.add(root)
-            while (stack.isNotEmpty()) {
-                val dir = stack.removeFirst()
+            val stack = ArrayDeque<Pair<File, Int>>()
+            stack.add(root to 0)
+            while (stack.isNotEmpty() && scannedDirs < MAX_COUNT_DIRS) {
+                val (dir, depth) = stack.removeFirst()
+                val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+                if (!visitedDirs.add(canonical)) continue
+                scannedDirs++
                 val children = dir.listFiles() ?: continue
                 for (child in children) {
                     if (child.isDirectory) {
-                        if (!isIgnoredDirectoryName(child.name, effectiveIgnored)) stack.add(child)
+                        if (depth < MAX_COUNT_DEPTH && !isIgnoredDirectoryName(child.name, effectiveIgnored)) {
+                            stack.add(child to (depth + 1))
+                        }
                     } else {
                         val ext = TagSpacesSidecarCodec.extractFileExtension(child.name)
                         if (ext in effectiveExtensions &&
@@ -441,6 +467,8 @@ object UnifiedKnowledgeIndexer {
                 }
             }
         }
+        cachedAllFilesCount = count
+        cachedAllFilesAtMs = System.currentTimeMillis()
         return count
     }
 
@@ -452,14 +480,21 @@ object UnifiedKnowledgeIndexer {
     ): Int {
         if (!root.exists() || !root.isDirectory) return 0
         var count = 0
-        val stack = ArrayDeque<File>()
-        stack.add(root)
-        while (stack.isNotEmpty()) {
-            val dir = stack.removeFirst()
+        var scannedDirs = 0
+        val visitedDirs = HashSet<String>()
+        val stack = ArrayDeque<Pair<File, Int>>()
+        stack.add(root to 0)
+        while (stack.isNotEmpty() && scannedDirs < MAX_COUNT_DIRS) {
+            val (dir, depth) = stack.removeFirst()
+            val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+            if (!visitedDirs.add(canonical)) continue
+            scannedDirs++
             val children = dir.listFiles() ?: continue
             for (child in children) {
                 if (child.isDirectory) {
-                    if (!isIgnoredDirectoryName(child.name, ignoredDirectories)) stack.add(child)
+                    if (depth < MAX_COUNT_DEPTH && !isIgnoredDirectoryName(child.name, ignoredDirectories)) {
+                        stack.add(child to (depth + 1))
+                    }
                 } else {
                     val ext = TagSpacesSidecarCodec.extractFileExtension(child.name)
                     if (ext in allowedExtensions && child.length() in 1L..maxFileSizeBytes) count++

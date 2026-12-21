@@ -134,7 +134,16 @@ fun VaultNoteEditorScreen(
         isLoading = true
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
-                val raw = f.readText(Charsets.UTF_8)
+                val raw = if (f.length() > 512 * 1024L) {
+                    f.inputStream().use { input ->
+                        val buf = ByteArray(512 * 1024)
+                        val n = input.read(buf)
+                        val prefix = if (n > 0) String(buf, 0, n, Charsets.UTF_8) else ""
+                        "$prefix\n\n[Note truncated at 512 KB for editor stability]"
+                    }
+                } else {
+                    f.readText(Charsets.UTF_8)
+                }
                 val ext = TagSpacesSidecarCodec.extractFileExtension(f.name)
                 val md = ext == "md" || ext == "markdown"
                 val parsed = if (md) {
@@ -211,7 +220,7 @@ fun VaultNoteEditorScreen(
                             cleanBody
                         }
                         existing.writeText(outText, Charsets.UTF_8)
-                        parsedMeta = updatedMeta
+                        withContext(Dispatchers.Main) { parsedMeta = updatedMeta }
                         val uri = if (isMarkdown) {
                             KnowledgeUri.forNote(existing.absolutePath)
                         } else {

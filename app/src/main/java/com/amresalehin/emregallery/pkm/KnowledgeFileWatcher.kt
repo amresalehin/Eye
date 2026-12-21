@@ -187,14 +187,10 @@ object KnowledgeFileWatcher {
                         }
                     }
                 } else if (target.isFile) {
-                    val ctx = appContext
-                    val resolvedIsVault = if (ctx != null) {
-                        val vaultPath = KnowledgeVaultManager.resolveVaultRoot(ctx).absolutePath
-                        UnifiedKnowledgeIndexer.isPathInsideRoot(target.absolutePath, vaultPath)
-                    } else {
-                        isVault
+                    val ext = TagSpacesSidecarCodec.extractFileExtension(target.name)
+                    if (ext in UnifiedKnowledgeIndexer.INDEXABLE_EXTENSIONS) {
+                        scheduleReindex(target, isVault)
                     }
-                    scheduleReindex(target, resolvedIsVault)
                 }
             }
         }
@@ -219,13 +215,16 @@ object KnowledgeFileWatcher {
             delay(DEBOUNCE_MS)
             try {
                 if (file.exists()) return@launch
-                val profile = SemanticIndexingSettings.getSelectedProfile(ctx)
-                val store = MediaKnowledgeStore.getInstance(ctx)
-                store.deleteBatch(
-                    listOf(KnowledgeUri.forFile(key), KnowledgeUri.forNote(key)),
-                    profile.knowledgeModelId
-                )
-                KnowledgeLinkEvents.notifyChanged()
+                runCatching {
+                    val profile = SemanticIndexingSettings.getSelectedProfile(ctx)
+                    val store = MediaKnowledgeStore.getInstance(ctx)
+                    store.deleteBatch(
+                        listOf(KnowledgeUri.forFile(key), KnowledgeUri.forNote(key)),
+                        profile.knowledgeModelId
+                    )
+                    UnifiedKnowledgeIndexer.invalidateCountCache()
+                    KnowledgeLinkEvents.notifyChanged()
+                }
             } finally {
                 pendingJobs.remove(key)
             }
@@ -241,11 +240,14 @@ object KnowledgeFileWatcher {
             delay(DEBOUNCE_MS)
             try {
                 if (!file.exists() || !file.isFile) return@launch
-                UnifiedKnowledgeIndexer.indexSingleFile(
-                    context = ctx,
-                    file = file,
-                    isVaultRoot = isVault
-                )
+                runCatching {
+                    UnifiedKnowledgeIndexer.indexSingleFile(
+                        context = ctx,
+                        file = file,
+                        isVaultRoot = isVault
+                    )
+                    UnifiedKnowledgeIndexer.invalidateCountCache()
+                }
             } finally {
                 pendingJobs.remove(key)
             }

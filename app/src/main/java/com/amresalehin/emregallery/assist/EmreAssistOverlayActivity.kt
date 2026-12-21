@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.assist
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
@@ -83,16 +84,25 @@ class EmreAssistOverlayActivity : ComponentActivity() {
                     screenshotBase64 = screenshotBase64,
                     webUri = webUri,
                     onSaveToThread = { question, answer ->
-                        val store = VaultWorkspaceStore.getInstance(applicationContext)
-                        val thread = store.createThread(
-                            workspaceId = VaultWorkspace.DEFAULT_WORKSPACE_ID,
-                            title = question.take(48).ifBlank { "Assistant Chat" }
-                        )
-                        store.appendTurn(thread.id, VaultQaTurn(question = question, answer = answer))
-                        LaunchState.stageAskEmreRequest(threadId = thread.id)
-                        startActivity(AskEmreIntent.create(this, threadId = thread.id))
-                        AssistSessionSnapshotStore.clear()
-                        finish()
+                        lifecycleScope.launch {
+                            val threadId = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val store = VaultWorkspaceStore.getInstance(applicationContext)
+                                    val thread = store.createThread(
+                                        workspaceId = VaultWorkspace.DEFAULT_WORKSPACE_ID,
+                                        title = question.take(48).ifBlank { "Assistant Chat" }
+                                    )
+                                    store.appendTurn(thread.id, VaultQaTurn(question = question, answer = answer))
+                                    thread.id
+                                }.getOrNull()
+                            }
+                            if (threadId != null) {
+                                LaunchState.stageAskEmreRequest(threadId = threadId)
+                                startActivity(AskEmreIntent.create(this@EmreAssistOverlayActivity, threadId = threadId))
+                            }
+                            AssistSessionSnapshotStore.clear()
+                            finish()
+                        }
                     },
                     onDismiss = {
                         AssistSessionSnapshotStore.clear()

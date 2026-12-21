@@ -40,16 +40,43 @@ object KnowledgeVaultManager {
     private const val KEY_INDEXED_FOLDERS = "indexed_local_folders"
     private const val KEY_FULL_STORAGE_INDEXING = "kb_full_storage_indexing"
 
+    private val dailyNoteLock = Any()
+    private const val MAX_LINK_SYNC_BYTES = 512 * 1024
+
+    private fun readUtf8Bounded(file: File, maxBytes: Int = MAX_LINK_SYNC_BYTES): String {
+        if (!file.exists() || !file.isFile) return ""
+        val len = file.length()
+        if (len <= 0L) return ""
+        if (len <= maxBytes) return runCatching { file.readText(Charsets.UTF_8) }.getOrDefault("")
+        return runCatching {
+            file.inputStream().use { input ->
+                val buf = ByteArray(maxBytes)
+                val read = input.read(buf)
+                if (read > 0) String(buf, 0, read, Charsets.UTF_8) else ""
+            }
+        }.getOrDefault("")
+    }
+
+    private fun isDirectoryWritable(dir: File): Boolean {
+        return runCatching {
+            if (!dir.exists() && !dir.mkdirs()) return@runCatching false
+            dir.isDirectory && dir.canWrite()
+        }.getOrDefault(false)
+    }
+
     fun resolveVaultRoot(context: Context): File {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val customPath = prefs.getString(KEY_VAULT_ROOT, null)?.trim()
-        val root = if (!customPath.isNullOrEmpty()) {
-            File(customPath)
-        } else {
-            File(context.applicationContext.filesDir, DEFAULT_VAULT_DIR_NAME)
+        if (!customPath.isNullOrEmpty()) {
+            val customDir = File(customPath)
+            if (isDirectoryWritable(customDir)) {
+                return customDir
+            }
         }
-        if (!root.exists()) root.mkdirs()
-        return root
+        val fallback = File(appCtx.filesDir, DEFAULT_VAULT_DIR_NAME)
+        runCatching { if (!fallback.exists()) fallback.mkdirs() }
+        return fallback
     }
 
     fun setCustomVaultRoot(context: Context, path: String?) {
@@ -278,9 +305,12 @@ object KnowledgeVaultManager {
         context: Context,
         dateMillis: Long = System.currentTimeMillis(),
         vaultRootOverride: File? = null
-    ): File {
-        val root = vaultRootOverride ?: resolveVaultRoot(context)
-        val dailyDir = File(root, "daily").apply { mkdirs() }
+    ): File = synchronized(dailyNoteLock) {
+        val appCtx = context.applicationContext
+        val root = vaultRootOverride ?: resolveVaultRoot(appCtx)
+        val dailyDir = File(root, "daily").apply {
+            if (!exists()) mkdirs()
+        }
         val dayStamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(dateMillis))
         val dailyFile = File(dailyDir, "$dayStamp.md")
         if (!dailyFile.exists()) {
@@ -291,14 +321,14 @@ object KnowledgeVaultManager {
             val initialContent = renderMarkdownWithFrontmatter(meta, "# $dayStamp\n\n")
             dailyFile.writeText(initialContent, Charsets.UTF_8)
             runCatching {
-                KnowledgeLinkStore.getInstance(context).syncLinksFromText(
+                KnowledgeLinkStore.getInstance(appCtx).syncLinksFromText(
                     sourceUri = KnowledgeUri.forNote(dailyFile.absolutePath),
                     text = initialContent
                 )
                 KnowledgeLinkEvents.notifyChanged()
             }
         }
-        return dailyFile
+        dailyFile
     }
 
     /**
@@ -311,16 +341,23 @@ object KnowledgeVaultManager {
         tags: List<String> = emptyList(),
         dateMillis: Long = System.currentTimeMillis(),
         vaultRootOverride: File? = null
-    ): File {
-        val root = vaultRootOverride ?: resolveVaultRoot(context)
-        val dailyDir = File(root, "daily").apply { mkdirs() }
+    ): File = synchronized(dailyNoteLock) {
+        val cleanEntry = entryText.trim()
+        if (cleanEntry.isEmpty() && linkedUri.isNullOrBlank() && tags.isEmpty()) {
+            return@synchronized ensureDailyNoteFile(context, dateMillis, vaultRootOverride)
+        }
+        val appCtx = context.applicationContext
+        val root = vaultRootOverride ?: resolveVaultRoot(appCtx)
+        val dailyDir = File(root, "daily").apply {
+            if (!exists()) mkdirs()
+        }
         val dayStamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(dateMillis))
         val timeStamp = SimpleDateFormat("HH:mm", Locale.US).format(Date(dateMillis))
         val dailyFile = File(dailyDir, "$dayStamp.md")
 
         val entryLine = buildString {
             append("- **$timeStamp** ")
-            append(entryText.trim())
+            append(cleanEntry)
             if (!linkedUri.isNullOrBlank()) {
                 append(" (`$linkedUri`)")
             }
@@ -344,14 +381,15 @@ object KnowledgeVaultManager {
             dailyFile.appendText("\n$entryLine\n", Charsets.UTF_8)
         }
 
-        val fullText = dailyFile.readText(Charsets.UTF_8)
+        val fullText = readUtf8Bounded(dailyFile)
         runCatching {
-            KnowledgeLinkStore.getInstance(context).syncLinksFromText(
+            KnowledgeLinkStore.getInstance(appCtx).syncLinksFromText(
                 sourceUri = KnowledgeUri.forNote(dailyFile.absolutePath),
                 text = fullText
             )
+            KnowledgeLinkEvents.notifyChanged()
         }
-        return dailyFile
+        dailyFile
     }
 
     /**

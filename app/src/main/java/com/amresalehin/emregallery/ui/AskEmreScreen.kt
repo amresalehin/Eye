@@ -367,10 +367,10 @@ fun AskEmreScreen(
     }
 
     // Auto-scroll to bottom when near bottom and not actively dragging
-    LaunchedEffect(chatTurns.size, pendingUserPrompt, streamingBuffer.length / 40) {
+    LaunchedEffect(chatTurns.size, pendingUserPrompt, streamingBuffer.length / 120) {
         val itemCount = chatTurns.size + if (pendingUserPrompt != null) 1 else 0
         if (itemCount > 0 && shouldAutoScroll && !listState.isScrollInProgress) {
-            listState.animateScrollToItem(itemCount - 1)
+            runCatching { listState.scrollToItem(itemCount - 1) }
         }
     }
 
@@ -419,13 +419,16 @@ fun AskEmreScreen(
             )
             chatTurns = chatTurns + stoppedTurn
             scope.launch(Dispatchers.IO) {
-                val id = existingThreadId ?: workspaceStore.createThread(wsId, prompt).id
-                if (wasReplacing && existingThreadId != null) {
-                    workspaceStore.replaceLastTurn(id, stoppedTurn)
-                } else {
-                    workspaceStore.appendTurn(id, stoppedTurn)
-                }
-                val updatedThreads = workspaceStore.listThreads(wsId)
+                val saved = runCatching {
+                    val id = existingThreadId ?: workspaceStore.createThread(wsId, prompt).id
+                    if (wasReplacing && existingThreadId != null) {
+                        workspaceStore.replaceLastTurn(id, stoppedTurn)
+                    } else {
+                        workspaceStore.appendTurn(id, stoppedTurn)
+                    }
+                    id to workspaceStore.listThreads(wsId)
+                }.getOrNull() ?: return@launch
+                val (id, updatedThreads) = saved
                 withContext(Dispatchers.Main) {
                     if (activeWorkspace.id == wsId) {
                         activeThreadId = id
@@ -548,6 +551,8 @@ fun AskEmreScreen(
                     imgs to fileExcerpts.toString().trim()
                 }
 
+                val streamDeltaAccumulator = StringBuilder()
+                var lastUiDeltaFlushMs = 0L
                 val answer = VaultGroundedQaEngine.streamChat(
                     context = context.applicationContext,
                     userMessage = cleanPrompt,
@@ -565,9 +570,15 @@ fun AskEmreScreen(
                         }
                     },
                     onDelta = { chunk ->
-                        withContext(Dispatchers.Main) {
-                            if (streamingJob === selfJob) {
-                                streamingBuffer += chunk
+                        streamDeltaAccumulator.append(chunk)
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastUiDeltaFlushMs >= 50L) {
+                            lastUiDeltaFlushMs = nowMs
+                            val snapshot = streamDeltaAccumulator.toString()
+                            withContext(Dispatchers.Main) {
+                                if (streamingJob === selfJob) {
+                                    streamingBuffer = snapshot
+                                }
                             }
                         }
                     }
@@ -646,10 +657,12 @@ fun AskEmreScreen(
                     }
                     VaultActionType.CREATE_CALENDAR_EVENT,
                     VaultActionType.DRAFT_EMAIL,
-                    VaultActionType.SHARE_TEXT -> VaultAssistantActions.launchAndroidAction(
-                        context = context.applicationContext,
-                        action = action
-                    )
+                    VaultActionType.SHARE_TEXT -> withContext(Dispatchers.Main) {
+                        VaultAssistantActions.launchAndroidAction(
+                            context = context,
+                            action = action
+                        )
+                    }
                 }
             }
             busyActionKey = null

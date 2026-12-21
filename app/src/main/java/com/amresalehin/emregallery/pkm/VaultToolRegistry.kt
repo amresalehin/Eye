@@ -344,7 +344,7 @@ object VaultToolRegistry {
                 body = content,
                 tags = tags
             )
-            runCatching { UnifiedKnowledgeIndexer.indexSingleFile(context, saved, isVaultNote = true) }
+            runCatching { UnifiedKnowledgeIndexer.indexSingleFile(context, saved, isVaultRoot = true) }
             return ToolExecutionResult(true, "Saved note '${saved.name}' to Vault (${saved.absolutePath}).")
         }
     }
@@ -372,7 +372,7 @@ object VaultToolRegistry {
             if (content.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: content")
             val block = if (heading.isNotEmpty()) "### $heading\n\n$content" else content
             val daily = KnowledgeVaultManager.appendToDailyNote(context, block)
-            runCatching { UnifiedKnowledgeIndexer.indexSingleFile(context, daily, isVaultNote = true) }
+            runCatching { UnifiedKnowledgeIndexer.indexSingleFile(context, daily, isVaultRoot = true) }
             return ToolExecutionResult(true, "Appended to today's Daily Note (${daily.name}).")
         }
     }

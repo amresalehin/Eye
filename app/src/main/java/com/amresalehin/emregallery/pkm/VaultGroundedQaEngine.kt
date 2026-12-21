@@ -22,7 +22,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
@@ -575,24 +577,51 @@ object VaultGroundedQaEngine {
             if (localError == null) {
                 onStatus("Streaming on-device (${model.shortName})…")
                 val callCtx = currentCoroutineContext()
+                val streamLock = Any()
+                val pendingFlush = StringBuilder()
                 val streamedBuilder = StringBuilder()
                 val localResult = suspendRunCatching {
-                    LlamaCppBridge.generateTextStream(
-                        modelPath = gguf.absolutePath,
-                        prompt = localPrompt,
-                        grammar = null,
-                        maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(512),
-                        threads = DEFAULT_THREADS,
-                        temperature = wsTemperature.toFloat(),
-                        callback = LlamaTokenCallback { piece ->
-                            if (!callCtx.isActive) return@LlamaTokenCallback false
-                            if (piece.isNotEmpty()) {
-                                streamedBuilder.append(piece)
-                                runBlocking { onDelta(piece) }
+                    coroutineScope {
+                        val flusher = launch {
+                            while (isActive) {
+                                delay(50L)
+                                val chunk = synchronized(streamLock) {
+                                    if (pendingFlush.isEmpty()) "" else pendingFlush.toString().also { pendingFlush.setLength(0) }
+                                }
+                                if (chunk.isNotEmpty()) {
+                                    onDelta(chunk)
+                                }
                             }
-                            callCtx.isActive
                         }
-                    )
+                        try {
+                            LlamaCppBridge.generateTextStream(
+                                modelPath = gguf.absolutePath,
+                                prompt = localPrompt,
+                                grammar = null,
+                                maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(512),
+                                threads = DEFAULT_THREADS,
+                                temperature = wsTemperature.toFloat(),
+                                callback = LlamaTokenCallback { piece ->
+                                    if (!callCtx.isActive) return@LlamaTokenCallback false
+                                    if (piece.isNotEmpty()) {
+                                        synchronized(streamLock) {
+                                            pendingFlush.append(piece)
+                                            streamedBuilder.append(piece)
+                                        }
+                                    }
+                                    callCtx.isActive
+                                }
+                            )
+                        } finally {
+                            flusher.cancel()
+                            val remaining = synchronized(streamLock) {
+                                if (pendingFlush.isEmpty()) "" else pendingFlush.toString().also { pendingFlush.setLength(0) }
+                            }
+                            if (remaining.isNotEmpty() && callCtx.isActive) {
+                                onDelta(remaining)
+                            }
+                        }
+                    }
                 }
                 val rawGenerated = localResult.getOrNull()?.ifBlank { streamedBuilder.toString() }
                 val generated = rawGenerated?.let { sanitizeLocalGeneration(it) }

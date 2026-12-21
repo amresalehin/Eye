@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
@@ -114,15 +115,24 @@ class ProcessTextAskActivity : ComponentActivity() {
                         finish()
                     },
                     onContinueInApp = { prompt, answer ->
-                        val store = VaultWorkspaceStore.getInstance(applicationContext)
-                        val thread = store.createThread(
-                            workspaceId = VaultWorkspace.DEFAULT_WORKSPACE_ID,
-                            title = selectedText.take(48).ifBlank { "Text Selection" }
-                        )
-                        store.appendTurn(thread.id, VaultQaTurn(question = prompt, answer = answer))
-                        LaunchState.stageAskEmreRequest(threadId = thread.id)
-                        startActivity(AskEmreIntent.create(this, threadId = thread.id))
-                        finish()
+                        lifecycleScope.launch {
+                            val threadId = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val store = VaultWorkspaceStore.getInstance(applicationContext)
+                                    val thread = store.createThread(
+                                        workspaceId = VaultWorkspace.DEFAULT_WORKSPACE_ID,
+                                        title = selectedText.take(48).ifBlank { "Text Selection" }
+                                    )
+                                    store.appendTurn(thread.id, VaultQaTurn(question = prompt, answer = answer))
+                                    thread.id
+                                }.getOrNull()
+                            }
+                            if (threadId != null) {
+                                LaunchState.stageAskEmreRequest(threadId = threadId)
+                                startActivity(AskEmreIntent.create(this@ProcessTextAskActivity, threadId = threadId))
+                            }
+                            finish()
+                        }
                     },
                     onDismiss = { finish() }
                 )

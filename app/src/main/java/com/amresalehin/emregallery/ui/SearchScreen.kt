@@ -903,9 +903,8 @@ fun SearchScreen(
                                 scope.launch {
                                     val dailyFile = withContext(Dispatchers.IO) {
                                         runCatching {
-                                            com.amresalehin.emregallery.pkm.KnowledgeVaultManager.appendToDailyNote(
-                                                context = context.applicationContext,
-                                                entryText = ""
+                                            com.amresalehin.emregallery.pkm.KnowledgeVaultManager.ensureDailyNoteFile(
+                                                context = context.applicationContext
                                             )
                                         }.getOrNull()
                                     }

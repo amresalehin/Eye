@@ -67,6 +67,11 @@ import com.amresalehin.emregallery.pkm.TagSpacesSidecarCodec
 import com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
 import com.amresalehin.emregallery.pkm.VaultChatThread
 import com.amresalehin.emregallery.pkm.VaultWorkspace
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
+import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.semantic.IndexedKnowledgeDoc
+import com.amresalehin.emregallery.pkm.WorkspaceDocument
+import com.amresalehin.emregallery.pkm.VaultWorkspaceStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -105,7 +110,7 @@ fun VaultFolderPickerDialog(
 
     FolderPickerDialog(
         initialPath = initialPath,
-        title = "Vault Folder",
+        title = "Notes Folder",
         onSelect = { chosen ->
             val trimmed = chosen.trim()
             if (trimmed.isEmpty()) return@FolderPickerDialog
@@ -121,7 +126,7 @@ fun VaultFolderPickerDialog(
                     }.getOrDefault(false)
                 }
                 if (success) {
-                    Toast.makeText(context, "Vault folder updated", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Notes folder updated", Toast.LENGTH_SHORT).show()
                     onUpdated()
                 } else {
                     Toast.makeText(context, "Could not access folder", Toast.LENGTH_SHORT).show()
@@ -517,7 +522,10 @@ internal fun VaultWorkspaceEditorDialog(
         temperature: Float,
         similarityThreshold: Float,
         historyDepth: Int,
-        chatMode: String
+        chatMode: String,
+        topN: Int,
+        vectorSearchMode: String,
+        queryRefusalResponse: String
     ) -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
@@ -527,8 +535,9 @@ internal fun VaultWorkspaceEditorDialog(
     var selectedFolders by remember(existing) { mutableStateOf(existing?.pinnedFolders.orEmpty().toSet()) }
     var pinnedFiles by remember(existing) { mutableStateOf(existing?.pinnedFiles.orEmpty()) }
     var temperature by remember(existing) { mutableStateOf((existing?.temperature ?: 0.6f).coerceIn(0f, 1f)) }
+    val scope = rememberCoroutineScope()
     var similarityThreshold by remember(existing) {
-        mutableStateOf((existing?.similarityThreshold ?: 0.22f).coerceIn(0.05f, 0.9f))
+        mutableStateOf((existing?.similarityThreshold ?: 0.25f).coerceIn(0f, 0.9f))
     }
     var historyDepth by remember(existing) { mutableStateOf((existing?.historyDepth ?: 12).coerceIn(2, 32)) }
     var chatMode by remember(existing) {
@@ -536,21 +545,59 @@ internal fun VaultWorkspaceEditorDialog(
             if (existing?.isStrictQueryMode == true) VaultWorkspace.MODE_QUERY else VaultWorkspace.MODE_CHAT
         )
     }
+    var topN by remember(existing) { mutableStateOf((existing?.topN ?: VaultWorkspace.DEFAULT_TOP_N).coerceIn(1, 12)) }
+    var vectorSearchMode by remember(existing) {
+        mutableStateOf(
+            if (existing?.usesReranker == true) VaultWorkspace.SEARCH_MODE_RERANK else VaultWorkspace.SEARCH_MODE_DEFAULT
+        )
+    }
+    var queryRefusalResponse by remember(existing) { mutableStateOf(existing?.queryRefusalResponse.orEmpty()) }
+    var attachedDocs by remember(existing) { mutableStateOf<List<WorkspaceDocument>>(emptyList()) }
+    var libraryDocs by remember(existing) { mutableStateOf<List<IndexedKnowledgeDoc>>(emptyList()) }
+    var showAddDocMenu by remember { mutableStateOf(false) }
+    var docsTick by remember { mutableStateOf(0) }
+
+    LaunchedEffect(existing?.id, docsTick) {
+        val wsId = existing?.id
+        if (wsId != null && !existing.isDefault) {
+            val loaded = withContext(Dispatchers.IO) {
+                val wsStore = VaultWorkspaceStore.getInstance(context)
+                val profile = SemanticIndexingSettings.getSelectedProfile(context)
+                val attached = wsStore.listWorkspaceDocuments(wsId)
+                val library = runCatching {
+                    MediaKnowledgeStore.getInstance(context).listIndexedDocuments(
+                        modelId = profile.knowledgeModelId,
+                        onlyFilesAndNotes = true,
+                        limit = 100
+                    )
+                }.getOrDefault(emptyList())
+                attached to library
+            }
+            attachedDocs = loaded.first
+            libraryDocs = loaded.second
+        }
+    }
     var availableFolders by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
 
     LaunchedEffect(context) {
         availableFolders = withContext(Dispatchers.IO) {
             buildList {
-                KnowledgeVaultManager.getAllKnowledgeRoots(context).forEach { (dir, isVault) ->
-                    if (dir.exists() && dir.isDirectory) {
-                        add(dir.absolutePath to (if (isVault) "Vault Root" else dir.name))
-                        if (isVault) {
-                            dir.listFiles()
-                                ?.filter { it.isDirectory && !UnifiedKnowledgeIndexer.isIgnoredDirectoryName(it.name) }
-                                ?.sortedBy { it.name.lowercase() }
-                                ?.take(12)
-                                ?.forEach { sub -> add(sub.absolutePath to "Vault/${sub.name}") }
+                val extRoot = KnowledgeVaultManager.resolveFullExternalStorageRoot()
+                if (extRoot != null && extRoot.exists() && extRoot.isDirectory) {
+                    extRoot.listFiles()
+                        ?.filter {
+                            it.isDirectory &&
+                                it.canRead() &&
+                                !it.name.startsWith(".") &&
+                                !UnifiedKnowledgeIndexer.isIgnoredDirectoryName(it.name)
                         }
+                        ?.sortedBy { it.name.lowercase() }
+                        ?.take(24)
+                        ?.forEach { sub -> add(sub.absolutePath to sub.name) }
+                }
+                KnowledgeVaultManager.getIndexedFolders(context).forEach { dir ->
+                    if (dir.exists() && dir.isDirectory) {
+                        add(dir.absolutePath to dir.name)
                     }
                 }
             }.distinctBy { it.first }
@@ -565,7 +612,7 @@ internal fun VaultWorkspaceEditorDialog(
             Text(
                 text = when {
                     existing == null -> "New AI Workspace"
-                    existing.isDefault -> "Configure All Vault"
+                    existing.isDefault -> "Configure All Storage"
                     else -> "Edit Workspace"
                 },
                 style = MaterialTheme.typography.titleMedium,
@@ -662,7 +709,7 @@ internal fun VaultWorkspaceEditorDialog(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = String.format(Locale.US, "%.2f", similarityThreshold),
+                            text = if (similarityThreshold <= 0.001f) "No restriction" else "${(similarityThreshold * 100).toInt()}%",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -670,9 +717,9 @@ internal fun VaultWorkspaceEditorDialog(
                     Slider(
                         value = similarityThreshold,
                         onValueChange = { raw ->
-                            similarityThreshold = ((raw * 20f).toInt() / 20f).coerceIn(0.05f, 0.9f)
+                            similarityThreshold = ((raw * 20f).toInt() / 20f).coerceIn(0f, 0.9f)
                         },
-                        valueRange = 0.05f..0.9f,
+                        valueRange = 0f..0.9f,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.inverseSurface,
                             activeTrackColor = MaterialTheme.colorScheme.inverseSurface,
@@ -711,6 +758,188 @@ internal fun VaultWorkspaceEditorDialog(
                             inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
                         )
                     )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Search mode",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    FileToolScrollableChoicePillRow(
+                        options = listOf(VaultWorkspace.SEARCH_MODE_DEFAULT, VaultWorkspace.SEARCH_MODE_RERANK),
+                        selectedOption = vectorSearchMode,
+                        labelFor = { mode ->
+                            if (mode == VaultWorkspace.SEARCH_MODE_RERANK) "Rerank" else "Default"
+                        },
+                        onSelect = { vectorSearchMode = it }
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Max context snippets",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "$topN",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Slider(
+                        value = topN.toFloat(),
+                        onValueChange = { raw -> topN = raw.toInt().coerceIn(1, 12) },
+                        valueRange = 1f..12f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.inverseSurface,
+                            activeTrackColor = MaterialTheme.colorScheme.inverseSurface,
+                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    )
+                }
+
+                if (chatMode == VaultWorkspace.MODE_QUERY) {
+                    OutlinedTextField(
+                        value = queryRefusalResponse,
+                        onValueChange = { queryRefusalResponse = it },
+                        label = { Text("Query refusal response") },
+                        singleLine = false,
+                        maxLines = 2,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (existing != null && !existing.isDefault) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Workspace documents · ${attachedDocs.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val unattached = libraryDocs.filter { lib -> attachedDocs.none { it.docUri == lib.mediaUri } }
+                        if (unattached.isNotEmpty()) {
+                            Box {
+                                TextButton(onClick = { showAddDocMenu = true }) {
+                                    Text("Add")
+                                }
+                                DropdownMenu(
+                                    expanded = showAddDocMenu,
+                                    onDismissRequest = { showAddDocMenu = false }
+                                ) {
+                                    unattached.take(20).forEach { libDoc ->
+                                        DropdownMenuItem(
+                                            text = { Text(libDoc.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            onClick = {
+                                                showAddDocMenu = false
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        VaultWorkspaceStore.getInstance(context).attachDocumentsToWorkspace(
+                                                            existing.id,
+                                                            listOf(libDoc.mediaUri to libDoc.title)
+                                                        )
+                                                    }
+                                                    docsTick++
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (attachedDocs.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            attachedDocs.forEach { wsDoc ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = wsDoc.docTitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (wsDoc.pinned) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    scope.launch {
+                                                        withContext(Dispatchers.IO) {
+                                                            VaultWorkspaceStore.getInstance(context).setDocumentPinned(
+                                                                existing.id,
+                                                                wsDoc.docUri,
+                                                                !wsDoc.pinned
+                                                            )
+                                                        }
+                                                        docsTick++
+                                                    }
+                                                }
+                                        ) {
+                                            Text(
+                                                text = if (wsDoc.pinned) "Pinned" else "Pin",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (wsDoc.pinned) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    scope.launch {
+                                                        withContext(Dispatchers.IO) {
+                                                            VaultWorkspaceStore.getInstance(context).detachDocumentFromWorkspace(
+                                                                existing.id,
+                                                                wsDoc.docUri
+                                                            )
+                                                        }
+                                                        docsTick++
+                                                    }
+                                                }
+                                        ) {
+                                            Text(
+                                                text = "×",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (existing?.isDefault != true && availableFolders.isNotEmpty()) {
@@ -809,7 +1038,10 @@ internal fun VaultWorkspaceEditorDialog(
                         temperature,
                         similarityThreshold,
                         historyDepth,
-                        chatMode
+                        chatMode,
+                        topN,
+                        vectorSearchMode,
+                        queryRefusalResponse
                     )
                 },
                 enabled = existing?.isDefault == true || name.isNotBlank(),

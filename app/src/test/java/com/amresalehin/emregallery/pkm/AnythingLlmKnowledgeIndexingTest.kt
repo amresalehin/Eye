@@ -39,8 +39,8 @@ class AnythingLlmKnowledgeIndexingTest {
 
         assertEquals("cardio.md", doc.title)
         assertTrue(doc.chunks.size >= 2)
-        assertTrue(doc.chunks.any { it.contains("[Cardiovascular Physiology > Cardiac Output]") })
-        assertTrue(doc.chunks.any { it.contains("[Page 2 · Cardiovascular Physiology > Frank-Starling Mechanism]") })
+        assertTrue(doc.chunks.any { it.contains("<document_metadata>") && it.contains("section: Cardiovascular Physiology > Cardiac Output") })
+        assertTrue(doc.chunks.any { it.contains("section: Page 2 · Cardiovascular Physiology > Frank-Starling Mechanism") })
 
         val pageLabel = VaultGroundedQaEngine.extractSectionLabel(
             doc.chunks.first { it.contains("Frank-Starling") },
@@ -143,5 +143,50 @@ class AnythingLlmKnowledgeIndexingTest {
         assertEquals(2, selected.size)
         assertEquals("file:///a.pdf", selected[0].sourceUri)
         assertEquals("file:///b.pdf", selected[1].sourceUri)
+    }
+
+    @Test
+    fun workspaceDocumentContainerizationPinningAndRerankerSettingsPersist() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val wsStore = VaultWorkspaceStore.getInstance(context)
+        val ws = wsStore.saveWorkspace(
+            name = "Cardiology Notes",
+            similarityThreshold = 0f,
+            chatMode = VaultWorkspace.MODE_QUERY,
+            topN = 6,
+            vectorSearchMode = VaultWorkspace.SEARCH_MODE_RERANK,
+            queryRefusalResponse = "Not found in Cardiology workspace."
+        )
+        assertEquals(6, ws.topN)
+        assertEquals(0f, ws.similarityThreshold, 0.001f)
+        assertTrue(ws.usesReranker)
+        assertEquals("Not found in Cardiology workspace.", ws.effectiveQueryRefusalResponse)
+
+        wsStore.attachDocumentsToWorkspace(
+            ws.id,
+            listOf("file:///vault/cardio.pdf" to "cardio.pdf", "note:///vault/ecg.md" to "ecg.md")
+        )
+        assertEquals(2, wsStore.listWorkspaceDocuments(ws.id).size)
+
+        wsStore.setDocumentPinned(ws.id, "file:///vault/cardio.pdf", true)
+        assertEquals(setOf("file:///vault/cardio.pdf"), wsStore.getPinnedDocumentUris(ws.id))
+
+        wsStore.detachDocumentFromWorkspace(ws.id, "note:///vault/ecg.md")
+        assertEquals(1, wsStore.listWorkspaceDocuments(ws.id).size)
+
+        wsStore.deleteWorkspace(ws.id)
+    }
+
+    @Test
+    fun rerankerFallbackRanksExactAndProximalMatchesHighest() {
+        val high = com.amresalehin.emregallery.semantic.OnDeviceReranker.fallbackScore(
+            query = "Frank-Starling mechanism",
+            passage = "The Frank-Starling mechanism states that stroke volume increases with preload."
+        )
+        val low = com.amresalehin.emregallery.semantic.OnDeviceReranker.fallbackScore(
+            query = "Frank-Starling mechanism",
+            passage = "Espresso extraction depends on grind size and brew temperature."
+        )
+        assertTrue(high > low && high > 0.5f)
     }
 }

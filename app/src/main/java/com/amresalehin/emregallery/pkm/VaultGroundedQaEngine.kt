@@ -17,6 +17,7 @@ import com.amresalehin.emregallery.ocr.vlm.LlamaTokenCallback
 import com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer
 import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.semantic.OnDeviceReranker
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -294,7 +295,7 @@ object VaultGroundedQaEngine {
                     appendLine(vaultContext)
                 } else if (strictQueryMode && !hasAttachedText) {
                     appendLine()
-                    appendLine("No relevant Vault excerpts matched this request in the current workspace.")
+                    appendLine("No relevant local document excerpts matched this request in the current workspace.")
                 }
                 appendLine()
                 append("[END ASK EMRE SOURCE CONTEXT]")
@@ -365,7 +366,7 @@ object VaultGroundedQaEngine {
             appendLine()
             append(
                 "Strict Query Mode is active: answer only from the source-context message and attached material. " +
-                    "Cite retrieved Vault excerpts with [1], [2] where applicable. If no relevant information " +
+                    "Cite retrieved document excerpts with [1], [2] where applicable. If no relevant information " +
                     "appears in the supplied workspace material, say that no matching information was found " +
                     "instead of guessing."
             )
@@ -474,11 +475,25 @@ object VaultGroundedQaEngine {
 
         val wsTemperature = (workspace?.temperature ?: 0.6f).coerceIn(0f, 1.5f).toDouble()
         val wsSimilarityThreshold = (workspace?.similarityThreshold ?: if (usingCloud) 0.16f else 0.18f)
-            .coerceIn(0.05f, 0.9f)
+            .coerceIn(0f, 0.9f)
         val wsHistoryDepth = (workspace?.historyDepth ?: 12).coerceIn(2, 32)
+        val wsTopN = workspace?.topN?.coerceIn(1, 12)
+        val wsUseReranker = workspace?.usesReranker == true
         val isStrictQueryMode = workspace?.isStrictQueryMode == true
+        val wsAttachedDocUris = if (workspace != null) {
+            runCatching { VaultWorkspaceStore.getInstance(appCtx).getWorkspaceDocumentUris(workspace.id) }
+                .getOrDefault(emptySet())
+        } else {
+            emptySet()
+        }
+        val wsDirectlyPinnedDocUris = if (workspace != null) {
+            runCatching { VaultWorkspaceStore.getInstance(appCtx).getPinnedDocumentUris(workspace.id) }
+                .getOrDefault(emptySet())
+        } else {
+            emptySet()
+        }
         val isScopedWorkspace = workspace != null && !workspace.isDefault &&
-            (workspace.pinnedFolders.isNotEmpty() || workspace.pinnedFiles.isNotEmpty())
+            (workspace.pinnedFolders.isNotEmpty() || workspace.pinnedFiles.isNotEmpty() || wsAttachedDocUris.isNotEmpty())
 
         var citations = emptyList<VaultQaCitation>()
         var contextBlock = ""
@@ -493,7 +508,7 @@ object VaultGroundedQaEngine {
                 onRequestReview = onRequestReview
             )
 
-            onStatus("Searching Vault context…")
+            onStatus("Searching storage…")
             val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
             val (pinnedUris, vaultHits, precomputedQueryVec) = coroutineScope {
                 val pinnedDeferred = async(Dispatchers.IO) {
@@ -520,12 +535,17 @@ object VaultGroundedQaEngine {
                 Triple(pinnedDeferred.await(), lexicalDeferred.await(), embedDeferred.await())
             }
 
+            val allWorkspaceScopeUris = LinkedHashSet<String>().apply {
+                addAll(pinnedUris)
+                addAll(wsAttachedDocUris)
+            }
             val scopedHits = if (isScopedWorkspace) {
                 val folders = workspace!!.pinnedFolders
                 val files = workspace.pinnedFiles.map { p ->
                     runCatching { File(p).canonicalPath }.getOrDefault(p).replace('\\', '/').trimEnd('/')
                 }.toSet()
                 vaultHits.filter { hit ->
+                    if (hit.uri in wsAttachedDocUris) return@filter true
                     val rawPath = KnowledgeUri.extractLocalPath(hit.uri) ?: return@filter false
                     val normPath = runCatching { File(rawPath).canonicalPath }.getOrDefault(rawPath)
                         .replace('\\', '/').trimEnd('/')
@@ -535,9 +555,9 @@ object VaultGroundedQaEngine {
                 vaultHits
             }
 
-            if (!isScopedWorkspace || scopedHits.isNotEmpty() || pinnedUris.isNotEmpty()) {
-                val maxChunks = if (usingCloud) {
-                    tuning.qaMaxSourceChunks.coerceIn(6, 12)
+            if (!isScopedWorkspace || scopedHits.isNotEmpty() || allWorkspaceScopeUris.isNotEmpty()) {
+                val maxChunks = wsTopN ?: if (usingCloud) {
+                    tuning.qaMaxSourceChunks.coerceIn(4, 12)
                 } else {
                     tuning.qaMaxSourceChunks.coerceIn(3, 6)
                 }
@@ -546,11 +566,13 @@ object VaultGroundedQaEngine {
                     appCtx = appCtx,
                     query = retrievalQuery,
                     vaultHits = scopedHits,
-                    pinnedUris = pinnedUris,
+                    pinnedUris = allWorkspaceScopeUris,
                     explicitPinnedFilePaths = explicitPinnedFilePaths,
+                    explicitPinnedDocUris = wsDirectlyPinnedDocUris,
                     isScopedWorkspace = isScopedWorkspace,
                     maxChunks = maxChunks,
                     minSimilarity = wsSimilarityThreshold,
+                    useReranker = wsUseReranker,
                     usingCloud = usingCloud,
                     precomputedQueryVec = precomputedQueryVec
                 )
@@ -590,7 +612,7 @@ object VaultGroundedQaEngine {
                         )
                     }
                     contextBlock = buildString {
-                        appendLine("Retrieved notes & documents from the user's Vault (cite with [1], [2], etc. ONLY when relevant to the user's message):")
+                        appendLine("Retrieved files & documents from local storage (cite with [1], [2], etc. ONLY when relevant to the user's message):")
                         selectedChunks.forEachIndexed { idx, chunk ->
                             val sec = chunk.sectionLabel?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                             appendLine("[${idx + 1}] ${chunk.title}$sec:")
@@ -603,7 +625,7 @@ object VaultGroundedQaEngine {
         }
 
         if (isStrictQueryMode && citations.isEmpty() && attachedFilesContext.isBlank() && attachedImages.isEmpty()) {
-            val refusal = "No relevant context found in this workspace for that query."
+            val refusal = workspace?.effectiveQueryRefusalResponse ?: VaultWorkspace.DEFAULT_QUERY_REFUSAL_RESPONSE
             onToken(refusal)
             return Result.success(
                 VaultQaAnswer(
@@ -991,7 +1013,7 @@ object VaultGroundedQaEngine {
                     maxTokens = 64,
                     vaultGroundingEnabled = false,
                     agentToolsEnabled = false,
-                    requestPurpose = "Vault retrieval query rewrite"
+                    requestPurpose = "Storage retrieval query rewrite"
                 )
             ) ?: throw CancellationException("AI request cancelled before sending")
             val rewritten = withTimeoutOrNull(1_800L) {
@@ -1040,9 +1062,11 @@ object VaultGroundedQaEngine {
         vaultHits: List<UnifiedKnowledgeHit>,
         pinnedUris: Set<String>,
         explicitPinnedFilePaths: List<String> = emptyList(),
+        explicitPinnedDocUris: Set<String> = emptySet(),
         isScopedWorkspace: Boolean,
         maxChunks: Int,
         minSimilarity: Float = 0.15f,
+        useReranker: Boolean = false,
         usingCloud: Boolean = true,
         precomputedQueryVec: FloatArray? = null
     ): List<GroundedContextChunk> {
@@ -1122,12 +1146,36 @@ object VaultGroundedQaEngine {
             }
         }
 
+        if (explicitPinnedDocUris.isNotEmpty()) {
+            val perPinnedBudget = if (usingCloud) 2400 else 1000
+            for (uri in explicitPinnedDocUris) {
+                if (uri in directlyPinnedUris || pinnedDirectChunks.size >= 6) continue
+                val fullText = runCatching {
+                    store.getDocumentFullText(uri, profile.knowledgeModelId)
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: readExcerptForQa(KnowledgeUri.extractLocalPath(uri), fallback = "")
+                if (fullText.isBlank()) continue
+                directlyPinnedUris.add(uri)
+                pinnedDirectChunks.add(
+                    GroundedContextChunk(
+                        sourceUri = uri,
+                        title = resolveTitleForUri(uri, hitByUri),
+                        text = fullText.take(perPinnedBudget),
+                        score = 10.0f,
+                        chunkIndex = 0,
+                        sectionLabel = "Pinned"
+                    )
+                )
+            }
+        }
+
         // 2. Parallel Hybrid Retrieval: Dense Int8 Vector Search + SQLite FTS4 BM25 Search
         val queryVec = precomputedQueryVec ?: suspendRunCatching {
             MediaKnowledgeEmbedder.embedQuery(appCtx, query, profile)
         }.getOrNull()
 
-        val scopedFilter = if (isScopedWorkspace) candidateUris else null
+        val ragCandidateUris = candidateUris.filterNot { it in directlyPinnedUris }.toSet()
+        val scopedFilter = if (isScopedWorkspace) ragCandidateUris else null
         val (vectorHits, lexicalHits) = coroutineScope {
             val vecDef = async(Dispatchers.IO) {
                 if (queryVec != null && queryVec.isNotEmpty() && (!isScopedWorkspace || candidateUris.isNotEmpty())) {
@@ -1241,10 +1289,27 @@ object VaultGroundedQaEngine {
             coveredUris.add(hit.uri)
         }
 
-        // 4. MMR-style Diversity Deduplication so overlapping sibling chunks don't waste context slots
+        // 4. Optional AnythingLLM Stage-2 Cross-Encoder Reranking (ms-marco-MiniLM-L-6-v2 ONNX / fallback)
+        val rerankedCandidates = if (useReranker && candidates.size > 1) {
+            val pool = candidates.sortedByDescending { it.score }.take((maxChunks * 4).coerceAtLeast(16))
+            val rerankScores = runCatching {
+                OnDeviceReranker.scorePassages(appCtx, query, pool.map { it.text })
+            }.getOrNull()
+            if (rerankScores != null && rerankScores.size == pool.size) {
+                pool.mapIndexed { idx, chunk ->
+                    chunk.copy(score = (rerankScores[idx] * 0.80f) + (chunk.score * 0.20f))
+                }.sortedByDescending { it.score }
+            } else {
+                pool
+            }
+        } else {
+            candidates.sortedByDescending { it.score }
+        }
+
+        // 5. MMR-style Diversity Deduplication so overlapping sibling chunks don't waste context slots
         val ragBudget = (maxChunks - pinnedDirectChunks.size).coerceAtLeast(1)
         val diverseRag = selectDiverseChunks(
-            ranked = candidates.sortedByDescending { it.score },
+            ranked = rerankedCandidates,
             limit = ragBudget,
             maxPerUri = MAX_CHUNKS_PER_URI
         )
@@ -1288,10 +1353,14 @@ object VaultGroundedQaEngine {
     }
 
     internal fun extractSectionLabel(chunkText: String, chunkIndex: Int): String? {
-        // Check structured breadcrumb emitted by MediaKnowledgeDocumentBuilder: `[Section]` or `[Page N · Section]`
-        val lines = chunkText.lineSequence().take(4)
+        // Check AnythingLLM `<document_metadata>` `section:` header or `[Section]` bracket
+        val lines = chunkText.lineSequence().take(6)
         for (line in lines) {
             val trimmed = line.trim()
+            if (trimmed.startsWith("section:", ignoreCase = true)) {
+                val sec = trimmed.substringAfter(":").trim()
+                if (sec.isNotEmpty()) return sec.take(36)
+            }
             if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length in 3..80) {
                 return trimmed.substring(1, trimmed.length - 1).trim().take(36)
             }

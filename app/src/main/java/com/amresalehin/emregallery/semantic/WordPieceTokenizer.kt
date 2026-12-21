@@ -48,6 +48,54 @@ class WordPieceTokenizer(
         return WordPieceInput(inputIds, attentionMask, tokenTypeIds)
     }
 
+    /**
+     * Encodes a `(query, passage)` pair as `[CLS] query [SEP] passage [SEP]` with
+     * `tokenTypeIds = 0` for segment A and `1` for segment B, used by BERT/MiniLM
+     * cross-encoder rerankers (AnythingLLM `ms-marco-MiniLM-L-6-v2`).
+     */
+    fun tokenizePair(query: String, passage: String): WordPieceInput {
+        val ids = ArrayList<Int>(maxLength)
+        val types = ArrayList<Int>(maxLength)
+
+        ids.add(clsId)
+        types.add(0)
+
+        val maxQueryTokens = (maxLength / 3).coerceAtLeast(32)
+        for (word in basicTokenize(query)) {
+            if (ids.size >= maxQueryTokens) break
+            for (subId in wordPieceTokenize(word)) {
+                if (ids.size < maxQueryTokens) {
+                    ids.add(subId)
+                    types.add(0)
+                } else {
+                    break
+                }
+            }
+        }
+        ids.add(sepId)
+        types.add(0)
+
+        for (word in basicTokenize(passage)) {
+            if (ids.size >= maxLength - 1) break
+            for (subId in wordPieceTokenize(word)) {
+                if (ids.size < maxLength - 1) {
+                    ids.add(subId)
+                    types.add(1)
+                } else {
+                    break
+                }
+            }
+        }
+        ids.add(sepId)
+        types.add(1)
+
+        val seqLen = ids.size
+        val inputIds = LongArray(seqLen) { ids[it].toLong() }
+        val attentionMask = LongArray(seqLen) { 1L }
+        val tokenTypeIds = LongArray(seqLen) { types[it].toLong() }
+        return WordPieceInput(inputIds, attentionMask, tokenTypeIds)
+    }
+
     private fun basicTokenize(text: String): List<String> {
         val normalized = stripAccents(text.lowercase(Locale.ROOT))
         val tokens = ArrayList<String>()

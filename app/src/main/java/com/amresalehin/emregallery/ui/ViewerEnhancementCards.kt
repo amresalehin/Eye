@@ -104,7 +104,7 @@ fun ViewerNoteCard(
                                     }
                                     android.widget.Toast.makeText(
                                         context,
-                                        "Saved to Vault: ${created.name}",
+                                        "Saved: ${created.name}",
                                         android.widget.Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -116,13 +116,13 @@ fun ViewerNoteCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.FolderCopy,
-                                contentDescription = "Save to Vault",
+                                contentDescription = "Save Note",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = "Vault",
+                                text = "Notes",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface

@@ -994,7 +994,7 @@ fun FilesScreen(
             activeCategory != null -> activeCategory.label
             isOnLanding -> "Files"
             currentPath == activeVolumeRoot -> when {
-                vaultRootPath != null && activeVolumeRoot == vaultRootPath -> "Vault"
+                vaultRootPath != null && activeVolumeRoot == vaultRootPath -> "Notes"
                 else -> storageVolumes.firstOrNull { it.rootPath == activeVolumeRoot }?.name
                     ?: File(activeVolumeRoot).name.ifBlank { "Internal storage" }
             }
@@ -1199,7 +1199,7 @@ fun FilesScreen(
                     rootPath = activeVolumeRoot,
                     rootLabel = when {
                         activeVolumeRoot == "/" -> "/"
-                        vaultRootPath != null && activeVolumeRoot == vaultRootPath -> "Vault"
+                        vaultRootPath != null && activeVolumeRoot == vaultRootPath -> "Notes"
                         else -> storageVolumes.firstOrNull { it.rootPath == activeVolumeRoot }?.name
                             ?: File(activeVolumeRoot).name.ifBlank { "Internal" }
                     },
@@ -1784,7 +1784,7 @@ fun FilesScreen(
                     )
                     if (!isCurrentSaf) {
                         DropdownMenuItem(
-                            text = { Text("New Vault Note") },
+                            text = { Text("New Note") },
                             leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                             onClick = {
                                 showNewMenu = false
@@ -2142,7 +2142,7 @@ fun FilesScreen(
         var noteTitle by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showNewVaultNoteDialog = false },
-            title = { Text("New Vault Note") },
+            title = { Text("New Note") },
             text = {
                 OutlinedTextField(
                     value = noteTitle,
@@ -2848,7 +2848,7 @@ private fun FilesRootDashboard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     CollectionTile(
-                        title = "Vault",
+                        title = "Notes",
                         count = if (vaultNoteCount > 0) "$vaultNoteCount ${if (vaultNoteCount == 1) "note" else "notes"}" else "Empty",
                         icon = androidx.compose.material.icons.Icons.Outlined.FolderCopy,
                         iconTint = MaterialTheme.colorScheme.onSurface,

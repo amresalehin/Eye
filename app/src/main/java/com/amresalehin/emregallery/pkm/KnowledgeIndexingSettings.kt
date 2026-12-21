@@ -11,7 +11,7 @@ enum class AskEmrePromptProfile(
 ) {
     GLOBAL_INSTRUCTIONS("global", "Global Instructions", ""),
     GENERAL_CHAT("general_chat", "General Chat", ""),
-    VAULT_QA("vault_qa", "Vault Q&A", ""),
+    VAULT_QA("vault_qa", "Storage Q&A", ""),
     DOCUMENT_SUMMARIZATION("document_summarization", "Document Summarization", ""),
     FILE_ANALYSIS("file_analysis", "File Analysis", ""),
     NOTE_WRITING("note_writing", "Note Writing", ""),

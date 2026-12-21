@@ -196,7 +196,7 @@ fun ConnectedKnowledgeSection(
                                                     }.onFailure {
                                                         Toast.makeText(
                                                             context,
-                                                            "Vault file: ${file.name}",
+                                                            "File: ${file.name}",
                                                             Toast.LENGTH_SHORT
                                                         ).show()
                                                     }

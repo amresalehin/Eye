@@ -169,13 +169,17 @@ object KnowledgeVaultManager {
      * full external storage (`isVault = false`) by default when [isFullStorageIndexingEnabled] is true,
      * and any additional user-added folders outside external storage, deduplicated.
      */
+    /**
+     * Full-storage-first knowledge root resolution:
+     * 1. Primary root is Full Device Storage (`Environment.getExternalStorageDirectory()`) whenever
+     *    readable and full-storage indexing is enabled (default = true).
+     * 2. App notes/clips directory (`resolveVaultRoot`) is included only if it lies outside
+     *    external storage (e.g., app-private `filesDir`) so nothing is crawled twice.
+     * 3. Any additional user-added folders outside external storage are appended, deduplicated.
+     */
     fun getAllKnowledgeRoots(context: Context): List<Pair<File, Boolean>> {
         val seen = LinkedHashSet<String>()
         val result = ArrayList<Pair<File, Boolean>>()
-        val vaultRoot = resolveVaultRoot(context)
-        if (seen.add(vaultRoot.absolutePath)) {
-            result.add(vaultRoot to true)
-        }
         val fullStorageRoot = if (isFullStorageIndexingEnabled(context)) {
             resolveFullExternalStorageRoot()
         } else {
@@ -183,6 +187,12 @@ object KnowledgeVaultManager {
         }
         if (fullStorageRoot != null && seen.add(fullStorageRoot.absolutePath)) {
             result.add(fullStorageRoot to false)
+        }
+        val notesRoot = resolveVaultRoot(context)
+        val notesInsideFullStorage = fullStorageRoot != null &&
+            UnifiedKnowledgeIndexer.isPathInsideRoot(notesRoot.absolutePath, fullStorageRoot.absolutePath)
+        if (!notesInsideFullStorage && seen.add(notesRoot.absolutePath)) {
+            result.add(notesRoot to true)
         }
         for (folder in getIndexedFolders(context)) {
             if (!folder.exists() || !folder.isDirectory) continue

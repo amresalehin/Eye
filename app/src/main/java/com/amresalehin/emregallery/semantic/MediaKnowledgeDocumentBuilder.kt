@@ -226,7 +226,7 @@ object MediaKnowledgeDocumentBuilder {
             chunkWordOverlap = chunkWordOverlap
         ).take(maxChunks.coerceAtLeast(1))
 
-        val hash = sha256Hex("file-v2|$chunkWordLimit|$chunkWordOverlap|$fullText")
+        val hash = sha256Hex("file-v3|$chunkWordLimit|$chunkWordOverlap|$fullText")
         return MediaKnowledgeDocument(
             mediaUri = canonicalUri,
             fullText = fullText,
@@ -257,17 +257,34 @@ object MediaKnowledgeDocumentBuilder {
         val sections = parseIntoSections(rawText)
         if (sections.isEmpty()) return listOf(header)
 
-        val shortDocAnchor = header.take(160).trimEnd()
+        // Emit AnythingLLM-style `<document_metadata>` header on every chunk
+        // (matching Mintplex-Labs/anything-llm server/utils/TextSplitter/index.js `stringifyHeader`).
+        val docName = header
+            .substringAfter(": ", header)
+            .substringBefore(". Folder:")
+            .substringBefore(". Modified on")
+            .substringBefore(". Tags:")
+            .trim()
+            .ifBlank { header.take(80) }
+        val publishedStr = header
+            .substringAfter("Modified on ", "")
+            .substringBefore(".")
+            .trim()
         val chunks = ArrayList<String>()
 
-        for ((secIdx, section) in sections.withIndex()) {
-            val sectionPrefix = buildString {
-                append(if (secIdx == 0 && chunks.isEmpty()) header else shortDocAnchor)
-                if (!section.label.isNullOrBlank()) {
-                    append("\n[").append(section.label).append("]")
+        for (section in sections) {
+            val metaBlock = buildString {
+                appendLine("<document_metadata>")
+                append("sourceDocument: ").appendLine(docName)
+                if (publishedStr.isNotBlank()) {
+                    append("published: ").appendLine(publishedStr)
                 }
+                if (!section.label.isNullOrBlank()) {
+                    append("section: ").appendLine(section.label)
+                }
+                append("</document_metadata>")
             }
-            val prefixWords = countWords(sectionPrefix)
+            val prefixWords = countWords(metaBlock)
             val bodyBudget = (limit - prefixWords).coerceAtLeast(45)
             val effectiveOverlap = overlap.coerceAtMost(bodyBudget / 2)
 
@@ -275,7 +292,7 @@ object MediaKnowledgeDocumentBuilder {
             for (piece in pieces) {
                 val trimmed = piece.trim()
                 if (trimmed.isNotEmpty()) {
-                    chunks.add("$sectionPrefix\n$trimmed")
+                    chunks.add("$metaBlock\n$trimmed")
                 }
             }
         }

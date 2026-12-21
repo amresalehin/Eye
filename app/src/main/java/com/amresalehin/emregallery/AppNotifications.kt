@@ -124,10 +124,10 @@ object AppNotifications {
 
         val systemTasksChannel = NotificationChannel(
             CHANNEL_SYSTEM_TASKS,
-            "Backup & vault",
+            "Backup & storage",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Progress and status for backups, restores, and vault operations"
+            description = "Progress and status for backups, restores, and storage operations"
             setSound(null, null)
             enableVibration(false)
             setShowBadge(false)

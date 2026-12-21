@@ -321,7 +321,7 @@ private fun WebClipShareSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Save to Vault",
+                            text = "Save",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -546,7 +546,7 @@ private fun WebClipShareSheet(
                                     }
                                     file
                                 }
-                                "Saved to Vault: ${clipFile.name}"
+                                "Saved: ${clipFile.name}"
                             }
                             Toast.makeText(appCtx, toastMsg, Toast.LENGTH_SHORT).show()
                             onDismiss()

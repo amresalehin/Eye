@@ -59,7 +59,7 @@ object VaultAssistantActions {
             val payload = match.groupValues.getOrNull(2)?.trim().orEmpty()
             val action = when (kind) {
                 "SAVE_NOTE" -> {
-                    val title = payload.ifBlank { "Vault Synthesis" }
+                    val title = payload.ifBlank { "Document Synthesis" }
                     VaultAssistantAction(
                         type = VaultActionType.SAVE_AS_NOTE,
                         label = "Save: ${title.take(28)}",
@@ -110,12 +110,12 @@ object VaultAssistantActions {
         val appCtx = context.applicationContext
         val cleanQuestion = question.trim()
         val noteTitle = customTitle?.trim()?.takeIf { it.isNotEmpty() }
-            ?: cleanQuestion.take(64).ifBlank { "Vault Synthesis" }
+            ?: cleanQuestion.take(64).ifBlank { "Document Synthesis" }
 
         val tags = buildList {
             add("ai-synthesis")
             workspaceName
-                ?.takeIf { it.isNotBlank() && !it.equals("All Vault", ignoreCase = true) }
+                ?.takeIf { it.isNotBlank() && !it.equals("All Storage", ignoreCase = true) }
                 ?.let { TagSpacesSidecarCodec.sanitizeTagTitle(it) }
                 ?.let { add(it) }
         }.distinct()

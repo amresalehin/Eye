@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.semantic.OnDeviceReranker
+import com.amresalehin.emregallery.pkm.VaultWorkspaceStore
+import com.amresalehin.emregallery.pkm.VaultWorkspace
 import com.amresalehin.emregallery.semantic.IndexedKnowledgeDoc
 import androidx.compose.material.icons.outlined.Delete
 import com.amresalehin.emregallery.pkm.WebClipperEngine
@@ -823,20 +827,32 @@ internal fun AiKnowledgeIndexingScreen(
     var feedback by remember { mutableStateOf<String?>(null) }
 
     var indexedDocs by remember { mutableStateOf<List<IndexedKnowledgeDoc>>(emptyList()) }
+    var workspaces by remember { mutableStateOf<List<VaultWorkspace>>(emptyList()) }
     var docRefreshTick by remember { mutableIntStateOf(0) }
     var docFeedback by remember { mutableStateOf<String?>(null) }
 
+    var rerankerInstalled by remember { mutableStateOf(OnDeviceReranker.isInstalled(context)) }
+    var rerankerDownloading by remember { mutableStateOf(false) }
+    var rerankerProgress by remember { mutableFloatStateOf(0f) }
+    var rerankerStatus by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(docRefreshTick) {
-        indexedDocs = withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             val profile = SemanticIndexingSettings.getSelectedProfile(context)
-            runCatching {
+            val docs = runCatching {
                 MediaKnowledgeStore.getInstance(context).listIndexedDocuments(
                     modelId = profile.knowledgeModelId,
                     onlyFilesAndNotes = true,
                     limit = 100
                 )
             }.getOrDefault(emptyList())
+            val ws = runCatching {
+                VaultWorkspaceStore.getInstance(context).listWorkspaces().filterNot { it.isDefault }
+            }.getOrDefault(emptyList())
+            docs to ws
         }
+        indexedDocs = loaded.first
+        workspaces = loaded.second
     }
 
     AiScreenScaffold(title = "Knowledge Indexing", onBack = onBack) {
@@ -1031,7 +1047,97 @@ internal fun AiKnowledgeIndexingScreen(
             }
         }
 
-        AiSectionLabel("Indexed Documents · ${indexedDocs.size}")
+        AiSectionLabel("Reranker")
+        AiGroupedCard(modifier = Modifier.testTag("ai_knowledge_reranker_card")) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = OnDeviceReranker.MODEL_NAME,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = when {
+                                rerankerDownloading -> "${(rerankerProgress * 100).toInt()}%"
+                                rerankerInstalled -> "Installed · ${OnDeviceReranker.APPROX_SIZE_LABEL}"
+                                else -> OnDeviceReranker.APPROX_SIZE_LABEL
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (rerankerInstalled) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { OnDeviceReranker.deleteModel(context) }
+                                    rerankerInstalled = false
+                                    rerankerStatus = "Removed"
+                                }
+                            },
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                        ) { Text("Delete", style = MaterialTheme.typography.labelMedium) }
+                    } else {
+                        Button(
+                            enabled = !rerankerDownloading,
+                            onClick = {
+                                rerankerDownloading = true
+                                rerankerProgress = 0f
+                                rerankerStatus = null
+                                scope.launch {
+                                    runCatching {
+                                        OnDeviceReranker.downloadModel(context) { dl, total ->
+                                            if (total > 0L) {
+                                                rerankerProgress = (dl.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                            }
+                                        }
+                                    }.onSuccess {
+                                        rerankerInstalled = OnDeviceReranker.isInstalled(context)
+                                        rerankerStatus = "Installed"
+                                    }.onFailure { err ->
+                                        rerankerStatus = err.message ?: "Failed"
+                                    }
+                                    rerankerDownloading = false
+                                }
+                            },
+                            shape = RoundedCornerShape(18.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                        ) { Text(if (rerankerDownloading) "Downloading" else "Download", style = MaterialTheme.typography.labelMedium) }
+                    }
+                }
+                if (rerankerDownloading) {
+                    LinearProgressIndicator(
+                        progress = { rerankerProgress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                rerankerStatus?.let { st ->
+                    Text(
+                        text = st,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        AiSectionLabel("Document Library · ${indexedDocs.size}")
         AiGroupedCard(modifier = Modifier.testTag("ai_knowledge_indexed_docs_card")) {
             Row(
                 modifier = Modifier
@@ -1085,6 +1191,40 @@ internal fun AiKnowledgeIndexingScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        if (workspaces.isNotEmpty()) {
+                            var attachMenuExpanded by remember(doc.mediaUri) { mutableStateOf(false) }
+                            Box {
+                                OutlinedButton(
+                                    onClick = { attachMenuExpanded = true },
+                                    shape = RoundedCornerShape(16.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Attach", style = MaterialTheme.typography.labelSmall)
+                                }
+                                DropdownMenu(
+                                    expanded = attachMenuExpanded,
+                                    onDismissRequest = { attachMenuExpanded = false }
+                                ) {
+                                    workspaces.forEach { ws ->
+                                        DropdownMenuItem(
+                                            text = { Text(ws.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            onClick = {
+                                                attachMenuExpanded = false
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        VaultWorkspaceStore.getInstance(context).attachDocumentsToWorkspace(
+                                                            ws.id,
+                                                            listOf(doc.mediaUri to doc.title)
+                                                        )
+                                                    }
+                                                    docFeedback = "Attached to ${ws.name}"
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                         IconButton(
                             onClick = {

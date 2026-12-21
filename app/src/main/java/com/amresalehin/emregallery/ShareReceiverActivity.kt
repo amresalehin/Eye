@@ -104,7 +104,7 @@ class ShareReceiverActivity : ComponentActivity() {
                         }
                         file
                     }
-                    Toast.makeText(applicationContext, "Saved to Vault: ${clipFile.name}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(applicationContext, "Saved: ${clipFile.name}", Toast.LENGTH_SHORT).show()
                     finish()
                 }
                 return
@@ -437,7 +437,7 @@ private fun ShareReceiverScreen(
                             modifier = Modifier.size(19.dp)
                         )
                         androidx.compose.material3.Text(
-                            text = if (isClipping) "Clipping to Vault…" else "Webclip to Vault",
+                            text = if (isClipping) "Clipping…" else "Save Bookmark",
                             style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = androidx.compose.material3.MaterialTheme.colorScheme.inverseOnSurface

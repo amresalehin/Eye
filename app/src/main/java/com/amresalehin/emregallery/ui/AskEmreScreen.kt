@@ -166,7 +166,7 @@ private val CHAT_STARTER_PROMPTS = listOf(
 private val SLASH_COMMAND_HINTS = listOf(
     "/reset" to "New chat",
     "/summarize" to "Summarize",
-    "/notes" to "Vault mode",
+    "/notes" to "Storage mode",
     "/pure" to "Pure LLM"
 )
 
@@ -409,7 +409,7 @@ fun AskEmreScreen(
     val activeWorkspace = remember(workspaces, activeWorkspaceId) {
         workspaces.firstOrNull { it.id == activeWorkspaceId }
             ?: workspaces.firstOrNull()
-            ?: VaultWorkspace(id = VaultWorkspace.DEFAULT_WORKSPACE_ID, name = "All Vault")
+            ?: VaultWorkspace(id = VaultWorkspace.DEFAULT_WORKSPACE_ID, name = "All Storage")
     }
     // Query (Docs only) workspaces require retrieval regardless of the global toggle.
     val effectiveVaultGrounding = useVaultContext || activeWorkspace.isStrictQueryMode
@@ -561,7 +561,7 @@ fun AskEmreScreen(
                     ragOverride = true
                     if (arg.isEmpty()) {
                         composerText = ""
-                        Toast.makeText(context, "Switched to Vault mode", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Switched to Storage mode", Toast.LENGTH_SHORT).show()
                         return
                     }
                     effectivePrompt = arg
@@ -608,7 +608,7 @@ fun AskEmreScreen(
         streamingStatus = if (attachmentsSnapshot.isNotEmpty()) {
             "Preparing attachments…"
         } else if (ragEnabled) {
-            "Searching Vault context…"
+            "Searching storage…"
         } else {
             "Connecting to model…"
         }
@@ -1003,7 +1003,7 @@ fun AskEmreScreen(
             onValueChange = { composerText = it },
             placeholder = when {
                 voiceInput.isListening -> "Listening…"
-                effectiveVaultGrounding -> "Message Emre with Vault…"
+                effectiveVaultGrounding -> "Message Emre…"
                 else -> "Message Emre…"
             },
             isStreaming = isStreaming,
@@ -1266,7 +1266,7 @@ fun AskEmreScreen(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
-                            text = "Vault Grounding",
+                            text = "Storage Grounding",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -1390,7 +1390,7 @@ fun AskEmreScreen(
                         md to outFile.name
                     }
                     clipboard.setText(AnnotatedString(exportedMd.first))
-                    Toast.makeText(context, "Copied & exported to Vault/clips/${exportedMd.second}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Copied & exported to clips/${exportedMd.second}", Toast.LENGTH_LONG).show()
                 }
             },
             onDeleteThread = { thread ->
@@ -1431,7 +1431,7 @@ fun AskEmreScreen(
                 showCreateWorkspaceDialog = false
                 editingWorkspace = null
             },
-            onSave = { name, sysPrompt, pinnedFolders, pinnedFiles, temperature, similarityThreshold, historyDepth, chatMode ->
+            onSave = { name, sysPrompt, pinnedFolders, pinnedFiles, temperature, similarityThreshold, historyDepth, chatMode, topN, vectorSearchMode, queryRefusalResponse ->
                 scope.launch {
                     val saved = withContext(Dispatchers.IO) {
                         workspaceStore.saveWorkspace(
@@ -1443,7 +1443,10 @@ fun AskEmreScreen(
                             temperature = temperature,
                             similarityThreshold = similarityThreshold,
                             historyDepth = historyDepth,
-                            chatMode = chatMode
+                            chatMode = chatMode,
+                            topN = topN,
+                            vectorSearchMode = vectorSearchMode,
+                            queryRefusalResponse = queryRefusalResponse
                         )
                     }
                     workspaces = withContext(Dispatchers.IO) { workspaceStore.listWorkspaces() }
@@ -1540,7 +1543,7 @@ fun AskEmreScreen(
                             .testTag("ask_emre_request_system_prompt")
                     )
                     Text(
-                        text = "Temperature: ${review.draft.temperature} · Max output: ${review.draft.maxTokens} tokens · Vault grounding: ${if (review.draft.vaultGroundingEnabled) "On" else "Off"} · Agent tools: ${if (review.draft.agentToolsEnabled) "On" else "Off"}",
+                        text = "Temperature: ${review.draft.temperature} · Max output: ${review.draft.maxTokens} tokens · Storage grounding: ${if (review.draft.vaultGroundingEnabled) "On" else "Off"} · Agent tools: ${if (review.draft.agentToolsEnabled) "On" else "Off"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

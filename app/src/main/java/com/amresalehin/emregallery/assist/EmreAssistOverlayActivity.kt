@@ -128,7 +128,7 @@ private fun EmreAssistOverlaySheet(
     var input by remember { mutableStateOf("") }
     var includeScreenshot by remember { mutableStateOf(hasScreenshot) }
     var lastQuestion by remember { mutableStateOf("") }
-    var statusText by remember { mutableStateOf("Ask about your screen, Vault, or anything") }
+    var statusText by remember { mutableStateOf("Ask about your screen, storage, or anything") }
     var streamedText by remember { mutableStateOf("") }
     var finalAnswer by remember { mutableStateOf<VaultQaAnswer?>(null) }
     var isStreaming by remember { mutableStateOf(false) }

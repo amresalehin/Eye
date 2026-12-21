@@ -79,7 +79,7 @@ import androidx.compose.material.icons.outlined.Refresh
 private data class VaultIndexingSnapshot(
     val totalFiles: Int = 0,
     val indexedDocs: Int = 0,
-    val vaultPathDisplay: String = "EmreVault",
+    val vaultPathDisplay: String = "Device Storage",
     val vaultFullPath: String = "",
     val fullStorageEnabled: Boolean = true,
     val fullStoragePath: String = "",
@@ -174,7 +174,7 @@ fun KnowledgeVaultIndexingCard(
                 VaultIndexingSnapshot(
                     totalFiles = totalFiles,
                     indexedDocs = indexedVault,
-                    vaultPathDisplay = root.name.ifBlank { "EmreVault" },
+                    vaultPathDisplay = root.name.ifBlank { "Device Storage" },
                     vaultFullPath = root.absolutePath,
                     fullStorageEnabled = fullStorageEnabled,
                     fullStoragePath = fullStorageRoot?.absolutePath.orEmpty(),
@@ -719,7 +719,7 @@ fun KnowledgeVaultIndexingCard(
                             }
                             add(
                                 IndexingCardAction(
-                                    label = "Vault Folder",
+                                    label = "Notes Folder",
                                     leadingIcon = Icons.Outlined.Edit,
                                     onClick = { showFolderPicker = true },
                                     testTag = "knowledge_action_change_vault"

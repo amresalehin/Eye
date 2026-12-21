@@ -1223,7 +1223,7 @@ fun DirectBrowserView(
                             HorizontalDivider()
 
                             DropdownMenuItem(
-                                text = { Text("Clip page to Vault") },
+                                text = { Text("Save Bookmark") },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Outlined.Edit,

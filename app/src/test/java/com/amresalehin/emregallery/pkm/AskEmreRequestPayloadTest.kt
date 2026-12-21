@@ -34,7 +34,7 @@ class AskEmreRequestPayloadTest {
         )
 
         assertNotNull(message)
-        assertTrue(message!!.content.contains("No relevant Vault excerpts matched"))
+        assertTrue(message!!.content.contains("No relevant local document excerpts matched"))
     }
 
     @Test

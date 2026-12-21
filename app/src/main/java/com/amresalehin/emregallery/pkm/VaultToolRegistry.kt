@@ -211,8 +211,8 @@ object VaultToolRegistry {
     // 1. vault_search
     class VaultSearchTool : VaultAgentTool {
         override val name = "vault_search"
-        override val description = "Search the user's local Markdown Vault and indexed folders."
-        override val statusLabel = "Searching Vault…"
+        override val description = "Search files and documents across device storage."
+        override val statusLabel = "Searching storage…"
         override val requiresUserConfirmation = false
         override val parametersSchema: JSONObject = JSONObject()
             .put("type", "object")
@@ -231,7 +231,7 @@ object VaultToolRegistry {
             val limit = args.optInt("limit", 8).coerceIn(1, 15)
             val hits = UnifiedKnowledgeIndexer.searchVaultAndIndexedDocs(context, query, limit)
             if (hits.isEmpty()) {
-                return ToolExecutionResult(true, "No matching Vault notes or indexed documents found for '$query'.")
+                return ToolExecutionResult(true, "No matching files or documents found in storage for '$query'.")
             }
             val citations = hits.mapIndexed { idx, h ->
                 VaultQaCitation(
@@ -257,8 +257,8 @@ object VaultToolRegistry {
     // 2. vault_read_file
     class VaultReadFileTool : VaultAgentTool {
         override val name = "vault_read_file"
-        override val description = "Read text content of a specific file inside the user's Vault or indexed folders."
-        override val statusLabel = "Reading Vault file…"
+        override val description = "Read text content of a specific file from device storage."
+        override val statusLabel = "Reading file…"
         override val requiresUserConfirmation = false
         override val parametersSchema: JSONObject = JSONObject()
             .put("type", "object")
@@ -276,7 +276,7 @@ object VaultToolRegistry {
             if (rawPath.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: path")
             val allowedRoots = KnowledgeVaultManager.getAllKnowledgeRoots(context).map { it.first }
             if (!isPathInsideKnowledgeRoots(rawPath, allowedRoots)) {
-                return ToolExecutionResult(false, "Access denied: path is outside configured Vault/knowledge roots.")
+                return ToolExecutionResult(false, "Access denied: path is outside accessible device storage.")
             }
             val file = File(rawPath)
             if (!file.exists() || !file.isFile) {
@@ -328,8 +328,8 @@ object VaultToolRegistry {
     // 3. vault_save_note
     class VaultSaveNoteTool : VaultAgentTool {
         override val name = "vault_save_note"
-        override val description = "Save a new Markdown note into the user's Vault."
-        override val statusLabel = "Saving note to Vault…"
+        override val description = "Save a new Markdown note to device storage."
+        override val statusLabel = "Saving note…"
         override val requiresUserConfirmation = false
         override val parametersSchema: JSONObject = JSONObject()
             .put("type", "object")
@@ -344,7 +344,7 @@ object VaultToolRegistry {
             args: JSONObject,
             scope: ToolExecutionScope
         ): ToolExecutionResult {
-            val title = args.optString("title").trim().ifBlank { "Vault Note" }
+            val title = args.optString("title").trim().ifBlank { "Note" }
             val content = args.optString("content").trim()
             if (content.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: content")
             val tagsArr = args.optJSONArray("tags")
@@ -362,14 +362,14 @@ object VaultToolRegistry {
                 tags = tags
             )
             runCatching { UnifiedKnowledgeIndexer.indexSingleFile(context, saved, isVaultRoot = true) }
-            return ToolExecutionResult(true, "Saved note '${saved.name}' to Vault (${saved.absolutePath}).")
+            return ToolExecutionResult(true, "Saved note '${saved.name}' (${saved.absolutePath}).")
         }
     }
 
     // 4. vault_append_daily_note
     class VaultAppendDailyNoteTool : VaultAgentTool {
         override val name = "vault_append_daily_note"
-        override val description = "Append a Markdown snippet or summary to today's Daily Note in the Vault."
+        override val description = "Append a Markdown snippet or summary to today's Daily Note."
         override val statusLabel = "Appending to Daily Note…"
         override val requiresUserConfirmation = false
         override val parametersSchema: JSONObject = JSONObject()

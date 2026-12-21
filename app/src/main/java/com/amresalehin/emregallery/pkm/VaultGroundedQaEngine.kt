@@ -628,7 +628,7 @@ object VaultGroundedQaEngine {
             val refusal = workspace?.effectiveQueryRefusalResponse ?: VaultWorkspace.DEFAULT_QUERY_REFUSAL_RESPONSE
             onDelta(refusal)
             val refusalEngineLabel = if (usingCloud) {
-                remoteConfig?.model?.ifBlank { "Cloud AI" } ?: "Cloud AI"
+                remoteConfig?.modelId?.trim()?.ifBlank { "Cloud LLM" } ?: "Cloud LLM"
             } else {
                 installedModel?.first?.shortName ?: "Ask Emre"
             }

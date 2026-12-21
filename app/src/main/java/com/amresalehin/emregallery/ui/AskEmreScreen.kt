@@ -1462,6 +1462,12 @@ fun AskEmreScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
+                        text = "Approx. input: ~${review.draft.estimatedTextInputTokens} text tokens · image tokens and provider overhead excluded",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("ask_emre_request_input_estimate")
+                    )
+                    Text(
                         text = "Messages (${review.draft.messages.size})",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
@@ -1477,8 +1483,12 @@ fun AskEmreScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = message.role.replaceFirstChar { it.uppercase() } +
-                                    if (message.images.isNotEmpty()) " · ${message.images.size} image(s)" else "",
+                                text = if (message.content.startsWith(VaultGroundedQaEngine.SOURCE_CONTEXT_MARKER)) {
+                                    "Source context"
+                                } else {
+                                    message.role.replaceFirstChar { it.uppercase() } +
+                                        if (message.images.isNotEmpty()) " · ${message.images.size} image(s)" else ""
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

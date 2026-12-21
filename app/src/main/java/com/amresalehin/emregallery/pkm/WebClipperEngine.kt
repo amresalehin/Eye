@@ -1,10 +1,16 @@
 package com.amresalehin.emregallery.pkm
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import com.amresalehin.emregallery.data.MediaClassifier
 import com.amresalehin.emregallery.data.OkHttpDownloader
 import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
+import com.amresalehin.emregallery.ocr.MlKitOcr
+import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
+import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,12 +83,59 @@ data class ReaderTypographyPrefs(
     val theme: ReaderThemeOption = ReaderThemeOption.SYSTEM
 )
 
+enum class BookmarkSearchMode(val key: String, val label: String) {
+    KEYWORD("keyword", "Keyword"),
+    HYBRID("hybrid", "Hybrid"),
+    SEMANTIC("semantic", "Semantic");
+
+    companion object {
+        fun fromKey(raw: String?): BookmarkSearchMode =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: HYBRID
+    }
+}
+
+enum class WebClipRuleTrigger(val key: String, val label: String) {
+    ON_SAVE("on_save", "On Save"),
+    ON_TAG_CHANGE("on_tag_change", "On Tag Change"),
+    ON_ARCHIVE("on_archive", "On Archive");
+
+    companion object {
+        fun fromKey(raw: String?): WebClipRuleTrigger =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: ON_SAVE
+    }
+}
+
+data class BookmarkList(
+    val id: String = UUID.randomUUID().toString().replace("-", ""),
+    val name: String,
+    val parentId: String? = null
+)
+
+data class SmartBookmarkList(
+    val id: String = UUID.randomUUID().toString().replace("-", ""),
+    val name: String,
+    val query: String = "",
+    val category: String? = null,
+    val tag: String? = null,
+    val clipType: String? = null,
+    val unreadOnly: Boolean = false,
+    val pinnedOnly: Boolean = false,
+    val maxReadingMinutes: Int? = null
+)
+
 data class WebClipRule(
     val id: String = UUID.randomUUID().toString().replace("-", ""),
-    val urlContains: String,
+    val urlContains: String = "",
     val addTags: List<String> = emptyList(),
     val setCategory: String? = null,
-    val autoPin: Boolean = false
+    val autoPin: Boolean = false,
+    val trigger: WebClipRuleTrigger = WebClipRuleTrigger.ON_SAVE,
+    val titleContains: String = "",
+    val hasTag: String = "",
+    val clipTypeFilter: String? = null,
+    val addToListId: String? = null,
+    val autoArchive: Boolean = false,
+    val saveOfflineArchive: Boolean = false
 )
 
 const val DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT = """Analyze the webpage and return ONLY valid JSON in this exact shape:
@@ -100,7 +153,9 @@ data class WebClipperSettings(
     val saveOfflineArchive: Boolean = false,
     val downloadImagesOffline: Boolean = true,
     val autoArchiveOnRead: Boolean = false,
-    val rules: List<WebClipRule> = defaultRules()
+    val rules: List<WebClipRule> = defaultRules(),
+    val lists: List<BookmarkList> = emptyList(),
+    val smartLists: List<SmartBookmarkList> = emptyList()
 ) {
     companion object {
         fun defaultRules(): List<WebClipRule> = listOf(
@@ -135,7 +190,10 @@ data class WebClipRecord(
     val readingProgress: Float = 0f,
     val publishedIso: String? = null,
     val clipStatus: String = "ready",
-    val highlightsCount: Int = 0
+    val highlightsCount: Int = 0,
+    val clipType: String = "link",
+    val aiTags: List<String> = emptyList(),
+    val listIds: List<String> = emptyList()
 )
 
 data class ExtractedWebPage(
@@ -195,6 +253,8 @@ object WebClipperEngine {
     private const val KEY_DOWNLOAD_IMAGES_OFFLINE = "download_images_offline"
     private const val KEY_AUTO_ARCHIVE_ON_READ = "auto_archive_on_read"
     private const val KEY_RULES_JSON = "auto_rules_json"
+    private const val KEY_LISTS_JSON = "bookmark_lists_json"
+    private const val KEY_SMART_LISTS_JSON = "bookmark_smart_lists_json"
     private const val KEY_READER_FONT = "reader_font"
     private const val KEY_READER_FONT_SIZE = "reader_font_size"
     private const val KEY_READER_LINE_HEIGHT = "reader_line_height"
@@ -457,6 +517,8 @@ object WebClipperEngine {
                     val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     val rulesRaw = prefs.getString(KEY_RULES_JSON, null)
                     val rules = if (rulesRaw == null) WebClipperSettings.defaultRules() else parseRulesJson(rulesRaw)
+                    val lists = prefs.getString(KEY_LISTS_JSON, null)?.let(::parseListsJson).orEmpty()
+                    val smartLists = prefs.getString(KEY_SMART_LISTS_JSON, null)?.let(::parseSmartListsJson).orEmpty()
                     _settingsFlow.value = WebClipperSettings(
                         duplicatePolicy = DuplicateClipPolicy.fromKey(prefs.getString(KEY_DUPLICATE_POLICY, null)),
                         autoAiEnrichment = prefs.getBoolean(KEY_AUTO_AI, true),
@@ -465,7 +527,9 @@ object WebClipperEngine {
                         saveOfflineArchive = prefs.getBoolean(KEY_SAVE_ARCHIVE, false),
                         downloadImagesOffline = prefs.getBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, true),
                         autoArchiveOnRead = prefs.getBoolean(KEY_AUTO_ARCHIVE_ON_READ, false),
-                        rules = rules
+                        rules = rules,
+                        lists = lists,
+                        smartLists = smartLists
                     )
                     settingsInitialized = true
                 }
@@ -486,6 +550,8 @@ object WebClipperEngine {
             .putBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, next.downloadImagesOffline)
             .putBoolean(KEY_AUTO_ARCHIVE_ON_READ, next.autoArchiveOnRead)
             .putString(KEY_RULES_JSON, serializeRulesJson(next.rules))
+            .putString(KEY_LISTS_JSON, serializeListsJson(next.lists))
+            .putString(KEY_SMART_LISTS_JSON, serializeSmartListsJson(next.smartLists))
             .apply()
         _settingsFlow.value = next
         settingsInitialized = true
@@ -533,20 +599,146 @@ object WebClipperEngine {
         return next
     }
 
-    fun addRule(context: Context, urlContains: String, tags: List<String>, category: String?, autoPin: Boolean) {
-        val cleanPattern = urlContains.trim().lowercase(Locale.ROOT)
-        if (cleanPattern.isEmpty()) return
+    fun addRule(
+        context: Context,
+        urlContains: String = "",
+        tags: List<String> = emptyList(),
+        category: String? = null,
+        autoPin: Boolean = false,
+        trigger: WebClipRuleTrigger = WebClipRuleTrigger.ON_SAVE,
+        titleContains: String = "",
+        hasTag: String = "",
+        clipTypeFilter: String? = null,
+        addToListId: String? = null,
+        autoArchive: Boolean = false,
+        saveOfflineArchive: Boolean = false
+    ) {
+        val cleanUrl = urlContains.trim().lowercase(Locale.ROOT)
+        val cleanTitle = titleContains.trim()
+        val cleanHasTag = hasTag.trim().removePrefix("#").lowercase(Locale.ROOT)
+        val cleanType = clipTypeFilter?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        if (cleanUrl.isEmpty() && cleanTitle.isEmpty() && cleanHasTag.isEmpty() && cleanType == null) return
         val rule = WebClipRule(
-            urlContains = cleanPattern,
+            urlContains = cleanUrl,
             addTags = tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct(),
             setCategory = category?.trim()?.takeIf { it.isNotEmpty() },
-            autoPin = autoPin
+            autoPin = autoPin,
+            trigger = trigger,
+            titleContains = cleanTitle,
+            hasTag = cleanHasTag,
+            clipTypeFilter = cleanType,
+            addToListId = addToListId?.trim()?.takeIf { it.isNotEmpty() },
+            autoArchive = autoArchive,
+            saveOfflineArchive = saveOfflineArchive
         )
         updateSettings(context) { it.copy(rules = it.rules + rule) }
     }
 
     fun deleteRule(context: Context, ruleId: String) {
         updateSettings(context) { it.copy(rules = it.rules.filterNot { r -> r.id == ruleId }) }
+    }
+
+    fun addList(context: Context, name: String, parentId: String? = null): BookmarkList? {
+        val clean = name.trim()
+        if (clean.isEmpty()) return null
+        val list = BookmarkList(name = clean, parentId = parentId?.trim()?.takeIf { it.isNotEmpty() })
+        updateSettings(context) { it.copy(lists = it.lists + list) }
+        return list
+    }
+
+    fun deleteList(context: Context, listId: String) {
+        updateSettings(context) { s ->
+            val removeIds = collectListAndDescendantIds(s.lists, listId)
+            s.copy(lists = s.lists.filterNot { it.id in removeIds })
+        }
+    }
+
+    fun collectListAndDescendantIds(lists: List<BookmarkList>, rootId: String): Set<String> {
+        val result = LinkedHashSet<String>()
+        val queue = ArrayDeque<String>()
+        queue.add(rootId)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            if (result.add(current)) {
+                lists.filter { it.parentId == current }.forEach { queue.add(it.id) }
+            }
+        }
+        return result
+    }
+
+    fun formatListDisplayPath(lists: List<BookmarkList>, listId: String): String {
+        val byId = lists.associateBy { it.id }
+        val parts = ArrayList<String>()
+        var cursor: BookmarkList? = byId[listId]
+        val visited = HashSet<String>()
+        while (cursor != null && visited.add(cursor.id)) {
+            parts.add(cursor.name)
+            cursor = cursor.parentId?.let { byId[it] }
+        }
+        return parts.asReversed().joinToString(" / ")
+    }
+
+    fun addSmartList(
+        context: Context,
+        name: String,
+        query: String = "",
+        category: String? = null,
+        tag: String? = null,
+        clipType: String? = null,
+        unreadOnly: Boolean = false,
+        pinnedOnly: Boolean = false,
+        maxReadingMinutes: Int? = null
+    ): SmartBookmarkList? {
+        val clean = name.trim()
+        if (clean.isEmpty()) return null
+        val smart = SmartBookmarkList(
+            name = clean,
+            query = query.trim(),
+            category = category?.trim()?.takeIf { it.isNotEmpty() },
+            tag = tag?.trim()?.removePrefix("#")?.takeIf { it.isNotEmpty() },
+            clipType = clipType?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() },
+            unreadOnly = unreadOnly,
+            pinnedOnly = pinnedOnly,
+            maxReadingMinutes = maxReadingMinutes?.takeIf { it > 0 }
+        )
+        updateSettings(context) { it.copy(smartLists = it.smartLists + smart) }
+        return smart
+    }
+
+    fun deleteSmartList(context: Context, smartListId: String) {
+        updateSettings(context) { it.copy(smartLists = it.smartLists.filterNot { sl -> sl.id == smartListId }) }
+    }
+
+    fun matchesSmartList(clip: WebClipRecord, smart: SmartBookmarkList): Boolean {
+        if (clip.isArchived) return false
+        if (smart.unreadOnly && clip.isRead) return false
+        if (smart.pinnedOnly && !clip.isPinned) return false
+        if (smart.category != null && !clip.category.equals(smart.category, ignoreCase = true)) return false
+        if (smart.tag != null && clip.tags.none { it.equals(smart.tag, ignoreCase = true) }) return false
+        if (smart.clipType != null && !clip.clipType.equals(smart.clipType, ignoreCase = true)) return false
+        if (smart.maxReadingMinutes != null && clip.readingMinutes > smart.maxReadingMinutes) return false
+        if (smart.query.isNotBlank()) {
+            val tokens = smart.query.lowercase(Locale.ROOT).split(Regex("\s+")).filter { it.isNotBlank() }
+            val haystack = "${clip.title} ${clip.domain} ${clip.summary.orEmpty()} ${clip.category} ${clip.tags.joinToString(" ")}".lowercase(Locale.ROOT)
+            if (!tokens.all { haystack.contains(it) }) return false
+        }
+        return true
+    }
+
+    fun setClipLists(context: Context, file: File, listIds: List<String>): WebClipRecord? {
+        val cleanIds = listIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        return updateClipMetadata(context, file) { it.copy(listIds = cleanIds) }
+    }
+
+    fun bulkAddToList(context: Context, files: List<File>, listId: String) {
+        val cleanId = listId.trim()
+        if (cleanId.isEmpty()) return
+        files.forEach { file ->
+            updateClipMetadata(context, file, notifyListeners = false) { meta ->
+                meta.copy(listIds = (meta.listIds + cleanId).distinct())
+            }
+        }
+        notifyClipsChanged()
     }
 
     fun canonicalizeUrl(rawUrl: String?): String? {
@@ -751,14 +943,28 @@ object WebClipperEngine {
             }
         }
 
-        // 2. Off-screen WebView fallback for JS-rendered SPAs AND background `.mht` archiving
+        // 2. Off-screen WebView fallback for JS-rendered SPAs, background `.mht` archiving, and fallback thumbnail screenshots
+        val ruleRequestsOfflineArchive = settings.rules.any { r ->
+            r.trigger == WebClipRuleTrigger.ON_SAVE &&
+                r.saveOfflineArchive &&
+                ruleMatchesValues(
+                    rule = r,
+                    url = url,
+                    title = extracted?.title ?: fallbackTitle.orEmpty(),
+                    tags = baseTags,
+                    clipType = if (isPdfPayload) "pdf" else "link"
+                )
+        }
         val needsSpaFallback = specialExtracted == null && !isPdfPayload &&
             HeadlessWebViewClipper.isLikelyJsShellOrThinExtraction(extracted, rawHtmlForHeuristic)
-        val needsBackgroundArchive = settings.saveOfflineArchive &&
+        val needsBackgroundArchive = (settings.saveOfflineArchive || ruleRequestsOfflineArchive) &&
             resolvedArchivePath.isNullOrBlank() &&
             !isPdfPayload
+        val needsFallbackScreenshot = specialExtracted == null && !isPdfPayload &&
+            extracted?.imageUrl.isNullOrBlank() &&
+            resolveVideoFallbackThumbnail(url).isNullOrBlank()
 
-        if (needsSpaFallback || needsBackgroundArchive) {
+        if (needsSpaFallback || needsBackgroundArchive || needsFallbackScreenshot) {
             val archiveTargetFile = if (needsBackgroundArchive) {
                 val archiveDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "clips/archives").apply { mkdirs() }
                 val stem = existingFile?.nameWithoutExtension ?: "clip_$clipId"
@@ -766,11 +972,18 @@ object WebClipperEngine {
             } else {
                 null
             }
+            val screenshotTargetFile = if (needsFallbackScreenshot) {
+                val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "clips/assets").apply { mkdirs() }
+                File(assetsDir, "thumb_$clipId.jpg")
+            } else {
+                null
+            }
             val wvCapture = runCatching {
                 HeadlessWebViewClipper.capture(
                     context = appCtx,
                     url = url,
-                    saveArchiveFile = archiveTargetFile
+                    saveArchiveFile = archiveTargetFile,
+                    saveScreenshotFile = screenshotTargetFile
                 )
             }.getOrNull()
 
@@ -791,6 +1004,9 @@ object WebClipperEngine {
                             publishedIso = wvPage.publishedIso?.takeIf { it.isNotBlank() } ?: extracted?.publishedIso
                         )
                     }
+                }
+                if (!wvCapture.screenshotPath.isNullOrBlank() && extracted?.imageUrl.isNullOrBlank()) {
+                    extracted = extracted?.copy(imageUrl = wvCapture.screenshotPath)
                 }
             }
         }
@@ -897,20 +1113,30 @@ object WebClipperEngine {
         var bodyMarkdown = extracted.markdown.trim().ifBlank { url }
         var category: String? = categoryOverride?.trim()?.takeIf { it.isNotEmpty() }
         var autoPinned: Boolean? = null
+        var autoArchived: Boolean? = null
+        val mergedListIds = LinkedHashSet<String>().apply {
+            existingRecord?.listIds?.forEach { if (it.isNotBlank()) add(it) }
+        }
+        val mergedAiTags = LinkedHashSet<String>().apply {
+            existingRecord?.aiTags?.forEach { if (it.isNotBlank()) add(it) }
+        }
+        val detectedClipType = if (url.substringBefore('?').lowercase(Locale.ROOT).endsWith(".pdf")) "pdf" else "link"
 
-        // Apply user-configured auto-rules
-        val lowerUrl = url.lowercase(Locale.ROOT)
+        // Apply user-configured ON_SAVE auto-rules
         for (rule in settings.rules) {
-            if (rule.urlContains.isNotBlank() && lowerUrl.contains(rule.urlContains.lowercase(Locale.ROOT))) {
+            if (rule.trigger != WebClipRuleTrigger.ON_SAVE) continue
+            if (ruleMatchesValues(rule, url, effectiveTitle, mergedTags, detectedClipType)) {
                 rule.addTags.forEach { t ->
                     TagSpacesSidecarCodec.sanitizeTagTitle(t)?.let { mergedTags.add(it) }
                 }
                 if (category.isNullOrBlank() && !rule.setCategory.isNullOrBlank()) category = rule.setCategory
+                rule.addToListId?.takeIf { it.isNotBlank() }?.let { mergedListIds.add(it) }
                 if (rule.autoPin) autoPinned = true
+                if (rule.autoArchive) autoArchived = true
             }
         }
 
-        // Optional AI summary + tags + category when an LLM is configured
+        // Optional AI summary + tags + category (grounded in existing library tags, tracking AI tag provenance)
         if (settings.autoAiEnrichment && bodyMarkdown.length > 120) {
             val aiEnrichment = runCatching {
                 generateAiEnrichment(appCtx, effectiveTitle, bodyMarkdown)
@@ -921,7 +1147,11 @@ object WebClipperEngine {
                     category = aiEnrichment.category
                 }
                 aiEnrichment.tags.forEach { tag ->
-                    TagSpacesSidecarCodec.sanitizeTagTitle(tag)?.let { mergedTags.add(it) }
+                    TagSpacesSidecarCodec.sanitizeTagTitle(tag)?.let { cleanTag ->
+                        val wasAlreadyHuman = cleanTag in mergedTags && cleanTag !in mergedAiTags
+                        mergedTags.add(cleanTag)
+                        if (!wasAlreadyHuman) mergedAiTags.add(cleanTag)
+                    }
                 }
             }
         }
@@ -969,12 +1199,15 @@ object WebClipperEngine {
                 archivePath = effectiveArchivePath,
                 category = resolvedCategory,
                 isPinned = autoPinned ?: existingRecord?.isPinned,
-                isArchived = existingRecord?.isArchived,
+                isArchived = autoArchived ?: existingRecord?.isArchived,
                 isRead = existingRecord?.isRead,
                 readingProgress = existingRecord?.readingProgress,
                 publishedIso = extracted.publishedIso ?: existingRecord?.publishedIso,
                 clipStatus = "ready",
                 readingMinutes = estimateReadingMinutes(bodyMarkdown),
+                clipType = detectedClipType,
+                aiTags = mergedAiTags.toList(),
+                listIds = mergedListIds.toList(),
                 createdIsoOverride = createdIsoOverride,
                 existingFileOverride = if (forceRefresh || settings.duplicatePolicy == DuplicateClipPolicy.OVERWRITE) existingFile else null
             )
@@ -1213,8 +1446,14 @@ object WebClipperEngine {
     fun togglePin(context: Context, file: File): WebClipRecord? =
         updateClipMetadata(context, file) { it.copy(isPinned = !it.isPinned) }
 
-    fun toggleArchive(context: Context, file: File): WebClipRecord? =
-        updateClipMetadata(context, file) { it.copy(isArchived = !it.isArchived) }
+    fun toggleArchive(context: Context, file: File): WebClipRecord? {
+        val rules = getSettings(context).rules.filter { it.trigger == WebClipRuleTrigger.ON_ARCHIVE }
+        return updateClipMetadata(context, file) { meta ->
+            val nextArchived = !meta.isArchived
+            val base = meta.copy(isArchived = nextArchived)
+            if (nextArchived && rules.isNotEmpty()) applyRulesToMetadata(base, rules) else base
+        }
+    }
 
     fun toggleRead(context: Context, file: File): WebClipRecord? {
         val autoArchive = getSettings(context).autoArchiveOnRead
@@ -1259,9 +1498,14 @@ object WebClipperEngine {
     fun bulkAddTags(context: Context, files: List<File>, tagsToAdd: List<String>) {
         val clean = tagsToAdd.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct()
         if (clean.isEmpty()) return
+        val rules = getSettings(context).rules.filter { it.trigger == WebClipRuleTrigger.ON_TAG_CHANGE }
         files.forEach { file ->
             updateClipMetadata(context, file, notifyListeners = false) { meta ->
-                meta.copy(tags = (meta.tags + clean).distinct())
+                val updated = meta.copy(
+                    tags = (meta.tags + clean).distinct(),
+                    aiTags = meta.aiTags.filterNot { ai -> clean.any { it.equals(ai, ignoreCase = true) } }
+                )
+                if (rules.isNotEmpty()) applyRulesToMetadata(updated, rules) else updated
             }
         }
         notifyClipsChanged()
@@ -1269,12 +1513,358 @@ object WebClipperEngine {
 
     fun updateTagsAndCategory(context: Context, file: File, tags: List<String>, category: String?): WebClipRecord? {
         val cleanTags = tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct()
-        return updateClipMetadata(context, file) {
-            it.copy(
+        val rules = getSettings(context).rules.filter { it.trigger == WebClipRuleTrigger.ON_TAG_CHANGE }
+        return updateClipMetadata(context, file) { meta ->
+            val cleanLower = cleanTags.map { it.lowercase(Locale.ROOT) }.toSet()
+            val updated = meta.copy(
                 tags = cleanTags,
-                category = category?.trim()?.takeIf { c -> c.isNotEmpty() } ?: it.category
+                aiTags = meta.aiTags.filter { it.lowercase(Locale.ROOT) in cleanLower },
+                category = category?.trim()?.takeIf { c -> c.isNotEmpty() } ?: meta.category
             )
+            if (rules.isNotEmpty()) applyRulesToMetadata(updated, rules) else updated
         }
+    }
+
+    private fun ruleMatchesValues(
+        rule: WebClipRule,
+        url: String?,
+        title: String,
+        tags: Collection<String>,
+        clipType: String
+    ): Boolean {
+        val hasAnyCondition = rule.urlContains.isNotBlank() ||
+            rule.titleContains.isNotBlank() ||
+            rule.hasTag.isNotBlank() ||
+            !rule.clipTypeFilter.isNullOrBlank()
+        if (!hasAnyCondition) return false
+        if (rule.urlContains.isNotBlank()) {
+            val lowerUrl = url.orEmpty().lowercase(Locale.ROOT)
+            if (!lowerUrl.contains(rule.urlContains.lowercase(Locale.ROOT))) return false
+        }
+        if (rule.titleContains.isNotBlank()) {
+            if (!title.lowercase(Locale.ROOT).contains(rule.titleContains.lowercase(Locale.ROOT))) return false
+        }
+        if (rule.hasTag.isNotBlank()) {
+            if (tags.none { it.equals(rule.hasTag, ignoreCase = true) }) return false
+        }
+        if (!rule.clipTypeFilter.isNullOrBlank()) {
+            if (!clipType.equals(rule.clipTypeFilter, ignoreCase = true)) return false
+        }
+        return true
+    }
+
+    private fun applyRulesToMetadata(meta: VaultNoteMetadata, rules: List<WebClipRule>): VaultNoteMetadata {
+        var current = meta
+        val clipType = meta.clipType ?: if (meta.sourceUrl.isNullOrBlank()) "note" else "link"
+        for (rule in rules) {
+            if (ruleMatchesValues(rule, current.sourceUrl, current.title, current.tags, clipType)) {
+                val nextTags = (current.tags + rule.addTags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }).distinct()
+                val nextLists = rule.addToListId?.takeIf { it.isNotBlank() }?.let { (current.listIds + it).distinct() } ?: current.listIds
+                current = current.copy(
+                    tags = nextTags,
+                    category = if (current.category.isNullOrBlank() && !rule.setCategory.isNullOrBlank()) rule.setCategory else current.category,
+                    listIds = nextLists,
+                    isPinned = if (rule.autoPin) true else current.isPinned,
+                    isArchived = if (rule.autoArchive) true else current.isArchived
+                )
+            }
+        }
+        return current
+    }
+
+    /**
+     * Saves a standalone quick text note directly into the Bookmarks library (`clipType = "note"`).
+     */
+    suspend fun saveQuickNoteBookmark(
+        context: Context,
+        title: String?,
+        body: String,
+        tags: List<String> = emptyList(),
+        category: String? = null,
+        listIds: List<String> = emptyList()
+    ): WebClipResult = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val cleanBody = body.trim()
+        if (cleanBody.isEmpty()) return@withContext WebClipResult.Failed("Note body is empty")
+        val settings = getSettings(appCtx)
+        val effectiveTitle = title?.trim()?.takeIf { it.isNotEmpty() }
+            ?: cleanBody.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(72)
+            ?: "Quick Note"
+        val mergedTags = LinkedHashSet<String>().apply {
+            add("quick-note")
+            tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach(::add)
+        }
+        val mergedLists = LinkedHashSet<String>(listIds.filter { it.isNotBlank() })
+        var resolvedCategory = category?.trim()?.takeIf { it.isNotEmpty() }
+        var autoPin = false
+        var autoArchive = false
+        for (rule in settings.rules) {
+            if (rule.trigger != WebClipRuleTrigger.ON_SAVE) continue
+            if (ruleMatchesValues(rule, null, effectiveTitle, mergedTags, "note")) {
+                rule.addTags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach { mergedTags.add(it) }
+                if (resolvedCategory.isNullOrBlank() && !rule.setCategory.isNullOrBlank()) resolvedCategory = rule.setCategory
+                rule.addToListId?.takeIf { it.isNotBlank() }?.let { mergedLists.add(it) }
+                if (rule.autoPin) autoPin = true
+                if (rule.autoArchive) autoArchive = true
+            }
+        }
+        val targetFile = runCatching {
+            KnowledgeVaultManager.clipWebContentToVault(
+                context = appCtx,
+                url = null,
+                title = effectiveTitle,
+                rawContent = cleanBody,
+                isHtml = false,
+                tags = mergedTags.toList(),
+                summary = cleanBody.replace(Regex("\s+"), " ").take(180),
+                category = resolvedCategory ?: "Notes",
+                isPinned = autoPin,
+                isArchived = autoArchive,
+                clipStatus = "ready",
+                readingMinutes = estimateReadingMinutes(cleanBody),
+                clipType = "note",
+                listIds = mergedLists.toList()
+            )
+        }.getOrElse { return@withContext WebClipResult.Failed(it.message ?: "Could not save note") }
+
+        invalidateCacheFor(targetFile)
+        runCatching { UnifiedKnowledgeIndexer.indexSingleFile(appCtx, targetFile, isVaultRoot = true) }
+        notifyClipsChanged()
+        val record = parseClipFile(targetFile) ?: return@withContext WebClipResult.Failed("Saved note could not be parsed")
+        WebClipResult.Saved(record = record, updatedExisting = false)
+    }
+
+    /**
+     * Saves a shared or picked image as a Bookmark with on-device ML Kit OCR text extraction.
+     */
+    suspend fun saveImageBookmark(
+        context: Context,
+        imageUri: Uri,
+        title: String? = null,
+        note: String? = null,
+        tags: List<String> = emptyList(),
+        category: String? = null,
+        listIds: List<String> = emptyList()
+    ): WebClipResult = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val clipId = UUID.randomUUID().toString().replace("-", "")
+        val displayName = resolveContentDisplayName(appCtx, imageUri)
+        val ext = displayName?.substringAfterLast('.', "")?.lowercase(Locale.ROOT)
+            ?.takeIf { it in setOf("jpg", "jpeg", "png", "webp", "gif", "heic") } ?: "jpg"
+        val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "clips/assets").apply { mkdirs() }
+        val localImageFile = File(assetsDir, "img_${clipId}.$ext")
+        val copied = runCatching {
+            appCtx.contentResolver.openInputStream(imageUri)?.use { input ->
+                localImageFile.outputStream().use { output -> input.copyTo(output) }
+            } != null && localImageFile.exists() && localImageFile.length() > 0L
+        }.getOrDefault(false)
+        if (!copied) {
+            localImageFile.delete()
+            return@withContext WebClipResult.Failed("Could not read image")
+        }
+
+        val ocrText = runCatching {
+            MlKitOcr.recognize(appCtx, Uri.fromFile(localImageFile))
+        }.getOrDefault("").trim()
+
+        val effectiveTitle = title?.trim()?.takeIf { it.isNotEmpty() }
+            ?: displayName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+            ?: ocrText.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(64)
+            ?: "Saved Image"
+
+        val bodyMarkdown = buildString {
+            appendLine("![$effectiveTitle](${localImageFile.absolutePath})")
+            appendLine()
+            if (!note.isNullOrBlank()) {
+                appendLine(note.trim())
+                appendLine()
+            }
+            if (ocrText.isNotBlank()) {
+                appendLine("## Extracted Text (OCR)")
+                appendLine()
+                appendLine(ocrText)
+            }
+        }.trim()
+
+        val settings = getSettings(appCtx)
+        val mergedTags = LinkedHashSet<String>().apply {
+            add("image")
+            if (ocrText.isNotBlank()) add("ocr")
+            tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach(::add)
+        }
+        val mergedAiTags = LinkedHashSet<String>()
+        val mergedLists = LinkedHashSet<String>(listIds.filter { it.isNotBlank() })
+        var resolvedCategory = category?.trim()?.takeIf { it.isNotEmpty() }
+        var summary = ocrText.replace(Regex("\s+"), " ").take(180).takeIf { it.isNotBlank() } ?: note?.trim()?.take(180)
+        var autoPin = false
+        var autoArchive = false
+
+        for (rule in settings.rules) {
+            if (rule.trigger != WebClipRuleTrigger.ON_SAVE) continue
+            if (ruleMatchesValues(rule, null, effectiveTitle, mergedTags, "image")) {
+                rule.addTags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach { mergedTags.add(it) }
+                if (resolvedCategory.isNullOrBlank() && !rule.setCategory.isNullOrBlank()) resolvedCategory = rule.setCategory
+                rule.addToListId?.takeIf { it.isNotBlank() }?.let { mergedLists.add(it) }
+                if (rule.autoPin) autoPin = true
+                if (rule.autoArchive) autoArchive = true
+            }
+        }
+
+        if (settings.autoAiEnrichment && ocrText.length > 60) {
+            val aiEnrichment = runCatching {
+                generateAiEnrichment(appCtx, effectiveTitle, ocrText)
+            }.getOrNull()
+            if (aiEnrichment != null) {
+                if (!aiEnrichment.summary.isNullOrBlank()) summary = aiEnrichment.summary
+                if (resolvedCategory.isNullOrBlank() && !aiEnrichment.category.isNullOrBlank()) resolvedCategory = aiEnrichment.category
+                aiEnrichment.tags.forEach { t ->
+                    TagSpacesSidecarCodec.sanitizeTagTitle(t)?.let { cleanTag ->
+                        val wasHuman = cleanTag in mergedTags && cleanTag !in mergedAiTags
+                        mergedTags.add(cleanTag)
+                        if (!wasHuman) mergedAiTags.add(cleanTag)
+                    }
+                }
+            }
+        }
+
+        val targetFile = runCatching {
+            KnowledgeVaultManager.clipWebContentToVault(
+                context = appCtx,
+                url = null,
+                title = effectiveTitle,
+                rawContent = bodyMarkdown,
+                isHtml = false,
+                tags = mergedTags.toList(),
+                summary = summary,
+                thumbnailUrl = localImageFile.absolutePath,
+                category = resolvedCategory ?: "Images",
+                isPinned = autoPin,
+                isArchived = autoArchive,
+                clipStatus = "ready",
+                readingMinutes = estimateReadingMinutes(bodyMarkdown),
+                clipType = "image",
+                aiTags = mergedAiTags.toList(),
+                listIds = mergedLists.toList()
+            )
+        }.getOrElse { return@withContext WebClipResult.Failed(it.message ?: "Could not save image bookmark") }
+
+        invalidateCacheFor(targetFile)
+        runCatching { UnifiedKnowledgeIndexer.indexSingleFile(appCtx, targetFile, isVaultRoot = true) }
+        notifyClipsChanged()
+        val record = parseClipFile(targetFile) ?: return@withContext WebClipResult.Failed("Saved image could not be parsed")
+        WebClipResult.Saved(record = record, updatedExisting = false)
+    }
+
+    /**
+     * Saves a shared or picked local PDF as a searchable Bookmark (text extraction + scanned PDF OCR fallback).
+     */
+    suspend fun savePdfBookmark(
+        context: Context,
+        pdfUri: Uri,
+        title: String? = null,
+        tags: List<String> = emptyList(),
+        category: String? = null,
+        listIds: List<String> = emptyList()
+    ): WebClipResult = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val clipId = UUID.randomUUID().toString().replace("-", "")
+        val displayName = resolveContentDisplayName(appCtx, pdfUri) ?: "document_$clipId.pdf"
+        val bytes = runCatching {
+            appCtx.contentResolver.openInputStream(pdfUri)?.use { it.readBytes() }
+        }.getOrNull()
+        if (bytes == null || bytes.isEmpty()) {
+            return@withContext WebClipResult.Failed("Could not read PDF file")
+        }
+
+        val extracted = runCatching {
+            ReadItLaterParsers.extractPdfFromBytes(
+                context = appCtx,
+                bytes = bytes,
+                url = pdfUri.toString(),
+                clipId = clipId,
+                suggestedFileName = displayName
+            )
+        }.getOrNull() ?: return@withContext WebClipResult.Failed("Could not extract PDF content")
+
+        val effectiveTitle = title?.trim()?.takeIf { it.isNotEmpty() }
+            ?: extracted.title?.takeIf { it.isNotBlank() }
+            ?: displayName.substringBeforeLast('.')
+        val bodyMarkdown = extracted.markdown.trim().ifBlank { "_PDF saved: ${displayName}_" }
+
+        val settings = getSettings(appCtx)
+        val mergedTags = LinkedHashSet<String>().apply {
+            add("pdf")
+            tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach(::add)
+        }
+        val mergedAiTags = LinkedHashSet<String>()
+        val mergedLists = LinkedHashSet<String>(listIds.filter { it.isNotBlank() })
+        var resolvedCategory = category?.trim()?.takeIf { it.isNotEmpty() }
+        var summary = extracted.description?.takeIf { it.isNotBlank() }
+        var autoPin = false
+        var autoArchive = false
+
+        for (rule in settings.rules) {
+            if (rule.trigger != WebClipRuleTrigger.ON_SAVE) continue
+            if (ruleMatchesValues(rule, null, effectiveTitle, mergedTags, "pdf")) {
+                rule.addTags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach { mergedTags.add(it) }
+                if (resolvedCategory.isNullOrBlank() && !rule.setCategory.isNullOrBlank()) resolvedCategory = rule.setCategory
+                rule.addToListId?.takeIf { it.isNotBlank() }?.let { mergedLists.add(it) }
+                if (rule.autoPin) autoPin = true
+                if (rule.autoArchive) autoArchive = true
+            }
+        }
+
+        if (settings.autoAiEnrichment && bodyMarkdown.length > 120) {
+            val aiEnrichment = runCatching {
+                generateAiEnrichment(appCtx, effectiveTitle, bodyMarkdown)
+            }.getOrNull()
+            if (aiEnrichment != null) {
+                if (!aiEnrichment.summary.isNullOrBlank()) summary = aiEnrichment.summary
+                if (resolvedCategory.isNullOrBlank() && !aiEnrichment.category.isNullOrBlank()) resolvedCategory = aiEnrichment.category
+                aiEnrichment.tags.forEach { t ->
+                    TagSpacesSidecarCodec.sanitizeTagTitle(t)?.let { cleanTag ->
+                        val wasHuman = cleanTag in mergedTags && cleanTag !in mergedAiTags
+                        mergedTags.add(cleanTag)
+                        if (!wasHuman) mergedAiTags.add(cleanTag)
+                    }
+                }
+            }
+        }
+
+        val targetFile = runCatching {
+            KnowledgeVaultManager.clipWebContentToVault(
+                context = appCtx,
+                url = null,
+                title = effectiveTitle,
+                rawContent = bodyMarkdown,
+                isHtml = false,
+                tags = mergedTags.toList(),
+                summary = summary,
+                siteName = "PDF",
+                category = resolvedCategory ?: "Research",
+                isPinned = autoPin,
+                isArchived = autoArchive,
+                clipStatus = "ready",
+                readingMinutes = estimateReadingMinutes(bodyMarkdown),
+                clipType = "pdf",
+                aiTags = mergedAiTags.toList(),
+                listIds = mergedLists.toList()
+            )
+        }.getOrElse { return@withContext WebClipResult.Failed(it.message ?: "Could not save PDF bookmark") }
+
+        invalidateCacheFor(targetFile)
+        runCatching { UnifiedKnowledgeIndexer.indexSingleFile(appCtx, targetFile, isVaultRoot = true) }
+        notifyClipsChanged()
+        val record = parseClipFile(targetFile) ?: return@withContext WebClipResult.Failed("Saved PDF could not be parsed")
+        WebClipResult.Saved(record = record, updatedExisting = false)
+    }
+
+    private fun resolveContentDisplayName(context: Context, uri: Uri): String? {
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0)?.trim()?.takeIf { it.isNotEmpty() } else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
     }
 
     fun addHighlight(
@@ -1355,6 +1945,109 @@ object WebClipperEngine {
      * Full-text search across bookmark metadata AND saved article body content.
      * Returns matched clips paired with an optional body snippet when the match occurred in the body.
      */
+    /**
+     * Searches scoped bookmarks using Keyword, Hybrid (RRF of lexical + dense semantic embeddings),
+     * or Semantic-only mode via [MediaKnowledgeStore] and [MediaKnowledgeEmbedder].
+     */
+    suspend fun searchClips(
+        context: Context,
+        scopedClips: List<WebClipRecord>,
+        query: String,
+        mode: BookmarkSearchMode = BookmarkSearchMode.HYBRID
+    ): List<Pair<WebClipRecord, String?>> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext scopedClips.map { it to null }
+        if (mode == BookmarkSearchMode.KEYWORD) {
+            return@withContext searchClipsFullText(scopedClips, trimmed)
+        }
+
+        val appCtx = context.applicationContext
+        val byUri = scopedClips.associateBy { KnowledgeUri.forNote(it.file.absolutePath) }
+        val candidateUris = byUri.keys
+        val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+        val store = MediaKnowledgeStore.getInstance(appCtx)
+
+        val queryVec = runCatching {
+            MediaKnowledgeEmbedder.embedQuery(appCtx, trimmed, profile)
+        }.getOrNull()
+
+        val semanticHits = if (queryVec != null && queryVec.isNotEmpty() && candidateUris.isNotEmpty()) {
+            runCatching {
+                store.searchSimilarChunks(
+                    queryEmbedding = queryVec,
+                    candidateUris = candidateUris,
+                    minSimilarity = 0.22f,
+                    limit = 40,
+                    maxChunksPerUri = 1,
+                    modelId = profile.knowledgeModelId
+                )
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        if (mode == BookmarkSearchMode.SEMANTIC) {
+            if (semanticHits.isNotEmpty()) {
+                return@withContext semanticHits.mapNotNull { hit ->
+                    val clip = byUri[hit.mediaUri] ?: return@mapNotNull null
+                    val snippet = hit.chunkText.replace(Regex("\s+"), " ").trim().take(160)
+                    clip to if (snippet.isNotBlank()) "…$snippet…" else null
+                }
+            }
+            // Graceful fallback when local embedding model isn't downloaded or indexed yet
+            return@withContext searchClipsFullText(scopedClips, trimmed)
+        }
+
+        // HYBRID: Reciprocal Rank Fusion (k = 60) over keyword full-text + FTS4 lexical + dense semantic
+        val keywordResults = searchClipsFullText(scopedClips, trimmed)
+        val ftsHits = if (candidateUris.isNotEmpty()) {
+            runCatching {
+                store.searchLexicalChunks(
+                    query = trimmed,
+                    modelId = profile.knowledgeModelId,
+                    candidateUris = candidateUris,
+                    limit = 40,
+                    maxChunksPerUri = 1
+                )
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        val rrfK = 60f
+        val scores = LinkedHashMap<String, Float>()
+        val snippets = HashMap<String, String?>()
+        val clipByPath = scopedClips.associateBy { it.file.absolutePath }
+
+        keywordResults.forEachIndexed { idx, (clip, snip) ->
+            val path = clip.file.absolutePath
+            scores[path] = (scores[path] ?: 0f) + 1.2f / (rrfK + idx + 1)
+            if (snip != null && !snippets.containsKey(path)) snippets[path] = snip
+        }
+        ftsHits.forEachIndexed { idx, hit ->
+            val clip = byUri[hit.mediaUri] ?: return@forEachIndexed
+            val path = clip.file.absolutePath
+            scores[path] = (scores[path] ?: 0f) + 1.0f / (rrfK + idx + 1)
+            if (!snippets.containsKey(path)) {
+                val s = hit.chunkText.replace(Regex("\s+"), " ").trim().take(160)
+                if (s.isNotBlank()) snippets[path] = "…$s…"
+            }
+        }
+        semanticHits.forEachIndexed { idx, hit ->
+            val clip = byUri[hit.mediaUri] ?: return@forEachIndexed
+            val path = clip.file.absolutePath
+            scores[path] = (scores[path] ?: 0f) + 1.1f / (rrfK + idx + 1)
+            if (!snippets.containsKey(path)) {
+                val s = hit.chunkText.replace(Regex("\s+"), " ").trim().take(160)
+                if (s.isNotBlank()) snippets[path] = "…$s…"
+            }
+        }
+
+        scores.entries
+            .sortedByDescending { it.value }
+            .mapNotNull { (path, _) -> clipByPath[path]?.let { it to snippets[path] } }
+    }
+
     fun searchClipsFullText(
         scopedClips: List<WebClipRecord>,
         query: String
@@ -1717,7 +2410,11 @@ object WebClipperEngine {
                 readingProgress = meta.readingProgress,
                 publishedIso = meta.publishedIso,
                 clipStatus = status,
-                highlightsCount = highlightsCount
+                highlightsCount = highlightsCount,
+                clipType = meta.clipType?.takeIf { it.isNotBlank() }
+                    ?: if (meta.sourceUrl.isNullOrBlank()) "note" else "link",
+                aiTags = meta.aiTags,
+                listIds = meta.listIds
             )
             clipCache[file.absolutePath] = fp to record
             canonical?.lowercase(Locale.ROOT)?.let { canonicalPathIndex[it] = file.absolutePath }
@@ -1798,20 +2495,46 @@ object WebClipperEngine {
         val tags: List<String>
     )
 
+    fun collectExistingTagVocabulary(context: Context, limit: Int = 40): List<String> {
+        val counts = HashMap<String, Int>()
+        val excluded = setOf("web-clip", "quick-note", "image", "pdf", "ocr")
+        for (clip in listClips(context)) {
+            for (tag in clip.tags) {
+                val clean = tag.trim().lowercase(Locale.ROOT)
+                if (clean.isNotEmpty() && clean !in excluded) {
+                    counts[clean] = (counts[clean] ?: 0) + 1
+                }
+            }
+        }
+        return counts.entries
+            .sortedByDescending { it.value }
+            .take(limit)
+            .map { it.key }
+    }
+
     internal fun buildAiEnrichmentPrompt(
         title: String,
         excerpt: String,
-        template: String = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+        template: String = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT,
+        existingTags: List<String> = emptyList()
     ): String {
         val categories = KNOWN_CATEGORIES.joinToString(", ")
+        val existingTagsCsv = existingTags.joinToString(", ")
         val effectiveTemplate = template.takeIf { it.isNotBlank() } ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
-        return Regex("""\{\{(title|content|categories)\}\}""").replace(effectiveTemplate) { match ->
+        val hasExistingTagsPlaceholder = effectiveTemplate.contains("{{existing_tags}}")
+        val rendered = Regex("""\{\{(title|content|categories|existing_tags)\}\}""").replace(effectiveTemplate) { match ->
             when (match.groupValues[1]) {
                 "title" -> title
                 "content" -> excerpt
                 "categories" -> categories
+                "existing_tags" -> existingTagsCsv
                 else -> match.value
             }
+        }
+        return if (!hasExistingTagsPlaceholder && existingTags.isNotEmpty()) {
+            "$rendered\n\nPrefer reusing relevant existing tags from the user's library when appropriate: [$existingTagsCsv]"
+        } else {
+            rendered
         }
     }
 
@@ -1939,14 +2662,22 @@ object WebClipperEngine {
             val enrichment = generateAiEnrichment(appCtx, parsed.metadata.title, parsed.body) ?: return@withContext false
             val mergedTags = LinkedHashSet<String>().apply {
                 parsed.metadata.tags.forEach { if (it.isNotBlank()) add(it) }
-                enrichment.tags.forEach { t ->
-                    TagSpacesSidecarCodec.sanitizeTagTitle(t)?.let { add(it) }
+            }
+            val mergedAiTags = LinkedHashSet<String>().apply {
+                parsed.metadata.aiTags.forEach { if (it.isNotBlank()) add(it) }
+            }
+            enrichment.tags.forEach { t ->
+                TagSpacesSidecarCodec.sanitizeTagTitle(t)?.let { cleanTag ->
+                    val wasHuman = cleanTag in mergedTags && cleanTag !in mergedAiTags
+                    mergedTags.add(cleanTag)
+                    if (!wasHuman) mergedAiTags.add(cleanTag)
                 }
             }
             val updatedMeta = parsed.metadata.copy(
                 summary = enrichment.summary ?: parsed.metadata.summary,
                 category = enrichment.category ?: parsed.metadata.category,
-                tags = mergedTags.toList()
+                tags = mergedTags.toList(),
+                aiTags = mergedAiTags.toList()
             )
             clip.file.writeText(KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, parsed.body))
             UnifiedKnowledgeIndexer.indexSingleFile(appCtx, clip.file, isVaultRoot = true)
@@ -1973,10 +2704,12 @@ object WebClipperEngine {
             val excerpt = prepareAiExcerpt(bodyMarkdown, maxChars = 3500)
             if (excerpt.length < 40) return null
 
+            val existingTags = runCatching { collectExistingTagVocabulary(context, limit = 40) }.getOrDefault(emptyList())
             val prompt = buildAiEnrichmentPrompt(
                 title = title,
                 excerpt = excerpt,
-                template = getSettings(context).aiEnrichmentPrompt
+                template = getSettings(context).aiEnrichmentPrompt,
+                existingTags = existingTags
             )
             val answer = withTimeoutOrNull(AI_ENRICHMENT_TIMEOUT_MS) {
                 VaultGroundedQaEngine.streamChat(
@@ -2017,6 +2750,13 @@ object WebClipperEngine {
                     put("addTags", JSONArray(r.addTags))
                     if (!r.setCategory.isNullOrBlank()) put("setCategory", r.setCategory)
                     put("autoPin", r.autoPin)
+                    put("trigger", r.trigger.key)
+                    if (r.titleContains.isNotBlank()) put("titleContains", r.titleContains)
+                    if (r.hasTag.isNotBlank()) put("hasTag", r.hasTag)
+                    if (!r.clipTypeFilter.isNullOrBlank()) put("clipTypeFilter", r.clipTypeFilter)
+                    if (!r.addToListId.isNullOrBlank()) put("addToListId", r.addToListId)
+                    if (r.autoArchive) put("autoArchive", true)
+                    if (r.saveOfflineArchive) put("saveOfflineArchive", true)
                 }
             )
         }
@@ -2029,7 +2769,10 @@ object WebClipperEngine {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val pattern = obj.optString("urlContains").trim()
-                if (pattern.isEmpty()) continue
+                val titlePattern = obj.optString("titleContains").trim()
+                val hasTag = obj.optString("hasTag").trim()
+                val clipTypeFilter = obj.optString("clipTypeFilter").trim().ifEmpty { null }
+                if (pattern.isEmpty() && titlePattern.isEmpty() && hasTag.isEmpty() && clipTypeFilter == null) continue
                 val tagsArr = obj.optJSONArray("addTags")
                 val tags = buildList {
                     if (tagsArr != null) {
@@ -2044,12 +2787,96 @@ object WebClipperEngine {
                         urlContains = pattern,
                         addTags = tags,
                         setCategory = obj.optString("setCategory").trim().ifEmpty { null },
-                        autoPin = obj.optBoolean("autoPin", false)
+                        autoPin = obj.optBoolean("autoPin", false),
+                        trigger = WebClipRuleTrigger.fromKey(obj.optString("trigger")),
+                        titleContains = titlePattern,
+                        hasTag = hasTag,
+                        clipTypeFilter = clipTypeFilter,
+                        addToListId = obj.optString("addToListId").trim().ifEmpty { null },
+                        autoArchive = obj.optBoolean("autoArchive", false),
+                        saveOfflineArchive = obj.optBoolean("saveOfflineArchive", false)
                     )
                 )
             }
         }
     }.getOrElse { WebClipperSettings.defaultRules() }
+
+    private fun serializeListsJson(lists: List<BookmarkList>): String {
+        val arr = JSONArray()
+        for (l in lists) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", l.id)
+                    put("name", l.name)
+                    if (!l.parentId.isNullOrBlank()) put("parentId", l.parentId)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun parseListsJson(raw: String): List<BookmarkList> = runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("name").trim()
+                if (name.isEmpty()) continue
+                add(
+                    BookmarkList(
+                        id = obj.optString("id").ifBlank { UUID.randomUUID().toString().replace("-", "") },
+                        name = name,
+                        parentId = obj.optString("parentId").trim().ifEmpty { null }
+                    )
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    private fun serializeSmartListsJson(smartLists: List<SmartBookmarkList>): String {
+        val arr = JSONArray()
+        for (s in smartLists) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", s.id)
+                    put("name", s.name)
+                    if (s.query.isNotBlank()) put("query", s.query)
+                    if (!s.category.isNullOrBlank()) put("category", s.category)
+                    if (!s.tag.isNullOrBlank()) put("tag", s.tag)
+                    if (!s.clipType.isNullOrBlank()) put("clipType", s.clipType)
+                    if (s.unreadOnly) put("unreadOnly", true)
+                    if (s.pinnedOnly) put("pinnedOnly", true)
+                    s.maxReadingMinutes?.let { put("maxReadingMinutes", it) }
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun parseSmartListsJson(raw: String): List<SmartBookmarkList> = runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("name").trim()
+                if (name.isEmpty()) continue
+                val maxMin = obj.optInt("maxReadingMinutes", 0).takeIf { it > 0 }
+                add(
+                    SmartBookmarkList(
+                        id = obj.optString("id").ifBlank { UUID.randomUUID().toString().replace("-", "") },
+                        name = name,
+                        query = obj.optString("query").trim(),
+                        category = obj.optString("category").trim().ifEmpty { null },
+                        tag = obj.optString("tag").trim().ifEmpty { null },
+                        clipType = obj.optString("clipType").trim().ifEmpty { null },
+                        unreadOnly = obj.optBoolean("unreadOnly", false),
+                        pinnedOnly = obj.optBoolean("pinnedOnly", false),
+                        maxReadingMinutes = maxMin
+                    )
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
 
     private fun cleanInline(raw: String): String {
         return KnowledgeVaultManager.htmlToReadableText(raw)

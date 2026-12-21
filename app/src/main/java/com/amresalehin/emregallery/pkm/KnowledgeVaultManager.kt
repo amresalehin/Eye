@@ -31,7 +31,10 @@ data class VaultNoteMetadata(
     val clipStatus: String? = null,
     val readingMinutes: Int? = null,
     val linkedMediaUri: String? = null,
-    val tags: List<String> = emptyList()
+    val clipType: String? = null,
+    val tags: List<String> = emptyList(),
+    val aiTags: List<String> = emptyList(),
+    val listIds: List<String> = emptyList()
 )
 
 data class ParsedVaultNote(
@@ -230,6 +233,9 @@ object KnowledgeVaultManager {
         publishedIso: String? = null,
         clipStatus: String? = null,
         readingMinutes: Int? = null,
+        clipType: String? = null,
+        aiTags: List<String>? = null,
+        listIds: List<String>? = null,
         createdIsoOverride: String? = null,
         existingFileOverride: File? = null
     ): File {
@@ -263,7 +269,15 @@ object KnowledgeVaultManager {
             clipStatus = clipStatus?.trim()?.takeIf { it.isNotEmpty() } ?: existingMeta?.clipStatus,
             readingMinutes = readingMinutes ?: existingMeta?.readingMinutes,
             linkedMediaUri = linkedMediaUri?.trim()?.takeIf { it.isNotEmpty() },
-            tags = tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct()
+            clipType = clipType?.trim()?.takeIf { it.isNotEmpty() } ?: existingMeta?.clipType,
+            tags = tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct(),
+            aiTags = (aiTags ?: existingMeta?.aiTags ?: emptyList())
+                .mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }
+                .distinct(),
+            listIds = (listIds ?: existingMeta?.listIds ?: emptyList())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
         )
         val content = renderMarkdownWithFrontmatter(meta, body.trim())
         targetFile.writeText(content, Charsets.UTF_8)
@@ -497,6 +511,9 @@ object KnowledgeVaultManager {
         publishedIso: String? = null,
         clipStatus: String? = null,
         readingMinutes: Int? = null,
+        clipType: String? = null,
+        aiTags: List<String>? = null,
+        listIds: List<String>? = null,
         createdIsoOverride: String? = null,
         existingFileOverride: File? = null
     ): File {
@@ -541,6 +558,9 @@ object KnowledgeVaultManager {
             publishedIso = publishedIso,
             clipStatus = clipStatus,
             readingMinutes = readingMinutes,
+            clipType = clipType,
+            aiTags = aiTags,
+            listIds = listIds,
             createdIsoOverride = createdIsoOverride,
             existingFileOverride = existingFileOverride
         )
@@ -621,10 +641,25 @@ object KnowledgeVaultManager {
             meta.linkedMediaUri?.let {
                 append("linked_media: \"").append(escapeYamlString(it)).append("\"\n")
             }
+            meta.clipType?.let {
+                append("clip_type: \"").append(escapeYamlString(it)).append("\"\n")
+            }
             if (meta.tags.isNotEmpty()) {
                 append("tags:\n")
                 for (tag in meta.tags) {
                     append("  - \"").append(escapeYamlString(tag)).append("\"\n")
+                }
+            }
+            if (meta.aiTags.isNotEmpty()) {
+                append("ai_tags:\n")
+                for (tag in meta.aiTags) {
+                    append("  - \"").append(escapeYamlString(tag)).append("\"\n")
+                }
+            }
+            if (meta.listIds.isNotEmpty()) {
+                append("lists:\n")
+                for (listId in meta.listIds) {
+                    append("  - \"").append(escapeYamlString(listId)).append("\"\n")
                 }
             }
             append("---\n\n")
@@ -669,17 +704,20 @@ object KnowledgeVaultManager {
         var clipStatus: String? = null
         var readingMinutes: Int? = null
         var linkedMedia: String? = null
+        var clipType: String? = null
         val tags = ArrayList<String>()
-        var inTagsList = false
+        val aiTags = ArrayList<String>()
+        val listIds = ArrayList<String>()
+        var activeListTarget: MutableList<String>? = null
 
         for (rawLine in fmBlock.lines()) {
             val line = rawLine.trimEnd()
-            if (inTagsList && line.trimStart().startsWith("- ")) {
-                val tag = unquoteYamlString(line.trimStart().removePrefix("- ").trim())
-                if (tag.isNotEmpty()) tags.add(tag)
+            if (activeListTarget != null && line.trimStart().startsWith("- ")) {
+                val item = unquoteYamlString(line.trimStart().removePrefix("- ").trim())
+                if (item.isNotEmpty()) activeListTarget.add(item)
                 continue
             }
-            inTagsList = false
+            activeListTarget = null
             val colonIdx = line.indexOf(':')
             if (colonIdx <= 0) continue
             val key = line.substring(0, colonIdx).trim().lowercase(Locale.ROOT)
@@ -705,15 +743,38 @@ object KnowledgeVaultManager {
                 "clip_status" -> if (value.isNotEmpty()) clipStatus = value
                 "reading_minutes" -> readingMinutes = value.toIntOrNull()
                 "linked_media" -> if (value.isNotEmpty()) linkedMedia = value
+                "clip_type" -> if (value.isNotEmpty()) clipType = value
                 "tags" -> {
                     if (value.isEmpty()) {
-                        inTagsList = true
+                        activeListTarget = tags
                     } else if (value.startsWith("[") && value.endsWith("]")) {
                         value.removeSurrounding("[", "]")
                             .split(',')
                             .map { unquoteYamlString(it.trim()) }
                             .filter { it.isNotEmpty() }
                             .forEach { tags.add(it) }
+                    }
+                }
+                "ai_tags" -> {
+                    if (value.isEmpty()) {
+                        activeListTarget = aiTags
+                    } else if (value.startsWith("[") && value.endsWith("]")) {
+                        value.removeSurrounding("[", "]")
+                            .split(',')
+                            .map { unquoteYamlString(it.trim()) }
+                            .filter { it.isNotEmpty() }
+                            .forEach { aiTags.add(it) }
+                    }
+                }
+                "lists" -> {
+                    if (value.isEmpty()) {
+                        activeListTarget = listIds
+                    } else if (value.startsWith("[") && value.endsWith("]")) {
+                        value.removeSurrounding("[", "]")
+                            .split(',')
+                            .map { unquoteYamlString(it.trim()) }
+                            .filter { it.isNotEmpty() }
+                            .forEach { listIds.add(it) }
                     }
                 }
             }
@@ -741,7 +802,10 @@ object KnowledgeVaultManager {
                 clipStatus = clipStatus,
                 readingMinutes = readingMinutes,
                 linkedMediaUri = linkedMedia,
-                tags = tags.distinct()
+                clipType = clipType,
+                tags = tags.distinct(),
+                aiTags = aiTags.distinct(),
+                listIds = listIds.distinct()
             ),
             body = body
         )

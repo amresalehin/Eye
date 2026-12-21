@@ -94,7 +94,9 @@ class WebClipShareActivity : ComponentActivity() {
         val url: String?,
         val plainText: String?,
         val sharedQuote: String?,
-        val subject: String?
+        val subject: String?,
+        val sharedUri: Uri? = null,
+        val sharedMimeType: String? = null
     )
 
     private val payloadState = mutableStateOf<IncomingClipPayload?>(null)
@@ -126,6 +128,8 @@ class WebClipShareActivity : ComponentActivity() {
                         WebClipShareSheet(
                             url = current.url,
                             plainText = current.plainText,
+                            sharedUri = current.sharedUri,
+                            sharedMimeType = current.sharedMimeType,
                             initialQuote = current.sharedQuote.orEmpty(),
                             initialTitle = current.subject.orEmpty(),
                             onDismiss = { finishWithFade() }
@@ -143,6 +147,29 @@ class WebClipShareActivity : ComponentActivity() {
 
     private fun extractPayload(intent: Intent?): IncomingClipPayload? {
         if (intent == null || intent.action != Intent.ACTION_SEND) return null
+        val mime = intent.type?.lowercase().orEmpty()
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.takeIf { it.isNotBlank() }
+
+        @Suppress("DEPRECATION")
+        val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        } ?: intent.clipData?.let { cd ->
+            if (cd.itemCount > 0) cd.getItemAt(0).uri else null
+        }
+
+        if (streamUri != null && (mime.startsWith("image/") || mime == "application/pdf")) {
+            return IncomingClipPayload(
+                url = null,
+                plainText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotBlank() },
+                sharedQuote = null,
+                subject = subject,
+                sharedUri = streamUri,
+                sharedMimeType = mime
+            )
+        }
+
         val rawText = intent.getStringExtra(Intent.EXTRA_TEXT)
             ?: intent.dataString
             ?: intent.clipData?.let { cd ->
@@ -151,7 +178,6 @@ class WebClipShareActivity : ComponentActivity() {
         val trimmed = rawText?.trim().orEmpty()
         if (trimmed.isEmpty()) return null
         val extractedUrl = MediaClassifier.extractFirstUrl(trimmed)
-        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.takeIf { it.isNotBlank() }
         // Preserve any quoted/highlighted text shared alongside the URL (e.g. Chrome/Reddit/X share)
         val sharedQuote = if (extractedUrl != null) {
             val remainder = trimmed.replace(extractedUrl, "")
@@ -189,6 +215,8 @@ class WebClipShareActivity : ComponentActivity() {
 private fun WebClipShareSheet(
     url: String?,
     plainText: String?,
+    sharedUri: Uri?,
+    sharedMimeType: String?,
     initialQuote: String,
     initialTitle: String,
     onDismiss: () -> Unit
@@ -205,9 +233,15 @@ private fun WebClipShareSheet(
     var isSaving by remember { mutableStateOf(false) }
     var alreadySavedTitle by remember(url) { mutableStateOf<String?>(null) }
 
-    val hostLabel = remember(url) {
-        if (url.isNullOrBlank()) "Quick Note"
-        else runCatching { Uri.parse(url).host?.removePrefix("www.") }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Web Link"
+    val isSharedImage = sharedUri != null && sharedMimeType?.startsWith("image/") == true
+    val isSharedPdf = sharedUri != null && sharedMimeType == "application/pdf"
+    val hostLabel = remember(url, isSharedImage, isSharedPdf) {
+        when {
+            isSharedImage -> "Image (OCR)"
+            isSharedPdf -> "PDF Document"
+            url.isNullOrBlank() -> "Quick Note"
+            else -> runCatching { Uri.parse(url).host?.removePrefix("www.") }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Web Link"
+        }
     }
 
     LaunchedEffect(url) {
@@ -506,47 +540,75 @@ private fun WebClipShareSheet(
                         val initialHighlight = highlightInput.trim().takeIf { it.isNotBlank() }
                         scope.launch {
                             val appCtx = context.applicationContext
-                            val toastMsg = if (url != null) {
-                                val baseTags = (listOf("web-clip") + parsedTags).distinct()
-                                when (
-                                    val res = WebClipperEngine.enqueueDurableUrlClip(
-                                        context = appCtx,
-                                        url = url,
-                                        fallbackTitle = customTitle,
-                                        baseTags = baseTags,
-                                        categoryOverride = selectedCategory,
-                                        initialHighlight = initialHighlight
-                                    )
-                                ) {
-                                    is WebClipResult.Saved -> {
-                                        if (res.updatedExisting) "Refreshing bookmark in background…" else "Saved! Enriching in background…"
-                                    }
-                                    is WebClipResult.DuplicateSkipped ->
-                                        if (initialHighlight != null) "Added highlight to: ${res.existing.title}"
-                                        else "Already bookmarked: ${res.existing.title}"
-                                    is WebClipResult.Failed ->
-                                        "Clip failed: ${res.message}"
-                                }
-                            } else {
-                                val clipFile = withContext(Dispatchers.IO) {
-                                    val file = KnowledgeVaultManager.clipWebContentToVault(
-                                        context = appCtx,
-                                        url = null,
-                                        title = customTitle,
-                                        rawContent = plainText.orEmpty(),
-                                        isHtml = false,
-                                        tags = (listOf("quick-note") + parsedTags).distinct()
-                                    )
-                                    runCatching {
-                                        UnifiedKnowledgeIndexer.indexSingleFile(
+                            val toastMsg = when {
+                                isSharedImage && sharedUri != null -> {
+                                    when (
+                                        val res = WebClipperEngine.saveImageBookmark(
                                             context = appCtx,
-                                            file = file,
-                                            isVaultRoot = true
+                                            imageUri = sharedUri,
+                                            title = customTitle,
+                                            note = plainText,
+                                            tags = parsedTags,
+                                            category = selectedCategory
                                         )
+                                    ) {
+                                        is WebClipResult.Saved -> "Saved image bookmark (OCR indexed)"
+                                        is WebClipResult.DuplicateSkipped -> "Already saved: ${res.existing.title}"
+                                        is WebClipResult.Failed -> "Save failed: ${res.message}"
                                     }
-                                    file
                                 }
-                                "Saved: ${clipFile.name}"
+                                isSharedPdf && sharedUri != null -> {
+                                    when (
+                                        val res = WebClipperEngine.savePdfBookmark(
+                                            context = appCtx,
+                                            pdfUri = sharedUri,
+                                            title = customTitle,
+                                            tags = parsedTags,
+                                            category = selectedCategory
+                                        )
+                                    ) {
+                                        is WebClipResult.Saved -> "Saved PDF bookmark"
+                                        is WebClipResult.DuplicateSkipped -> "Already saved: ${res.existing.title}"
+                                        is WebClipResult.Failed -> "Save failed: ${res.message}"
+                                    }
+                                }
+                                url != null -> {
+                                    val baseTags = (listOf("web-clip") + parsedTags).distinct()
+                                    when (
+                                        val res = WebClipperEngine.enqueueDurableUrlClip(
+                                            context = appCtx,
+                                            url = url,
+                                            fallbackTitle = customTitle,
+                                            baseTags = baseTags,
+                                            categoryOverride = selectedCategory,
+                                            initialHighlight = initialHighlight
+                                        )
+                                    ) {
+                                        is WebClipResult.Saved -> {
+                                            if (res.updatedExisting) "Refreshing bookmark in background…" else "Saved! Enriching in background…"
+                                        }
+                                        is WebClipResult.DuplicateSkipped ->
+                                            if (initialHighlight != null) "Added highlight to: ${res.existing.title}"
+                                            else "Already bookmarked: ${res.existing.title}"
+                                        is WebClipResult.Failed ->
+                                            "Clip failed: ${res.message}"
+                                    }
+                                }
+                                else -> {
+                                    when (
+                                        val res = WebClipperEngine.saveQuickNoteBookmark(
+                                            context = appCtx,
+                                            title = customTitle,
+                                            body = plainText.orEmpty(),
+                                            tags = parsedTags,
+                                            category = selectedCategory
+                                        )
+                                    ) {
+                                        is WebClipResult.Saved -> "Saved note bookmark"
+                                        is WebClipResult.DuplicateSkipped -> "Already saved: ${res.existing.title}"
+                                        is WebClipResult.Failed -> "Save failed: ${res.message}"
+                                    }
+                                }
                             }
                             Toast.makeText(appCtx, toastMsg, Toast.LENGTH_SHORT).show()
                             onDismiss()
@@ -569,6 +631,8 @@ private fun WebClipShareSheet(
                         Text(
                             text = when {
                                 isSaving -> "Saving…"
+                                isSharedImage -> "Save Image (OCR)"
+                                isSharedPdf -> "Save PDF"
                                 url != null -> "Save Bookmark"
                                 else -> "Save Note"
                             },

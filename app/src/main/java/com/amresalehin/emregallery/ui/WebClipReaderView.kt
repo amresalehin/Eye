@@ -171,6 +171,9 @@ internal fun WebClipReaderOverlay(
     var highlightPrefill by remember { mutableStateOf("") }
     var showNoteDialog by remember { mutableStateOf(false) }
     var showEditTagsDialog by remember { mutableStateOf(false) }
+    var showListsDialog by remember { mutableStateOf(false) }
+    val clipperSettings by WebClipperEngine.settingsFlow.collectAsState()
+    LaunchedEffect(Unit) { WebClipperEngine.getSettings(context) }
     var restoredScroll by remember(clip.file.absolutePath) { mutableStateOf(false) }
 
     // Text-to-Speech state
@@ -604,6 +607,14 @@ internal fun WebClipReaderOverlay(
                         palette = palette,
                         onClick = { showEditTagsDialog = true }
                     )
+                    if (clipperSettings.lists.isNotEmpty()) {
+                        ReaderPill(
+                            label = if (clip.listIds.isNotEmpty()) "Lists (${clip.listIds.size})" else "Lists",
+                            icon = Icons.Filled.Notes,
+                            palette = palette,
+                            onClick = { showListsDialog = true }
+                        )
+                    }
                     if (!clip.url.isNullOrBlank()) {
                         ReaderPill(
                             label = if (isRefreshing) "Refreshing…" else "Refresh",
@@ -761,9 +772,11 @@ internal fun WebClipReaderOverlay(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val aiTagSet = clip.aiTags.map { it.lowercase(Locale.ROOT) }.toSet()
                         clip.tags.forEach { tag ->
+                            val isAiTag = tag.lowercase(Locale.ROOT) in aiTagSet
                             Text(
-                                text = "#$tag",
+                                text = if (isAiTag) "✦#$tag" else "#$tag",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = palette.secondaryText,
                                 modifier = Modifier
@@ -1360,6 +1373,71 @@ internal fun WebClipReaderOverlay(
             },
             dismissButton = {
                 TextButton(onClick = { showNoteDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Assign Bookmark Lists Dialog
+    if (showListsDialog) {
+        var selectedListIds by remember(clip.id, clip.listIds) { mutableStateOf(clip.listIds.toSet()) }
+        AlertDialog(
+            onDismissRequest = { showListsDialog = false },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = {
+                Text(
+                    text = "Lists",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    clipperSettings.lists.forEach { list ->
+                        val checked = list.id in selectedListIds
+                        val displayPath = WebClipperEngine.formatListDisplayPath(clipperSettings.lists, list.id)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    selectedListIds = if (checked) selectedListIds - list.id else selectedListIds + list.id
+                                }
+                                .padding(vertical = 8.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (checked) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = displayPath,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showListsDialog = false
+                        scope.launch(Dispatchers.IO) {
+                            WebClipperEngine.setClipLists(context, clip.file, selectedListIds.toList())
+                        }
+                        onUpdated()
+                    }
+                ) { Text("Save", fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showListsDialog = false }) { Text("Cancel") }
             }
         )
     }

@@ -2,6 +2,9 @@ package com.amresalehin.emregallery.pkm
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -18,11 +21,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONTokener
 import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 
 data class HeadlessWebViewCaptureResult(
     val extracted: ExtractedWebPage?,
-    val archivePath: String?
+    val archivePath: String?,
+    val screenshotPath: String? = null
 )
 
 /**
@@ -75,10 +80,11 @@ object HeadlessWebViewClipper {
     suspend fun capture(
         context: Context,
         url: String,
-        saveArchiveFile: File? = null
+        saveArchiveFile: File? = null,
+        saveScreenshotFile: File? = null
     ): HeadlessWebViewCaptureResult? = webViewMutex.withLock {
         val appCtx = context.applicationContext
-        val loadImages = saveArchiveFile != null
+        val loadImages = saveArchiveFile != null || saveScreenshotFile != null
 
         runCatching {
             withContext(Dispatchers.Main.immediate) {
@@ -121,6 +127,12 @@ object HeadlessWebViewClipper {
                         }
                     }
 
+                    if (saveScreenshotFile != null) {
+                        val widthSpec = View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY)
+                        val heightSpec = View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY)
+                        wv.measure(widthSpec, heightSpec)
+                        wv.layout(0, 0, 1280, 720)
+                    }
                     wv.loadUrl(url)
                     val loaded = withTimeoutOrNull(PAGE_LOAD_TIMEOUT_MS) { pageFinished.await() } ?: false
                     if (!loaded) {
@@ -154,9 +166,36 @@ object HeadlessWebViewClipper {
                         savedArchivePath = withTimeoutOrNull(ARCHIVE_TIMEOUT_MS) { archiveDeferred.await() }
                     }
 
+                    var savedScreenshotPath: String? = null
+                    if (saveScreenshotFile != null) {
+                        savedScreenshotPath = runCatching {
+                            val vw = wv.width.takeIf { it > 0 } ?: 1280
+                            val vh = wv.height.takeIf { it > 0 } ?: 720
+                            val rawBitmap = Bitmap.createBitmap(vw, vh, Bitmap.Config.ARGB_8888)
+                            val canvas = Canvas(rawBitmap)
+                            wv.draw(canvas)
+                            val scaled = Bitmap.createScaledBitmap(rawBitmap, 640, 360, true)
+                            if (scaled !== rawBitmap) rawBitmap.recycle()
+                            withContext(Dispatchers.IO) {
+                                saveScreenshotFile.parentFile?.mkdirs()
+                                FileOutputStream(saveScreenshotFile).use { out ->
+                                    scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                                }
+                                scaled.recycle()
+                                if (saveScreenshotFile.exists() && saveScreenshotFile.length() > 1024L) {
+                                    saveScreenshotFile.absolutePath
+                                } else {
+                                    saveScreenshotFile.delete()
+                                    null
+                                }
+                            }
+                        }.getOrNull()
+                    }
+
                     HeadlessWebViewCaptureResult(
                         extracted = extracted,
-                        archivePath = savedArchivePath
+                        archivePath = savedArchivePath,
+                        screenshotPath = savedScreenshotPath
                     )
                 } finally {
                     webView?.let { wv ->

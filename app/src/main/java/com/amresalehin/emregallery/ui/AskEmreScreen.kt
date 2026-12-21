@@ -80,6 +80,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Icon
@@ -132,6 +133,7 @@ import com.amresalehin.emregallery.pkm.AskLlmEngineMode
 import com.amresalehin.emregallery.pkm.AskLlmEngineSummary
 import com.amresalehin.emregallery.pkm.KnowledgeVaultManager
 import com.amresalehin.emregallery.pkm.KnowledgeIndexingSettings
+import com.amresalehin.emregallery.pkm.AskEmrePromptProfile
 import com.amresalehin.emregallery.pkm.VaultActionType
 import com.amresalehin.emregallery.pkm.VaultAiRequestDraft
 import com.amresalehin.emregallery.pkm.VaultAssistantAction

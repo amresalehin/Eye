@@ -274,7 +274,7 @@ fun PhotoMapTopBar(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            Icons.Default.UploadFile,
+                            Icons.Default.History,
                             contentDescription = "Import Google Maps Timeline JSON",
                             modifier = Modifier.size(18.dp),
                             tint = MaterialTheme.colorScheme.inverseOnSurface
@@ -2076,7 +2076,7 @@ fun TimelineImportDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Timeline,
+                                imageVector = Icons.Default.TravelExplore,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )

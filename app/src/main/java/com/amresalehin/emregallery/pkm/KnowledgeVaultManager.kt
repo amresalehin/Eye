@@ -25,6 +25,10 @@ data class VaultNoteMetadata(
     val category: String? = null,
     val isPinned: Boolean = false,
     val isArchived: Boolean = false,
+    val isRead: Boolean = false,
+    val readingProgress: Float = 0f,
+    val publishedIso: String? = null,
+    val clipStatus: String? = null,
     val readingMinutes: Int? = null,
     val linkedMediaUri: String? = null,
     val tags: List<String> = emptyList()
@@ -211,6 +215,10 @@ object KnowledgeVaultManager {
         category: String? = null,
         isPinned: Boolean? = null,
         isArchived: Boolean? = null,
+        isRead: Boolean? = null,
+        readingProgress: Float? = null,
+        publishedIso: String? = null,
+        clipStatus: String? = null,
         readingMinutes: Int? = null,
         createdIsoOverride: String? = null,
         existingFileOverride: File? = null
@@ -239,6 +247,10 @@ object KnowledgeVaultManager {
             category = category?.trim()?.takeIf { it.isNotEmpty() } ?: existingMeta?.category,
             isPinned = isPinned ?: existingMeta?.isPinned ?: false,
             isArchived = isArchived ?: existingMeta?.isArchived ?: false,
+            isRead = isRead ?: existingMeta?.isRead ?: false,
+            readingProgress = (readingProgress ?: existingMeta?.readingProgress ?: 0f).coerceIn(0f, 1f),
+            publishedIso = publishedIso?.trim()?.takeIf { it.isNotEmpty() } ?: existingMeta?.publishedIso,
+            clipStatus = clipStatus?.trim()?.takeIf { it.isNotEmpty() } ?: existingMeta?.clipStatus,
             readingMinutes = readingMinutes ?: existingMeta?.readingMinutes,
             linkedMediaUri = linkedMediaUri?.trim()?.takeIf { it.isNotEmpty() },
             tags = tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct()
@@ -470,6 +482,10 @@ object KnowledgeVaultManager {
         category: String? = null,
         isPinned: Boolean? = null,
         isArchived: Boolean? = null,
+        isRead: Boolean? = null,
+        readingProgress: Float? = null,
+        publishedIso: String? = null,
+        clipStatus: String? = null,
         readingMinutes: Int? = null,
         createdIsoOverride: String? = null,
         existingFileOverride: File? = null
@@ -510,6 +526,10 @@ object KnowledgeVaultManager {
             category = category,
             isPinned = isPinned,
             isArchived = isArchived,
+            isRead = isRead,
+            readingProgress = readingProgress,
+            publishedIso = publishedIso,
+            clipStatus = clipStatus,
             readingMinutes = readingMinutes,
             createdIsoOverride = createdIsoOverride,
             existingFileOverride = existingFileOverride
@@ -573,6 +593,18 @@ object KnowledgeVaultManager {
             if (meta.isArchived) {
                 append("archived: true\n")
             }
+            if (meta.isRead) {
+                append("read: true\n")
+            }
+            if (meta.readingProgress > 0f) {
+                append("reading_progress: ").append(String.format(Locale.US, "%.3f", meta.readingProgress.coerceIn(0f, 1f))).append("\n")
+            }
+            meta.publishedIso?.let {
+                append("published: \"").append(escapeYamlString(it)).append("\"\n")
+            }
+            meta.clipStatus?.let {
+                append("clip_status: \"").append(escapeYamlString(it)).append("\"\n")
+            }
             meta.readingMinutes?.let {
                 append("reading_minutes: ").append(it).append("\n")
             }
@@ -621,6 +653,10 @@ object KnowledgeVaultManager {
         var category: String? = null
         var isPinned = false
         var isArchived = false
+        var isRead = false
+        var readingProgress = 0f
+        var publishedIso: String? = null
+        var clipStatus: String? = null
         var readingMinutes: Int? = null
         var linkedMedia: String? = null
         val tags = ArrayList<String>()
@@ -653,6 +689,10 @@ object KnowledgeVaultManager {
                 "category" -> if (value.isNotEmpty()) category = value
                 "pinned" -> isPinned = value.equals("true", ignoreCase = true)
                 "archived" -> isArchived = value.equals("true", ignoreCase = true)
+                "read" -> isRead = value.equals("true", ignoreCase = true)
+                "reading_progress" -> readingProgress = (value.toFloatOrNull() ?: 0f).coerceIn(0f, 1f)
+                "published" -> if (value.isNotEmpty()) publishedIso = value
+                "clip_status" -> if (value.isNotEmpty()) clipStatus = value
                 "reading_minutes" -> readingMinutes = value.toIntOrNull()
                 "linked_media" -> if (value.isNotEmpty()) linkedMedia = value
                 "tags" -> {
@@ -685,6 +725,10 @@ object KnowledgeVaultManager {
                 category = category,
                 isPinned = isPinned,
                 isArchived = isArchived,
+                isRead = isRead,
+                readingProgress = readingProgress,
+                publishedIso = publishedIso,
+                clipStatus = clipStatus,
                 readingMinutes = readingMinutes,
                 linkedMediaUri = linkedMedia,
                 tags = tags.distinct()

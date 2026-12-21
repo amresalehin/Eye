@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.pkm
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.Data
@@ -10,11 +11,12 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
- * Durable background WorkManager worker for scraping, Readability-to-Markdown conversion,
- * rule evaluation, AI summary/tag/category enrichment, and Knowledge Vault indexing.
- * Survives dismissing the share sheet, Doze mode, and process death.
+ * Durable background WorkManager worker for scraping, Jsoup Readability / site-specific parsing,
+ * offline image caching, rule evaluation, AI summary/tag/category enrichment, and Knowledge Vault
+ * indexing. Survives dismissing the share sheet, Doze mode, and process death.
  */
 class WebClipWorker(
     appContext: Context,
@@ -28,6 +30,7 @@ class WebClipWorker(
         if (!singleUrl.isNullOrEmpty()) {
             val fallbackTitle = inputData.getString(KEY_TITLE)
             val tags = inputData.getStringArray(KEY_TAGS)?.toList().orEmpty().ifEmpty { listOf("web-clip") }
+            val categoryOverride = inputData.getString(KEY_CATEGORY)?.trim()?.takeIf { it.isNotEmpty() }
             val createdIso = inputData.getString(KEY_CREATED_ISO)
             val existingPath = inputData.getString(KEY_EXISTING_PATH)
             val existingFile = existingPath?.let { File(it) }?.takeIf { it.exists() }
@@ -39,12 +42,22 @@ class WebClipWorker(
                 baseTags = tags,
                 createdIsoOverride = createdIso,
                 existingFileOverride = existingFile,
-                forceRefresh = existingFile != null
+                forceRefresh = existingFile != null,
+                categoryOverride = categoryOverride
             )
             return when (res) {
                 is WebClipResult.Saved,
                 is WebClipResult.DuplicateSkipped -> Result.success()
-                is WebClipResult.Failed -> if (runAttemptCount < 2) Result.retry() else Result.failure()
+                is WebClipResult.Failed -> {
+                    if (runAttemptCount < 2) {
+                        Result.retry()
+                    } else {
+                        if (existingFile != null) {
+                            WebClipperEngine.markClipFailed(applicationContext, existingFile, res.message)
+                        }
+                        Result.failure()
+                    }
+                }
             }
         }
 
@@ -53,12 +66,19 @@ class WebClipWorker(
                 if (isStopped) break
                 val clean = url.trim()
                 if (clean.isEmpty()) continue
-                runCatching {
+                val res = runCatching {
                     WebClipperEngine.clipUrl(
                         context = applicationContext,
                         url = clean,
                         forceRefresh = true
                     )
+                }.getOrNull()
+                if (res is WebClipResult.Failed) {
+                    val canonical = WebClipperEngine.canonicalizeUrl(clean)
+                    val file = canonical?.let { WebClipperEngine.findClipByCanonicalUrlCached(applicationContext, it) }
+                    if (file != null) {
+                        WebClipperEngine.markClipFailed(applicationContext, file, res.message)
+                    }
                 }
             }
             return Result.success()
@@ -71,6 +91,7 @@ class WebClipWorker(
         private const val KEY_URL = "clip_url"
         private const val KEY_TITLE = "clip_title"
         private const val KEY_TAGS = "clip_tags"
+        private const val KEY_CATEGORY = "clip_category"
         private const val KEY_CREATED_ISO = "clip_created_iso"
         private const val KEY_EXISTING_PATH = "clip_existing_path"
         private const val KEY_BATCH_URLS = "clip_batch_urls"
@@ -81,6 +102,7 @@ class WebClipWorker(
             url: String,
             fallbackTitle: String? = null,
             tags: List<String> = listOf("web-clip"),
+            categoryOverride: String? = null,
             createdIsoOverride: String? = null,
             existingFile: File? = null
         ) {
@@ -89,6 +111,7 @@ class WebClipWorker(
                 .apply {
                     if (!fallbackTitle.isNullOrBlank()) putString(KEY_TITLE, fallbackTitle)
                     if (tags.isNotEmpty()) putStringArray(KEY_TAGS, tags.toTypedArray())
+                    if (!categoryOverride.isNullOrBlank()) putString(KEY_CATEGORY, categoryOverride)
                     if (!createdIsoOverride.isNullOrBlank()) putString(KEY_CREATED_ISO, createdIsoOverride)
                     if (existingFile != null) putString(KEY_EXISTING_PATH, existingFile.absolutePath)
                 }
@@ -101,6 +124,7 @@ class WebClipWorker(
             val request = OneTimeWorkRequestBuilder<WebClipWorker>()
                 .setInputData(data)
                 .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
                 .addTag(WORK_TAG)
                 .build()
 
@@ -123,6 +147,7 @@ class WebClipWorker(
                 val req = OneTimeWorkRequestBuilder<WebClipWorker>()
                     .setInputData(data)
                     .setConstraints(constraints)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
                     .addTag(WORK_TAG)
                     .build()
                 wm.enqueueUniqueWork("webclip_import_batch_${System.currentTimeMillis()}_$idx", ExistingWorkPolicy.APPEND_OR_REPLACE, req)

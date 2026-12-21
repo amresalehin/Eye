@@ -1,0 +1,185 @@
+package com.amresalehin.emregallery.pkm
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ReadItLaterParsersTest {
+
+    @Test
+    fun jsoupReadability_preservesParagraphsCodeIndentationImagesTablesAndJsonLd() {
+        val html = """
+            <!doctype html>
+            <html>
+            <head>
+                <title>Fallback Title</title>
+                <meta property="og:title" content="Deep Dive into Kotlin Coroutines" />
+                <script type="application/ld+json">
+                {
+                  "@context": "https://schema.org",
+                  "@type": "Article",
+                  "headline": "Deep Dive into Kotlin Coroutines",
+                  "author": {"@type": "Person", "name": "Jane Doe"},
+                  "datePublished": "2026-08-14T10:30:00Z",
+                  "publisher": {"@type": "Organization", "name": "Kotlin Weekly"}
+                }
+                </script>
+            </head>
+            <body>
+                <nav><a href="/home">Home</a> <a href="/about">About</a></nav>
+                <article>
+                    <h1>Deep Dive into Kotlin Coroutines</h1>
+                    <p>First paragraph with <strong>bold</strong>, <em>italic</em>, and <code>suspend</code> plus a <a href="/docs">relative link</a>.</p>
+                    <p>Second paragraph remains cleanly separated from the first paragraph.</p>
+                    <figure>
+                        <img data-src="/img/diagram.png" alt="Coroutine State Machine" />
+                        <figcaption>Figure 1: State machine</figcaption>
+                    </figure>
+                    <pre><code class="language-kotlin">fun main() {
+    val x = 42
+    println(x)
+}</code></pre>
+                    <table>
+                        <tr><th>Dispatcher</th><th>Use Case</th></tr>
+                        <tr><td>IO</td><td>Disk &amp; Network</td></tr>
+                    </table>
+                </article>
+                <div class="cookie-banner">Accept cookies</div>
+                <footer>Copyright 2026</footer>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val extracted = ReadItLaterParsers.extractArticleWithJsoup(html, "https://example.com/posts/coroutines")
+
+        assertEquals("Deep Dive into Kotlin Coroutines", extracted.title)
+        assertEquals("Jane Doe", extracted.author)
+        assertEquals("Kotlin Weekly", extracted.siteName)
+        assertEquals("2026-08-14T10:30:00Z", extracted.publishedIso)
+        assertTrue(extracted.markdown.contains("**bold**"))
+        assertTrue(extracted.markdown.contains("*italic*"))
+        assertTrue(extracted.markdown.contains("`suspend`"))
+        assertTrue(extracted.markdown.contains("[relative link](https://example.com/docs)"))
+        assertTrue(extracted.markdown.contains("![Coroutine State Machine](https://example.com/img/diagram.png)"))
+        assertTrue(extracted.markdown.contains("```kotlin\nfun main() {\n    val x = 42\n    println(x)\n}\n```"))
+        assertTrue(extracted.markdown.contains("| Dispatcher | Use Case |"))
+        assertTrue(extracted.markdown.contains("| IO | Disk & Network |"))
+        assertTrue(!extracted.markdown.contains("Accept cookies"))
+        assertTrue(!extracted.markdown.contains("Copyright 2026"))
+    }
+
+    @Test
+    fun parseRedditJson_extractsPostMetadataSelftextAndTopComments() {
+        val sampleJson = """
+            [
+              {
+                "data": {
+                  "children": [
+                    {
+                      "data": {
+                        "title": "Best local-first PKM architecture?",
+                        "subreddit_name_prefixed": "r/PKMS",
+                        "author": "emre_dev",
+                        "score": 142,
+                        "num_comments": 24,
+                        "selftext": "Looking for plain Markdown + SQLite vector search.",
+                        "created_utc": 1700000000
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "data": {
+                  "children": [
+                    {
+                      "data": {
+                        "author": "mod_bot",
+                        "body": "Stickied rules",
+                        "score": 1,
+                        "stickied": true
+                      }
+                    },
+                    {
+                      "data": {
+                        "author": "alice",
+                        "body": "Use YAML frontmatter plus an FTS5 index!",
+                        "score": 55,
+                        "stickied": false
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+        """.trimIndent()
+
+        val extracted = ReadItLaterParsers.parseRedditJson(sampleJson, "https://www.reddit.com/r/PKMS/comments/abc123/test")
+        assertNotNull(extracted)
+        assertEquals("Best local-first PKM architecture?", extracted!!.title)
+        assertEquals("u/emre_dev", extracted.author)
+        assertEquals("r/PKMS", extracted.siteName)
+        assertTrue(extracted.markdown.contains("Looking for plain Markdown + SQLite vector search."))
+        assertTrue(extracted.markdown.contains("## Top Comments"))
+        assertTrue(extracted.markdown.contains("Use YAML frontmatter plus an FTS5 index!"))
+        assertTrue(!extracted.markdown.contains("Stickied rules"))
+    }
+
+    @Test
+    fun userAnnotations_surviveRefreshMergeAndParseColorHighlights() {
+        val oldBody = """
+            # Old Article
+            
+            Old paragraph text.
+            
+            ## Personal Notes
+            
+            Key architecture takeaway for Emre Vault.
+            
+            ## Highlights
+            
+            > [!green] ==Structured concurrency prevents leaked coroutines.==
+            > Note: Apply this in WebClipWorker
+            
+            > [!pink] ==Plain Markdown ensures zero lock-in.==
+        """.trimIndent()
+
+        val preserved = ReadItLaterParsers.extractUserAnnotations(oldBody)
+        val merged = ReadItLaterParsers.mergeUserAnnotations("# Refreshed Article\n\nUpdated body.", preserved)
+
+        assertTrue(merged.contains("Updated body."))
+        assertTrue(merged.contains("## Personal Notes"))
+        assertTrue(merged.contains("Key architecture takeaway for Emre Vault."))
+        assertTrue(merged.contains("## Highlights"))
+
+        val parsed = ReadItLaterParsers.parseHighlightsFromBody(merged)
+        assertEquals(2, parsed.size)
+        assertEquals("green", parsed[0].color)
+        assertEquals("Structured concurrency prevents leaked coroutines.", parsed[0].text)
+        assertEquals("Apply this in WebClipWorker", parsed[0].note)
+        assertEquals("pink", parsed[1].color)
+        assertEquals("Plain Markdown ensures zero lock-in.", parsed[1].text)
+    }
+
+    @Test
+    fun frontmatter_roundTripsReadProgressPublishedAndClipStatus() {
+        val meta = VaultNoteMetadata(
+            id = "clip123",
+            title = "Test Clip",
+            sourceUrl = "https://example.com/a",
+            isRead = true,
+            readingProgress = 0.675f,
+            publishedIso = "2026-08-14T10:30:00Z",
+            clipStatus = "ready",
+            tags = listOf("web-clip", "kotlin")
+        )
+        val rendered = KnowledgeVaultManager.renderMarkdownWithFrontmatter(meta, "Hello world")
+        val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(rendered)
+
+        assertEquals(true, parsed.metadata.isRead)
+        assertEquals(0.675f, parsed.metadata.readingProgress, 0.002f)
+        assertEquals("2026-08-14T10:30:00Z", parsed.metadata.publishedIso)
+        assertEquals("ready", parsed.metadata.clipStatus)
+    }
+}

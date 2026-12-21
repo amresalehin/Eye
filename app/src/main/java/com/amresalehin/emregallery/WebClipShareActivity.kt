@@ -92,6 +92,7 @@ class WebClipShareActivity : ComponentActivity() {
     private data class IncomingClipPayload(
         val url: String?,
         val plainText: String?,
+        val sharedQuote: String?,
         val subject: String?
     )
 
@@ -124,6 +125,7 @@ class WebClipShareActivity : ComponentActivity() {
                         WebClipShareSheet(
                             url = current.url,
                             plainText = current.plainText,
+                            initialQuote = current.sharedQuote.orEmpty(),
                             initialTitle = current.subject.orEmpty(),
                             onDismiss = { finishWithFade() }
                         )
@@ -149,9 +151,20 @@ class WebClipShareActivity : ComponentActivity() {
         if (trimmed.isEmpty()) return null
         val extractedUrl = MediaClassifier.extractFirstUrl(trimmed)
         val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.takeIf { it.isNotBlank() }
+        // Preserve any quoted/highlighted text shared alongside the URL (e.g. Chrome/Reddit/X share)
+        val sharedQuote = if (extractedUrl != null) {
+            val remainder = trimmed.replace(extractedUrl, "")
+                .trim()
+                .trim('"', '\'', '“', '”', '-', '–', '—')
+                .trim()
+            if (remainder.isNotBlank() && !remainder.equals(subject, ignoreCase = true)) remainder else null
+        } else {
+            null
+        }
         return IncomingClipPayload(
             url = extractedUrl,
             plainText = if (extractedUrl == null) trimmed else null,
+            sharedQuote = sharedQuote,
             subject = subject
         )
     }
@@ -175,6 +188,7 @@ class WebClipShareActivity : ComponentActivity() {
 private fun WebClipShareSheet(
     url: String?,
     plainText: String?,
+    initialQuote: String,
     initialTitle: String,
     onDismiss: () -> Unit
 ) {
@@ -184,6 +198,7 @@ private fun WebClipShareSheet(
 
     var titleInput by remember(url, plainText, initialTitle) { mutableStateOf(initialTitle) }
     var tagsInput by remember(url, plainText) { mutableStateOf("") }
+    var highlightInput by remember(url, initialQuote) { mutableStateOf(initialQuote) }
     var selectedCategory by remember(url, plainText) { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var alreadySavedTitle by remember(url) { mutableStateOf<String?>(null) }
@@ -200,7 +215,7 @@ private fun WebClipShareSheet(
         }
         alreadySavedTitle = withContext(Dispatchers.IO) {
             val canonical = WebClipperEngine.canonicalizeUrl(url) ?: return@withContext null
-            val existing = KnowledgeVaultManager.findClipByCanonicalUrl(context.applicationContext, canonical)
+            val existing = WebClipperEngine.findClipByCanonicalUrlCached(context.applicationContext, canonical)
                 ?: return@withContext null
             runCatching {
                 KnowledgeVaultManager.parseMarkdownWithFrontmatter(
@@ -410,6 +425,20 @@ private fun WebClipShareSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                // Optional highlight / quote (pre-filled when sharing selected text + URL)
+                if (url != null) {
+                    OutlinedTextField(
+                        value = highlightInput,
+                        onValueChange = { highlightInput = it },
+                        label = { Text("Highlight or Note (optional)") },
+                        placeholder = { Text("Save a quote or why you clipped this…") },
+                        minLines = 1,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 // Optional category selector (for URL clips)
                 if (url != null) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -468,6 +497,7 @@ private fun WebClipShareSheet(
                             .map { it.trim().removePrefix("#").lowercase() }
                             .filter { it.isNotBlank() }
                         val customTitle = titleInput.trim().takeIf { it.isNotBlank() }
+                        val initialHighlight = highlightInput.trim().takeIf { it.isNotBlank() }
                         scope.launch {
                             val appCtx = context.applicationContext
                             val toastMsg = if (url != null) {
@@ -477,24 +507,17 @@ private fun WebClipShareSheet(
                                         context = appCtx,
                                         url = url,
                                         fallbackTitle = customTitle,
-                                        baseTags = baseTags
+                                        baseTags = baseTags,
+                                        categoryOverride = selectedCategory,
+                                        initialHighlight = initialHighlight
                                     )
                                 ) {
                                     is WebClipResult.Saved -> {
-                                        if (selectedCategory != null) {
-                                            withContext(Dispatchers.IO) {
-                                                WebClipperEngine.updateTagsAndCategory(
-                                                    context = appCtx,
-                                                    file = res.record.file,
-                                                    tags = (res.record.tags + parsedTags).distinct(),
-                                                    category = selectedCategory
-                                                )
-                                            }
-                                        }
                                         if (res.updatedExisting) "Refreshing bookmark in background…" else "Saved! Enriching in background…"
                                     }
                                     is WebClipResult.DuplicateSkipped ->
-                                        "Already bookmarked: ${res.existing.title}"
+                                        if (initialHighlight != null) "Added highlight to: ${res.existing.title}"
+                                        else "Already bookmarked: ${res.existing.title}"
                                     is WebClipResult.Failed ->
                                         "Clip failed: ${res.message}"
                                 }

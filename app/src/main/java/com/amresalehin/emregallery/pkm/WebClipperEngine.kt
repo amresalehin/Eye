@@ -20,6 +20,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 
@@ -27,7 +28,7 @@ enum class DuplicateClipPolicy(val key: String, val label: String, val descripti
     OVERWRITE(
         key = "overwrite",
         label = "Refresh existing",
-        description = "Re-clipping a saved URL updates the existing Markdown note"
+        description = "Re-clipping a saved URL updates the existing Markdown note while preserving highlights"
     ),
     SKIP(
         key = "skip",
@@ -40,6 +41,36 @@ enum class DuplicateClipPolicy(val key: String, val label: String, val descripti
             entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: OVERWRITE
     }
 }
+
+enum class ReaderFontOption(val key: String, val label: String) {
+    SANS("sans", "Sans"),
+    SERIF("serif", "Serif"),
+    MONO("mono", "Mono");
+
+    companion object {
+        fun fromKey(raw: String?): ReaderFontOption =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: SERIF
+    }
+}
+
+enum class ReaderThemeOption(val key: String, val label: String) {
+    SYSTEM("system", "System"),
+    LIGHT("light", "Light"),
+    SEPIA("sepia", "Sepia"),
+    DARK("dark", "Dark");
+
+    companion object {
+        fun fromKey(raw: String?): ReaderThemeOption =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: SYSTEM
+    }
+}
+
+data class ReaderTypographyPrefs(
+    val font: ReaderFontOption = ReaderFontOption.SERIF,
+    val fontSizeSp: Float = 16f,
+    val lineHeightMultiplier: Float = 1.55f,
+    val theme: ReaderThemeOption = ReaderThemeOption.SYSTEM
+)
 
 data class WebClipRule(
     val id: String = UUID.randomUUID().toString().replace("-", ""),
@@ -62,6 +93,8 @@ data class WebClipperSettings(
     val autoAiEnrichment: Boolean = true,
     val aiEnrichmentPrompt: String = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT,
     val saveOfflineArchive: Boolean = false,
+    val downloadImagesOffline: Boolean = true,
+    val autoArchiveOnRead: Boolean = false,
     val rules: List<WebClipRule> = defaultRules()
 ) {
     companion object {
@@ -92,7 +125,12 @@ data class WebClipRecord(
     val readingMinutes: Int,
     val tags: List<String>,
     val createdMillis: Long,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val isRead: Boolean = false,
+    val readingProgress: Float = 0f,
+    val publishedIso: String? = null,
+    val clipStatus: String = "ready",
+    val highlightsCount: Int = 0
 )
 
 data class ExtractedWebPage(
@@ -101,7 +139,8 @@ data class ExtractedWebPage(
     val imageUrl: String?,
     val author: String?,
     val siteName: String?,
-    val markdown: String
+    val markdown: String,
+    val publishedIso: String? = null
 )
 
 data class BookmarkImportResult(
@@ -138,10 +177,8 @@ sealed interface WebClipResult {
 }
 
 /**
- * Local-first Web Clipper engine combining TidyLink (durable WorkManager share-to-save,
- * canonical URL dedup, bookmark HTML import, auto-categorization, tag tidy-up, video awareness)
- * and Karakeep (Readability-to-Markdown, AI summary/tags, rule engine, Reader View highlights,
- * `.mht` offline archiving) on top of Emre Gallery's plain Markdown Vault + Ask Emre RAG.
+ * Local-first Read-It-Later & Web Clipper engine modeled on Omnivore + obsidian-readitlater +
+ * Karakeep on top of Emre Gallery's plain Markdown Vault + Ask Emre RAG.
  */
 object WebClipperEngine {
 
@@ -150,9 +187,15 @@ object WebClipperEngine {
     private const val KEY_AUTO_AI = "auto_ai_enrichment"
     private const val KEY_AI_ENRICHMENT_PROMPT = "ai_enrichment_prompt"
     private const val KEY_SAVE_ARCHIVE = "save_offline_archive"
+    private const val KEY_DOWNLOAD_IMAGES_OFFLINE = "download_images_offline"
+    private const val KEY_AUTO_ARCHIVE_ON_READ = "auto_archive_on_read"
     private const val KEY_RULES_JSON = "auto_rules_json"
-    private const val MAX_FETCH_BYTES = 2 * 1024 * 1024
-    private const val MAX_CLIP_MARKDOWN_CHARS = 80_000
+    private const val KEY_READER_FONT = "reader_font"
+    private const val KEY_READER_FONT_SIZE = "reader_font_size"
+    private const val KEY_READER_LINE_HEIGHT = "reader_line_height"
+    private const val KEY_READER_THEME = "reader_theme"
+    private const val MAX_FETCH_BYTES = 3 * 1024 * 1024
+    private const val MAX_CLIP_MARKDOWN_CHARS = 100_000
 
     private val TRACKING_QUERY_PARAMS = setOf(
         "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid",
@@ -173,11 +216,21 @@ object WebClipperEngine {
     private val _settingsFlow = MutableStateFlow(WebClipperSettings())
     val settingsFlow: StateFlow<WebClipperSettings> = _settingsFlow.asStateFlow()
 
+    private val _readerPrefsFlow = MutableStateFlow(ReaderTypographyPrefs())
+    val readerPrefsFlow: StateFlow<ReaderTypographyPrefs> = _readerPrefsFlow.asStateFlow()
+
     private val _clipsVersion = MutableStateFlow(0L)
     val clipsVersion: StateFlow<Long> = _clipsVersion.asStateFlow()
 
+    // Fast in-memory metadata cache keyed by absolutePath -> (fingerprint, WebClipRecord)
+    private val clipCache = ConcurrentHashMap<String, Pair<String, WebClipRecord>>()
+    private val canonicalPathIndex = ConcurrentHashMap<String, String>()
+
     @Volatile
     private var settingsInitialized = false
+
+    @Volatile
+    private var readerPrefsInitialized = false
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -196,18 +249,23 @@ object WebClipperEngine {
                     for (var i = 0; i < selectors.length; i++) {
                         var el = document.querySelector(selectors[i]);
                         if (el) {
-                            var v = el.getAttribute('content') || el.textContent || '';
+                            var v = el.getAttribute('content') || el.getAttribute('datetime') || el.textContent || '';
                             v = v.trim();
                             if (v) return v;
                         }
                     }
                     return '';
                 }
+                function absUrl(raw) {
+                    if (!raw) return '';
+                    try { return new URL(raw, location.href).href; } catch (e) { return raw; }
+                }
                 var title = meta(['meta[property="og:title"]', 'meta[name="twitter:title"]']) || (document.title || '').trim();
                 var description = meta(['meta[property="og:description"]', 'meta[name="twitter:description"]', 'meta[name="description"]']);
-                var image = meta(['meta[property="og:image"]', 'meta[name="twitter:image"]']);
+                var image = absUrl(meta(['meta[property="og:image"]', 'meta[name="twitter:image"]']));
                 var author = meta(['meta[name="author"]', 'meta[property="article:author"]']);
                 var siteName = meta(['meta[property="og:site_name"]']);
+                var publishedIso = meta(['meta[property="article:published_time"]', 'meta[name="pubdate"]', 'time[datetime]']);
 
                 var root = document.querySelector('article') ||
                     document.querySelector('[role="main"]') ||
@@ -233,10 +291,16 @@ object WebClipperEngine {
                         var tag = node.tagName.toLowerCase();
                         if (tag === 'br') return '\n';
                         if (tag === 'code') return '`' + (node.textContent || '').trim() + '`';
+                        if (tag === 'img') {
+                            var src = absUrl(node.getAttribute('data-src') || node.getAttribute('src') || '');
+                            if (!src || src.indexOf('data:') === 0) return '';
+                            var alt = (node.getAttribute('alt') || 'image').replace(/[\[\]\n]/g, ' ').trim();
+                            return '![' + alt + '](' + src + ')';
+                        }
                         var acc = '';
                         for (var i = 0; i < node.childNodes.length; i++) acc += inlineText(node.childNodes[i]);
                         if (tag === 'a') {
-                            var href = node.getAttribute('href') || '';
+                            var href = absUrl(node.getAttribute('href') || '');
                             var label = acc.replace(/\s+/g, ' ').trim();
                             if (label && href && /^https?:/i.test(href)) return '[' + label + '](' + href + ')';
                             return label;
@@ -252,24 +316,55 @@ object WebClipperEngine {
                         return acc;
                     }
                     var lines = [];
-                    var blocks = clone.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,blockquote,pre');
+                    var blocks = clone.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,img,table,hr');
                     if (blocks.length === 0) {
                         markdown = (clone.innerText || clone.textContent || '').trim();
                     } else {
                         for (var j = 0; j < blocks.length; j++) {
                             var el = blocks[j];
                             if (el.closest('pre') && el.tagName.toLowerCase() !== 'pre') continue;
+                            if (el.closest('table') && el.tagName.toLowerCase() !== 'table') continue;
                             var tag = el.tagName.toLowerCase();
-                            if (tag === 'pre') {
-                                var code = (el.textContent || '').trim();
-                                if (code) lines.push('```\n' + code + '\n```');
+                            if (tag === 'hr') {
+                                lines.push('---');
+                            } else if (tag === 'pre') {
+                                var code = (el.textContent || '').replace(/\r\n/g, '\n').trimEnd();
+                                if (code.trim()) lines.push('```\n' + code + '\n```');
+                            } else if (tag === 'img') {
+                                if (el.closest('p,li,blockquote')) continue;
+                                var im = inlineText(el);
+                                if (im) lines.push(im);
+                            } else if (tag === 'table') {
+                                var trs = el.querySelectorAll('tr');
+                                var rows = [];
+                                for (var r = 0; r < trs.length; r++) {
+                                    var cells = trs[r].querySelectorAll('th,td');
+                                    var rowVals = [];
+                                    for (var c = 0; c < cells.length; c++) {
+                                        rowVals.push(inlineText(cells[c]).replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim());
+                                    }
+                                    if (rowVals.length > 0) rows.push(rowVals);
+                                }
+                                if (rows.length > 0) {
+                                    var cols = rows[0].length;
+                                    var tLines = [];
+                                    tLines.push('| ' + rows[0].join(' | ') + ' |');
+                                    var sep = [];
+                                    for (var s = 0; s < cols; s++) sep.push('---');
+                                    tLines.push('| ' + sep.join(' | ') + ' |');
+                                    for (var r2 = 1; r2 < rows.length; r2++) {
+                                        tLines.push('| ' + rows[r2].join(' | ') + ' |');
+                                    }
+                                    lines.push(tLines.join('\n'));
+                                }
                             } else if (tag[0] === 'h' && tag.length === 2) {
                                 var level = parseInt(tag[1], 10);
                                 var ht = inlineText(el).replace(/\s+/g, ' ').trim();
                                 if (ht) lines.push('#'.repeat(level) + ' ' + ht);
                             } else if (tag === 'li') {
                                 var lt = inlineText(el).replace(/\s+/g, ' ').trim();
-                                if (lt) lines.push('- ' + lt);
+                                var isOl = el.parentElement && el.parentElement.tagName.toLowerCase() === 'ol';
+                                if (lt) lines.push((isOl ? '1. ' : '- ') + lt);
                             } else if (tag === 'blockquote') {
                                 var bt = inlineText(el).replace(/\s+/g, ' ').trim();
                                 if (bt) lines.push('> ' + bt);
@@ -287,10 +382,11 @@ object WebClipperEngine {
                     image: image,
                     author: author,
                     siteName: siteName,
-                    markdown: markdown.slice(0, 80000)
+                    publishedIso: publishedIso,
+                    markdown: markdown.slice(0, 100000)
                 });
             } catch (err) {
-                return JSON.stringify({ title: '', description: '', image: '', author: '', siteName: '', markdown: '' });
+                return JSON.stringify({ title: '', description: '', image: '', author: '', siteName: '', publishedIso: '', markdown: '' });
             }
         })();
     """.trimIndent()
@@ -312,6 +408,8 @@ object WebClipperEngine {
                         aiEnrichmentPrompt = prefs.getString(KEY_AI_ENRICHMENT_PROMPT, DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT)
                             ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT,
                         saveOfflineArchive = prefs.getBoolean(KEY_SAVE_ARCHIVE, false),
+                        downloadImagesOffline = prefs.getBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, true),
+                        autoArchiveOnRead = prefs.getBoolean(KEY_AUTO_ARCHIVE_ON_READ, false),
                         rules = rules
                     )
                     settingsInitialized = true
@@ -330,10 +428,53 @@ object WebClipperEngine {
             .putBoolean(KEY_AUTO_AI, next.autoAiEnrichment)
             .putString(KEY_AI_ENRICHMENT_PROMPT, next.aiEnrichmentPrompt)
             .putBoolean(KEY_SAVE_ARCHIVE, next.saveOfflineArchive)
+            .putBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, next.downloadImagesOffline)
+            .putBoolean(KEY_AUTO_ARCHIVE_ON_READ, next.autoArchiveOnRead)
             .putString(KEY_RULES_JSON, serializeRulesJson(next.rules))
             .apply()
         _settingsFlow.value = next
         settingsInitialized = true
+        return next
+    }
+
+    fun getReaderTypographyPrefs(context: Context): ReaderTypographyPrefs {
+        if (!readerPrefsInitialized) {
+            synchronized(this) {
+                if (!readerPrefsInitialized) {
+                    val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    _readerPrefsFlow.value = ReaderTypographyPrefs(
+                        font = ReaderFontOption.fromKey(prefs.getString(KEY_READER_FONT, null)),
+                        fontSizeSp = prefs.getFloat(KEY_READER_FONT_SIZE, 16f).coerceIn(13f, 24f),
+                        lineHeightMultiplier = prefs.getFloat(KEY_READER_LINE_HEIGHT, 1.55f).coerceIn(1.25f, 2.0f),
+                        theme = ReaderThemeOption.fromKey(prefs.getString(KEY_READER_THEME, null))
+                    )
+                    readerPrefsInitialized = true
+                }
+            }
+        }
+        return _readerPrefsFlow.value
+    }
+
+    fun updateReaderTypographyPrefs(
+        context: Context,
+        update: (ReaderTypographyPrefs) -> ReaderTypographyPrefs
+    ): ReaderTypographyPrefs {
+        val current = getReaderTypographyPrefs(context)
+        val next = update(current).let {
+            it.copy(
+                fontSizeSp = it.fontSizeSp.coerceIn(13f, 24f),
+                lineHeightMultiplier = it.lineHeightMultiplier.coerceIn(1.25f, 2.0f)
+            )
+        }
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_READER_FONT, next.font.key)
+            .putFloat(KEY_READER_FONT_SIZE, next.fontSizeSp)
+            .putFloat(KEY_READER_LINE_HEIGHT, next.lineHeightMultiplier)
+            .putString(KEY_READER_THEME, next.theme.key)
+            .apply()
+        _readerPrefsFlow.value = next
+        readerPrefsInitialized = true
         return next
     }
 
@@ -418,37 +559,73 @@ object WebClipperEngine {
         return max(1, (words + 199) / 200)
     }
 
+    fun findClipByCanonicalUrlCached(context: Context, canonicalUrl: String): File? {
+        val key = canonicalUrl.trim().lowercase(Locale.ROOT)
+        if (key.isEmpty()) return null
+        canonicalPathIndex[key]?.let { path ->
+            val f = File(path)
+            if (f.exists() && f.isFile) return f else canonicalPathIndex.remove(key)
+        }
+        val found = KnowledgeVaultManager.findClipByCanonicalUrl(context, canonicalUrl)
+        if (found != null) {
+            canonicalPathIndex[key] = found.absolutePath
+        }
+        return found
+    }
+
     /**
-     * Durable instant share-to-save (like TidyLink): commits a placeholder clip immediately
-     * so nothing is lost if the share sheet closes, then enqueues [WebClipWorker] to scrape & enrich.
+     * Durable instant share-to-save: commits a placeholder clip immediately (preserving any
+     * user-selected category and shared quote/highlight) so nothing is lost if the share sheet
+     * closes, then enqueues [WebClipWorker] to scrape & enrich.
      */
     suspend fun enqueueDurableUrlClip(
         context: Context,
         url: String,
         fallbackTitle: String? = null,
-        baseTags: List<String> = listOf("web-clip")
+        baseTags: List<String> = listOf("web-clip"),
+        categoryOverride: String? = null,
+        initialHighlight: String? = null
     ): WebClipResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val settings = getSettings(appCtx)
         val canonical = canonicalizeUrl(url)
-        val existingFile = canonical?.let { KnowledgeVaultManager.findClipByCanonicalUrl(appCtx, it) }
+        val existingFile = canonical?.let { findClipByCanonicalUrlCached(appCtx, it) }
         if (existingFile != null && settings.duplicatePolicy == DuplicateClipPolicy.SKIP) {
+            if (!initialHighlight.isNullOrBlank()) {
+                addHighlight(appCtx, existingFile, initialHighlight)
+            }
             parseClipFile(existingFile)?.let { return@withContext WebClipResult.DuplicateSkipped(it) }
+        }
+
+        val initialBody = buildString {
+            append(url)
+            if (!initialHighlight.isNullOrBlank()) {
+                append("\n\n## Highlights\n\n> [!yellow] ==${initialHighlight.trim()}==\n")
+            }
         }
 
         val placeholderFile = existingFile ?: KnowledgeVaultManager.clipWebContentToVault(
             context = appCtx,
             url = url,
             title = fallbackTitle?.takeIf { it.isNotBlank() } ?: extractDomain(url),
-            rawContent = url,
+            rawContent = initialBody,
             isHtml = false,
             tags = baseTags,
             canonicalUrl = canonical,
             summary = "Fetching article in background…",
             thumbnailUrl = resolveVideoFallbackThumbnail(url),
-            category = inferCategory(url, baseTags, fallbackTitle),
+            category = categoryOverride?.takeIf { it.isNotBlank() } ?: inferCategory(url, baseTags, fallbackTitle),
+            clipStatus = "pending",
             readingMinutes = 1
         )
+        if (existingFile != null && !initialHighlight.isNullOrBlank()) {
+            addHighlight(appCtx, existingFile, initialHighlight)
+        }
+        if (existingFile != null && !categoryOverride.isNullOrBlank()) {
+            updateTagsAndCategory(appCtx, existingFile, baseTags, categoryOverride)
+        }
+        canonical?.let { canonicalPathIndex[it.lowercase(Locale.ROOT)] = placeholderFile.absolutePath }
+        invalidateCacheFor(placeholderFile)
         notifyClipsChanged()
 
         WebClipWorker.enqueueUrlClip(
@@ -456,6 +633,7 @@ object WebClipperEngine {
             url = url,
             fallbackTitle = fallbackTitle,
             tags = baseTags,
+            categoryOverride = categoryOverride,
             existingFile = placeholderFile
         )
 
@@ -472,30 +650,35 @@ object WebClipperEngine {
         archivePath: String? = null,
         createdIsoOverride: String? = null,
         existingFileOverride: File? = null,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        categoryOverride: String? = null
     ): WebClipResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val settings = getSettings(appCtx)
         val canonical = canonicalizeUrl(url)
 
         val existingFile = existingFileOverride
-            ?: canonical?.let { KnowledgeVaultManager.findClipByCanonicalUrl(appCtx, it) }
+            ?: canonical?.let { findClipByCanonicalUrlCached(appCtx, it) }
         if (existingFile != null && !forceRefresh && settings.duplicatePolicy == DuplicateClipPolicy.SKIP) {
             parseClipFile(existingFile)?.let { return@withContext WebClipResult.DuplicateSkipped(it) }
         }
 
-        val fetchedHtml = runCatching { fetchHtmlBounded(url) }.getOrNull()
-        val extracted = if (!fetchedHtml.isNullOrBlank()) {
-            extractFromHtml(fetchedHtml, baseUrl = url)
+        val clipId = existingFile?.let { parseClipFile(it)?.id } ?: UUID.randomUUID().toString().replace("-", "")
+
+        // 1. Try site-specific parsers first (PDF, YouTube oEmbed, Reddit JSON, GitHub API+README)
+        val specialExtracted = runCatching {
+            ReadItLaterParsers.tryParseSpecialUrl(appCtx, httpClient, url, clipId)
+        }.getOrNull()
+
+        val extracted = if (specialExtracted != null) {
+            specialExtracted
         } else {
-            ExtractedWebPage(
-                title = fallbackTitle,
-                description = null,
-                imageUrl = null,
-                author = null,
-                siteName = null,
-                markdown = ""
-            )
+            val fetchedHtml = runCatching { fetchHtmlBounded(url) }.getOrNull()
+            if (!fetchedHtml.isNullOrBlank()) {
+                extractFromHtml(fetchedHtml, baseUrl = url)
+            } else {
+                return@withContext WebClipResult.Failed("Could not fetch page content")
+            }
         }
 
         saveExtractedClip(
@@ -506,8 +689,45 @@ object WebClipperEngine {
             archivePath = archivePath,
             createdIsoOverride = createdIsoOverride,
             existingFileOverride = existingFile,
-            forceRefresh = forceRefresh
+            forceRefresh = forceRefresh,
+            categoryOverride = categoryOverride
         )
+    }
+
+    fun markClipFailed(context: Context, file: File, reason: String) {
+        if (!file.exists()) return
+        updateClipMetadata(context, file) { meta ->
+            meta.copy(
+                clipStatus = "failed",
+                summary = if (meta.summary.isNullOrBlank() || meta.summary == "Fetching article in background…") {
+                    "Could not fetch article ($reason) — tap Refresh to retry"
+                } else {
+                    meta.summary
+                }
+            )
+        }
+    }
+
+    fun retryFailedClips(context: Context): Int {
+        val failed = listClips(context).filter {
+            it.clipStatus.equals("failed", ignoreCase = true) ||
+                it.summary == "Fetching article in background…"
+        }
+        var queued = 0
+        for (clip in failed) {
+            val url = clip.url?.takeIf { it.isNotBlank() } ?: continue
+            updateClipMetadata(context, clip.file) { it.copy(clipStatus = "pending") }
+            WebClipWorker.enqueueUrlClip(
+                context = context,
+                url = url,
+                fallbackTitle = clip.title,
+                tags = clip.tags,
+                categoryOverride = clip.category,
+                existingFile = clip.file
+            )
+            queued++
+        }
+        return queued
     }
 
     fun parseExtractedJson(rawJson: String?): ExtractedWebPage {
@@ -519,7 +739,8 @@ object WebClipperEngine {
             imageUrl = json.optString("image").trim().ifEmpty { null },
             author = json.optString("author").trim().ifEmpty { null },
             siteName = json.optString("siteName").trim().ifEmpty { null },
-            markdown = json.optString("markdown").trim().take(MAX_CLIP_MARKDOWN_CHARS)
+            markdown = json.optString("markdown").trim().take(MAX_CLIP_MARKDOWN_CHARS),
+            publishedIso = json.optString("publishedIso").trim().ifEmpty { null }
         )
     }
 
@@ -531,36 +752,43 @@ object WebClipperEngine {
         archivePath: String? = null,
         createdIsoOverride: String? = null,
         existingFileOverride: File? = null,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        categoryOverride: String? = null
     ): WebClipResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val settings = getSettings(appCtx)
         val canonical = canonicalizeUrl(url)
 
         val existingFile = existingFileOverride
-            ?: canonical?.let { KnowledgeVaultManager.findClipByCanonicalUrl(appCtx, it) }
+            ?: canonical?.let { findClipByCanonicalUrlCached(appCtx, it) }
         if (existingFile != null && !forceRefresh && settings.duplicatePolicy == DuplicateClipPolicy.SKIP) {
             parseClipFile(existingFile)?.let { return@withContext WebClipResult.DuplicateSkipped(it) }
+        }
+
+        val existingRecord = existingFile?.let { parseClipFile(it) }
+        val preservedAnnotations = existingFile?.takeIf { it.exists() }?.let {
+            ReadItLaterParsers.extractUserAnnotations(readClipBody(it))
         }
 
         val effectiveTitle = extracted.title?.trim()?.takeIf { it.isNotEmpty() }
             ?: extractDomain(url)
         var summary = extracted.description?.trim()?.takeIf { it.isNotEmpty() }
         val mergedTags = LinkedHashSet<String>().apply {
+            existingRecord?.tags?.forEach { if (it.isNotBlank()) add(it) }
             baseTags.forEach { if (it.isNotBlank()) add(it) }
         }
-        val bodyMarkdown = extracted.markdown.trim().ifBlank { url }
-        var category: String? = null
+        var bodyMarkdown = extracted.markdown.trim().ifBlank { url }
+        var category: String? = categoryOverride?.trim()?.takeIf { it.isNotEmpty() }
         var autoPinned: Boolean? = null
 
-        // Apply user-configured Karakeep-style auto-rules
+        // Apply user-configured auto-rules
         val lowerUrl = url.lowercase(Locale.ROOT)
         for (rule in settings.rules) {
             if (rule.urlContains.isNotBlank() && lowerUrl.contains(rule.urlContains.lowercase(Locale.ROOT))) {
                 rule.addTags.forEach { t ->
                     TagSpacesSidecarCodec.sanitizeTagTitle(t)?.let { mergedTags.add(it) }
                 }
-                if (!rule.setCategory.isNullOrBlank()) category = rule.setCategory
+                if (category.isNullOrBlank() && !rule.setCategory.isNullOrBlank()) category = rule.setCategory
                 if (rule.autoPin) autoPinned = true
             }
         }
@@ -581,10 +809,32 @@ object WebClipperEngine {
             }
         }
 
-        val resolvedCategory = category ?: inferCategory(url, mergedTags.toList(), effectiveTitle)
-        val resolvedThumb = extracted.imageUrl?.takeIf { it.isNotBlank() } ?: resolveVideoFallbackThumbnail(url)
-        val existingRecord = existingFile?.let { parseClipFile(it) }
+        val resolvedCategory = category
+            ?: existingRecord?.category?.takeIf { it.isNotBlank() && it != "Articles" }
+            ?: inferCategory(url, mergedTags.toList(), effectiveTitle)
+        var resolvedThumb = extracted.imageUrl?.takeIf { it.isNotBlank() } ?: resolveVideoFallbackThumbnail(url)
         val effectiveArchivePath = archivePath?.takeIf { it.isNotBlank() } ?: existingRecord?.archivePath
+
+        // Cache thumbnail & inline article images locally for true offline reading
+        val clipIdForAssets = existingRecord?.id ?: UUID.randomUUID().toString().replace("-", "")
+        if (settings.downloadImagesOffline) {
+            val cachedImages = runCatching {
+                ReadItLaterParsers.cacheClipImagesLocally(
+                    context = appCtx,
+                    httpClient = httpClient,
+                    clipId = clipIdForAssets,
+                    thumbnailUrl = resolvedThumb,
+                    markdown = bodyMarkdown
+                )
+            }.getOrNull()
+            if (cachedImages != null) {
+                resolvedThumb = cachedImages.thumbnailPathOrUrl
+                bodyMarkdown = cachedImages.markdown
+            }
+        }
+
+        // Re-attach preserved user highlights & personal notes so Refresh never wipes them!
+        bodyMarkdown = ReadItLaterParsers.mergeUserAnnotations(bodyMarkdown, preservedAnnotations)
 
         val targetFile = runCatching {
             KnowledgeVaultManager.clipWebContentToVault(
@@ -603,6 +853,10 @@ object WebClipperEngine {
                 category = resolvedCategory,
                 isPinned = autoPinned ?: existingRecord?.isPinned,
                 isArchived = existingRecord?.isArchived,
+                isRead = existingRecord?.isRead,
+                readingProgress = existingRecord?.readingProgress,
+                publishedIso = extracted.publishedIso ?: existingRecord?.publishedIso,
+                clipStatus = "ready",
                 readingMinutes = estimateReadingMinutes(bodyMarkdown),
                 createdIsoOverride = createdIsoOverride,
                 existingFileOverride = if (forceRefresh || settings.duplicatePolicy == DuplicateClipPolicy.OVERWRITE) existingFile else null
@@ -610,6 +864,9 @@ object WebClipperEngine {
         }.getOrElse { err ->
             return@withContext WebClipResult.Failed(err.message ?: "Failed to save web clip")
         }
+
+        canonical?.let { canonicalPathIndex[it.lowercase(Locale.ROOT)] = targetFile.absolutePath }
+        invalidateCacheFor(targetFile)
 
         runCatching {
             UnifiedKnowledgeIndexer.indexSingleFile(
@@ -627,8 +884,8 @@ object WebClipperEngine {
 
     /**
      * Imports a Netscape Bookmark HTML file (Chrome, Firefox, Safari, Pocket, Raindrop),
-     * preserving original save dates & folder names as tags, deduplicating via canonical URL,
-     * and queuing background enrichment via [WebClipWorker].
+     * preserving original save dates & folder names as tags, deduplicating via O(1) cached
+     * canonical URL index, and queuing background enrichment via [WebClipWorker].
      */
     suspend fun importNetscapeBookmarksHtml(
         context: Context,
@@ -637,6 +894,12 @@ object WebClipperEngine {
         enrichInBackground: Boolean = true
     ): BookmarkImportResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
+        // Prime canonical index once in O(N) instead of O(N^2) per bookmark!
+        val existingCanonicals = HashSet<String>()
+        listClips(appCtx).forEach { clip ->
+            clip.canonicalUrl?.lowercase(Locale.ROOT)?.let { existingCanonicals.add(it) }
+        }
+
         val folderStack = ArrayDeque<String>()
         val tokenRegex = Regex(
             """<H3\b[^>]*>([\s\S]*?)</H3>|</DL>|<A\b([^>]*)>([\s\S]*?)</A>""",
@@ -668,7 +931,7 @@ object WebClipperEngine {
                         continue
                     }
                     val canonical = canonicalizeUrl(url) ?: continue
-                    if (KnowledgeVaultManager.findClipByCanonicalUrl(appCtx, canonical) != null) {
+                    if (!existingCanonicals.add(canonical.lowercase(Locale.ROOT))) {
                         skipped++
                         continue
                     }
@@ -696,9 +959,12 @@ object WebClipperEngine {
                         canonicalUrl = canonical,
                         thumbnailUrl = resolveVideoFallbackThumbnail(url),
                         category = inferCategory(url, tags, title),
+                        clipStatus = if (enrichInBackground) "pending" else "ready",
                         readingMinutes = 1,
                         createdIsoOverride = createdIso
                     )
+                    canonicalPathIndex[canonical.lowercase(Locale.ROOT)] = file.absolutePath
+                    invalidateCacheFor(file)
                     runCatching { UnifiedKnowledgeIndexer.indexSingleFile(appCtx, file, isVaultRoot = true) }
                     imported++
                     urlsToEnrich.add(url)
@@ -717,9 +983,6 @@ object WebClipperEngine {
         )
     }
 
-    /**
-     * Exports all bookmarks to a standard Netscape Bookmark HTML file inside `EmreVault/clips/`.
-     */
     suspend fun exportNetscapeBookmarksHtml(context: Context): File = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val clips = listClips(appCtx)
@@ -756,8 +1019,39 @@ object WebClipperEngine {
     }
 
     /**
-     * Consolidates near-duplicate tags across all clips (case, underscore/hyphen, simple singular/plural).
+     * Exports all highlights across all clips into a single Obsidian/Readwise-ready Markdown digest.
      */
+    suspend fun exportHighlightsMarkdown(context: Context): File = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val allHighlights = listAllHighlights(appCtx)
+        val outDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "notes").apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+        val outFile = File(outDir, "Highlights_Digest_$stamp.md")
+        val grouped = allHighlights.groupBy { it.clipTitle }
+        val md = buildString {
+            appendLine("# Reading Highlights Digest")
+            appendLine()
+            for ((title, items) in grouped) {
+                val first = items.first()
+                if (!first.clipUrl.isNullOrBlank()) {
+                    appendLine("## [$title](${first.clipUrl})")
+                } else {
+                    appendLine("## $title")
+                }
+                appendLine()
+                for (h in items) {
+                    appendLine("> ==${h.text}==")
+                    if (!h.note.isNullOrBlank()) {
+                        appendLine("> Note: ${h.note}")
+                    }
+                    appendLine()
+                }
+            }
+        }
+        outFile.writeText(md, Charsets.UTF_8)
+        outFile
+    }
+
     suspend fun tidyUpTags(context: Context): TagTidyResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val clips = listClips(appCtx)
@@ -769,7 +1063,6 @@ object WebClipperEngine {
             }
         }
 
-        // Map plural forms to singular when singular already exists (e.g. "articles" -> "article")
         val canonicalMap = HashMap<String, String>()
         var mergedCount = 0
         for (tag in counts.keys) {
@@ -806,6 +1099,57 @@ object WebClipperEngine {
     fun toggleArchive(context: Context, file: File): WebClipRecord? =
         updateClipMetadata(context, file) { it.copy(isArchived = !it.isArchived) }
 
+    fun toggleRead(context: Context, file: File): WebClipRecord? {
+        val autoArchive = getSettings(context).autoArchiveOnRead
+        return updateClipMetadata(context, file) { meta ->
+            val nextRead = !meta.isRead
+            meta.copy(
+                isRead = nextRead,
+                isArchived = if (nextRead && autoArchive) true else meta.isArchived
+            )
+        }
+    }
+
+    fun markRead(context: Context, file: File, isRead: Boolean): WebClipRecord? {
+        val autoArchive = getSettings(context).autoArchiveOnRead
+        return updateClipMetadata(context, file) { meta ->
+            meta.copy(
+                isRead = isRead,
+                isArchived = if (isRead && autoArchive) true else meta.isArchived
+            )
+        }
+    }
+
+    fun updateReadingProgress(context: Context, file: File, progress: Float): WebClipRecord? {
+        val clamped = progress.coerceIn(0f, 1f)
+        val autoArchive = getSettings(context).autoArchiveOnRead
+        val reachedEnd = clamped >= 0.90f
+        return updateClipMetadata(context, file, notifyListeners = false) { meta ->
+            val nextRead = meta.isRead || reachedEnd
+            meta.copy(
+                readingProgress = max(meta.readingProgress, clamped),
+                isRead = nextRead,
+                isArchived = if (reachedEnd && autoArchive) true else meta.isArchived
+            )
+        }
+    }
+
+    fun bulkMarkRead(context: Context, files: List<File>, isRead: Boolean) {
+        files.forEach { markRead(context, it, isRead) }
+        notifyClipsChanged()
+    }
+
+    fun bulkAddTags(context: Context, files: List<File>, tagsToAdd: List<String>) {
+        val clean = tagsToAdd.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct()
+        if (clean.isEmpty()) return
+        files.forEach { file ->
+            updateClipMetadata(context, file, notifyListeners = false) { meta ->
+                meta.copy(tags = (meta.tags + clean).distinct())
+            }
+        }
+        notifyClipsChanged()
+    }
+
     fun updateTagsAndCategory(context: Context, file: File, tags: List<String>, category: String?): WebClipRecord? {
         val cleanTags = tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct()
         return updateClipMetadata(context, file) {
@@ -816,9 +1160,16 @@ object WebClipperEngine {
         }
     }
 
-    fun addHighlight(context: Context, file: File, highlightText: String): WebClipRecord? {
+    fun addHighlight(
+        context: Context,
+        file: File,
+        highlightText: String,
+        note: String? = null,
+        color: String = "yellow"
+    ): WebClipRecord? {
         val clean = highlightText.trim()
         if (clean.isEmpty() || !file.exists()) return null
+        val safeColor = color.lowercase(Locale.ROOT).takeIf { it in setOf("yellow", "green", "blue", "pink") } ?: "yellow"
         return runCatching {
             val raw = file.readText(Charsets.UTF_8)
             val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = file.nameWithoutExtension)
@@ -828,17 +1179,92 @@ object WebClipperEngine {
                 if (!parsed.body.contains("## Highlights")) {
                     append("## Highlights\n\n")
                 }
-                append("> ==$clean==\n")
+                append("> [!$safeColor] ==$clean==\n")
+                val cleanNote = note?.trim().orEmpty()
+                if (cleanNote.isNotEmpty()) {
+                    append("> Note: $cleanNote\n")
+                }
             }
             val updatedMeta = parsed.metadata.copy(updatedIso = KnowledgeVaultManager.nowIsoUtc())
             file.writeText(
                 KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, updatedBody),
                 Charsets.UTF_8
             )
+            invalidateCacheFor(file)
             UnifiedKnowledgeIndexer.indexSingleFileAsync(context.applicationContext, file, isVaultRoot = true)
             notifyClipsChanged()
             parseClipFile(file)
         }.getOrNull()
+    }
+
+    fun updatePersonalNote(context: Context, file: File, note: String): WebClipRecord? {
+        if (!file.exists()) return null
+        return runCatching {
+            val raw = file.readText(Charsets.UTF_8)
+            val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = file.nameWithoutExtension)
+            val updatedBody = ReadItLaterParsers.replacePersonalNoteInBody(parsed.body, note)
+            val updatedMeta = parsed.metadata.copy(updatedIso = KnowledgeVaultManager.nowIsoUtc())
+            file.writeText(
+                KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, updatedBody),
+                Charsets.UTF_8
+            )
+            invalidateCacheFor(file)
+            UnifiedKnowledgeIndexer.indexSingleFileAsync(context.applicationContext, file, isVaultRoot = true)
+            notifyClipsChanged()
+            parseClipFile(file)
+        }.getOrNull()
+    }
+
+    fun listAllHighlights(context: Context): List<ClipHighlight> {
+        val clips = listClips(context)
+        val all = ArrayList<ClipHighlight>()
+        for (clip in clips) {
+            if (clip.highlightsCount <= 0) continue
+            val body = readClipBody(clip.file)
+            all.addAll(
+                ReadItLaterParsers.parseHighlightsFromBody(
+                    body = body,
+                    clipFile = clip.file,
+                    clipTitle = clip.title,
+                    clipDomain = clip.domain,
+                    clipUrl = clip.url
+                )
+            )
+        }
+        return all
+    }
+
+    /**
+     * Full-text search across bookmark metadata AND saved article body content.
+     * Returns matched clips paired with an optional body snippet when the match occurred in the body.
+     */
+    fun searchClipsFullText(
+        scopedClips: List<WebClipRecord>,
+        query: String
+    ): List<Pair<WebClipRecord, String?>> {
+        val q = query.trim().lowercase(Locale.ROOT)
+        if (q.isEmpty()) return scopedClips.map { it to null }
+        val tokens = q.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val results = ArrayList<Pair<WebClipRecord, String?>>()
+        for (clip in scopedClips) {
+            val metaHaystack = "${clip.title} ${clip.domain} ${clip.url.orEmpty()} ${clip.summary.orEmpty()} ${clip.author.orEmpty()} ${clip.category} ${clip.tags.joinToString(" ")}".lowercase(Locale.ROOT)
+            if (tokens.all { metaHaystack.contains(it) }) {
+                results.add(clip to null)
+                continue
+            }
+            val body = readClipBody(clip.file)
+            val lowerBody = body.lowercase(Locale.ROOT)
+            if (tokens.all { lowerBody.contains(it) }) {
+                val idx = lowerBody.indexOf(tokens.first())
+                val start = max(0, idx - 45)
+                val end = minOf(body.length, idx + 115)
+                val snippet = body.substring(start, end)
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                results.add(clip to "…$snippet…")
+            }
+        }
+        return results
     }
 
     fun readClipBody(file: File): String {
@@ -852,6 +1278,7 @@ object WebClipperEngine {
     private fun updateClipMetadata(
         context: Context,
         file: File,
+        notifyListeners: Boolean = true,
         transform: (VaultNoteMetadata) -> VaultNoteMetadata
     ): WebClipRecord? {
         if (!file.exists()) return null
@@ -863,8 +1290,9 @@ object WebClipperEngine {
                 KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, parsed.body),
                 Charsets.UTF_8
             )
+            invalidateCacheFor(file)
             UnifiedKnowledgeIndexer.indexSingleFileAsync(context.applicationContext, file, isVaultRoot = true)
-            notifyClipsChanged()
+            if (notifyListeners) notifyClipsChanged()
             parseClipFile(file)
         }.getOrNull()
     }
@@ -881,11 +1309,14 @@ object WebClipperEngine {
     fun listClips(context: Context): List<WebClipRecord> {
         val clipsDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips")
         if (!clipsDir.exists() || !clipsDir.isDirectory) return emptyList()
-        return clipsDir.listFiles()
+        val files = clipsDir.listFiles()
             ?.filter { it.isFile && it.extension.equals("md", ignoreCase = true) }
-            ?.mapNotNull { parseClipFile(it) }
-            ?.sortedWith(compareByDescending<WebClipRecord> { it.isPinned }.thenByDescending { it.createdMillis })
-            ?: emptyList()
+            ?: return emptyList()
+        val activePaths = files.mapTo(HashSet()) { it.absolutePath }
+        clipCache.keys.retainAll(activePaths)
+        return files
+            .mapNotNull { parseClipFile(it) }
+            .sortedWith(compareByDescending<WebClipRecord> { it.isPinned }.thenByDescending { it.createdMillis })
     }
 
     private const val TRASH_RETENTION_MS = 90L * 24L * 60L * 60L * 1000L
@@ -893,10 +1324,6 @@ object WebClipperEngine {
     private fun resolveTrashDir(context: Context): File =
         File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/.trash").apply { mkdirs() }
 
-    /**
-     * Soft-deletes a bookmark into `<VaultRoot>/clips/.trash/` for 90-day recovery.
-     * Returns the moved File inside `.trash/` so an Undo snackbar can restore it immediately.
-     */
     fun moveToTrash(context: Context, record: WebClipRecord): File? {
         if (!record.file.exists()) return null
         return runCatching {
@@ -913,6 +1340,8 @@ object WebClipperEngine {
             }
             if (!moved) return null
             dest.setLastModified(System.currentTimeMillis())
+            invalidateCacheFor(record.file)
+            record.canonicalUrl?.lowercase(Locale.ROOT)?.let { canonicalPathIndex.remove(it) }
             KnowledgeLinkStore.getInstance(context).deleteSource(KnowledgeUri.forNote(record.file.absolutePath))
             KnowledgeLinkEvents.notifyChanged()
             notifyClipsChanged()
@@ -920,9 +1349,6 @@ object WebClipperEngine {
         }.getOrNull()
     }
 
-    /**
-     * Restores a soft-deleted bookmark from `.trash/` back to `<VaultRoot>/clips/`.
-     */
     fun restoreFromTrash(context: Context, trashedFile: File): WebClipRecord? {
         if (!trashedFile.exists()) return null
         return runCatching {
@@ -938,15 +1364,13 @@ object WebClipperEngine {
                 trashedFile.delete()
             }
             if (!moved) return null
+            invalidateCacheFor(dest)
             UnifiedKnowledgeIndexer.indexSingleFileAsync(context.applicationContext, dest, isVaultRoot = true)
             notifyClipsChanged()
             parseClipFile(dest)
         }.getOrNull()
     }
 
-    /**
-     * Lists trashed bookmarks and auto-purges entries older than 90 days.
-     */
     fun listTrashedClips(context: Context): List<WebClipRecord> {
         val trashDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/.trash")
         if (!trashDir.exists() || !trashDir.isDirectory) return emptyList()
@@ -986,16 +1410,17 @@ object WebClipperEngine {
                 val f = File(path)
                 if (f.exists()) f.delete()
             }
+            val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/assets/${record.id}")
+            if (assetsDir.exists()) assetsDir.deleteRecursively()
             if (record.file.exists()) record.file.delete()
+            invalidateCacheFor(record.file)
+            record.canonicalUrl?.lowercase(Locale.ROOT)?.let { canonicalPathIndex.remove(it) }
             KnowledgeLinkStore.getInstance(context).deleteSource(KnowledgeUri.forNote(record.file.absolutePath))
             KnowledgeLinkEvents.notifyChanged()
             notifyClipsChanged()
         }
     }
 
-    /**
-     * Queries Internet Archive's Wayback Machine availability API for a saved snapshot.
-     */
     suspend fun lookupWaybackSnapshot(url: String): WaybackLookupResult = withContext(Dispatchers.IO) {
         val saveUrl = "https://web.archive.org/save/$url"
         runCatching {
@@ -1049,10 +1474,6 @@ object WebClipperEngine {
         }.getOrNull()
     }
 
-    /**
-     * Fetches live GitHub repository metadata (stars, forks, language, topics, description)
-     * and enriches the saved Markdown clip's summary, category, and tags.
-     */
     suspend fun enrichGitHubRepoClip(context: Context, record: WebClipRecord): GitHubRepoMetadata? = withContext(Dispatchers.IO) {
         val (owner, repoName) = extractGitHubRepoSlug(record.url) ?: return@withContext null
         runCatching {
@@ -1112,8 +1533,16 @@ object WebClipperEngine {
         }.getOrNull()
     }
 
+    private fun invalidateCacheFor(file: File) {
+        clipCache.remove(file.absolutePath)
+    }
+
     fun parseClipFile(file: File): WebClipRecord? {
         if (!file.exists() || !file.isFile) return null
+        val fp = "${file.length()}:${file.lastModified()}"
+        clipCache[file.absolutePath]?.let { (cachedFp, cachedRecord) ->
+            if (cachedFp == fp) return cachedRecord
+        }
         return runCatching {
             val raw = file.readText(Charsets.UTF_8)
             val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(
@@ -1126,12 +1555,16 @@ object WebClipperEngine {
             val category = meta.category?.takeIf { it.isNotBlank() }
                 ?: inferCategory(meta.sourceUrl, meta.tags, meta.title)
             val thumb = meta.thumbnailUrl?.takeIf { it.isNotBlank() } ?: resolveVideoFallbackThumbnail(meta.sourceUrl)
-            WebClipRecord(
+            val canonical = meta.canonicalUrl ?: canonicalizeUrl(meta.sourceUrl)
+            val highlightsCount = ReadItLaterParsers.parseHighlightsFromBody(parsed.body).size
+            val status = meta.clipStatus?.takeIf { it.isNotBlank() }
+                ?: if (meta.summary == "Fetching article in background…") "pending" else "ready"
+            val record = WebClipRecord(
                 file = file,
                 id = meta.id,
                 title = meta.title.ifBlank { file.nameWithoutExtension },
                 url = meta.sourceUrl,
-                canonicalUrl = meta.canonicalUrl ?: canonicalizeUrl(meta.sourceUrl),
+                canonicalUrl = canonical,
                 domain = domain,
                 summary = meta.summary,
                 author = meta.author,
@@ -1145,8 +1578,16 @@ object WebClipperEngine {
                 readingMinutes = meta.readingMinutes ?: estimateReadingMinutes(parsed.body),
                 tags = meta.tags,
                 createdMillis = createdMillis,
-                sizeBytes = file.length()
+                sizeBytes = file.length(),
+                isRead = meta.isRead,
+                readingProgress = meta.readingProgress,
+                publishedIso = meta.publishedIso,
+                clipStatus = status,
+                highlightsCount = highlightsCount
             )
+            clipCache[file.absolutePath] = fp to record
+            canonical?.lowercase(Locale.ROOT)?.let { canonicalPathIndex[it] = file.absolutePath }
+            record
         }.getOrNull()
     }
 
@@ -1184,62 +1625,12 @@ object WebClipperEngine {
         }
     }
 
+    /**
+     * Delegates to [ReadItLaterParsers.extractArticleWithJsoup] for full DOM Readability
+     * scoring, JSON-LD metadata, tables, images, and indentation-preserving Markdown.
+     */
     internal fun extractFromHtml(html: String, baseUrl: String? = null): ExtractedWebPage {
-        val title = extractMetaContent(html, "og:title")
-            ?: extractMetaContent(html, "twitter:title")
-            ?: Regex("<title[^>]*>([\\s\\S]*?)</title>", RegexOption.IGNORE_CASE)
-                .find(html)?.groupValues?.getOrNull(1)?.let { cleanInline(it) }
-        val description = extractMetaContent(html, "og:description")
-            ?: extractMetaContent(html, "twitter:description")
-            ?: extractMetaContent(html, "description")
-        val rawImage = extractMetaContent(html, "og:image")
-            ?: extractMetaContent(html, "twitter:image")
-        val imageUrl = resolveAbsoluteUrl(baseUrl, rawImage)
-        val author = extractMetaContent(html, "author")
-            ?: extractMetaContent(html, "article:author")
-        val siteName = extractMetaContent(html, "og:site_name")
-
-        val articleMatch = Regex("<article\\b[^>]*>([\\s\\S]*?)</article>", RegexOption.IGNORE_CASE).find(html)
-            ?: Regex("<main\\b[^>]*>([\\s\\S]*?)</main>", RegexOption.IGNORE_CASE).find(html)
-        var content = articleMatch?.groupValues?.getOrNull(1) ?: html
-
-        content = content
-            .replace(Regex("<!--[\\s\\S]*?-->"), "")
-            .replace(
-                Regex("<(script|style|head|noscript|template|svg|nav|footer|aside|header|form|button)\\b[^>]*>[\\s\\S]*?</\\1>", RegexOption.IGNORE_CASE),
-                ""
-            )
-
-        content = content
-            .replace(Regex("<h1\\b[^>]*>([\\s\\S]*?)</h1>", RegexOption.IGNORE_CASE)) { "\n\n# ${cleanInline(it.groupValues[1])}\n\n" }
-            .replace(Regex("<h2\\b[^>]*>([\\s\\S]*?)</h2>", RegexOption.IGNORE_CASE)) { "\n\n## ${cleanInline(it.groupValues[1])}\n\n" }
-            .replace(Regex("<h3\\b[^>]*>([\\s\\S]*?)</h3>", RegexOption.IGNORE_CASE)) { "\n\n### ${cleanInline(it.groupValues[1])}\n\n" }
-            .replace(Regex("<h[4-6]\\b[^>]*>([\\s\\S]*?)</h[4-6]>", RegexOption.IGNORE_CASE)) { "\n\n#### ${cleanInline(it.groupValues[1])}\n\n" }
-            .replace(Regex("<pre\\b[^>]*>([\\s\\S]*?)</pre>", RegexOption.IGNORE_CASE)) { "\n\n```\n${cleanInline(it.groupValues[1])}\n```\n\n" }
-            .replace(Regex("<blockquote\\b[^>]*>([\\s\\S]*?)</blockquote>", RegexOption.IGNORE_CASE)) { "\n\n> ${cleanInline(it.groupValues[1])}\n\n" }
-            .replace(Regex("<li\\b[^>]*>([\\s\\S]*?)</li>", RegexOption.IGNORE_CASE)) { "\n- ${cleanInline(it.groupValues[1])}" }
-            .replace(Regex("<a\\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>([\\s\\S]*?)</a>", RegexOption.IGNORE_CASE)) { m ->
-                val href = resolveAbsoluteUrl(baseUrl, m.groupValues[1]) ?: m.groupValues[1]
-                val text = cleanInline(m.groupValues[2])
-                if (text.isNotBlank() && href.startsWith("http", ignoreCase = true)) "[$text]($href)" else text
-            }
-            .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
-            .replace(Regex("</(p|div|section|tr|ul|ol)>", RegexOption.IGNORE_CASE), "\n\n")
-            .replace(Regex("<[^>]+>"), "")
-
-        val markdown = KnowledgeVaultManager.htmlToReadableText(content)
-            .replace(Regex("\\n{3,}"), "\n\n")
-            .trim()
-            .take(MAX_CLIP_MARKDOWN_CHARS)
-
-        return ExtractedWebPage(
-            title = title?.takeIf { it.isNotBlank() },
-            description = description?.takeIf { it.isNotBlank() },
-            imageUrl = imageUrl,
-            author = author?.takeIf { it.isNotBlank() },
-            siteName = siteName?.takeIf { it.isNotBlank() },
-            markdown = markdown
-        )
+        return ReadItLaterParsers.extractArticleWithJsoup(html, baseUrl)
     }
 
     private data class AiClipEnrichment(
@@ -1349,30 +1740,10 @@ object WebClipperEngine {
         }
     }.getOrElse { WebClipperSettings.defaultRules() }
 
-    private fun extractMetaContent(html: String, nameOrProperty: String): String? {
-        val esc = Regex.escape(nameOrProperty)
-        val patterns = listOf(
-            Regex("""<meta\b[^>]*(?:property|name)=["']$esc["'][^>]*content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
-            Regex("""<meta\b[^>]*content=["']([^"']+)["'][^>]*(?:property|name)=["']$esc["']""", RegexOption.IGNORE_CASE)
-        )
-        for (p in patterns) {
-            val found = p.find(html)?.groupValues?.getOrNull(1)?.let { cleanInline(it) }
-            if (!found.isNullOrBlank()) return found
-        }
-        return null
-    }
-
     private fun cleanInline(raw: String): String {
         return KnowledgeVaultManager.htmlToReadableText(raw)
             .replace(Regex("\\s+"), " ")
             .trim()
-    }
-
-    private fun resolveAbsoluteUrl(baseUrl: String?, candidate: String?): String? {
-        val c = candidate?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        if (c.startsWith("http://", ignoreCase = true) || c.startsWith("https://", ignoreCase = true)) return c
-        if (baseUrl.isNullOrBlank()) return null
-        return runCatching { URI(baseUrl).resolve(c).toString() }.getOrNull()
     }
 
     private fun parseIsoToMillis(iso: String?): Long? {

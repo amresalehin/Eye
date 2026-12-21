@@ -1,9 +1,14 @@
 package com.amresalehin.emregallery.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,10 +20,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +58,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -65,6 +76,7 @@ import com.amresalehin.emregallery.data.preferences.AiProviderProfile
 import com.amresalehin.emregallery.ocr.vlm.DeepReadModel
 import com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager
 import com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer
+import java.util.Locale
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -129,13 +141,21 @@ fun AiSettingsScreen(
         return assigned?.name ?: (defaultProvider?.name?.let { "Default · $it" } ?: "Default")
     }
 
+    val topLevelBottomBar: @Composable () -> Unit = {
+        AiBottomNavigationBar(
+            activeDestination = destination,
+            onSelectDestination = { destination = it }
+        )
+    }
+
     when (destination) {
         AiSettingsDestination.HUB -> {
             AiScreenScaffold(
                 title = destination.title,
-                onBack = navigateBack
+                onBack = navigateBack,
+                bottomBar = topLevelBottomBar
             ) {
-                // Master toggles
+                // Master toggles (separated cards matching Storage & Data / Metadata)
                 AiGroupedCard {
                     AiSwitchRow(
                         icon = Icons.Outlined.AutoAwesome,
@@ -145,7 +165,8 @@ fun AiSettingsScreen(
                             scope.launch { prefs.setAiEnabled(enabled) }
                         }
                     )
-                    AiCardDivider()
+                }
+                AiGroupedCard {
                     AiSwitchRow(
                         icon = Icons.Outlined.Lock,
                         title = "Strict Local Only",
@@ -166,7 +187,8 @@ fun AiSettingsScreen(
                         onClick = { destination = AiSettingsDestination.PROVIDERS },
                         modifier = Modifier.testTag("ai_nav_providers")
                     )
-                    AiCardDivider()
+                }
+                AiGroupedCard {
                     AiNavRow(
                         icon = Icons.Filled.Storage,
                         title = "Local Models",
@@ -186,7 +208,8 @@ fun AiSettingsScreen(
                         onClick = { destination = AiSettingsDestination.MEDIA_ANALYSIS },
                         modifier = Modifier.testTag("ai_nav_media_analysis")
                     )
-                    AiCardDivider()
+                }
+                AiGroupedCard {
                     AiNavRow(
                         icon = Icons.Outlined.Search,
                         title = "Ask Emre",
@@ -194,7 +217,8 @@ fun AiSettingsScreen(
                         onClick = { destination = AiSettingsDestination.ASK_EMRE },
                         modifier = Modifier.testTag("ai_nav_ask_emre")
                     )
-                    AiCardDivider()
+                }
+                AiGroupedCard {
                     AiNavRow(
                         icon = Icons.Filled.Language,
                         title = "Bookmarks",
@@ -202,7 +226,8 @@ fun AiSettingsScreen(
                         onClick = { destination = AiSettingsDestination.BOOKMARKS },
                         modifier = Modifier.testTag("ai_nav_bookmarks")
                     )
-                    AiCardDivider()
+                }
+                AiGroupedCard {
                     AiNavRow(
                         icon = Icons.Filled.TextFields,
                         title = "OCR & Deep Read",
@@ -210,7 +235,8 @@ fun AiSettingsScreen(
                         onClick = { destination = AiSettingsDestination.OCR_DEEP_READ },
                         modifier = Modifier.testTag("ai_nav_ocr")
                     )
-                    AiCardDivider()
+                }
+                AiGroupedCard {
                     AiNavRow(
                         icon = Icons.Outlined.Folder,
                         title = "Knowledge Indexing",
@@ -227,14 +253,16 @@ fun AiSettingsScreen(
             providers = providers,
             providersLoaded = providersLoaded,
             prefs = prefs,
-            onBack = navigateBack
+            onBack = navigateBack,
+            bottomBar = topLevelBottomBar
         )
 
         AiSettingsDestination.LOCAL_MODELS -> AiLocalModelsScreen(
             config = config,
             configuredProviders = configuredProviders,
             prefs = prefs,
-            onBack = navigateBack
+            onBack = navigateBack,
+            bottomBar = topLevelBottomBar
         )
 
         AiSettingsDestination.MEDIA_ANALYSIS -> AiMediaAnalysisScreen(
@@ -271,7 +299,8 @@ fun AiSettingsScreen(
         )
 
         AiSettingsDestination.KNOWLEDGE_INDEXING -> AiKnowledgeIndexingScreen(
-            onBack = navigateBack
+            onBack = navigateBack,
+            bottomBar = topLevelBottomBar
         )
     }
 }
@@ -281,10 +310,12 @@ internal fun AiScreenScaffold(
     title: String,
     onBack: () -> Unit,
     trailingAction: (@Composable () -> Unit)? = null,
+    bottomBar: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomContentPadding = if (bottomBar != null) 104.dp + navBarBottom else 36.dp + navBarBottom
 
     Box(
         modifier = Modifier
@@ -299,9 +330,9 @@ internal fun AiScreenScaffold(
                     start = 16.dp,
                     end = 16.dp,
                     top = statusBarTop + 68.dp,
-                    bottom = 36.dp + navBarBottom
+                    bottom = bottomContentPadding
                 ),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             content()
         }
@@ -382,6 +413,126 @@ internal fun AiScreenScaffold(
                 Spacer(Modifier.size(44.dp))
             }
         }
+
+        if (bottomBar != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                bottomBar()
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiBottomNavigationBar(
+    activeDestination: AiSettingsDestination,
+    onSelectDestination: (AiSettingsDestination) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val items = listOf(
+        Triple(AiSettingsDestination.HUB, "Overview", Icons.Outlined.AutoAwesome),
+        Triple(AiSettingsDestination.PROVIDERS, "API Keys", Icons.Outlined.Tune),
+        Triple(AiSettingsDestination.LOCAL_MODELS, "Models", Icons.Filled.Storage),
+        Triple(AiSettingsDestination.KNOWLEDGE_INDEXING, "Indexing", Icons.Outlined.Folder)
+    )
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 6.dp,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .testTag("ai_bottom_navigation_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { (dest, label, icon) ->
+                val selected = activeDestination == dest
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val scale by animateFloatAsState(
+                    targetValue = if (isPressed) 0.94f else 1.0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessHigh
+                    ),
+                    label = "ai_nav_item_press"
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = ripple(bounded = true, radius = 32.dp),
+                            onClick = { onSelectDestination(dest) }
+                        )
+                        .padding(vertical = 4.dp)
+                        .testTag("ai_bottom_nav_${label.lowercase(Locale.ROOT).replace(" ", "_")}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                Color.Transparent
+                            },
+                            modifier = Modifier
+                                .height(30.dp)
+                                .width(if (selected) 52.dp else 36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = if (selected) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -401,9 +552,9 @@ internal fun AiGroupedCard(
     content: @Composable () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

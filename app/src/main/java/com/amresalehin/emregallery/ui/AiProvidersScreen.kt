@@ -63,7 +63,8 @@ internal fun AiProvidersScreen(
     providers: List<AiProviderProfile>,
     providersLoaded: Boolean,
     prefs: PreferencesRepository,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    bottomBar: (@Composable () -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -131,6 +132,7 @@ internal fun AiProvidersScreen(
     AiScreenScaffold(
         title = "API Keys & Providers",
         onBack = onBack,
+        bottomBar = bottomBar,
         trailingAction = {
             IconButton(
                 onClick = {
@@ -222,72 +224,80 @@ internal fun AiProvidersScreen(
             }
         }
 
-        // Saved Cloud / Ollama Providers
+        // Saved Cloud / Ollama Providers (separated cards)
         AiSectionLabel("Saved Providers")
-        AiGroupedCard(modifier = Modifier.testTag("ai_configured_models_card")) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ai_configured_models_card"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             if (remoteProviders.isEmpty()) {
-                Text(
-                    text = "No providers",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .padding(horizontal = 14.dp, vertical = 16.dp)
-                        .testTag("ai_configured_models_empty_state")
-                )
-            } else {
-                remoteProviders.forEachIndexed { index, provider ->
-                    if (index > 0) AiCardDivider()
-                    Row(
+                AiGroupedCard {
+                    Text(
+                        text = "No providers",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { scope.launch { prefs.selectAiProvider(provider.id) } }
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                            .testTag("ai_configured_model_${provider.id}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = provider.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (provider.id == config.providerId) FontWeight.SemiBold else FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = provider.modelId.ifBlank { provider.baseUrl },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        IconButton(
-                            onClick = { startEdit(provider) },
+                            .padding(horizontal = 14.dp, vertical = 16.dp)
+                            .testTag("ai_configured_models_empty_state")
+                    )
+                }
+            } else {
+                remoteProviders.forEach { provider ->
+                    AiGroupedCard {
+                        Row(
                             modifier = Modifier
-                                .size(34.dp)
-                                .testTag("ai_edit_provider_${provider.id}")
+                                .fillMaxWidth()
+                                .clickable { scope.launch { prefs.selectAiProvider(provider.id) } }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .testTag("ai_configured_model_${provider.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = "Edit",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { pendingDeleteProvider = provider },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .testTag("ai_delete_provider_${provider.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = "Delete",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
-                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = provider.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (provider.id == config.providerId) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = provider.modelId.ifBlank { provider.baseUrl },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { startEdit(provider) },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("ai_edit_provider_${provider.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Edit",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { pendingDeleteProvider = provider },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("ai_delete_provider_${provider.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Delete",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -298,8 +308,8 @@ internal fun AiProvidersScreen(
         if (showForm) {
             AiSectionLabel(if (editingProviderId != null) "Edit Provider" else "New Provider")
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()

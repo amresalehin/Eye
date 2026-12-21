@@ -15,8 +15,11 @@ data class MediaKnowledgeDocument(
     val fullText: String,
     val chunks: List<String>,
     val contentHash: String,
-    val title: String = ""
-)
+    val title: String = "",
+    val totalChunksBeforeCap: Int = chunks.size
+) {
+    val isTruncated: Boolean get() = totalChunksBeforeCap > chunks.size
+}
 
 /**
  * Synthesizes a unified semantic knowledge document for any MediaStore item
@@ -219,20 +222,22 @@ object MediaKnowledgeDocumentBuilder {
             .trim()
 
         val fullText = if (normalizedBody.isNotBlank()) "$header\n\n$normalizedBody" else header
-        val chunks = chunkStructuredDocument(
+        val allChunks = chunkStructuredDocument(
             header = header,
             rawText = normalizedBody,
             chunkWordLimit = chunkWordLimit,
             chunkWordOverlap = chunkWordOverlap
-        ).take(maxChunks.coerceAtLeast(1))
+        )
+        val cappedChunks = allChunks.take(maxChunks.coerceAtLeast(1))
 
-        val hash = sha256Hex("file-v3|$chunkWordLimit|$chunkWordOverlap|$fullText")
+        val hash = sha256Hex("file-v3|$chunkWordLimit|$chunkWordOverlap|$maxChunks|$fullText")
         return MediaKnowledgeDocument(
             mediaUri = canonicalUri,
             fullText = fullText,
-            chunks = chunks,
+            chunks = cappedChunks,
             contentHash = hash,
-            title = fileName
+            title = fileName,
+            totalChunksBeforeCap = allChunks.size
         )
     }
 

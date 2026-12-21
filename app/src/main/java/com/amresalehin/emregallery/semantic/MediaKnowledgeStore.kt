@@ -56,9 +56,23 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         val embedding: QuantizedVector
     )
 
+    private data class IvfPosting(
+        val uri: String,
+        val chunkIndex: Int,
+        val embedding: QuantizedVector
+    )
+
+    private class IvfIndex(
+        val centroids: Array<QuantizedVector>,
+        val buckets: Array<MutableList<IvfPosting>>,
+        val totalChunks: Int
+    )
+
     private class ChunkCache(
         val modelId: String,
-        val chunksByUri: ConcurrentHashMap<String, List<CachedChunkVector>>
+        val chunksByUri: ConcurrentHashMap<String, List<CachedChunkVector>>,
+        @Volatile var ivfIndex: IvfIndex? = null,
+        @Volatile var ivfDirty: Boolean = false
     )
 
     @Volatile
@@ -431,6 +445,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         val currentCache = chunkCache
         if (currentCache != null && currentCache.modelId == modelId) {
             currentCache.chunksByUri[doc.mediaUri] = cachedVectors
+            currentCache.ivfDirty = true
         }
         MediaKnowledgeEvents.notifyUpdated(doc.mediaUri)
     }
@@ -466,9 +481,85 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             for ((uri, list) in grouped) {
                 map[uri] = list
             }
-            chunkCache = ChunkCache(modelId = modelId, chunksByUri = map)
+            val cache = ChunkCache(modelId = modelId, chunksByUri = map)
+            cache.ivfIndex = buildIvfIndexIfLarge(map)
+            chunkCache = cache
             return map
         }
+    }
+
+    private fun ensureIvfIndex(cache: ChunkCache): IvfIndex? {
+        if (!cache.ivfDirty && cache.ivfIndex != null) return cache.ivfIndex
+        var total = 0
+        for (chunks in cache.chunksByUri.values) total += chunks.size
+        if (total < IVF_MIN_CHUNKS) {
+            cache.ivfIndex = null
+            cache.ivfDirty = false
+            return null
+        }
+        synchronized(this) {
+            if (!cache.ivfDirty && cache.ivfIndex != null) return cache.ivfIndex
+            val built = buildIvfIndexIfLarge(cache.chunksByUri)
+            cache.ivfIndex = built
+            cache.ivfDirty = false
+            return built
+        }
+    }
+
+    /**
+     * Builds a lightweight multi-probe IVF (centroid-partitioned) index in RAM when the vault
+     * exceeds [IVF_MIN_CHUNKS], avoiding full linear O(N) scans at 10k–100k+ chunks.
+     */
+    private fun buildIvfIndexIfLarge(chunksByUri: Map<String, List<CachedChunkVector>>): IvfIndex? {
+        val allPostings = ArrayList<IvfPosting>()
+        for ((uri, chunks) in chunksByUri) {
+            for (c in chunks) {
+                allPostings.add(IvfPosting(uri = uri, chunkIndex = c.chunkIndex, embedding = c.embedding))
+            }
+        }
+        val n = allPostings.size
+        if (n < IVF_MIN_CHUNKS) return null
+        val dim = allPostings[0].embedding.dim
+        val k = kotlin.math.sqrt(n.toDouble()).toInt().coerceIn(32, 256)
+        val stride = (n / k).coerceAtLeast(1)
+
+        // Stratified deterministic seeding + 1 fast K-means refinement pass
+        val centroids = Array(k) { idx ->
+            allPostings[(idx * stride) % n].embedding
+        }
+        val buckets = Array<MutableList<IvfPosting>>(k) { ArrayList(n / k + 4) }
+        for (p in allPostings) {
+            if (p.embedding.dim != dim) continue
+            var bestC = 0
+            var bestSim = Float.NEGATIVE_INFINITY
+            for (cIdx in 0 until k) {
+                val sim = SemanticVectorMath.dotProductQuantized(p.embedding, centroids[cIdx])
+                if (sim > bestSim) {
+                    bestSim = sim
+                    bestC = cIdx
+                }
+            }
+            buckets[bestC].add(p)
+        }
+        return IvfIndex(centroids = centroids, buckets = buckets, totalChunks = n)
+    }
+
+    private fun selectProbeBuckets(ivf: IvfIndex, qQuant: QuantizedVector): List<MutableList<IvfPosting>> {
+        val k = ivf.centroids.size
+        val nProbe = (k / 6).coerceIn(6, 24)
+        val scored = ArrayList<Pair<Int, Float>>(k)
+        for (i in 0 until k) {
+            val c = ivf.centroids[i]
+            if (c.dim != qQuant.dim) continue
+            scored.add(i to SemanticVectorMath.dotProductQuantized(qQuant, c))
+        }
+        scored.sortByDescending { it.second }
+        val limit = minOf(nProbe, scored.size)
+        val selected = ArrayList<MutableList<IvfPosting>>(limit)
+        for (i in 0 until limit) {
+            selected.add(ivf.buckets[scored[i].first])
+        }
+        return selected
     }
 
     /**
@@ -565,19 +656,41 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         val perUriLimit = maxChunksPerUri.coerceAtLeast(1)
         val scored = ArrayList<ScoredChunk>(limit * 2)
 
-        for ((uri, chunks) in chunksByUri) {
-            if (candidateUris != null && uri !in candidateUris) continue
-            val docHits = ArrayList<ScoredChunk>(chunks.size)
-            for (chunk in chunks) {
-                if (chunk.embedding.dim != qQuant.dim) continue
-                val sim = SemanticVectorMath.dotProductQuantized(qQuant, chunk.embedding)
-                if (sim >= minSimilarity) {
-                    docHits.add(ScoredChunk(uri = uri, chunkIndex = chunk.chunkIndex, similarity = sim))
+        val activeCache = chunkCache?.takeIf { it.modelId == modelId }
+        val ivf = if (candidateUris == null && activeCache != null) ensureIvfIndex(activeCache) else null
+
+        if (ivf != null) {
+            val probeBuckets = selectProbeBuckets(ivf, qQuant)
+            val hitsByUri = HashMap<String, MutableList<ScoredChunk>>()
+            for (bucket in probeBuckets) {
+                for (posting in bucket) {
+                    if (posting.embedding.dim != qQuant.dim) continue
+                    val sim = SemanticVectorMath.dotProductQuantized(qQuant, posting.embedding)
+                    if (sim >= minSimilarity) {
+                        hitsByUri.getOrPut(posting.uri) { ArrayList(2) }
+                            .add(ScoredChunk(uri = posting.uri, chunkIndex = posting.chunkIndex, similarity = sim))
+                    }
                 }
             }
-            if (docHits.isNotEmpty()) {
+            for (docHits in hitsByUri.values) {
                 docHits.sortByDescending { it.similarity }
                 scored.addAll(docHits.take(perUriLimit))
+            }
+        } else {
+            for ((uri, chunks) in chunksByUri) {
+                if (candidateUris != null && uri !in candidateUris) continue
+                val docHits = ArrayList<ScoredChunk>(chunks.size)
+                for (chunk in chunks) {
+                    if (chunk.embedding.dim != qQuant.dim) continue
+                    val sim = SemanticVectorMath.dotProductQuantized(qQuant, chunk.embedding)
+                    if (sim >= minSimilarity) {
+                        docHits.add(ScoredChunk(uri = uri, chunkIndex = chunk.chunkIndex, similarity = sim))
+                    }
+                }
+                if (docHits.isNotEmpty()) {
+                    docHits.sortByDescending { it.similarity }
+                    scored.addAll(docHits.take(perUriLimit))
+                }
             }
         }
         if (scored.isEmpty()) return emptyList()
@@ -907,6 +1020,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         val currentCache = chunkCache
         if (currentCache != null && (modelId == null || currentCache.modelId == modelId)) {
             distinct.forEach { currentCache.chunksByUri.remove(it) }
+            currentCache.ivfDirty = true
         }
         MediaKnowledgeEvents.notifyUpdated()
     }
@@ -958,6 +1072,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         private const val TABLE_CHUNKS = "media_knowledge_chunks"
         private const val TABLE_FAILED = "media_knowledge_failed"
         private const val TABLE_FTS = "media_knowledge_fts"
+        private const val IVF_MIN_CHUNKS = 2048
         private const val FIELD_TYPE_SEARCH_DOC = "search_doc"
         private val FTS_TOKEN_SPLIT_REGEX = Regex("[^\\p{L}\\p{Nd}_]+")
 

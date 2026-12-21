@@ -49,7 +49,8 @@ internal fun AiLocalModelsScreen(
     config: AiConfig,
     configuredProviders: List<AiProviderProfile>,
     prefs: PreferencesRepository,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    bottomBar: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -113,11 +114,11 @@ internal fun AiLocalModelsScreen(
 
     AiScreenScaffold(
         title = "Local Models",
-        onBack = onBack
+        onBack = onBack,
+        bottomBar = bottomBar
     ) {
-        AiGroupedCard {
-            models.forEachIndexed { index, model ->
-                if (index > 0) AiCardDivider()
+        models.forEach { model ->
+            AiGroupedCard {
                 val isInstalled = model.id in installedIds
                 val isDownloading = downloadingId == model.id
                 val modelProviderId = LocalVlmVisionAnalyzer.providerIdForModel(model)

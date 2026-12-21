@@ -378,28 +378,32 @@ object UnifiedKnowledgeIndexer {
             }
         }
 
-        val vectors = ArrayList<FloatArray>(doc.chunks.size)
-        for (chunk in doc.chunks) {
-            val vecResult = runCatching {
-                MediaKnowledgeEmbedder.embedText(appCtx, chunk, profile)
+        val batchResult = runCatching {
+            MediaKnowledgeEmbedder.embedBatch(appCtx, doc.chunks, profile, batchSize = 8)
+        }
+        val embedded = batchResult.getOrNull()
+        val vectors = if (embedded != null && embedded.size == doc.chunks.size && embedded.all { it != null }) {
+            embedded.filterNotNull()
+        } else {
+            runCatching {
+                knowledgeStore.deleteBatch(listOf(doc.mediaUri), modelId = profile.knowledgeModelId)
+                fastFingerprintCache.remove(fpKey)
+                knowledgeStore.recordFailure(
+                    mediaUri = doc.mediaUri,
+                    modelId = profile.knowledgeModelId,
+                    contentHash = doc.contentHash,
+                    reason = batchResult.exceptionOrNull()?.message ?: "Embedding failed"
+                )
             }
-            val vec = vecResult.getOrNull()
-            if (vec == null) {
-                runCatching {
-                    knowledgeStore.deleteBatch(listOf(doc.mediaUri), modelId = profile.knowledgeModelId)
-                    fastFingerprintCache.remove(fpKey)
-                    knowledgeStore.recordFailure(
-                        mediaUri = doc.mediaUri,
-                        modelId = profile.knowledgeModelId,
-                        contentHash = doc.contentHash,
-                        reason = vecResult.exceptionOrNull()?.message ?: "Embedding failed"
-                    )
-                }
-                return false
-            }
-            vectors.add(vec)
+            return false
         }
         if (vectors.size != doc.chunks.size) return false
+        if (doc.isTruncated) {
+            android.util.Log.w(
+                "UnifiedKnowledgeIndexer",
+                "Document truncated during indexing: ${file.name} (${doc.chunks.size}/${doc.totalChunksBeforeCap} chunks; raise Chunks Per File in Knowledge Indexing settings)"
+            )
+        }
 
         knowledgeStore.saveDocumentWithEmbeddings(
             doc = doc,

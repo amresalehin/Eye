@@ -5,25 +5,38 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -37,11 +50,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.preferences.AiConfig
@@ -123,6 +138,7 @@ fun AiSettingsScreen(
                 // Master toggles
                 AiGroupedCard {
                     AiSwitchRow(
+                        icon = Icons.Outlined.AutoAwesome,
                         title = "AI Features",
                         checked = config.enabled,
                         onCheckedChange = { enabled ->
@@ -131,6 +147,7 @@ fun AiSettingsScreen(
                     )
                     AiCardDivider()
                     AiSwitchRow(
+                        icon = Icons.Outlined.Lock,
                         title = "Strict Local Only",
                         checked = config.strictLocalOnly,
                         onCheckedChange = { strict ->
@@ -143,6 +160,7 @@ fun AiSettingsScreen(
                 AiSectionLabel("Providers & Keys")
                 AiGroupedCard {
                     AiNavRow(
+                        icon = Icons.Outlined.Tune,
                         title = "API Keys & Providers",
                         trailingValue = defaultProvider?.name ?: "${remoteProviders.size}",
                         onClick = { destination = AiSettingsDestination.PROVIDERS },
@@ -150,6 +168,7 @@ fun AiSettingsScreen(
                     )
                     AiCardDivider()
                     AiNavRow(
+                        icon = Icons.Filled.Storage,
                         title = "Local Models",
                         trailingValue = "$installedLocalCount installed",
                         onClick = { destination = AiSettingsDestination.LOCAL_MODELS },
@@ -161,6 +180,7 @@ fun AiSettingsScreen(
                 AiSectionLabel("Features")
                 AiGroupedCard {
                     AiNavRow(
+                        icon = Icons.Filled.Image,
                         title = "Media Analysis",
                         trailingValue = slotLabel(AiFeatureSlot.MEDIA_ANALYSIS),
                         onClick = { destination = AiSettingsDestination.MEDIA_ANALYSIS },
@@ -168,6 +188,7 @@ fun AiSettingsScreen(
                     )
                     AiCardDivider()
                     AiNavRow(
+                        icon = Icons.Outlined.Search,
                         title = "Ask Emre",
                         trailingValue = slotLabel(AiFeatureSlot.ASK_EMRE),
                         onClick = { destination = AiSettingsDestination.ASK_EMRE },
@@ -175,6 +196,7 @@ fun AiSettingsScreen(
                     )
                     AiCardDivider()
                     AiNavRow(
+                        icon = Icons.Filled.Language,
                         title = "Bookmarks",
                         trailingValue = slotLabel(AiFeatureSlot.BOOKMARKS),
                         onClick = { destination = AiSettingsDestination.BOOKMARKS },
@@ -182,6 +204,7 @@ fun AiSettingsScreen(
                     )
                     AiCardDivider()
                     AiNavRow(
+                        icon = Icons.Filled.TextFields,
                         title = "OCR & Deep Read",
                         trailingValue = slotLabel(AiFeatureSlot.OCR_DEEP_READ),
                         onClick = { destination = AiSettingsDestination.OCR_DEEP_READ },
@@ -189,6 +212,7 @@ fun AiSettingsScreen(
                     )
                     AiCardDivider()
                     AiNavRow(
+                        icon = Icons.Outlined.Folder,
                         title = "Knowledge Indexing",
                         trailingValue = null,
                         onClick = { destination = AiSettingsDestination.KNOWLEDGE_INDEXING },
@@ -259,56 +283,104 @@ internal fun AiScreenScaffold(
     trailingAction: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
-    Column(
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(40.dp)
-                    .testTag("ai_settings_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 6.dp)
-            )
-            trailingAction?.invoke()
-        }
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = statusBarTop + 68.dp,
+                    bottom = 36.dp + navBarBottom
+                ),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             content()
-            Spacer(Modifier.height(24.dp))
+        }
+
+        // Floating pill header matching Search, Storage & Data, and Backup & Restore.
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                onClick = onBack,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("ai_settings_back_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier.padding(horizontal = 8.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+
+            if (trailingAction != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        trailingAction()
+                    }
+                }
+            } else {
+                Spacer(Modifier.size(44.dp))
+            }
         }
     }
 }
@@ -317,10 +389,9 @@ internal fun AiScreenScaffold(
 internal fun AiSectionLabel(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+        style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 
@@ -332,7 +403,7 @@ internal fun AiGroupedCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -344,8 +415,7 @@ internal fun AiGroupedCard(
 @Composable
 internal fun AiCardDivider() {
     HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 14.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     )
 }
 
@@ -353,21 +423,32 @@ internal fun AiCardDivider() {
 internal fun AiSwitchRow(
     title: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    icon: ImageVector? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp)
+            )
+        }
         Text(
             text = title,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
@@ -379,7 +460,8 @@ internal fun AiNavRow(
     title: String,
     trailingValue: String?,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null
 ) {
     Row(
         modifier = modifier
@@ -387,13 +469,23 @@ internal fun AiNavRow(
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp)
+            )
+        }
         Text(
             text = title,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
         if (!trailingValue.isNullOrBlank()) {

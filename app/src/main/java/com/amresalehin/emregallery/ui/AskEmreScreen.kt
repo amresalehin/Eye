@@ -1152,9 +1152,7 @@ fun AskEmreScreen(
                         Button(
                             onClick = {
                                 val current = KnowledgeIndexingSettings.load(context.applicationContext)
-                                val cleaned = editedGlobalSystemPrompt.trim().ifBlank {
-                                    KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT
-                                }
+                                val cleaned = editedGlobalSystemPrompt.trim()
                                 KnowledgeIndexingSettings.saveQaTuning(
                                     context = context.applicationContext,
                                     contextWindowTokens = current.qaContextWindowTokens,

@@ -320,9 +320,13 @@ object VaultGroundedQaEngine {
             }
         )
         appendLine()
-        appendLine()
-        appendLine("Task-specific instructions (${taskProfile.title}):")
-        append(tuning.promptFor(taskProfile).trim())
+        val taskInstructions = tuning.promptFor(taskProfile).trim()
+        if (taskInstructions.isNotEmpty()) {
+            appendLine()
+            appendLine()
+            appendLine("Task-specific instructions (${taskProfile.title}):")
+            append(taskInstructions)
+        }
 
         if (includeWorkspaceInstructions) {
             val workspaceInstructions = tuning.promptFor(AskEmrePromptProfile.WORKSPACE_INSTRUCTIONS).trim()

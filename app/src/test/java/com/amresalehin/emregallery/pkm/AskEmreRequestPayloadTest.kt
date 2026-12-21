@@ -53,6 +53,37 @@ class AskEmreRequestPayloadTest {
     }
 
     @Test
+    fun editablePromptProfiles_areEmptyByDefaultAndBuiltInBaseRemainsAvailable() {
+        val config = KnowledgeIndexingConfig()
+
+        AskEmrePromptProfile.entries.forEach { profile ->
+            assertEquals("", config.promptFor(profile))
+            assertEquals("", KnowledgeIndexingSettings.defaultPromptFor(profile))
+        }
+
+        val prompt = VaultGroundedQaEngine.buildAskEmreSystemPrompt(
+            tuning = config,
+            taskProfile = AskEmrePromptProfile.GENERAL_CHAT
+        )
+        assertTrue(prompt.contains(KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT))
+        assertFalse(prompt.contains("Task-specific instructions (General Chat)"))
+    }
+
+    @Test
+    fun customPromptProfileValues_arePreservedWhenConfigured() {
+        val config = KnowledgeIndexingConfig(
+            qaSystemPrompt = "Custom global instructions",
+            qaPromptProfiles = mapOf(
+                AskEmrePromptProfile.RESEARCH to "Custom research instructions"
+            )
+        )
+
+        assertEquals("Custom global instructions", config.promptFor(AskEmrePromptProfile.GLOBAL_INSTRUCTIONS))
+        assertEquals("Custom research instructions", config.promptFor(AskEmrePromptProfile.RESEARCH))
+        assertEquals("", config.promptFor(AskEmrePromptProfile.FILE_ANALYSIS))
+    }
+
+    @Test
     fun requestInspectorEstimate_countsTextAndImagesSeparately() {
         val draft = VaultAiRequestDraft(
             systemPrompt = "S".repeat(40),

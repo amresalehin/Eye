@@ -1,0 +1,555 @@
+package com.amresalehin.emregallery
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.Log
+import android.widget.Toast
+import androidx.activity.BackEventCompat
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.amresalehin.emregallery.data.MediaClassifier
+import com.amresalehin.emregallery.data.PreferencesRepository
+import com.amresalehin.emregallery.pkm.KnowledgeVaultManager
+import com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
+import com.amresalehin.emregallery.pkm.WebClipResult
+import com.amresalehin.emregallery.pkm.WebClipperEngine
+import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Dedicated translucent Android share-sheet target for Webclipping to Vault.
+ * Completely independent of [ShareReceiverActivity] and the media downloader:
+ * never mounts DownloaderResultsPage or runs media extraction.
+ */
+class WebClipShareActivity : ComponentActivity() {
+
+    private data class IncomingClipPayload(
+        val url: String?,
+        val plainText: String?,
+        val subject: String?
+    )
+
+    private val payloadState = mutableStateOf<IncomingClipPayload?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val initialPayload = extractPayload(intent)
+        if (initialPayload == null) {
+            Toast.makeText(this, "No link or text found to clip", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+        payloadState.value = initialPayload
+
+        val preferences = PreferencesRepository.getInstance(applicationContext)
+        lifecycleScope.launch {
+            val safeThemeFlow = preferences.theme.catch { error ->
+                Log.e(TAG, "Failed to read theme preference; falling back to system", error)
+                emit("system")
+            }
+            val initialTheme = safeThemeFlow.first()
+            setContent {
+                val theme by safeThemeFlow.collectAsStateWithLifecycle(initialValue = initialTheme)
+                val payload by payloadState
+                EmreGalleryTheme(theme = theme, surfaceColor = Color.Transparent) {
+                    payload?.let { current ->
+                        WebClipShareSheet(
+                            url = current.url,
+                            plainText = current.plainText,
+                            initialTitle = current.subject.orEmpty(),
+                            onDismiss = { finishWithFade() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        extractPayload(intent)?.let { payloadState.value = it }
+    }
+
+    private fun extractPayload(intent: Intent?): IncomingClipPayload? {
+        if (intent == null || intent.action != Intent.ACTION_SEND) return null
+        val rawText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            ?: intent.dataString
+            ?: intent.clipData?.let { cd ->
+                if (cd.itemCount > 0) cd.getItemAt(0).text?.toString() ?: cd.getItemAt(0).uri?.toString() else null
+            }
+        val trimmed = rawText?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val extractedUrl = MediaClassifier.extractFirstUrl(trimmed)
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.takeIf { it.isNotBlank() }
+        return IncomingClipPayload(
+            url = extractedUrl,
+            plainText = if (extractedUrl == null) trimmed else null,
+            subject = subject
+        )
+    }
+
+    private fun finishWithFade() {
+        finish()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, android.R.anim.fade_out)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, android.R.anim.fade_out)
+        }
+    }
+
+    companion object {
+        private const val TAG = "WebClipShareActivity"
+    }
+}
+
+@Composable
+private fun WebClipShareSheet(
+    url: String?,
+    plainText: String?,
+    initialTitle: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val backProgress = remember { Animatable(0f) }
+
+    var titleInput by remember(url, plainText, initialTitle) { mutableStateOf(initialTitle) }
+    var tagsInput by remember(url, plainText) { mutableStateOf("") }
+    var selectedCategory by remember(url, plainText) { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+    var alreadySavedTitle by remember(url) { mutableStateOf<String?>(null) }
+
+    val hostLabel = remember(url) {
+        if (url.isNullOrBlank()) "Quick Note"
+        else runCatching { Uri.parse(url).host?.removePrefix("www.") }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Web Link"
+    }
+
+    LaunchedEffect(url) {
+        if (url.isNullOrBlank()) {
+            alreadySavedTitle = null
+            return@LaunchedEffect
+        }
+        alreadySavedTitle = withContext(Dispatchers.IO) {
+            val canonical = WebClipperEngine.canonicalizeUrl(url) ?: return@withContext null
+            val existing = KnowledgeVaultManager.findClipByCanonicalUrl(context.applicationContext, canonical)
+                ?: return@withContext null
+            runCatching {
+                KnowledgeVaultManager.parseMarkdownWithFrontmatter(
+                    existing.readText(),
+                    fallbackTitle = existing.nameWithoutExtension
+                ).metadata.title
+            }.getOrNull() ?: existing.nameWithoutExtension
+        }
+    }
+
+    PredictiveBackHandler { progress: Flow<BackEventCompat> ->
+        var cancelled = false
+        try {
+            progress.collect { backEvent ->
+                backProgress.snapTo(backEvent.progress)
+            }
+            onDismiss()
+        } catch (e: CancellationException) {
+            cancelled = true
+            scope.launch {
+                backProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f)
+                )
+            }
+            throw e
+        } finally {
+            if (!cancelled) {
+                scope.launch { backProgress.snapTo(0f) }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val p = backProgress.value.coerceIn(0f, 1f)
+                alpha = (1f - p * 0.7f).coerceIn(0f, 1f)
+            }
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .testTag("webclip_share_root"),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Surface(
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 6.dp,
+            shadowElevation = 16.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val p = backProgress.value.coerceIn(0f, 1f)
+                    translationY = size.height * 0.25f * p
+                    val s = 1f - (p * 0.05f)
+                    scaleX = s
+                    scaleY = s
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { /* consume clicks inside sheet */ }
+                )
+                .testTag("webclip_share_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 10.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Drag handle
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(38.dp)
+                            .height(4.dp)
+                            .background(
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                CircleShape
+                            )
+                    )
+                }
+
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.BookmarkAdd,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Webclip to Vault",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = hostLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // URL / snippet preview card
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Language,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = url ?: plainText.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (!alreadySavedTitle.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Already in Vault: $alreadySavedTitle",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
+                // Optional custom title
+                OutlinedTextField(
+                    value = titleInput,
+                    onValueChange = { titleInput = it },
+                    label = { Text("Title (optional)") },
+                    placeholder = { Text(if (url != null) "Auto-detect from page" else "Quick note title") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Optional tags
+                OutlinedTextField(
+                    value = tagsInput,
+                    onValueChange = { tagsInput = it },
+                    label = { Text("Tags (optional)") },
+                    placeholder = { Text("reading, research, reference") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Optional category selector (for URL clips)
+                if (url != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Category",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val options = listOf<String?>(null) + WebClipperEngine.KNOWN_CATEGORIES
+                            options.forEach { cat ->
+                                val selected = selectedCategory == cat
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { selectedCategory = cat }
+                                ) {
+                                    Text(
+                                        text = cat ?: "Auto",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(2.dp))
+
+                // Wide monochrome primary action capsule
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("webclip_share_save_button"),
+                    onClick = {
+                        if (isSaving) return@Surface
+                        isSaving = true
+                        val parsedTags = tagsInput
+                            .split(',', ';')
+                            .map { it.trim().removePrefix("#").lowercase() }
+                            .filter { it.isNotBlank() }
+                        val customTitle = titleInput.trim().takeIf { it.isNotBlank() }
+                        scope.launch {
+                            val appCtx = context.applicationContext
+                            val toastMsg = if (url != null) {
+                                val baseTags = (listOf("web-clip") + parsedTags).distinct()
+                                when (
+                                    val res = WebClipperEngine.enqueueDurableUrlClip(
+                                        context = appCtx,
+                                        url = url,
+                                        fallbackTitle = customTitle,
+                                        baseTags = baseTags
+                                    )
+                                ) {
+                                    is WebClipResult.Saved -> {
+                                        if (selectedCategory != null) {
+                                            withContext(Dispatchers.IO) {
+                                                WebClipperEngine.updateTagsAndCategory(
+                                                    context = appCtx,
+                                                    file = res.record.file,
+                                                    tags = (res.record.tags + parsedTags).distinct(),
+                                                    category = selectedCategory
+                                                )
+                                            }
+                                        }
+                                        if (res.updatedExisting) "Refreshing bookmark in background…" else "Saved! Enriching in background…"
+                                    }
+                                    is WebClipResult.DuplicateSkipped ->
+                                        "Already bookmarked: ${res.existing.title}"
+                                    is WebClipResult.Failed ->
+                                        "Clip failed: ${res.message}"
+                                }
+                            } else {
+                                val clipFile = withContext(Dispatchers.IO) {
+                                    val file = KnowledgeVaultManager.clipWebContentToVault(
+                                        context = appCtx,
+                                        url = null,
+                                        title = customTitle,
+                                        rawContent = plainText.orEmpty(),
+                                        isHtml = false,
+                                        tags = (listOf("quick-note") + parsedTags).distinct()
+                                    )
+                                    runCatching {
+                                        UnifiedKnowledgeIndexer.indexSingleFile(
+                                            context = appCtx,
+                                            file = file,
+                                            isVaultRoot = true
+                                        )
+                                    }
+                                    file
+                                }
+                                "Saved to Vault: ${clipFile.name}"
+                            }
+                            Toast.makeText(appCtx, toastMsg, Toast.LENGTH_SHORT).show()
+                            onDismiss()
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.BookmarkAdd,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.inverseOnSurface,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text(
+                            text = when {
+                                isSaving -> "Saving to Vault…"
+                                url != null -> "Save Bookmark"
+                                else -> "Save Note to Vault"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.inverseOnSurface
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

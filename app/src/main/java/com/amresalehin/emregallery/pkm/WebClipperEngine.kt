@@ -14,6 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,6 +104,22 @@ data class BookmarkImportResult(
 data class TagTidyResult(
     val mergedTagCount: Int,
     val updatedClipCount: Int
+)
+
+data class WaybackLookupResult(
+    val available: Boolean,
+    val snapshotUrl: String?,
+    val timestamp: String?,
+    val saveUrl: String
+)
+
+data class GitHubRepoMetadata(
+    val fullName: String,
+    val description: String?,
+    val stars: Int,
+    val forks: Int,
+    val language: String?,
+    val topics: List<String>
 )
 
 sealed interface WebClipResult {
@@ -858,6 +875,98 @@ object WebClipperEngine {
             ?: emptyList()
     }
 
+    private const val TRASH_RETENTION_MS = 90L * 24L * 60L * 60L * 1000L
+
+    private fun resolveTrashDir(context: Context): File =
+        File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/.trash").apply { mkdirs() }
+
+    /**
+     * Soft-deletes a bookmark into `<VaultRoot>/clips/.trash/` for 90-day recovery.
+     * Returns the moved File inside `.trash/` so an Undo snackbar can restore it immediately.
+     */
+    fun moveToTrash(context: Context, record: WebClipRecord): File? {
+        if (!record.file.exists()) return null
+        return runCatching {
+            val trashDir = resolveTrashDir(context)
+            var dest = File(trashDir, record.file.name)
+            var counter = 1
+            while (dest.exists()) {
+                dest = File(trashDir, "${record.file.nameWithoutExtension}_$counter.${record.file.extension}")
+                counter++
+            }
+            val moved = record.file.renameTo(dest) || run {
+                record.file.copyTo(dest, overwrite = true)
+                record.file.delete()
+            }
+            if (!moved) return null
+            dest.setLastModified(System.currentTimeMillis())
+            KnowledgeLinkStore.getInstance(context).deleteSource(KnowledgeUri.forNote(record.file.absolutePath))
+            KnowledgeLinkEvents.notifyChanged()
+            notifyClipsChanged()
+            dest
+        }.getOrNull()
+    }
+
+    /**
+     * Restores a soft-deleted bookmark from `.trash/` back to `<VaultRoot>/clips/`.
+     */
+    fun restoreFromTrash(context: Context, trashedFile: File): WebClipRecord? {
+        if (!trashedFile.exists()) return null
+        return runCatching {
+            val clipsDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips").apply { mkdirs() }
+            var dest = File(clipsDir, trashedFile.name)
+            var counter = 1
+            while (dest.exists()) {
+                dest = File(clipsDir, "${trashedFile.nameWithoutExtension}_restored_$counter.${trashedFile.extension}")
+                counter++
+            }
+            val moved = trashedFile.renameTo(dest) || run {
+                trashedFile.copyTo(dest, overwrite = true)
+                trashedFile.delete()
+            }
+            if (!moved) return null
+            UnifiedKnowledgeIndexer.indexSingleFileAsync(context.applicationContext, dest, isVaultRoot = true)
+            notifyClipsChanged()
+            parseClipFile(dest)
+        }.getOrNull()
+    }
+
+    /**
+     * Lists trashed bookmarks and auto-purges entries older than 90 days.
+     */
+    fun listTrashedClips(context: Context): List<WebClipRecord> {
+        val trashDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/.trash")
+        if (!trashDir.exists() || !trashDir.isDirectory) return emptyList()
+        val cutoff = System.currentTimeMillis() - TRASH_RETENTION_MS
+        val result = ArrayList<WebClipRecord>()
+        trashDir.listFiles()
+            ?.filter { it.isFile && it.extension.equals("md", ignoreCase = true) }
+            ?.forEach { file ->
+                val parsed = parseClipFile(file)
+                if (file.lastModified() in 1L until cutoff) {
+                    parsed?.archivePath?.let { path -> runCatching { File(path).delete() } }
+                    runCatching { file.delete() }
+                } else if (parsed != null) {
+                    result.add(parsed)
+                }
+            }
+        return result.sortedByDescending { it.file.lastModified() }
+    }
+
+    fun emptyTrash(context: Context): Int {
+        val trashDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/.trash")
+        if (!trashDir.exists() || !trashDir.isDirectory) return 0
+        var removed = 0
+        trashDir.listFiles()?.forEach { file ->
+            if (file.isFile) {
+                parseClipFile(file)?.archivePath?.let { path -> runCatching { File(path).delete() } }
+                if (file.delete()) removed++
+            }
+        }
+        if (removed > 0) notifyClipsChanged()
+        return removed
+    }
+
     fun deleteClip(context: Context, record: WebClipRecord) {
         runCatching {
             record.archivePath?.let { path ->
@@ -869,6 +978,125 @@ object WebClipperEngine {
             KnowledgeLinkEvents.notifyChanged()
             notifyClipsChanged()
         }
+    }
+
+    /**
+     * Queries Internet Archive's Wayback Machine availability API for a saved snapshot.
+     */
+    suspend fun lookupWaybackSnapshot(url: String): WaybackLookupResult = withContext(Dispatchers.IO) {
+        val saveUrl = "https://web.archive.org/save/$url"
+        runCatching {
+            val encoded = URLEncoder.encode(url, "UTF-8")
+            val req = Request.Builder()
+                .url("https://archive.org/wayback/available?url=$encoded")
+                .header("User-Agent", "EmreGallery-WebClipper/1.0")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext WaybackLookupResult(false, null, null, saveUrl)
+                }
+                val body = resp.body?.string().orEmpty()
+                val closest = JSONObject(body)
+                    .optJSONObject("archived_snapshots")
+                    ?.optJSONObject("closest")
+                val available = closest?.optBoolean("available", false) == true
+                val snapUrl = closest?.optString("url")?.trim()?.takeIf { it.isNotBlank() }
+                val ts = closest?.optString("timestamp")?.trim()?.takeIf { it.isNotBlank() }
+                WaybackLookupResult(
+                    available = available && snapUrl != null,
+                    snapshotUrl = snapUrl,
+                    timestamp = ts,
+                    saveUrl = saveUrl
+                )
+            }
+        }.getOrElse {
+            WaybackLookupResult(false, null, null, saveUrl)
+        }
+    }
+
+    private val NON_REPO_GITHUB_OWNERS = setOf(
+        "settings", "explore", "notifications", "marketplace", "topics",
+        "search", "login", "signup", "orgs", "features", "pricing",
+        "sponsors", "trending", "collections", "events", "issues", "pulls"
+    )
+
+    fun extractGitHubRepoSlug(url: String?): Pair<String, String>? {
+        if (url.isNullOrBlank()) return null
+        return runCatching {
+            val uri = URI(url.trim())
+            val host = uri.host?.lowercase(Locale.ROOT)?.removePrefix("www.") ?: return null
+            if (host != "github.com") return null
+            val parts = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
+            if (parts.size < 2) return null
+            val owner = parts[0]
+            val repoName = parts[1].removeSuffix(".git")
+            if (owner.lowercase(Locale.ROOT) in NON_REPO_GITHUB_OWNERS) return null
+            if (owner.isBlank() || repoName.isBlank()) return null
+            owner to repoName
+        }.getOrNull()
+    }
+
+    /**
+     * Fetches live GitHub repository metadata (stars, forks, language, topics, description)
+     * and enriches the saved Markdown clip's summary, category, and tags.
+     */
+    suspend fun enrichGitHubRepoClip(context: Context, record: WebClipRecord): GitHubRepoMetadata? = withContext(Dispatchers.IO) {
+        val (owner, repoName) = extractGitHubRepoSlug(record.url) ?: return@withContext null
+        runCatching {
+            val req = Request.Builder()
+                .url("https://api.github.com/repos/$owner/$repoName")
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "EmreGallery-WebClipper/1.0")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val fullName = json.optString("full_name", "$owner/$repoName")
+                val desc = json.optString("description").trim().takeIf { it.isNotBlank() && it != "null" }
+                val stars = json.optInt("stargazers_count", 0)
+                val forks = json.optInt("forks_count", 0)
+                val lang = json.optString("language").trim().takeIf { it.isNotBlank() && it != "null" }
+                val topicsArr = json.optJSONArray("topics")
+                val topics = ArrayList<String>()
+                if (topicsArr != null) {
+                    for (i in 0 until minOf(topicsArr.length(), 4)) {
+                        topicsArr.optString(i)?.trim()?.takeIf { it.isNotBlank() }?.let(topics::add)
+                    }
+                }
+                val starsLabel = when {
+                    stars >= 1_000_000 -> String.format(Locale.US, "%.1fM", stars / 1_000_000.0)
+                    stars >= 1_000 -> String.format(Locale.US, "%.1fk", stars / 1_000.0)
+                    else -> stars.toString()
+                }
+                val statsPrefix = buildString {
+                    append("★ $starsLabel")
+                    if (forks > 0) append(" • ⑂ $forks")
+                    if (!lang.isNullOrBlank()) append(" • $lang")
+                }
+                val enrichedSummary = if (!desc.isNullOrBlank()) "$statsPrefix — $desc" else statsPrefix
+                val extraTags = buildList {
+                    add("github")
+                    lang?.lowercase(Locale.ROOT)?.let { add(it) }
+                    topics.forEach { add(it.lowercase(Locale.ROOT)) }
+                }.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }
+
+                updateClipMetadata(context, record.file) { meta ->
+                    meta.copy(
+                        summary = enrichedSummary.take(260),
+                        category = "Dev & Tech",
+                        tags = (meta.tags + extraTags).distinct()
+                    )
+                }
+                GitHubRepoMetadata(
+                    fullName = fullName,
+                    description = desc,
+                    stars = stars,
+                    forks = forks,
+                    language = lang,
+                    topics = topics
+                )
+            }
+        }.getOrNull()
     }
 
     fun parseClipFile(file: File): WebClipRecord? {

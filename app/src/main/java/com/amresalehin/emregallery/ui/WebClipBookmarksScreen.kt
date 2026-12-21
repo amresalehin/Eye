@@ -41,6 +41,12 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Language
+import com.amresalehin.emregallery.pkm.WaybackLookupResult
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -127,30 +133,65 @@ fun WebClipBookmarksScreen(
     val scope = rememberCoroutineScope()
 
     var clips by remember { mutableStateOf<List<WebClipRecord>>(emptyList()) }
+    var trashedClips by remember { mutableStateOf<List<WebClipRecord>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
     var sortOrder by remember { mutableStateOf("Newest") }
     var activeFilter by remember { mutableStateOf("All") }
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var activeReaderClip by remember { mutableStateOf<WebClipRecord?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var showSortSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showAddUrlDialog by remember { mutableStateOf(false) }
     var showAddRuleDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showEmptyTrashConfirm by remember { mutableStateOf(false) }
 
     val isSelectionMode = selectedPaths.isNotEmpty()
+    val isInTrashView = activeFilter == "Trash"
     val settings by WebClipperEngine.settingsFlow.collectAsState()
     val clipsVersion by WebClipperEngine.clipsVersion.collectAsState()
 
     fun refreshClips() {
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) { WebClipperEngine.listClips(context) }
+            val (loaded, trashed) = withContext(Dispatchers.IO) {
+                WebClipperEngine.listClips(context) to WebClipperEngine.listTrashedClips(context)
+            }
             clips = loaded
+            trashedClips = trashed
             onClipsChanged(loaded.size)
+            if (activeFilter == "Trash" && trashed.isEmpty()) {
+                activeFilter = "All"
+            }
             activeReaderClip?.let { current ->
-                activeReaderClip = loaded.firstOrNull { it.file.absolutePath == current.file.absolutePath }
+                activeReaderClip = (loaded + trashed).firstOrNull { it.file.absolutePath == current.file.absolutePath }
+            }
+        }
+    }
+
+    fun trashWithUndo(targets: List<WebClipRecord>) {
+        if (targets.isEmpty()) return
+        scope.launch {
+            val movedFiles = withContext(Dispatchers.IO) {
+                targets.mapNotNull { WebClipperEngine.moveToTrash(context, it) }
+            }
+            refreshClips()
+            if (movedFiles.isEmpty()) return@launch
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val label = if (movedFiles.size == 1) "Moved bookmark to Trash" else "Moved ${movedFiles.size} bookmarks to Trash"
+            val result = snackbarHostState.showSnackbar(
+                message = label,
+                actionLabel = "Undo",
+                withDismissAction = true,
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                withContext(Dispatchers.IO) {
+                    movedFiles.forEach { WebClipperEngine.restoreFromTrash(context, it) }
+                }
+                refreshClips()
             }
         }
     }
@@ -219,15 +260,17 @@ fun WebClipBookmarksScreen(
                 if (cat != "Videos") add(cat to count)
             }
             if (archivedCount > 0) add("Archived" to archivedCount)
+            if (trashedClips.isNotEmpty()) add("Trash" to trashedClips.size)
         }
     }
 
-    val filteredClips = remember(clips, searchQuery, sortOrder, activeFilter) {
+    val filteredClips = remember(clips, trashedClips, searchQuery, sortOrder, activeFilter) {
         val scoped = when (activeFilter) {
             "All" -> clips.filterNot { it.isArchived }
             "Pinned" -> clips.filter { it.isPinned && !it.isArchived }
             "Videos" -> clips.filter { it.isVideo && !it.isArchived }
             "Archived" -> clips.filter { it.isArchived }
+            "Trash" -> trashedClips
             else -> clips.filter { it.category.equals(activeFilter, ignoreCase = true) && !it.isArchived }
         }
         val q = searchQuery.trim().lowercase()
@@ -247,13 +290,14 @@ fun WebClipBookmarksScreen(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .testTag("inbox_bookmarks_screen")
     ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         // Unified search bar capsule cloned from Saved screen + Quick-Add & Settings actions
         Box(
             modifier = Modifier
@@ -286,23 +330,54 @@ fun WebClipBookmarksScreen(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(
-                            onClick = {
-                                val targets = clips.filter { it.file.absolutePath in selectedPaths }
-                                selectedPaths = emptySet()
-                                scope.launch(Dispatchers.IO) {
-                                    targets.forEach { WebClipperEngine.toggleArchive(context, it.file) }
+                        if (isInTrashView) {
+                            IconButton(
+                                onClick = {
+                                    val targets = trashedClips.filter { it.file.absolutePath in selectedPaths }
+                                    selectedPaths = emptySet()
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            targets.forEach { WebClipperEngine.restoreFromTrash(context, it.file) }
+                                        }
+                                        Toast.makeText(context, "Restored ${targets.size} bookmark(s)", Toast.LENGTH_SHORT).show()
+                                        refreshClips()
+                                    }
                                 }
+                            ) {
+                                Icon(Icons.Outlined.Refresh, contentDescription = "Restore selected bookmarks")
                             }
-                        ) {
-                            Icon(Icons.Outlined.Archive, contentDescription = "Toggle archive")
-                        }
-                        IconButton(onClick = { showDeleteConfirm = true }) {
-                            Icon(
-                                imageVector = Icons.Outlined.Delete,
-                                contentDescription = "Delete selected bookmarks",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                            IconButton(onClick = { showDeleteConfirm = true }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = "Delete selected permanently",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = {
+                                    val targets = clips.filter { it.file.absolutePath in selectedPaths }
+                                    selectedPaths = emptySet()
+                                    scope.launch(Dispatchers.IO) {
+                                        targets.forEach { WebClipperEngine.toggleArchive(context, it.file) }
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Outlined.Archive, contentDescription = "Toggle archive")
+                            }
+                            IconButton(
+                                onClick = {
+                                    val targets = clips.filter { it.file.absolutePath in selectedPaths }
+                                    selectedPaths = emptySet()
+                                    trashWithUndo(targets)
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = "Move selected bookmarks to Trash",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
@@ -479,6 +554,34 @@ fun WebClipBookmarksScreen(
             }
         }
 
+        if (isInTrashView && trashedClips.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Trashed clips auto-delete after 90 days.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { showEmptyTrashConfirm = true }) {
+                        Text("Empty Trash", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+
         if (filteredClips.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -547,14 +650,43 @@ fun WebClipBookmarksScreen(
             }
         }
     }
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    )
+    }
 
-    // In-App Distraction-Free Reader View + Highlights + Ask Emre
+    // In-App Distraction-Free Reader View + Highlights + Ask Emre + Wayback + GitHub
     activeReaderClip?.let { clip ->
+        val clipIsTrashed = trashedClips.any { it.file.absolutePath == clip.file.absolutePath }
         WebClipReaderSheet(
             clip = clip,
+            isTrashed = clipIsTrashed,
             onDismiss = { activeReaderClip = null },
             onOpenBrowser = onOpenBrowser,
-            onUpdated = { refreshClips() }
+            onUpdated = { refreshClips() },
+            onMoveToTrash = { target ->
+                activeReaderClip = null
+                trashWithUndo(listOf(target))
+            },
+            onRestoreFromTrash = { target ->
+                activeReaderClip = null
+                scope.launch {
+                    withContext(Dispatchers.IO) { WebClipperEngine.restoreFromTrash(context, target.file) }
+                    Toast.makeText(context, "Bookmark restored", Toast.LENGTH_SHORT).show()
+                    refreshClips()
+                }
+            },
+            onDeleteForever = { target ->
+                activeReaderClip = null
+                scope.launch {
+                    withContext(Dispatchers.IO) { WebClipperEngine.deleteClip(context, target) }
+                    Toast.makeText(context, "Deleted permanently", Toast.LENGTH_SHORT).show()
+                    refreshClips()
+                }
+            }
         )
     }
 
@@ -977,12 +1109,12 @@ fun WebClipBookmarksScreen(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete bookmarks?") },
-            text = { Text("Delete ${selectedPaths.size} selected web clip(s) from your Vault?") },
+            title = { Text("Delete permanently?") },
+            text = { Text("Permanently remove ${selectedPaths.size} trashed bookmark(s) from your Vault? This cannot be undone.") },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val toDelete = clips.filter { it.file.absolutePath in selectedPaths }
+                        val toDelete = trashedClips.filter { it.file.absolutePath in selectedPaths }
                         showDeleteConfirm = false
                         selectedPaths = emptySet()
                         scope.launch {
@@ -993,11 +1125,36 @@ fun WebClipBookmarksScreen(
                         }
                     }
                 ) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                    Text("Delete Forever", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showEmptyTrashConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEmptyTrashConfirm = false },
+            title = { Text("Empty Trash?") },
+            text = { Text("Permanently delete all ${trashedClips.size} trashed bookmark(s)? This cannot be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showEmptyTrashConfirm = false
+                        scope.launch {
+                            val removed = withContext(Dispatchers.IO) { WebClipperEngine.emptyTrash(context) }
+                            Toast.makeText(context, "Permanently removed $removed bookmark(s)", Toast.LENGTH_SHORT).show()
+                            refreshClips()
+                        }
+                    }
+                ) {
+                    Text("Empty Trash", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmptyTrashConfirm = false }) { Text("Cancel") }
             }
         )
     }
@@ -1007,14 +1164,22 @@ fun WebClipBookmarksScreen(
 @Composable
 private fun WebClipReaderSheet(
     clip: WebClipRecord,
+    isTrashed: Boolean = false,
     onDismiss: () -> Unit,
     onOpenBrowser: ((String) -> Unit)?,
-    onUpdated: () -> Unit
+    onUpdated: () -> Unit,
+    onMoveToTrash: (WebClipRecord) -> Unit = {},
+    onRestoreFromTrash: (WebClipRecord) -> Unit = {},
+    onDeleteForever: (WebClipRecord) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var bodyMarkdown by remember(clip.file.absolutePath) { mutableStateOf("") }
     var isRefreshing by remember { mutableStateOf(false) }
+    var isCheckingWayback by remember { mutableStateOf(false) }
+    var waybackResult by remember { mutableStateOf<WaybackLookupResult?>(null) }
+    var isEnrichingGitHub by remember { mutableStateOf(false) }
+    val isGitHubRepo = remember(clip.url) { WebClipperEngine.extractGitHubRepoSlug(clip.url) != null }
     var showHighlightDialog by remember { mutableStateOf(false) }
     var showEditTagsDialog by remember { mutableStateOf(false) }
 
@@ -1181,14 +1346,72 @@ private fun WebClipReaderSheet(
                         }
                     )
                 }
-                ReaderActionPill(
-                    label = if (clip.isArchived) "Unarchive" else "Archive",
-                    icon = Icons.Outlined.Archive,
-                    onClick = {
-                        scope.launch(Dispatchers.IO) { WebClipperEngine.toggleArchive(context, clip.file) }
-                        onUpdated()
-                    }
-                )
+                if (!clip.url.isNullOrBlank()) {
+                    ReaderActionPill(
+                        label = if (isCheckingWayback) "Checking…" else "Wayback",
+                        icon = Icons.Filled.Language,
+                        onClick = {
+                            if (!isCheckingWayback) {
+                                isCheckingWayback = true
+                                scope.launch {
+                                    waybackResult = WebClipperEngine.lookupWaybackSnapshot(clip.url)
+                                    isCheckingWayback = false
+                                }
+                            }
+                        }
+                    )
+                }
+                if (isGitHubRepo && !isTrashed) {
+                    ReaderActionPill(
+                        label = if (isEnrichingGitHub) "Fetching…" else "GitHub Info",
+                        icon = Icons.Filled.Code,
+                        onClick = {
+                            if (!isEnrichingGitHub) {
+                                isEnrichingGitHub = true
+                                scope.launch {
+                                    val meta = WebClipperEngine.enrichGitHubRepoClip(context, clip)
+                                    isEnrichingGitHub = false
+                                    if (meta != null) {
+                                        Toast.makeText(
+                                            context,
+                                            "Updated: ★ ${meta.stars}${meta.language?.let { " • $it" }.orEmpty()}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        onUpdated()
+                                    } else {
+                                        Toast.makeText(context, "Could not fetch GitHub repo info", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+                if (isTrashed) {
+                    ReaderActionPill(
+                        label = "Restore",
+                        icon = Icons.Outlined.Refresh,
+                        onClick = { onRestoreFromTrash(clip) }
+                    )
+                    ReaderActionPill(
+                        label = "Delete Forever",
+                        icon = Icons.Outlined.Delete,
+                        onClick = { onDeleteForever(clip) }
+                    )
+                } else {
+                    ReaderActionPill(
+                        label = if (clip.isArchived) "Unarchive" else "Archive",
+                        icon = Icons.Outlined.Archive,
+                        onClick = {
+                            scope.launch(Dispatchers.IO) { WebClipperEngine.toggleArchive(context, clip.file) }
+                            onUpdated()
+                        }
+                    )
+                    ReaderActionPill(
+                        label = "Trash",
+                        icon = Icons.Outlined.Delete,
+                        onClick = { onMoveToTrash(clip) }
+                    )
+                }
             }
 
             if (!clip.summary.isNullOrBlank()) {
@@ -1265,6 +1488,61 @@ private fun WebClipReaderSheet(
                 }
             }
         }
+    }
+
+    waybackResult?.let { wbRes ->
+        val formattedDate = wbRes.timestamp?.takeIf { it.length >= 8 }?.let { ts ->
+            "${ts.substring(0, 4)}-${ts.substring(4, 6)}-${ts.substring(6, 8)}"
+        }
+        AlertDialog(
+            onDismissRequest = { waybackResult = null },
+            title = { Text("Wayback Machine") },
+            text = {
+                Text(
+                    if (wbRes.available) {
+                        "Archived snapshot found${formattedDate?.let { " ($it)" }.orEmpty()}. Open it or save a fresh snapshot."
+                    } else {
+                        "No archived snapshot found yet. You can save a fresh snapshot to archive.org now."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val target = if (wbRes.available && !wbRes.snapshotUrl.isNullOrBlank()) wbRes.snapshotUrl else wbRes.saveUrl
+                        waybackResult = null
+                        if (onOpenBrowser != null) {
+                            onOpenBrowser(target)
+                            onDismiss()
+                        } else {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target))) }
+                        }
+                    }
+                ) {
+                    Text(if (wbRes.available) "Open Snapshot" else "Save Snapshot")
+                }
+            },
+            dismissButton = {
+                if (wbRes.available) {
+                    TextButton(
+                        onClick = {
+                            val saveTarget = wbRes.saveUrl
+                            waybackResult = null
+                            if (onOpenBrowser != null) {
+                                onOpenBrowser(saveTarget)
+                                onDismiss()
+                            } else {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(saveTarget))) }
+                            }
+                        }
+                    ) {
+                        Text("Save Fresh")
+                    }
+                } else {
+                    TextButton(onClick = { waybackResult = null }) { Text("Close") }
+                }
+            }
+        )
     }
 
     if (showHighlightDialog) {

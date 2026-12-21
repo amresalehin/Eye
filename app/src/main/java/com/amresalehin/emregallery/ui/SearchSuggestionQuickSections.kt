@@ -510,113 +510,6 @@ internal fun SearchColorsSection(
 }
 
 @Composable
-internal fun SearchVaultNotesSection(
-    recentNotes: List<UnifiedKnowledgeHit>,
-    onOpenNoteHit: (UnifiedKnowledgeHit) -> Unit,
-    onCreateDailyNote: () -> Unit,
-    onOpenAskEmre: () -> Unit,
-    isDark: Boolean = false
-) {
-    val textColor = searchPrimaryTextColor(isDark)
-    val secondaryText = searchSecondaryTextColor(isDark)
-    val cardSurface = searchCardSurfaceColor(isDark)
-    val dividerCol = searchDividerColor(isDark)
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Vault & Notes",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                ),
-                color = textColor
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "Daily note",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                    color = secondaryText,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable(onClick = onCreateDailyNote)
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                )
-                Text(
-                    text = "Ask Emre",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                    color = secondaryText,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable(onClick = onOpenAskEmre)
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                )
-            }
-        }
-
-        if (recentNotes.isNotEmpty()) {
-            LazyRow(
-                flingBehavior = rememberGalleryFlingBehavior(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(recentNotes, key = { it.uri }) { hit ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cardSurface,
-                        border = BorderStroke(1.dp, dividerCol),
-                        modifier = Modifier
-                            .width(172.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onOpenNoteHit(hit) }
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Description,
-                                    contentDescription = null,
-                                    tint = secondaryText,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = hit.title,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = textColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (hit.snippet.isNotBlank()) {
-                                Text(
-                                    text = hit.snippet,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                    color = secondaryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun SearchLibraryHealthSection(
     stats: DiscoverLibraryStats,
     onOpenUnanalyzed: () -> Unit,
@@ -763,7 +656,6 @@ enum class SearchSuggestionSectionId(val label: String) {
     FOLDERS("Folders"),
     TAGS("Tags"),
     MEDIA_TYPES("Media Types"),
-    VAULT_NOTES("Vault & Notes"),
     LIBRARY_HEALTH("Library Health");
 
     companion object {
@@ -799,7 +691,6 @@ object SearchSuggestionLayoutPrefs {
             SearchSuggestionSectionId.MEMORIES_SERENDIPITY,
             SearchSuggestionSectionId.MEDIA_TYPES,
             SearchSuggestionSectionId.CATEGORIES,
-            SearchSuggestionSectionId.VAULT_NOTES,
             SearchSuggestionSectionId.COLORS,
             SearchSuggestionSectionId.PEOPLE,
             SearchSuggestionSectionId.PLACES,

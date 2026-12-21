@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.pkm
 import android.content.Context
 import com.amresalehin.emregallery.data.MediaClassifier
 import com.amresalehin.emregallery.data.OkHttpDownloader
+import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -1890,7 +1891,7 @@ object WebClipperEngine {
         title: String,
         bodyMarkdown: String
     ): AiClipEnrichment? {
-        val summaryInfo = VaultGroundedQaEngine.resolveActiveEngineSummary(context, AskLlmEngineMode.AUTO)
+        val summaryInfo = VaultGroundedQaEngine.resolveActiveEngineSummary(context, AskLlmEngineMode.AUTO, featureSlot = AiFeatureSlot.BOOKMARKS)
         if (!summaryInfo.hasAnyLlm) return null
 
         val excerpt = prepareAiExcerpt(bodyMarkdown, maxChars = 3500)
@@ -1909,6 +1910,7 @@ object WebClipperEngine {
                 useVaultContext = false,
                 engineMode = AskLlmEngineMode.AUTO,
                 enableAgentTools = false,
+                featureSlot = AiFeatureSlot.BOOKMARKS,
                 onRequestReview = { draft ->
                     draft.copy(
                         systemPrompt = BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
 import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.AiProviderProfile
+import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.data.preferences.DownloaderPreferencesManager
 import com.amresalehin.emregallery.data.preferences.DownloaderSubfolderMode
@@ -264,6 +265,9 @@ class PreferencesRepository(context: Context) {
     // --- Unified Custom API AI ---
     val aiConfig: Flow<AiConfig> get() = aiPrefs.aiConfig
     val aiProviders: Flow<List<AiProviderProfile>> get() = aiPrefs.providers
+    val aiFeatureAssignments: Flow<Map<AiFeatureSlot, String>> get() = aiPrefs.featureAssignments
+    fun aiConfigFor(slot: AiFeatureSlot): Flow<AiConfig> = aiPrefs.configFor(slot)
+    suspend fun setAiFeatureProvider(slot: AiFeatureSlot, providerId: String?) = aiPrefs.setFeatureProvider(slot, providerId)
     val activeAiProviderId: Flow<String> get() = aiPrefs.activeProviderId
     suspend fun addAiProvider(name: String): String = aiPrefs.addProvider(name)
     suspend fun selectAiProvider(id: String) = aiPrefs.selectProvider(id)
@@ -288,6 +292,9 @@ class PreferencesRepository(context: Context) {
     suspend fun setAiAnalysisPromptTemplate(template: String) = aiPrefs.setAnalysisPromptTemplate(template)
     suspend fun setAnalysisOutputRequirements(requirements: String) =
         aiPrefs.setAnalysisOutputRequirements(requirements)
+    suspend fun setAiAnalysisOutputRequirements(requirements: String) =
+        aiPrefs.setAnalysisOutputRequirements(requirements)
+    suspend fun setAiStrictLocalOnly(strict: Boolean) = aiPrefs.setStrictLocalOnly(strict)
     suspend fun setAiBatchDelayMs(delayMs: Long) = aiPrefs.setBatchDelayMs(delayMs)
 
     // --- Media Downloader Customizability ---

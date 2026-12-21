@@ -8,6 +8,7 @@ import android.util.Base64
 import com.amresalehin.emregallery.ai.AiChatMessage
 import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.preferences.AiConfig
+import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher
 import com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager
@@ -386,11 +387,12 @@ object VaultGroundedQaEngine {
      */
     suspend fun resolveActiveEngineSummary(
         context: Context,
-        mode: AskLlmEngineMode = AskLlmEngineMode.AUTO
+        mode: AskLlmEngineMode = AskLlmEngineMode.AUTO,
+        featureSlot: AiFeatureSlot = AiFeatureSlot.ASK_EMRE
     ): AskLlmEngineSummary {
         val appCtx = context.applicationContext
         val remoteConfig = try {
-            AiPreferencesManager(appCtx).currentConfig()
+            AiPreferencesManager(appCtx).currentConfigFor(featureSlot)
         } catch (_: Exception) {
             null
         }
@@ -438,6 +440,7 @@ object VaultGroundedQaEngine {
         attachedImages: List<Pair<String, String>> = emptyList(),
         attachedFilesContext: String = "",
         enableAgentTools: Boolean = true,
+        featureSlot: AiFeatureSlot = AiFeatureSlot.ASK_EMRE,
         onRequestReview: suspend (VaultAiRequestDraft) -> VaultAiRequestDraft? = { it },
         onStatus: suspend (String) -> Unit = {},
         onDelta: suspend (String) -> Unit = {}
@@ -454,7 +457,7 @@ object VaultGroundedQaEngine {
         }
 
         val tuning = KnowledgeIndexingSettings.load(appCtx)
-        val remoteConfig = runCatching { AiPreferencesManager(appCtx).currentConfig() }.getOrNull()
+        val remoteConfig = runCatching { AiPreferencesManager(appCtx).currentConfigFor(featureSlot) }.getOrNull()
         val cloudAvailable = remoteConfig != null &&
             remoteConfig.enabled &&
             remoteConfig.isConfigured &&

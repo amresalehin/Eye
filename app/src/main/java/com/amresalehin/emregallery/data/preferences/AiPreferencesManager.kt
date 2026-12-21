@@ -36,6 +36,18 @@ internal fun isLocalEndpoint(rawBaseUrl: String): Boolean =
             host.endsWith(".local")
     }.getOrDefault(false)
 
+enum class AiFeatureSlot(val key: String, val label: String) {
+    MEDIA_ANALYSIS("media_analysis", "Media Analysis"),
+    ASK_EMRE("ask_emre", "Ask Emre"),
+    BOOKMARKS("bookmarks", "Bookmarks"),
+    OCR_DEEP_READ("ocr_deep_read", "OCR & Deep Read");
+
+    companion object {
+        fun fromKey(raw: String?): AiFeatureSlot? =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) }
+    }
+}
+
 data class AiProviderProfile(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -208,6 +220,7 @@ class AiPreferencesManager(private val context: Context) {
     private val aiAnalysisOutputRequirementsKey = stringPreferencesKey("ai_analysis_output_requirements")
     private val aiBatchDelayMsKey = longPreferencesKey("ai_batch_delay_ms")
     private val aiStrictLocalOnlyKey = booleanPreferencesKey("ai_strict_local_only")
+    private val aiFeatureAssignmentsKey = stringPreferencesKey("ai_feature_provider_assignments_json")
 
     /**
      * Profiles for a preferences snapshot. The legacy single-provider keys are only a migration
@@ -351,7 +364,78 @@ class AiPreferencesManager(private val context: Context) {
         )
     }.distinctUntilChanged()
 
+    private fun decodeFeatureAssignments(raw: String?): Map<AiFeatureSlot, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                AiFeatureSlot.entries.forEach { slot ->
+                    val assigned = obj.optString(slot.key).trim()
+                    if (assigned.isNotEmpty()) put(slot, assigned)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeFeatureAssignments(assignments: Map<AiFeatureSlot, String>): String =
+        JSONObject().apply {
+            assignments.forEach { (slot, providerId) ->
+                if (providerId.isNotBlank()) put(slot.key, providerId.trim())
+            }
+        }.toString()
+
+    val featureAssignments: Flow<Map<AiFeatureSlot, String>> = context.galleryDataStore.data.map { prefs ->
+        val profiles = profilesOf(prefs)
+        val validIds = profiles.map { it.id }.toSet()
+        decodeFeatureAssignments(prefs[aiFeatureAssignmentsKey]).filterValues { it in validIds }
+    }.distinctUntilChanged()
+
+    fun configFor(slot: AiFeatureSlot): Flow<AiConfig> = context.galleryDataStore.data.map { prefs ->
+        val profiles = profilesOf(prefs)
+        val assignedId = decodeFeatureAssignments(prefs[aiFeatureAssignmentsKey])[slot]
+        val defaultId = prefs[aiActiveProfileIdKey]
+        val selected = profiles.firstOrNull { it.id == assignedId }
+            ?: profiles.firstOrNull { it.id == defaultId }
+            ?: profiles.firstOrNull()
+        AiConfig(
+            enabled = prefs[aiEnabledKey] ?: true,
+            baseUrl = selected?.baseUrl?.trim()?.trimEnd('/') ?: "",
+            apiKey = selected?.apiKey?.trim() ?: "",
+            modelId = selected?.modelId?.trim() ?: "",
+            autoApplyTags = prefs[aiAutoApplyTagsKey] ?: true,
+            autoOrganizeCollections = prefs[aiAutoOrganizeCollectionsKey] ?: true,
+            customPromptInstructions = prefs[aiCustomPromptKey] ?: "",
+            analysisPromptTemplate = resolveAnalysisPromptTemplate(
+                storedTemplate = prefs[aiAnalysisPromptTemplateKey],
+                legacyInstructions = prefs[aiCustomPromptKey]
+            ),
+            analysisOutputRequirements = prefs[aiAnalysisOutputRequirementsKey]
+                ?: AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
+            batchDelayMs = (prefs[aiBatchDelayMsKey] ?: 500L).coerceAtLeast(0L),
+            providerId = selected?.id ?: "legacy",
+            providerName = selected?.name ?: "No provider selected",
+            strictLocalOnly = prefs[aiStrictLocalOnlyKey] ?: false
+        )
+    }.distinctUntilChanged()
+
     suspend fun currentConfig(): AiConfig = aiConfig.first()
+
+    suspend fun currentConfigFor(slot: AiFeatureSlot): AiConfig = configFor(slot).first()
+
+    suspend fun setFeatureProvider(slot: AiFeatureSlot, providerId: String?) {
+        context.galleryDataStore.edit { prefs ->
+            val current = decodeFeatureAssignments(prefs[aiFeatureAssignmentsKey]).toMutableMap()
+            val cleanId = providerId?.trim().orEmpty()
+            if (cleanId.isEmpty()) {
+                current.remove(slot)
+            } else {
+                val profiles = profilesOf(prefs)
+                require(profiles.any { it.id == cleanId }) { "Provider not found." }
+                current[slot] = cleanId
+            }
+            prefs[aiFeatureAssignmentsKey] = encodeFeatureAssignments(current)
+        }
+    }
 
     suspend fun addProvider(name: String): String {
         val cleanName = name.trim()
@@ -394,6 +478,9 @@ class AiPreferencesManager(private val context: Context) {
             if (prefs[aiActiveProfileIdKey] == id) {
                 prefs[aiActiveProfileIdKey] = profiles.firstOrNull()?.id.orEmpty()
             }
+            val cleanedAssignments = decodeFeatureAssignments(prefs[aiFeatureAssignmentsKey])
+                .filterValues { it != id }
+            prefs[aiFeatureAssignmentsKey] = encodeFeatureAssignments(cleanedAssignments)
             if (profiles.isEmpty()) {
                 prefs.remove(aiBaseUrlKey)
                 prefs.remove(aiApiKeyKey)

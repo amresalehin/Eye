@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.galleryDataStore
+import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -74,5 +75,35 @@ class AiProviderPersistenceTest {
         )
         assertEquals("Beach", obj.getString("title"))
         assertEquals(2, obj.getJSONArray("tags").length())
+    }
+
+    @Test
+    fun featureSlotsResolveIndependentlyAndCleanUpOnDelete() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            context.galleryDataStore.edit { it.clear() }
+            val manager = AiPreferencesManager(context)
+
+            val defaultId = manager.saveProviderConfig("new", "Default Cloud", "https://api.default.test/v1", "sk-default", "model-default")
+            val bookmarkId = manager.saveProviderConfig("new", "Fast Model", "https://api.fast.test/v1", "sk-fast", "model-fast")
+            manager.selectProvider(defaultId)
+
+            // Unassigned slots fall back to the active default provider.
+            assertEquals(defaultId, manager.currentConfigFor(AiFeatureSlot.ASK_EMRE).providerId)
+            assertEquals(defaultId, manager.currentConfigFor(AiFeatureSlot.BOOKMARKS).providerId)
+
+            // Assigning BOOKMARKS does not alter ASK_EMRE or the global default.
+            manager.setFeatureProvider(AiFeatureSlot.BOOKMARKS, bookmarkId)
+            assertEquals(bookmarkId, manager.currentConfigFor(AiFeatureSlot.BOOKMARKS).providerId)
+            assertEquals("model-fast", manager.currentConfigFor(AiFeatureSlot.BOOKMARKS).modelId)
+            assertEquals(defaultId, manager.currentConfigFor(AiFeatureSlot.ASK_EMRE).providerId)
+
+            // Deleting the assigned provider automatically clears the slot assignment and falls back.
+            manager.deleteProvider(bookmarkId)
+            assertFalse(manager.featureAssignments.first().containsKey(AiFeatureSlot.BOOKMARKS))
+            assertEquals(defaultId, manager.currentConfigFor(AiFeatureSlot.BOOKMARKS).providerId)
+
+            context.galleryDataStore.edit { it.clear() }
+        }
     }
 }

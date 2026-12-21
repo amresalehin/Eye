@@ -1,0 +1,947 @@
+package com.amresalehin.emregallery.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amresalehin.emregallery.data.PreferencesRepository
+import com.amresalehin.emregallery.data.preferences.AiConfig
+import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
+import com.amresalehin.emregallery.data.preferences.AiProviderProfile
+import com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher
+import com.amresalehin.emregallery.pkm.AskEmrePromptProfile
+import com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+import com.amresalehin.emregallery.pkm.KnowledgeIndexingSettings
+import com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
+import com.amresalehin.emregallery.pkm.WebClipperEngine
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+
+@Composable
+internal fun AiFeatureProviderSelector(
+    slot: AiFeatureSlot,
+    configuredProviders: List<AiProviderProfile>,
+    assignedProviderId: String?,
+    defaultProvider: AiProviderProfile?,
+    prefs: PreferencesRepository
+) {
+    val scope = rememberCoroutineScope()
+    var menuExpanded by remember { mutableStateOf(false) }
+    val assignedProvider = remember(configuredProviders, assignedProviderId) {
+        assignedProviderId?.let { id -> configuredProviders.firstOrNull { it.id == id } }
+    }
+
+    AiSectionLabel("Model")
+    AiGroupedCard(modifier = Modifier.testTag("ai_slot_${slot.key}_selector_card")) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = configuredProviders.isNotEmpty()) { menuExpanded = true }
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = assignedProvider?.name ?: "Default",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val modelSubtitle = assignedProvider?.modelId
+                        ?: defaultProvider?.let { "${it.name} · ${it.modelId}" }
+                    if (!modelSubtitle.isNullOrBlank()) {
+                        Text(
+                            text = modelSubtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Outlined.ArrowDropDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false }
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = defaultProvider?.let { "Default (${it.name})" } ?: "Default",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    trailingIcon = if (assignedProvider == null) {
+                        { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                    onClick = {
+                        menuExpanded = false
+                        scope.launch { prefs.setAiFeatureProvider(slot, null) }
+                    }
+                )
+                configuredProviders.forEach { provider ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "${provider.name} · ${provider.modelId}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        trailingIcon = if (assignedProvider?.id == provider.id) {
+                            { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
+                        onClick = {
+                            menuExpanded = false
+                            scope.launch { prefs.setAiFeatureProvider(slot, provider.id) }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AiMediaAnalysisScreen(
+    config: AiConfig,
+    configuredProviders: List<AiProviderProfile>,
+    assignedProviderId: String?,
+    defaultProvider: AiProviderProfile?,
+    prefs: PreferencesRepository,
+    onBack: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    var delayMs by remember(config.batchDelayMs) { mutableLongStateOf(config.batchDelayMs) }
+    var delayInput by remember(config.batchDelayMs) {
+        mutableStateOf(String.format("%.1f", config.batchDelayMs / 1000f))
+    }
+    var promptInput by remember(config.analysisPromptTemplate) { mutableStateOf(config.analysisPromptTemplate) }
+    var requirementsInput by remember(config.analysisOutputRequirements) { mutableStateOf(config.analysisOutputRequirements) }
+    var saveMessage by remember { mutableStateOf<String?>(null) }
+
+    AiScreenScaffold(title = "Media Analysis", onBack = onBack) {
+        AiFeatureProviderSelector(
+            slot = AiFeatureSlot.MEDIA_ANALYSIS,
+            configuredProviders = configuredProviders,
+            assignedProviderId = assignedProviderId,
+            defaultProvider = defaultProvider,
+            prefs = prefs
+        )
+
+        AiSectionLabel("Automation")
+        AiGroupedCard {
+            AiSwitchRow(
+                title = "Auto-apply tags",
+                checked = config.autoApplyTags,
+                onCheckedChange = { scope.launch { prefs.setAiAutoApplyTags(it) } }
+            )
+            AiCardDivider()
+            AiSwitchRow(
+                title = "Auto-organize collections",
+                checked = config.autoOrganizeCollections,
+                onCheckedChange = { scope.launch { prefs.setAiAutoOrganizeCollections(it) } }
+            )
+        }
+
+        AiSectionLabel("Request Delay")
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ai_request_delay_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "${String.format("%.1f", delayMs / 1000f)} s",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    OutlinedTextField(
+                        value = delayInput,
+                        onValueChange = { raw ->
+                            delayInput = raw
+                            raw.toFloatOrNull()?.let { sec ->
+                                val ms = (sec.coerceIn(0f, 30f) * 1000f).roundToLong()
+                                delayMs = ms
+                                scope.launch { prefs.setAiBatchDelayMs(ms) }
+                            }
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth(0.35f)
+                            .testTag("ai_request_delay_input")
+                    )
+                }
+                Slider(
+                    value = (delayMs / 1000f).coerceIn(0f, 10f),
+                    onValueChange = { sec ->
+                        val ms = (sec * 1000f).roundToLong()
+                        delayMs = ms
+                        delayInput = String.format("%.1f", sec)
+                    },
+                    onValueChangeFinished = {
+                        scope.launch { prefs.setAiBatchDelayMs(delayMs) }
+                    },
+                    valueRange = 0f..10f,
+                    modifier = Modifier.testTag("ai_request_delay_slider")
+                )
+            }
+        }
+
+        AiSectionLabel("Prompt")
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ai_custom_prompt_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = promptInput,
+                    onValueChange = { promptInput = it; saveMessage = null },
+                    label = { Text("Analysis prompt") },
+                    minLines = 5,
+                    maxLines = 12,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_custom_prompt_input")
+                )
+                OutlinedTextField(
+                    value = requirementsInput,
+                    onValueChange = { requirementsInput = it; saveMessage = null },
+                    label = { Text("Output requirements") },
+                    minLines = 4,
+                    maxLines = 10,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_prompt_mandatory_output_requirements_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            keyboardController?.hide()
+                            promptInput = AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE
+                            requirementsInput = AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS
+                            scope.launch {
+                                prefs.setAiAnalysisPromptTemplate(AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE)
+                                prefs.setAiAnalysisOutputRequirements(AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS)
+                            }
+                            saveMessage = "Reset"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_custom_prompt_reset_button")
+                    ) { Text("Reset") }
+                    Button(
+                        onClick = {
+                            keyboardController?.hide()
+                            scope.launch {
+                                prefs.setAiAnalysisPromptTemplate(promptInput)
+                                prefs.setAiAnalysisOutputRequirements(requirementsInput)
+                            }
+                            saveMessage = "Saved"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_custom_prompt_save_button")
+                    ) { Text("Save") }
+                }
+                saveMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("ai_custom_prompt_save_feedback")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AiAskEmreScreen(
+    configuredProviders: List<AiProviderProfile>,
+    assignedProviderId: String?,
+    defaultProvider: AiProviderProfile?,
+    prefs: PreferencesRepository,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val initial = remember { KnowledgeIndexingSettings.load(context) }
+
+    var selectedProfileKey by remember { mutableStateOf(AskEmrePromptProfile.GLOBAL_INSTRUCTIONS.storageKey) }
+    val selectedProfile = AskEmrePromptProfile.entries.firstOrNull { it.storageKey == selectedProfileKey }
+        ?: AskEmrePromptProfile.GLOBAL_INSTRUCTIONS
+    var promptInput by remember(selectedProfileKey) {
+        mutableStateOf(KnowledgeIndexingSettings.load(context).promptFor(selectedProfile))
+    }
+    var promptFeedback by remember { mutableStateOf<String?>(null) }
+
+    var qaContextWindow by remember { mutableIntStateOf(initial.qaContextWindowTokens) }
+    var qaMaxSources by remember { mutableIntStateOf(initial.qaMaxSourceChunks) }
+    var qaMaxTokens by remember { mutableIntStateOf(initial.qaMaxResponseTokens) }
+    var qaFeedback by remember { mutableStateOf<String?>(null) }
+
+    AiScreenScaffold(title = "Ask Emre", onBack = onBack) {
+        AiFeatureProviderSelector(
+            slot = AiFeatureSlot.ASK_EMRE,
+            configuredProviders = configuredProviders,
+            assignedProviderId = assignedProviderId,
+            defaultProvider = defaultProvider,
+            prefs = prefs
+        )
+
+        AiSectionLabel("Prompt Profiles")
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ai_vault_qa_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .testTag("ai_prompt_profile_selector"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AskEmrePromptProfile.entries.forEach { profile ->
+                        val selected = profile.storageKey == selectedProfileKey
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    selectedProfileKey = profile.storageKey
+                                    promptFeedback = null
+                                }
+                                .testTag("ai_prompt_profile_${profile.storageKey}")
+                        ) {
+                            Text(
+                                text = profile.title,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = promptInput,
+                    onValueChange = { promptInput = it; promptFeedback = null },
+                    label = { Text(selectedProfile.title) },
+                    minLines = 5,
+                    maxLines = 12,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_prompt_profile_editor")
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            keyboardController?.hide()
+                            KnowledgeIndexingSettings.resetPromptProfile(context, selectedProfile)
+                            promptInput = KnowledgeIndexingSettings.defaultPromptFor(selectedProfile)
+                            promptFeedback = "Reset"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_prompt_profile_reset")
+                    ) { Text("Reset") }
+                    Button(
+                        onClick = {
+                            keyboardController?.hide()
+                            val toSave = promptInput.trim().ifBlank {
+                                KnowledgeIndexingSettings.defaultPromptFor(selectedProfile)
+                            }
+                            KnowledgeIndexingSettings.savePromptProfile(context, selectedProfile, toSave)
+                            promptInput = toSave
+                            promptFeedback = "Saved"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_prompt_profile_save")
+                    ) { Text("Save") }
+                }
+
+                promptFeedback?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("ai_prompt_profile_feedback")
+                    )
+                }
+            }
+        }
+
+        AiSectionLabel("Parameters")
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Context Window",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    KnowledgeIndexingSettings.QA_CONTEXT_WINDOW_PRESETS.forEach { preset ->
+                        val selected = qaContextWindow == preset
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { qaContextWindow = preset; qaFeedback = null }
+                        ) {
+                            Text(
+                                text = if (preset == 0) "Auto" else "${preset / 1024}K",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Source Chunks · $qaMaxSources",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Slider(
+                    value = qaMaxSources.toFloat(),
+                    onValueChange = {
+                        qaMaxSources = it.roundToInt().coerceIn(
+                            KnowledgeIndexingSettings.MIN_QA_SOURCE_CHUNKS,
+                            KnowledgeIndexingSettings.MAX_QA_SOURCE_CHUNKS
+                        )
+                        qaFeedback = null
+                    },
+                    valueRange = KnowledgeIndexingSettings.MIN_QA_SOURCE_CHUNKS.toFloat()..KnowledgeIndexingSettings.MAX_QA_SOURCE_CHUNKS.toFloat()
+                )
+
+                Text(
+                    text = "Max Tokens · $qaMaxTokens",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Slider(
+                    value = qaMaxTokens.toFloat(),
+                    onValueChange = {
+                        qaMaxTokens = ((it / 256f).roundToInt() * 256).coerceIn(
+                            KnowledgeIndexingSettings.MIN_QA_RESPONSE_TOKENS,
+                            KnowledgeIndexingSettings.MAX_QA_RESPONSE_TOKENS
+                        )
+                        qaFeedback = null
+                    },
+                    valueRange = KnowledgeIndexingSettings.MIN_QA_RESPONSE_TOKENS.toFloat()..KnowledgeIndexingSettings.MAX_QA_RESPONSE_TOKENS.toFloat()
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            KnowledgeIndexingSettings.resetQaParameters(context)
+                            qaContextWindow = KnowledgeIndexingSettings.DEFAULT_QA_CONTEXT_WINDOW_AUTO
+                            qaMaxSources = KnowledgeIndexingSettings.DEFAULT_QA_MAX_SOURCE_CHUNKS
+                            qaMaxTokens = KnowledgeIndexingSettings.DEFAULT_QA_MAX_RESPONSE_TOKENS
+                            qaFeedback = "Reset"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_vault_qa_reset_button")
+                    ) { Text("Reset") }
+                    Button(
+                        onClick = {
+                            KnowledgeIndexingSettings.saveQaTuning(
+                                context = context,
+                                contextWindowTokens = qaContextWindow,
+                                maxSourceChunks = qaMaxSources,
+                                maxResponseTokens = qaMaxTokens,
+                                systemPrompt = KnowledgeIndexingSettings.load(context).qaSystemPrompt
+                            )
+                            qaFeedback = "Saved"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_vault_qa_save_button")
+                    ) { Text("Save") }
+                }
+
+                qaFeedback?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("ai_vault_qa_save_feedback")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AiBookmarksScreen(
+    configuredProviders: List<AiProviderProfile>,
+    assignedProviderId: String?,
+    defaultProvider: AiProviderProfile?,
+    prefs: PreferencesRepository,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val initialSettings = remember(context) { WebClipperEngine.getSettings(context) }
+    val settings by WebClipperEngine.settingsFlow.collectAsStateWithLifecycle(initialValue = initialSettings)
+
+    var promptInput by remember(settings.aiEnrichmentPrompt) { mutableStateOf(settings.aiEnrichmentPrompt) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+
+    AiScreenScaffold(title = "Bookmarks", onBack = onBack) {
+        AiFeatureProviderSelector(
+            slot = AiFeatureSlot.BOOKMARKS,
+            configuredProviders = configuredProviders,
+            assignedProviderId = assignedProviderId,
+            defaultProvider = defaultProvider,
+            prefs = prefs
+        )
+
+        AiGroupedCard {
+            AiSwitchRow(
+                title = "Auto AI enrichment",
+                checked = settings.autoAiEnrichment,
+                onCheckedChange = { enabled ->
+                    WebClipperEngine.updateSettings(context) { it.copy(autoAiEnrichment = enabled) }
+                }
+            )
+        }
+
+        AiSectionLabel("Prompt")
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = promptInput,
+                    onValueChange = { promptInput = it; feedback = null },
+                    label = { Text("Prompt") },
+                    minLines = 5,
+                    maxLines = 12,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_bookmark_enrichment_prompt_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            keyboardController?.hide()
+                            WebClipperEngine.updateSettings(context) {
+                                it.copy(aiEnrichmentPrompt = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT)
+                            }
+                            promptInput = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+                            feedback = "Reset"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_bookmark_enrichment_prompt_reset")
+                    ) { Text("Reset") }
+                    Button(
+                        onClick = {
+                            keyboardController?.hide()
+                            val saved = promptInput.trim().ifBlank { DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT }
+                            WebClipperEngine.updateSettings(context) { it.copy(aiEnrichmentPrompt = saved) }
+                            promptInput = saved
+                            feedback = "Saved"
+                        },
+                        enabled = promptInput.trim() != settings.aiEnrichmentPrompt.trim(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_bookmark_enrichment_prompt_save")
+                    ) { Text("Save") }
+                }
+                feedback?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("ai_bookmark_enrichment_prompt_feedback")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AiOcrScreen(
+    configuredProviders: List<AiProviderProfile>,
+    assignedProviderId: String?,
+    defaultProvider: AiProviderProfile?,
+    prefs: PreferencesRepository,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var ocrPrompt by remember { mutableStateOf(AiOcrEnricher.resolveEnrichmentInstructions(context)) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+
+    AiScreenScaffold(title = "OCR & Deep Read", onBack = onBack) {
+        AiFeatureProviderSelector(
+            slot = AiFeatureSlot.OCR_DEEP_READ,
+            configuredProviders = configuredProviders,
+            assignedProviderId = assignedProviderId,
+            defaultProvider = defaultProvider,
+            prefs = prefs
+        )
+
+        AiSectionLabel("Prompt")
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ai_ocr_prompt_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = ocrPrompt,
+                    onValueChange = { ocrPrompt = it; feedback = null },
+                    label = { Text("OCR prompt") },
+                    minLines = 5,
+                    maxLines = 12,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_ocr_prompt_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            keyboardController?.hide()
+                            AiOcrEnricher.setCustomEnrichmentPrompt(context, "")
+                            ocrPrompt = AiOcrEnricher.DEFAULT_ENRICHMENT_INSTRUCTIONS
+                            feedback = "Reset"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_ocr_prompt_reset_button")
+                    ) { Text("Reset") }
+                    Button(
+                        onClick = {
+                            keyboardController?.hide()
+                            AiOcrEnricher.setCustomEnrichmentPrompt(context, ocrPrompt)
+                            feedback = "Saved"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_ocr_prompt_save_button")
+                    ) { Text("Save") }
+                }
+                feedback?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("ai_ocr_prompt_save_feedback")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AiKnowledgeIndexingScreen(
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val initial = remember { KnowledgeIndexingSettings.load(context) }
+
+    var maxFileSizeMb by remember { mutableIntStateOf(initial.maxFileSizeMb) }
+    var maxChunks by remember { mutableIntStateOf(initial.maxChunksPerFile) }
+    var maxFilesPerPass by remember { mutableIntStateOf(initial.maxFilesPerPass) }
+    var excludedInput by remember {
+        mutableStateOf(KnowledgeIndexingSettings.formatExcludedFolders(initial.extraExcludedFolders))
+    }
+    var extensionsInput by remember {
+        mutableStateOf(KnowledgeIndexingSettings.formatExtensions(initial.effectiveExtensions))
+    }
+    var feedback by remember { mutableStateOf<String?>(null) }
+
+    AiScreenScaffold(title = "Knowledge Indexing", onBack = onBack) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ai_knowledge_indexing_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Max File Size · $maxFileSizeMb MB", style = MaterialTheme.typography.bodySmall)
+                Slider(
+                    value = maxFileSizeMb.toFloat(),
+                    onValueChange = {
+                        maxFileSizeMb = it.roundToInt().coerceIn(
+                            KnowledgeIndexingSettings.MIN_FILE_SIZE_MB,
+                            KnowledgeIndexingSettings.MAX_FILE_SIZE_MB
+                        )
+                        feedback = null
+                    },
+                    valueRange = KnowledgeIndexingSettings.MIN_FILE_SIZE_MB.toFloat()..KnowledgeIndexingSettings.MAX_FILE_SIZE_MB.toFloat()
+                )
+
+                Text("Chunks Per File · $maxChunks", style = MaterialTheme.typography.bodySmall)
+                Slider(
+                    value = maxChunks.toFloat(),
+                    onValueChange = {
+                        maxChunks = it.roundToInt().coerceIn(
+                            KnowledgeIndexingSettings.MIN_CHUNKS_PER_FILE,
+                            KnowledgeIndexingSettings.MAX_CHUNKS_PER_FILE
+                        )
+                        feedback = null
+                    },
+                    valueRange = KnowledgeIndexingSettings.MIN_CHUNKS_PER_FILE.toFloat()..KnowledgeIndexingSettings.MAX_CHUNKS_PER_FILE.toFloat()
+                )
+
+                Text("Files Per Pass · $maxFilesPerPass", style = MaterialTheme.typography.bodySmall)
+                Slider(
+                    value = maxFilesPerPass.toFloat(),
+                    onValueChange = {
+                        maxFilesPerPass = it.roundToInt().coerceIn(
+                            KnowledgeIndexingSettings.MIN_FILES_PER_PASS,
+                            KnowledgeIndexingSettings.MAX_FILES_PER_PASS
+                        )
+                        feedback = null
+                    },
+                    valueRange = KnowledgeIndexingSettings.MIN_FILES_PER_PASS.toFloat()..KnowledgeIndexingSettings.MAX_FILES_PER_PASS.toFloat()
+                )
+
+                OutlinedTextField(
+                    value = excludedInput,
+                    onValueChange = { excludedInput = it; feedback = null },
+                    label = { Text("Excluded folders") },
+                    singleLine = false,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_knowledge_excluded_folders_input")
+                )
+
+                OutlinedTextField(
+                    value = extensionsInput,
+                    onValueChange = { extensionsInput = it; feedback = null },
+                    label = { Text("File extensions") },
+                    singleLine = false,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_knowledge_extensions_input")
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            keyboardController?.hide()
+                            KnowledgeIndexingSettings.resetIndexingTuning(context)
+                            maxFileSizeMb = KnowledgeIndexingSettings.DEFAULT_MAX_FILE_SIZE_MB
+                            maxChunks = KnowledgeIndexingSettings.DEFAULT_MAX_CHUNKS_PER_FILE
+                            maxFilesPerPass = KnowledgeIndexingSettings.DEFAULT_MAX_FILES_PER_PASS
+                            excludedInput = ""
+                            extensionsInput = KnowledgeIndexingSettings.formatExtensions(
+                                UnifiedKnowledgeIndexer.INDEXABLE_EXTENSIONS
+                            )
+                            feedback = "Reset"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_knowledge_indexing_reset_button")
+                    ) { Text("Reset") }
+                    Button(
+                        onClick = {
+                            keyboardController?.hide()
+                            KnowledgeIndexingSettings.saveIndexingTuning(
+                                context = context,
+                                maxFileSizeMb = maxFileSizeMb,
+                                maxChunksPerFile = maxChunks,
+                                maxFilesPerPass = maxFilesPerPass,
+                                extraExcludedFoldersRaw = excludedInput,
+                                extensionsRaw = extensionsInput
+                            )
+                            val reloaded = KnowledgeIndexingSettings.load(context)
+                            excludedInput = KnowledgeIndexingSettings.formatExcludedFolders(reloaded.extraExcludedFolders)
+                            extensionsInput = KnowledgeIndexingSettings.formatExtensions(reloaded.effectiveExtensions)
+                            feedback = "Saved"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_knowledge_indexing_save_button")
+                    ) { Text("Save") }
+                }
+
+                feedback?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("ai_knowledge_indexing_save_feedback")
+                    )
+                }
+            }
+        }
+    }
+}

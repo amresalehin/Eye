@@ -31,6 +31,7 @@ import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.ai.AiMetadataStore
 import com.amresalehin.emregallery.ai.AiIndexingSettings
 import com.amresalehin.emregallery.ai.CustomAiClient
+import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.semantic.ClipOnnxEngine
@@ -1084,7 +1085,7 @@ class IndexingForegroundService : Service() {
         retryFailedOnly: Boolean = false
     ): String? {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
-        val config = AiPreferencesManager(applicationContext).currentConfig()
+        val config = AiPreferencesManager(applicationContext).currentConfigFor(AiFeatureSlot.MEDIA_ANALYSIS)
         if (!config.isConfigured) {
             throw IllegalStateException("No AI provider configured. Add an API endpoint and model in AI Settings.")
         }
@@ -2101,7 +2102,7 @@ class IndexingForegroundService : Service() {
         /** Cheap preconditions so auto catch-up never produces avoidable error states. */
         private suspend fun canAutoRun(appCtx: Context, task: String): Boolean = runCatching {
             when (task) {
-                TASK_AI -> AiPreferencesManager(appCtx).currentConfig().isConfigured
+                TASK_AI -> AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.MEDIA_ANALYSIS).isConfigured
                 TASK_SEMANTIC -> SemanticModelManager.isInstalled(appCtx)
                 TASK_FACE -> FaceEngineRegistry.getFactory(FaceRecognitionSettings.getActiveEngine(appCtx))
                     ?.isInstalled(appCtx) == true

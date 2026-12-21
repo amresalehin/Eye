@@ -31,6 +31,7 @@ import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.preferences.AiConfig
+import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,7 +52,7 @@ fun AiViewerInsightsCard(
     val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val aiStore = remember(context, restoreVersion) { AiMetadataStore.getInstance(context.applicationContext) }
     val aiClient = CustomAiClient.shared
-    val aiConfig by prefs.aiConfig.collectAsStateWithLifecycle(initialValue = AiConfig())
+    val aiConfig by prefs.aiConfigFor(AiFeatureSlot.MEDIA_ANALYSIS).collectAsStateWithLifecycle(initialValue = AiConfig())
     val aiProviders by prefs.aiProviders.collectAsStateWithLifecycle(initialValue = emptyList())
     val configuredProviders = aiProviders.filter { it.isConfigured }
 
@@ -266,7 +267,7 @@ fun AiViewerInsightsCard(
                                         providerMenuExpanded = false
                                         if (provider.id != aiConfig.providerId) {
                                             scope.launch {
-                                                prefs.selectAiProvider(provider.id)
+                                                prefs.setAiFeatureProvider(AiFeatureSlot.MEDIA_ANALYSIS, provider.id)
                                             }
                                         }
                                     }

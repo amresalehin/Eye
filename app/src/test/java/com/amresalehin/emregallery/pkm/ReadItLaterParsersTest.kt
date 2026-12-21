@@ -236,12 +236,9 @@ class ReadItLaterParsersTest {
 
     @Test
     fun prepareAiExcerpt_stripsImageNoiseAndSamplesHeadAndTail() {
-        val md = "![cover](https://cdn.example.com/huge.png)
-
-" +
-            "Intro paragraph. " + "A".repeat(2800) + "
-
-Conclusion takeaway."
+        val md = "![cover](https://cdn.example.com/huge.png)\n\n" +
+            "Intro paragraph. " + "A".repeat(2800) + "\n\n" +
+            "Conclusion takeaway."
         val excerpt = WebClipperEngine.prepareAiExcerpt(md, maxChars = 1200)
         assertTrue(!excerpt.contains("huge.png"))
         assertTrue(excerpt.contains("Intro paragraph."))

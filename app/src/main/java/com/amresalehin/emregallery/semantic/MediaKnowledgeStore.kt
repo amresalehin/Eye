@@ -21,6 +21,14 @@ data class KnowledgeChunkHit(
     val similarity: Float
 )
 
+data class IndexedKnowledgeDoc(
+    val mediaUri: String,
+    val title: String,
+    val chunkCount: Int,
+    val indexedAtMillis: Long,
+    val fileFingerprint: String = ""
+)
+
 object MediaKnowledgeEvents {
     private val _updates = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val updates: SharedFlow<String> = _updates.asSharedFlow()
@@ -75,6 +83,8 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                 full_text TEXT NOT NULL,
                 model_id TEXT NOT NULL,
                 indexed_at_millis INTEGER NOT NULL DEFAULT 0,
+                file_fingerprint TEXT NOT NULL DEFAULT '',
+                doc_title TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (media_uri, model_id)
             )
             """.trimIndent()
@@ -83,7 +93,48 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kb_chunks_model ON $TABLE_CHUNKS(model_id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kb_chunks_model_field ON $TABLE_CHUNKS(model_id, field_type)")
         createFailedTable(db)
+        createFtsTable(db)
     }
+
+    private fun createFtsTable(db: SQLiteDatabase) {
+        runCatching {
+            db.execSQL(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS $TABLE_FTS USING fts4(
+                    media_uri,
+                    model_id,
+                    chunk_index,
+                    doc_title,
+                    chunk_text,
+                    notindexed=media_uri,
+                    notindexed=model_id,
+                    notindexed=chunk_index
+                )
+                """.trimIndent()
+            )
+        }.onFailure {
+            runCatching {
+                db.execSQL(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS $TABLE_FTS USING fts4(
+                        media_uri,
+                        model_id,
+                        chunk_index,
+                        doc_title,
+                        chunk_text
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+    }
+
+    private fun hasFtsTable(db: SQLiteDatabase): Boolean = runCatching {
+        db.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
+            arrayOf(TABLE_FTS)
+        ).use { it.moveToFirst() }
+    }.getOrDefault(false)
 
     private fun createFailedTable(db: SQLiteDatabase) {
         db.execSQL(
@@ -192,6 +243,29 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         if (oldVersion < 4) {
             createFailedTable(db)
         }
+        if (oldVersion < 5) {
+            runCatching {
+                db.execSQL("ALTER TABLE $TABLE_DOCS ADD COLUMN file_fingerprint TEXT NOT NULL DEFAULT ''")
+            }
+            runCatching {
+                db.execSQL("ALTER TABLE $TABLE_DOCS ADD COLUMN doc_title TEXT NOT NULL DEFAULT ''")
+            }
+            createFtsTable(db)
+            if (hasFtsTable(db)) {
+                runCatching {
+                    db.execSQL("DELETE FROM $TABLE_FTS")
+                    db.execSQL(
+                        """
+                        INSERT INTO $TABLE_FTS (media_uri, model_id, chunk_index, doc_title, chunk_text)
+                        SELECT c.media_uri, c.model_id, c.chunk_index, COALESCE(d.doc_title, ''), c.chunk_text
+                        FROM $TABLE_CHUNKS c
+                        LEFT JOIN $TABLE_DOCS d ON d.media_uri = c.media_uri AND d.model_id = c.model_id
+                        WHERE c.field_type = '$FIELD_TYPE_SEARCH_DOC'
+                        """.trimIndent()
+                    )
+                }
+            }
+        }
     }
 
     @Synchronized
@@ -279,7 +353,9 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
     fun saveDocumentWithEmbeddings(
         doc: MediaKnowledgeDocument,
         chunkEmbeddings: List<FloatArray>,
-        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
+        fileFingerprint: String = "",
+        docTitle: String = doc.title
     ) {
         require(doc.chunks.size == chunkEmbeddings.size) {
             "Chunk text count (${doc.chunks.size}) must match embedding count (${chunkEmbeddings.size})"
@@ -303,14 +379,21 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         val db = writableDatabase
         db.beginTransaction()
         try {
+            val ftsAvailable = hasFtsTable(db)
+            val resolvedTitle = docTitle.ifBlank { doc.title }
             db.delete(TABLE_CHUNKS, "media_uri = ? AND model_id = ?", arrayOf(doc.mediaUri, modelId))
             db.delete(TABLE_FAILED, "media_uri = ? AND model_id = ?", arrayOf(doc.mediaUri, modelId))
+            if (ftsAvailable) {
+                db.delete(TABLE_FTS, "media_uri = ? AND model_id = ?", arrayOf(doc.mediaUri, modelId))
+            }
             val docValues = ContentValues().apply {
                 put("media_uri", doc.mediaUri)
                 put("content_hash", doc.contentHash)
                 put("full_text", doc.fullText)
                 put("model_id", modelId)
                 put("indexed_at_millis", System.currentTimeMillis())
+                put("file_fingerprint", fileFingerprint)
+                put("doc_title", resolvedTitle)
             }
             db.insertWithOnConflict(TABLE_DOCS, null, docValues, SQLiteDatabase.CONFLICT_REPLACE)
 
@@ -327,6 +410,16 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                     put("field_type", FIELD_TYPE_SEARCH_DOC)
                 }
                 db.insertWithOnConflict(TABLE_CHUNKS, null, chunkValues, SQLiteDatabase.CONFLICT_REPLACE)
+                if (ftsAvailable) {
+                    val ftsValues = ContentValues().apply {
+                        put("media_uri", doc.mediaUri)
+                        put("model_id", modelId)
+                        put("chunk_index", i)
+                        put("doc_title", resolvedTitle)
+                        put("chunk_text", doc.chunks[i])
+                    }
+                    db.insert(TABLE_FTS, null, ftsValues)
+                }
             }
 
             db.setTransactionSuccessful()
@@ -524,6 +617,257 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         return null
     }
 
+    /**
+     * Returns persistent `(media_uri -> file_fingerprint)` map so incremental crawlers
+     * can skip unchanged files across app restarts without re-extracting or re-hashing.
+     */
+    fun getIndexedFingerprints(modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID): Map<String, String> {
+        val result = HashMap<String, String>()
+        readableDatabase.rawQuery(
+            "SELECT media_uri, file_fingerprint FROM $TABLE_DOCS WHERE model_id = ? AND file_fingerprint != ''",
+            arrayOf(modelId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result[cursor.getString(0)] = cursor.getString(1)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Reads the full indexed text for a document (used for AnythingLLM-style pinned document
+     * full-context injection, including PDFs and Office docs).
+     */
+    fun getDocumentFullText(
+        mediaUri: String,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+    ): String? {
+        readableDatabase.rawQuery(
+            "SELECT full_text FROM $TABLE_DOCS WHERE media_uri = ? AND model_id = ? LIMIT 1",
+            arrayOf(mediaUri, modelId)
+        ).use { cursor ->
+            if (cursor.moveToFirst()) return cursor.getString(0)
+        }
+        // Fallback: any model if user switched embedding profile
+        readableDatabase.rawQuery(
+            "SELECT full_text FROM $TABLE_DOCS WHERE media_uri = ? ORDER BY indexed_at_millis DESC LIMIT 1",
+            arrayOf(mediaUri)
+        ).use { cursor ->
+            if (cursor.moveToFirst()) return cursor.getString(0)
+        }
+        return null
+    }
+
+    /**
+     * Lists indexed documents (excluding content:// media unless requested) for AnythingLLM-style
+     * Document Manager inspection, per-document deletion, and stale-file pruning.
+     */
+    fun listIndexedDocuments(
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
+        onlyFilesAndNotes: Boolean = true,
+        limit: Int = 500
+    ): List<IndexedKnowledgeDoc> {
+        val wherePrefix = if (onlyFilesAndNotes) {
+            "(d.media_uri LIKE 'file://%' OR d.media_uri LIKE 'note://%') AND "
+        } else {
+            ""
+        }
+        val sql = """
+            SELECT d.media_uri, d.doc_title, d.indexed_at_millis, d.file_fingerprint, COUNT(c.chunk_index)
+            FROM $TABLE_DOCS d
+            LEFT JOIN $TABLE_CHUNKS c ON c.media_uri = d.media_uri AND c.model_id = d.model_id
+            WHERE ${wherePrefix}d.model_id = ?
+            GROUP BY d.media_uri, d.model_id
+            ORDER BY d.indexed_at_millis DESC
+            LIMIT ?
+        """.trimIndent()
+        val out = ArrayList<IndexedKnowledgeDoc>()
+        readableDatabase.rawQuery(sql, arrayOf(modelId, limit.coerceAtLeast(1).toString())).use { cursor ->
+            while (cursor.moveToNext()) {
+                val uri = cursor.getString(0)
+                val rawTitle = cursor.getString(1).orEmpty()
+                val title = rawTitle.ifBlank {
+                    uri.substringAfterLast('/').ifBlank { uri }
+                }
+                out.add(
+                    IndexedKnowledgeDoc(
+                        mediaUri = uri,
+                        title = title,
+                        indexedAtMillis = cursor.getLong(2),
+                        fileFingerprint = cursor.getString(3).orEmpty(),
+                        chunkCount = cursor.getInt(4)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    /**
+     * Full-text lexical chunk search backed by SQLite FTS4 + BM25-style TF-IDF & exact-phrase
+     * reranking over the entire indexed corpus (including full PDFs, DOCX, XLSX, PPTX, notes,
+     * and web clips).
+     */
+    fun searchLexicalChunks(
+        query: String,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
+        candidateUris: Set<String>? = null,
+        limit: Int = 24,
+        maxChunksPerUri: Int = 3
+    ): List<KnowledgeChunkHit> {
+        val cleanedQuery = query.trim()
+        if (cleanedQuery.isEmpty() || limit <= 0) return emptyList()
+        if (candidateUris != null && candidateUris.isEmpty()) return emptyList()
+
+        val terms = cleanedQuery
+            .lowercase(java.util.Locale.ROOT)
+            .split(FTS_TOKEN_SPLIT_REGEX)
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .distinct()
+            .take(10)
+        if (terms.isEmpty()) return emptyList()
+
+        val db = readableDatabase
+        data class RawLexCandidate(
+            val mediaUri: String,
+            val chunkIndex: Int,
+            val title: String,
+            val chunkText: String
+        )
+
+        val candidates = ArrayList<RawLexCandidate>()
+        val ftsAvailable = hasFtsTable(db)
+        if (ftsAvailable) {
+            // Try strict AND prefix match first; if too narrow, fall back to top distinctive terms.
+            val ftsQueries = buildList {
+                add(terms.joinToString(" ") { "$it*" })
+                if (terms.size > 2) {
+                    add(terms.sortedByDescending { it.length }.take(2).joinToString(" ") { "$it*" })
+                }
+                if (terms.size > 1) {
+                    add("${terms.maxByOrNull { it.length } ?: terms.first()}*")
+                }
+            }.distinct()
+
+            val seen = HashSet<String>()
+            for (ftsQuery in ftsQueries) {
+                if (candidates.size >= limit * 4) break
+                runCatching {
+                    db.rawQuery(
+                        """
+                        SELECT media_uri, chunk_index, doc_title, chunk_text
+                        FROM $TABLE_FTS
+                        WHERE $TABLE_FTS MATCH ? AND model_id = ?
+                        LIMIT ?
+                        """.trimIndent(),
+                        arrayOf(ftsQuery, modelId, (limit * 6).coerceAtLeast(60).toString())
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val uri = cursor.getString(0)
+                            if (candidateUris != null && uri !in candidateUris) continue
+                            val chunkIdx = cursor.getInt(1)
+                            val key = "$uri#$chunkIdx"
+                            if (!seen.add(key)) continue
+                            candidates.add(
+                                RawLexCandidate(
+                                    mediaUri = uri,
+                                    chunkIndex = chunkIdx,
+                                    title = cursor.getString(2).orEmpty(),
+                                    chunkText = cursor.getString(3).orEmpty()
+                                )
+                            )
+                        }
+                    }
+                }
+                if (candidates.size >= limit) break
+            }
+        }
+
+        // Compute BM25-style score across candidates: term coverage + saturation TF + title/phrase boost
+        if (candidates.isEmpty()) return emptyList()
+        val avgLen = candidates.map { it.chunkText.length.coerceAtLeast(1) }.average().coerceAtLeast(100.0)
+        val df = HashMap<String, Int>(terms.size)
+        val lowerBodies = candidates.map { it.chunkText.lowercase(java.util.Locale.ROOT) }
+        for (t in terms) {
+            var count = 0
+            for (body in lowerBodies) {
+                if (body.contains(t)) count++
+            }
+            df[t] = count
+        }
+        val nDocs = candidates.size.toDouble().coerceAtLeast(1.0)
+        val lowerPhrase = cleanedQuery.lowercase(java.util.Locale.ROOT)
+
+        val scored = ArrayList<KnowledgeChunkHit>(candidates.size)
+        val k1 = 1.5
+        val b = 0.75
+        for (i in candidates.indices) {
+            val cand = candidates[i]
+            val bodyLower = lowerBodies[i]
+            val titleLower = cand.title.lowercase(java.util.Locale.ROOT)
+            val dl = cand.chunkText.length.toDouble().coerceAtLeast(1.0)
+
+            var bm25 = 0.0
+            var matchedTerms = 0
+            for (t in terms) {
+                val tf = countOccurrences(bodyLower, t)
+                if (tf > 0) {
+                    matchedTerms++
+                    val docFreq = (df[t] ?: 1).toDouble()
+                    val idf = kotlin.math.ln(1.0 + (nDocs - docFreq + 0.5) / (docFreq + 0.5))
+                    val denom = tf + k1 * (1.0 - b + b * (dl / avgLen))
+                    bm25 += idf * ((tf * (k1 + 1.0)) / denom)
+                }
+                if (titleLower.contains(t)) {
+                    bm25 += 0.65
+                }
+            }
+            if (matchedTerms == 0 && bm25 <= 0.0) continue
+            if (lowerPhrase.length >= 4 && bodyLower.contains(lowerPhrase)) {
+                bm25 += 1.25
+            }
+            // Normalize into a smooth (0, 1) similarity-like range for clean RRF & thresholding
+            val normalized = (bm25 / (bm25 + 2.5)).toFloat().coerceIn(0.01f, 0.99f)
+            scored.add(
+                KnowledgeChunkHit(
+                    mediaUri = cand.mediaUri,
+                    chunkIndex = cand.chunkIndex,
+                    chunkText = cand.chunkText,
+                    similarity = normalized
+                )
+            )
+        }
+
+        scored.sortByDescending { it.similarity }
+        val perUriCount = HashMap<String, Int>()
+        val finalHits = ArrayList<KnowledgeChunkHit>(limit)
+        for (hit in scored) {
+            val c = perUriCount[hit.mediaUri] ?: 0
+            if (c >= maxChunksPerUri) continue
+            perUriCount[hit.mediaUri] = c + 1
+            finalHits.add(hit)
+            if (finalHits.size >= limit) break
+        }
+        return finalHits
+    }
+
+    private fun countOccurrences(haystack: String, needle: String): Int {
+        if (needle.isEmpty()) return 0
+        var count = 0
+        var idx = haystack.indexOf(needle)
+        while (idx >= 0 && count < 12) {
+            count++
+            idx = haystack.indexOf(needle, idx + needle.length)
+        }
+        return count
+    }
+
+    @Synchronized
+    fun deleteDocument(uri: String) {
+        deleteBatch(listOf(uri), modelId = null)
+    }
+
     @Synchronized
     fun trimCache() {
         chunkCache = null
@@ -543,11 +887,17 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                     db.delete(TABLE_CHUNKS, "model_id = ? AND media_uri IN ($placeholders)", args)
                     db.delete(TABLE_DOCS, "model_id = ? AND media_uri IN ($placeholders)", args)
                     db.delete(TABLE_FAILED, "model_id = ? AND media_uri IN ($placeholders)", args)
+                    if (hasFtsTable(db)) {
+                        db.delete(TABLE_FTS, "model_id = ? AND media_uri IN ($placeholders)", args)
+                    }
                 } else {
                     val args = chunk.toTypedArray()
                     db.delete(TABLE_CHUNKS, "media_uri IN ($placeholders)", args)
                     db.delete(TABLE_DOCS, "media_uri IN ($placeholders)", args)
                     db.delete(TABLE_FAILED, "media_uri IN ($placeholders)", args)
+                    if (hasFtsTable(db)) {
+                        db.delete(TABLE_FTS, "media_uri IN ($placeholders)", args)
+                    }
                 }
             }
             db.setTransactionSuccessful()
@@ -569,6 +919,9 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             db.delete(TABLE_CHUNKS, "model_id = ?", arrayOf(modelId))
             db.delete(TABLE_DOCS, "model_id = ?", arrayOf(modelId))
             db.delete(TABLE_FAILED, "model_id = ?", arrayOf(modelId))
+            if (hasFtsTable(db)) {
+                db.delete(TABLE_FTS, "model_id = ?", arrayOf(modelId))
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -587,6 +940,9 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             db.delete(TABLE_CHUNKS, null, null)
             db.delete(TABLE_DOCS, null, null)
             db.delete(TABLE_FAILED, null, null)
+            if (hasFtsTable(db)) {
+                db.delete(TABLE_FTS, null, null)
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -597,11 +953,13 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "emre_media_knowledge.db"
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
         private const val TABLE_DOCS = "media_knowledge_docs"
         private const val TABLE_CHUNKS = "media_knowledge_chunks"
         private const val TABLE_FAILED = "media_knowledge_failed"
+        private const val TABLE_FTS = "media_knowledge_fts"
         private const val FIELD_TYPE_SEARCH_DOC = "search_doc"
+        private val FTS_TOKEN_SPLIT_REGEX = Regex("[^\\p{L}\\p{Nd}_]+")
 
         @Volatile
         private var sharedInstance: MediaKnowledgeStore? = null

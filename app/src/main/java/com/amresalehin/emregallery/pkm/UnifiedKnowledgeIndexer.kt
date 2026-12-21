@@ -46,7 +46,7 @@ data class FileIndexSkipDecision(
 object UnifiedKnowledgeIndexer {
 
     const val MAX_FILE_SIZE_BYTES = 15L * 1024L * 1024L
-    const val MAX_CHUNKS_PER_FILE = 32
+    const val MAX_CHUNKS_PER_FILE = 128
     const val DEFAULT_RRF_K = 60f
 
     private const val MAX_SEARCH_DIRS = 2_000
@@ -176,6 +176,11 @@ object UnifiedKnowledgeIndexer {
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
         val knowledgeStore = MediaKnowledgeStore.getInstance(appCtx)
         val existingHashes = knowledgeStore.getIndexedHashes(profile.knowledgeModelId)
+        val existingFingerprints = if (rescanAll) {
+            emptyMap()
+        } else {
+            runCatching { knowledgeStore.getIndexedFingerprints(profile.knowledgeModelId) }.getOrDefault(emptyMap())
+        }
         val failedHashes = if (rescanAll) {
             emptyMap()
         } else {
@@ -217,11 +222,14 @@ object UnifiedKnowledgeIndexer {
                     profile = profile,
                     knowledgeStore = knowledgeStore,
                     existingHashLookup = { uri -> existingHashes[uri] },
+                    existingFingerprintLookup = { uri -> existingFingerprints[uri] },
                     failedHashLookup = { uri -> failedHashes[uri] },
                     parentTagCache = parentTagCache,
                     effectiveExtensions = effectiveExtensions,
                     maxFileSizeBytes = maxFileSizeBytes,
                     maxChunksPerFile = maxChunksPerFile,
+                    chunkWordLimitOverride = tuning.chunkWordLimit,
+                    chunkWordOverlapOverride = tuning.chunkWordOverlap,
                     rescanAll = rescanAll
                 )
                 if (didIndex) indexed++
@@ -257,11 +265,14 @@ object UnifiedKnowledgeIndexer {
             profile = profile,
             knowledgeStore = knowledgeStore,
             existingHashLookup = { uri -> knowledgeStore.getIndexedHash(uri, profile.knowledgeModelId) },
+            existingFingerprintLookup = { null },
             failedHashLookup = { uri -> knowledgeStore.getFailedHash(uri, profile.knowledgeModelId) },
             parentTagCache = null,
             effectiveExtensions = tuning.effectiveExtensions,
             maxFileSizeBytes = tuning.maxFileSizeBytes,
-            maxChunksPerFile = tuning.maxChunksPerFile
+            maxChunksPerFile = tuning.maxChunksPerFile,
+            chunkWordLimitOverride = tuning.chunkWordLimit,
+            chunkWordOverlapOverride = tuning.chunkWordOverlap
         )
     }
 
@@ -272,11 +283,14 @@ object UnifiedKnowledgeIndexer {
         profile: com.amresalehin.emregallery.semantic.SemanticModelProfile,
         knowledgeStore: MediaKnowledgeStore,
         existingHashLookup: (String) -> String?,
+        existingFingerprintLookup: (String) -> String? = { null },
         failedHashLookup: (String) -> String?,
         parentTagCache: MutableMap<String, List<String>>?,
         effectiveExtensions: Set<String>,
         maxFileSizeBytes: Long,
         maxChunksPerFile: Int,
+        chunkWordLimitOverride: Int = 0,
+        chunkWordOverlapOverride: Int = KnowledgeIndexingSettings.DEFAULT_CHUNK_WORD_OVERLAP,
         rescanAll: Boolean = false
     ): Boolean {
         val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
@@ -286,7 +300,12 @@ object UnifiedKnowledgeIndexer {
             KnowledgeUri.forFile(file.absolutePath)
         }
         val fpKey = "${profile.knowledgeModelId}|$canonicalUri"
-        val cachedFp = if (rescanAll) null else fastFingerprintCache[fpKey]
+        val cachedFp = if (rescanAll) {
+            null
+        } else {
+            fastFingerprintCache[fpKey]
+                ?: existingFingerprintLookup(canonicalUri)?.takeIf { it.isNotBlank() && existingHashLookup(canonicalUri) != null }
+        }
         val decision = evaluateFileForIndexing(
             file = file,
             cachedFingerprint = cachedFp,
@@ -342,8 +361,8 @@ object UnifiedKnowledgeIndexer {
             sidecarDescription = sidecar?.description,
             tags = tags,
             lastModifiedMillis = file.lastModified(),
-            chunkWordLimit = profile.chunkWordLimit,
-            chunkWordOverlap = profile.chunkWordOverlap,
+            chunkWordLimit = if (chunkWordLimitOverride > 0) chunkWordLimitOverride else profile.chunkWordLimit,
+            chunkWordOverlap = chunkWordOverlapOverride.coerceAtLeast(0),
             maxChunks = maxChunksPerFile
         )
 
@@ -383,7 +402,9 @@ object UnifiedKnowledgeIndexer {
         knowledgeStore.saveDocumentWithEmbeddings(
             doc = doc,
             chunkEmbeddings = vectors,
-            modelId = profile.knowledgeModelId
+            modelId = profile.knowledgeModelId,
+            fileFingerprint = currentFp,
+            docTitle = file.name
         )
         fastFingerprintCache[fpKey] = currentFp
         return true
@@ -472,7 +493,40 @@ object UnifiedKnowledgeIndexer {
                 seenPaths = seenPaths
             )
         }
+        runCatching { pruneStaleDocuments(appCtx) }
         return totalIndexed
+    }
+
+    /**
+     * Removes indexed `file://` and `note://` documents whose backing files were deleted
+     * or moved from disk, keeping the SQLite vector + FTS4 index clean (AnythingLLM style).
+     */
+    fun pruneStaleDocuments(
+        context: Context,
+        modelId: String? = null
+    ): Int {
+        val appCtx = context.applicationContext
+        val resolvedModelId = modelId ?: SemanticIndexingSettings.getSelectedProfile(appCtx).knowledgeModelId
+        val store = MediaKnowledgeStore.getInstance(appCtx)
+        val indexedDocs = store.listIndexedDocuments(
+            modelId = resolvedModelId,
+            onlyFilesAndNotes = true,
+            limit = 10_000
+        )
+        if (indexedDocs.isEmpty()) return 0
+        val staleUris = ArrayList<String>()
+        for (doc in indexedDocs) {
+            val localPath = KnowledgeUri.extractLocalPath(doc.mediaUri) ?: continue
+            val f = File(localPath)
+            if (!f.exists() || !f.isFile) {
+                staleUris.add(doc.mediaUri)
+            }
+        }
+        if (staleUris.isNotEmpty()) {
+            store.deleteBatch(staleUris, modelId = null)
+            fastFingerprintCache.clear()
+        }
+        return staleUris.size
     }
 
     fun countVaultNotes(context: Context): Int {
@@ -598,17 +652,70 @@ object UnifiedKnowledgeIndexer {
         val effectiveExtensions = tuning.effectiveExtensions
         val maxFileSizeBytes = tuning.maxFileSizeBytes
 
-        val roots = KnowledgeVaultManager.getAllKnowledgeRoots(appCtx)
-        if (roots.isEmpty()) return emptyList()
         val tokens = query.trim().lowercase(Locale.ROOT)
             .split(WHITESPACE_REGEX)
             .filter { it.isNotBlank() }
 
         val seenPaths = HashSet<String>()
+        val candidates = ArrayList<Pair<Long, UnifiedKnowledgeHit>>()
+
+        // 1. Primary: instant SQLite FTS4 + BM25 search across ALL indexed documents
+        // (covers full PDFs, DOCX, XLSX, PPTX, bookmarks, and notes — not just 16 KB heads).
+        if (tokens.isNotEmpty()) {
+            val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+            val ftsHits = runCatching {
+                MediaKnowledgeStore.getInstance(appCtx).searchLexicalChunks(
+                    query = query,
+                    modelId = profile.knowledgeModelId,
+                    limit = (limit * 2).coerceAtLeast(24),
+                    maxChunksPerUri = 1
+                )
+            }.getOrDefault(emptyList())
+            val vaultRootPath = runCatching {
+                KnowledgeVaultManager.resolveVaultRoot(appCtx).absolutePath
+            }.getOrDefault("")
+            for (hit in ftsHits) {
+                val localPath = KnowledgeUri.extractLocalPath(hit.mediaUri) ?: continue
+                val file = File(localPath)
+                if (!file.exists() || !file.isFile) continue
+                if (!seenPaths.add(file.absolutePath)) continue
+                val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
+                val isNote = (ext == "md" || ext == "markdown") &&
+                    vaultRootPath.isNotBlank() && isPathInsideRoot(file.absolutePath, vaultRootPath)
+                val kind = if (isNote) KnowledgeKind.NOTE else KnowledgeKind.FILE
+                val snippet = hit.chunkText
+                    .replace(WHITESPACE_REGEX, " ")
+                    .trim()
+                    .take(180)
+                candidates.add(
+                    file.lastModified() to UnifiedKnowledgeHit(
+                        uri = hit.mediaUri,
+                        kind = kind,
+                        title = file.name,
+                        snippet = snippet,
+                        fusedScore = hit.similarity + 0.5f,
+                        tags = TagSpacesSidecarCodec.extractFilenameTags(file.name)
+                    )
+                )
+            }
+            if (candidates.size >= limit) {
+                return candidates
+                    .sortedWith(compareByDescending<Pair<Long, UnifiedKnowledgeHit>> { it.second.fusedScore }.thenByDescending { it.first })
+                    .take(limit)
+                    .map { it.second }
+            }
+        }
+
+        val roots = KnowledgeVaultManager.getAllKnowledgeRoots(appCtx)
+        if (roots.isEmpty()) {
+            return candidates
+                .sortedWith(compareByDescending<Pair<Long, UnifiedKnowledgeHit>> { it.second.fusedScore }.thenByDescending { it.first })
+                .take(limit)
+                .map { it.second }
+        }
         val visitedDirs = HashSet<String>()
         var scannedDirs = 0
         var scannedFiles = 0
-        val candidates = ArrayList<Pair<Long, UnifiedKnowledgeHit>>()
         for ((root, isVaultRoot) in roots) {
             if (scannedDirs >= MAX_SEARCH_DIRS || scannedFiles >= MAX_SEARCH_FILES) break
             if (!root.exists() || !root.isDirectory) continue

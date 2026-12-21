@@ -56,6 +56,12 @@ import com.amresalehin.emregallery.pkm.AskEmrePromptProfile
 import com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
 import com.amresalehin.emregallery.pkm.KnowledgeIndexingSettings
 import com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
+import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.semantic.IndexedKnowledgeDoc
+import androidx.compose.material.icons.outlined.Delete
 import com.amresalehin.emregallery.pkm.WebClipperEngine
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -799,12 +805,15 @@ internal fun AiKnowledgeIndexingScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val initial = remember { KnowledgeIndexingSettings.load(context) }
 
     var maxFileSizeMb by remember { mutableIntStateOf(initial.maxFileSizeMb) }
     var maxChunks by remember { mutableIntStateOf(initial.maxChunksPerFile) }
     var maxFilesPerPass by remember { mutableIntStateOf(initial.maxFilesPerPass) }
+    var chunkWordLimit by remember { mutableIntStateOf(initial.chunkWordLimit) }
+    var chunkWordOverlap by remember { mutableIntStateOf(initial.chunkWordOverlap) }
     var excludedInput by remember {
         mutableStateOf(KnowledgeIndexingSettings.formatExcludedFolders(initial.extraExcludedFolders))
     }
@@ -813,7 +822,25 @@ internal fun AiKnowledgeIndexingScreen(
     }
     var feedback by remember { mutableStateOf<String?>(null) }
 
+    var indexedDocs by remember { mutableStateOf<List<IndexedKnowledgeDoc>>(emptyList()) }
+    var docRefreshTick by remember { mutableIntStateOf(0) }
+    var docFeedback by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(docRefreshTick) {
+        indexedDocs = withContext(Dispatchers.IO) {
+            val profile = SemanticIndexingSettings.getSelectedProfile(context)
+            runCatching {
+                MediaKnowledgeStore.getInstance(context).listIndexedDocuments(
+                    modelId = profile.knowledgeModelId,
+                    onlyFilesAndNotes = true,
+                    limit = 100
+                )
+            }.getOrDefault(emptyList())
+        }
+    }
+
     AiScreenScaffold(title = "Knowledge Indexing", onBack = onBack) {
+        AiSectionLabel("Chunking & Limits")
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -826,6 +853,62 @@ internal fun AiKnowledgeIndexingScreen(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Text(
+                    text = if (chunkWordLimit == 0) "Chunk Size · Auto" else "Chunk Size · $chunkWordLimit words",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    KnowledgeIndexingSettings.CHUNK_WORD_LIMIT_PRESETS.forEach { preset ->
+                        val selected = chunkWordLimit == preset
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.inverseSurface
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    chunkWordLimit = preset
+                                    feedback = null
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (preset == 0) "Auto" else preset.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.inverseOnSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text("Chunk Overlap · $chunkWordOverlap words", style = MaterialTheme.typography.bodySmall)
+                Slider(
+                    value = chunkWordOverlap.toFloat(),
+                    onValueChange = {
+                        chunkWordOverlap = it.roundToInt().coerceIn(
+                            KnowledgeIndexingSettings.MIN_CHUNK_WORD_OVERLAP,
+                            KnowledgeIndexingSettings.MAX_CHUNK_WORD_OVERLAP
+                        )
+                        feedback = null
+                    },
+                    valueRange = KnowledgeIndexingSettings.MIN_CHUNK_WORD_OVERLAP.toFloat()..KnowledgeIndexingSettings.MAX_CHUNK_WORD_OVERLAP.toFloat()
+                )
+
                 Text("Max File Size · $maxFileSizeMb MB", style = MaterialTheme.typography.bodySmall)
                 Slider(
                     value = maxFileSizeMb.toFloat(),
@@ -895,6 +978,8 @@ internal fun AiKnowledgeIndexingScreen(
                             maxFileSizeMb = KnowledgeIndexingSettings.DEFAULT_MAX_FILE_SIZE_MB
                             maxChunks = KnowledgeIndexingSettings.DEFAULT_MAX_CHUNKS_PER_FILE
                             maxFilesPerPass = KnowledgeIndexingSettings.DEFAULT_MAX_FILES_PER_PASS
+                            chunkWordLimit = KnowledgeIndexingSettings.DEFAULT_CHUNK_WORD_LIMIT_AUTO
+                            chunkWordOverlap = KnowledgeIndexingSettings.DEFAULT_CHUNK_WORD_OVERLAP
                             excludedInput = ""
                             extensionsInput = KnowledgeIndexingSettings.formatExtensions(
                                 UnifiedKnowledgeIndexer.INDEXABLE_EXTENSIONS
@@ -915,7 +1000,9 @@ internal fun AiKnowledgeIndexingScreen(
                                 maxChunksPerFile = maxChunks,
                                 maxFilesPerPass = maxFilesPerPass,
                                 extraExcludedFoldersRaw = excludedInput,
-                                extensionsRaw = extensionsInput
+                                extensionsRaw = extensionsInput,
+                                chunkWordLimit = chunkWordLimit,
+                                chunkWordOverlap = chunkWordOverlap
                             )
                             val reloaded = KnowledgeIndexingSettings.load(context)
                             excludedInput = KnowledgeIndexingSettings.formatExcludedFolders(reloaded.extraExcludedFolders)
@@ -940,6 +1027,84 @@ internal fun AiKnowledgeIndexingScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("ai_knowledge_indexing_save_feedback")
                     )
+                }
+            }
+        }
+
+        AiSectionLabel("Indexed Documents · ${indexedDocs.size}")
+        AiGroupedCard(modifier = Modifier.testTag("ai_knowledge_indexed_docs_card")) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = docFeedback ?: "${indexedDocs.size} documents",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            val removed = withContext(Dispatchers.IO) {
+                                UnifiedKnowledgeIndexer.pruneStaleDocuments(context)
+                            }
+                            docFeedback = "Pruned $removed"
+                            docRefreshTick++
+                        }
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("ai_knowledge_prune_stale_button")
+                ) {
+                    Text("Prune", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            if (indexedDocs.isNotEmpty()) {
+                AiCardDivider()
+                indexedDocs.take(30).forEachIndexed { idx, doc ->
+                    if (idx > 0) AiCardDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = doc.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${doc.chunkCount} chunks",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        MediaKnowledgeStore.getInstance(context).deleteDocument(doc.mediaUri)
+                                    }
+                                    docFeedback = "Removed"
+                                    docRefreshTick++
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = "Remove",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

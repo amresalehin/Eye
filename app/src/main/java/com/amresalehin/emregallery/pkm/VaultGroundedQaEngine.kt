@@ -541,14 +541,17 @@ object VaultGroundedQaEngine {
                 } else {
                     tuning.qaMaxSourceChunks.coerceIn(3, 6)
                 }
+                val explicitPinnedFilePaths = workspace?.pinnedFiles.orEmpty()
                 val rankedChunks = buildPassageChunks(
                     appCtx = appCtx,
                     query = retrievalQuery,
                     vaultHits = scopedHits,
                     pinnedUris = pinnedUris,
+                    explicitPinnedFilePaths = explicitPinnedFilePaths,
                     isScopedWorkspace = isScopedWorkspace,
                     maxChunks = maxChunks,
                     minSimilarity = wsSimilarityThreshold,
+                    usingCloud = usingCloud,
                     precomputedQueryVec = precomputedQueryVec
                 )
                 if (rankedChunks.isNotEmpty()) {
@@ -597,6 +600,18 @@ object VaultGroundedQaEngine {
                     }.trim()
                 }
             }
+        }
+
+        if (isStrictQueryMode && citations.isEmpty() && attachedFilesContext.isBlank() && attachedImages.isEmpty()) {
+            val refusal = "No relevant context found in this workspace for that query."
+            onToken(refusal)
+            return Result.success(
+                VaultQaAnswer(
+                    answerText = refusal,
+                    citations = emptyList(),
+                    engineLabel = engineSummary.label
+                )
+            )
         }
 
         val selectedTaskProfile = resolveTaskPromptProfile(
@@ -1024,9 +1039,11 @@ object VaultGroundedQaEngine {
         query: String,
         vaultHits: List<UnifiedKnowledgeHit>,
         pinnedUris: Set<String>,
+        explicitPinnedFilePaths: List<String> = emptyList(),
         isScopedWorkspace: Boolean,
         maxChunks: Int,
         minSimilarity: Float = 0.15f,
+        usingCloud: Boolean = true,
         precomputedQueryVec: FloatArray? = null
     ): List<GroundedContextChunk> {
         val hitByUri = LinkedHashMap<String, UnifiedKnowledgeHit>(vaultHits.size)
@@ -1040,64 +1057,183 @@ object VaultGroundedQaEngine {
             .split(TOKEN_SPLIT_REGEX)
             .filter { it.length >= 3 && it !in STOP_WORDS }
             .distinct()
+        val lowerPhrase = query.trim().lowercase(Locale.US)
 
-        fun lexicalBoost(text: String): Float {
+        fun lexicalBoost(text: String, title: String): Float {
             if (queryTerms.isEmpty()) return 0f
             val lower = text.lowercase(Locale.US)
+            val lowerTitle = title.lowercase(Locale.US)
             val matched = queryTerms.count { lower.contains(it) }
-            return (matched.toFloat() / queryTerms.size.toFloat()) * 0.14f
+            val titleMatched = queryTerms.count { lowerTitle.contains(it) }
+            val phraseBonus = if (lowerPhrase.length >= 5 && lower.contains(lowerPhrase)) 0.10f else 0f
+            return (matched.toFloat() / queryTerms.size.toFloat()) * 0.14f +
+                (titleMatched.toFloat() / queryTerms.size.toFloat()) * 0.08f +
+                phraseBonus
         }
 
-        val result = ArrayList<GroundedContextChunk>()
-        val coveredUris = HashSet<String>()
-
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+        val store = MediaKnowledgeStore.getInstance(appCtx)
+
+        // 1. AnythingLLM-style Pinned Document Full-Context Injection:
+        // Explicitly pinned files are injected directly at the top regardless of vector similarity.
+        val pinnedDirectChunks = ArrayList<GroundedContextChunk>()
+        val directlyPinnedUris = HashSet<String>()
+        if (explicitPinnedFilePaths.isNotEmpty()) {
+            val perPinnedBudget = if (usingCloud) 2400 else 1000
+            val vaultRootPath = runCatching {
+                KnowledgeVaultManager.resolveVaultRoot(appCtx).absolutePath
+            }.getOrDefault("")
+            for (rawPath in explicitPinnedFilePaths.take(4)) {
+                val file = File(rawPath)
+                if (!file.exists() || !file.isFile) continue
+                val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
+                val isNote = (ext == "md" || ext == "markdown") &&
+                    vaultRootPath.isNotBlank() &&
+                    UnifiedKnowledgeIndexer.isPathInsideRoot(file.absolutePath, vaultRootPath)
+                val uri = if (isNote) KnowledgeUri.forNote(file.absolutePath) else KnowledgeUri.forFile(file.absolutePath)
+                val fullText = runCatching {
+                    store.getDocumentFullText(uri, profile.knowledgeModelId)
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: readExcerptForQa(file.absolutePath, fallback = "").takeIf { it.isNotBlank() }
+                    ?: runCatching {
+                        val entry = com.amresalehin.emregallery.files.FileEntry(
+                            path = file.absolutePath,
+                            name = file.name,
+                            isDirectory = false,
+                            sizeBytes = file.length(),
+                            lastModifiedMillis = file.lastModified(),
+                            extension = ext,
+                            mimeType = ""
+                        )
+                        com.amresalehin.emregallery.files.FileContentSearchEngine.extractSearchableText(entry)
+                    }.getOrDefault("")
+                if (fullText.isBlank()) continue
+                directlyPinnedUris.add(uri)
+                pinnedDirectChunks.add(
+                    GroundedContextChunk(
+                        sourceUri = uri,
+                        title = file.name,
+                        text = fullText.take(perPinnedBudget),
+                        score = 10.0f,
+                        chunkIndex = 0,
+                        sectionLabel = "Pinned"
+                    )
+                )
+            }
+        }
+
+        // 2. Parallel Hybrid Retrieval: Dense Int8 Vector Search + SQLite FTS4 BM25 Search
         val queryVec = precomputedQueryVec ?: suspendRunCatching {
             MediaKnowledgeEmbedder.embedQuery(appCtx, query, profile)
         }.getOrNull()
 
-        if (queryVec != null && queryVec.isNotEmpty() && (!isScopedWorkspace || candidateUris.isNotEmpty())) {
-            val chunkHits = suspendRunCatching {
-                MediaKnowledgeStore.getInstance(appCtx).searchSimilarChunks(
-                    queryEmbedding = queryVec,
-                    candidateUris = if (isScopedWorkspace) candidateUris else null,
-                    minSimilarity = minSimilarity,
-                    limit = (maxChunks * 3).coerceAtLeast(10),
-                    maxChunksPerUri = MAX_CHUNKS_PER_URI,
-                    modelId = profile.knowledgeModelId
-                )
-            }.getOrDefault(emptyList())
+        val scopedFilter = if (isScopedWorkspace) candidateUris else null
+        val (vectorHits, lexicalHits) = coroutineScope {
+            val vecDef = async(Dispatchers.IO) {
+                if (queryVec != null && queryVec.isNotEmpty() && (!isScopedWorkspace || candidateUris.isNotEmpty())) {
+                    suspendRunCatching {
+                        store.searchSimilarChunks(
+                            queryEmbedding = queryVec,
+                            candidateUris = scopedFilter,
+                            minSimilarity = minSimilarity,
+                            limit = (maxChunks * 4).coerceAtLeast(16),
+                            maxChunksPerUri = MAX_CHUNKS_PER_URI,
+                            modelId = profile.knowledgeModelId
+                        )
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
+            val lexDef = async(Dispatchers.IO) {
+                if (!isScopedWorkspace || candidateUris.isNotEmpty()) {
+                    suspendRunCatching {
+                        store.searchLexicalChunks(
+                            query = query,
+                            modelId = profile.knowledgeModelId,
+                            candidateUris = scopedFilter,
+                            limit = (maxChunks * 4).coerceAtLeast(16),
+                            maxChunksPerUri = MAX_CHUNKS_PER_URI
+                        )
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
+            vecDef.await() to lexDef.await()
+        }
 
-            for (chunkHit in chunkHits) {
-                val title = resolveTitleForUri(chunkHit.mediaUri, hitByUri)
-                val section = extractSectionLabel(chunkHit.chunkText, chunkHit.chunkIndex)
-                val pinBoost = if (chunkHit.mediaUri in pinnedUris) 0.08f else 0f
-                result.add(
-                    GroundedContextChunk(
-                        sourceUri = chunkHit.mediaUri,
-                        title = title,
-                        text = chunkHit.chunkText,
-                        score = chunkHit.similarity + pinBoost + lexicalBoost(chunkHit.chunkText),
-                        chunkIndex = chunkHit.chunkIndex,
-                        sectionLabel = section
-                    )
-                )
-                coveredUris.add(chunkHit.mediaUri)
+        // 3. Reciprocal Rank Fusion (RRF, k = 60) over chunk keys `(uri#chunkIndex)`
+        val rrfK = UnifiedKnowledgeIndexer.DEFAULT_RRF_K
+        data class FusedChunk(
+            val uri: String,
+            val chunkIndex: Int,
+            val text: String,
+            val title: String,
+            var rrfScore: Float,
+            var bestRawSim: Float
+        )
+        val fusedByKey = LinkedHashMap<String, FusedChunk>()
+
+        vectorHits.forEachIndexed { idx, hit ->
+            if (hit.mediaUri in directlyPinnedUris) return@forEachIndexed
+            val key = "${hit.mediaUri}#${hit.chunkIndex}"
+            val rrf = 1.0f / (rrfK + idx + 1)
+            val title = resolveTitleForUri(hit.mediaUri, hitByUri)
+            val existing = fusedByKey[key]
+            if (existing == null) {
+                fusedByKey[key] = FusedChunk(hit.mediaUri, hit.chunkIndex, hit.chunkText, title, rrf, hit.similarity)
+            } else {
+                existing.rrfScore += rrf
+                existing.bestRawSim = maxOf(existing.bestRawSim, hit.similarity)
             }
         }
 
+        lexicalHits.forEachIndexed { idx, hit ->
+            if (hit.mediaUri in directlyPinnedUris) return@forEachIndexed
+            val key = "${hit.mediaUri}#${hit.chunkIndex}"
+            val rrf = 0.95f / (rrfK + idx + 1)
+            val title = resolveTitleForUri(hit.mediaUri, hitByUri)
+            val existing = fusedByKey[key]
+            if (existing == null) {
+                fusedByKey[key] = FusedChunk(hit.mediaUri, hit.chunkIndex, hit.chunkText, title, rrf, hit.similarity)
+            } else {
+                existing.rrfScore += rrf
+                existing.bestRawSim = maxOf(existing.bestRawSim, hit.similarity)
+            }
+        }
+
+        val candidates = ArrayList<GroundedContextChunk>(fusedByKey.size + vaultHits.size)
+        val coveredUris = HashSet<String>(directlyPinnedUris)
+        for (item in fusedByKey.values) {
+            val pinBoost = if (item.uri in pinnedUris) 0.015f else 0f
+            val finalScore = item.rrfScore + pinBoost + (item.bestRawSim * 0.02f) + (lexicalBoost(item.text, item.title) * 0.05f)
+            candidates.add(
+                GroundedContextChunk(
+                    sourceUri = item.uri,
+                    title = item.title,
+                    text = item.text,
+                    score = finalScore,
+                    chunkIndex = item.chunkIndex,
+                    sectionLabel = extractSectionLabel(item.text, item.chunkIndex)
+                )
+            )
+            coveredUris.add(item.uri)
+        }
+
+        // Unindexed plain-text fallback hits (files not yet embedded into SQLite)
         for (hit in vaultHits) {
-            if (result.size >= maxChunks * 2) break
+            if (candidates.size >= maxChunks * 3) break
             if (hit.uri in coveredUris) continue
             val localPath = KnowledgeUri.extractLocalPath(hit.uri)
             val richBody = readExcerptForQa(localPath, fallback = hit.snippet)
             if (richBody.isBlank()) continue
-            result.add(
+            candidates.add(
                 GroundedContextChunk(
                     sourceUri = hit.uri,
                     title = hit.title,
                     text = richBody,
-                    score = hit.fusedScore + lexicalBoost(richBody),
+                    score = (1.0f / (rrfK + 20)) + (lexicalBoost(richBody, hit.title) * 0.05f),
                     chunkIndex = 0,
                     sectionLabel = extractSectionLabel(richBody, 0)
                 )
@@ -1105,35 +1241,67 @@ object VaultGroundedQaEngine {
             coveredUris.add(hit.uri)
         }
 
-        for (uri in pinnedUris) {
-            if (result.size >= maxChunks * 2) break
-            if (uri in coveredUris) continue
-            val localPath = KnowledgeUri.extractLocalPath(uri)
-            val richBody = readExcerptForQa(localPath, fallback = "")
-            if (richBody.isBlank()) continue
-            result.add(
-                GroundedContextChunk(
-                    sourceUri = uri,
-                    title = resolveTitleForUri(uri, hitByUri),
-                    text = richBody,
-                    score = 0.24f + lexicalBoost(richBody),
-                    chunkIndex = 0,
-                    sectionLabel = extractSectionLabel(richBody, 0)
-                )
-            )
-            coveredUris.add(uri)
-        }
+        // 4. MMR-style Diversity Deduplication so overlapping sibling chunks don't waste context slots
+        val ragBudget = (maxChunks - pinnedDirectChunks.size).coerceAtLeast(1)
+        val diverseRag = selectDiverseChunks(
+            ranked = candidates.sortedByDescending { it.score },
+            limit = ragBudget,
+            maxPerUri = MAX_CHUNKS_PER_URI
+        )
 
-        return result.sortedByDescending { it.score }.take(maxChunks)
+        return (pinnedDirectChunks + diverseRag).take(maxChunks)
+    }
+
+    internal fun selectDiverseChunks(
+        ranked: List<GroundedContextChunk>,
+        limit: Int,
+        maxPerUri: Int = MAX_CHUNKS_PER_URI,
+        maxJaccardOverlap: Float = 0.68f
+    ): List<GroundedContextChunk> {
+        if (ranked.isEmpty() || limit <= 0) return emptyList()
+        val selected = ArrayList<GroundedContextChunk>(limit)
+        val selectedTokenSets = ArrayList<Set<String>>(limit)
+        val perUriCount = HashMap<String, Int>()
+
+        for (cand in ranked) {
+            if (selected.size >= limit) break
+            val uriCount = perUriCount[cand.sourceUri] ?: 0
+            if (uriCount >= maxPerUri) continue
+
+            val candTokens = cand.text.lowercase(Locale.US)
+                .split(TOKEN_SPLIT_REGEX)
+                .filter { it.length >= 3 }
+                .toSet()
+
+            val isNearDuplicate = candTokens.isNotEmpty() && selectedTokenSets.any { existing ->
+                val intersection = candTokens.count { it in existing }
+                val union = candTokens.size + existing.size - intersection
+                union > 0 && (intersection.toFloat() / union.toFloat()) >= maxJaccardOverlap
+            }
+            if (isNearDuplicate) continue
+
+            selected.add(cand)
+            selectedTokenSets.add(candTokens)
+            perUriCount[cand.sourceUri] = uriCount + 1
+        }
+        return selected
     }
 
     internal fun extractSectionLabel(chunkText: String, chunkIndex: Int): String? {
+        // Check structured breadcrumb emitted by MediaKnowledgeDocumentBuilder: `[Section]` or `[Page N · Section]`
+        val lines = chunkText.lineSequence().take(4)
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length in 3..80) {
+                return trimmed.substring(1, trimmed.length - 1).trim().take(36)
+            }
+        }
         PAGE_MARKER_REGEX.find(chunkText)?.let { match ->
             return "Page ${match.groupValues[1]}"
         }
         HEADING_REGEX.find(chunkText)?.let { match ->
             val heading = match.groupValues[1].trim()
-            if (heading.isNotEmpty()) return heading.take(24)
+            if (heading.isNotEmpty()) return heading.take(28)
         }
         return if (chunkIndex > 0) "Part ${chunkIndex + 1}" else null
     }

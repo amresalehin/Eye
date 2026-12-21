@@ -29,6 +29,8 @@ data class KnowledgeIndexingConfig(
     val maxFilesPerPass: Int = KnowledgeIndexingSettings.DEFAULT_MAX_FILES_PER_PASS,
     val extraExcludedFolders: Set<String> = emptySet(),
     val customExtensions: Set<String>? = null,
+    val chunkWordLimit: Int = KnowledgeIndexingSettings.DEFAULT_CHUNK_WORD_LIMIT_AUTO,
+    val chunkWordOverlap: Int = KnowledgeIndexingSettings.DEFAULT_CHUNK_WORD_OVERLAP,
     val qaContextWindowTokens: Int = KnowledgeIndexingSettings.DEFAULT_QA_CONTEXT_WINDOW_AUTO,
     val qaMaxSourceChunks: Int = KnowledgeIndexingSettings.DEFAULT_QA_MAX_SOURCE_CHUNKS,
     val qaMaxResponseTokens: Int = KnowledgeIndexingSettings.DEFAULT_QA_MAX_RESPONSE_TOKENS,
@@ -72,6 +74,8 @@ object KnowledgeIndexingSettings {
     private const val KEY_MAX_FILES_PER_PASS = "kb_max_files_per_pass"
     private const val KEY_EXTRA_EXCLUDED_FOLDERS = "kb_extra_excluded_folders"
     private const val KEY_CUSTOM_EXTENSIONS = "kb_custom_extensions"
+    private const val KEY_CHUNK_WORD_LIMIT = "kb_chunk_word_limit"
+    private const val KEY_CHUNK_WORD_OVERLAP = "kb_chunk_word_overlap"
     private const val KEY_QA_CONTEXT_WINDOW = "kb_qa_context_window"
     private const val KEY_QA_MAX_SOURCES = "kb_qa_max_sources"
     private const val KEY_QA_MAX_RESPONSE_TOKENS = "kb_qa_max_response_tokens"
@@ -84,7 +88,13 @@ object KnowledgeIndexingSettings {
 
     const val MIN_CHUNKS_PER_FILE = 8
     const val DEFAULT_MAX_CHUNKS_PER_FILE = UnifiedKnowledgeIndexer.MAX_CHUNKS_PER_FILE
-    const val MAX_CHUNKS_PER_FILE = 128
+    const val MAX_CHUNKS_PER_FILE = 512
+
+    const val DEFAULT_CHUNK_WORD_LIMIT_AUTO = 0
+    val CHUNK_WORD_LIMIT_PRESETS: List<Int> = listOf(0, 150, 250, 400, 600)
+    const val MIN_CHUNK_WORD_OVERLAP = 0
+    const val DEFAULT_CHUNK_WORD_OVERLAP = 35
+    const val MAX_CHUNK_WORD_OVERLAP = 120
 
     const val MIN_FILES_PER_PASS = 50
     const val DEFAULT_MAX_FILES_PER_PASS = 2000
@@ -115,6 +125,10 @@ object KnowledgeIndexingSettings {
         val extraExcluded = parseCommaList(prefs.getString(KEY_EXTRA_EXCLUDED_FOLDERS, null))
         val customExtRaw = prefs.getString(KEY_CUSTOM_EXTENSIONS, null)
         val customExts = customExtRaw?.let { parseExtensionList(it) }?.takeIf { it.isNotEmpty() }
+        val chunkWordLimit = prefs.getInt(KEY_CHUNK_WORD_LIMIT, DEFAULT_CHUNK_WORD_LIMIT_AUTO)
+            .let { if (it in CHUNK_WORD_LIMIT_PRESETS) it else DEFAULT_CHUNK_WORD_LIMIT_AUTO }
+        val chunkWordOverlap = prefs.getInt(KEY_CHUNK_WORD_OVERLAP, DEFAULT_CHUNK_WORD_OVERLAP)
+            .coerceIn(MIN_CHUNK_WORD_OVERLAP, MAX_CHUNK_WORD_OVERLAP)
 
         val qaContextWindow = prefs.getInt(KEY_QA_CONTEXT_WINDOW, DEFAULT_QA_CONTEXT_WINDOW_AUTO)
             .let { if (it in QA_CONTEXT_WINDOW_PRESETS) it else DEFAULT_QA_CONTEXT_WINDOW_AUTO }
@@ -139,6 +153,8 @@ object KnowledgeIndexingSettings {
             maxFilesPerPass = maxFiles,
             extraExcludedFolders = extraExcluded,
             customExtensions = customExts,
+            chunkWordLimit = chunkWordLimit,
+            chunkWordOverlap = chunkWordOverlap,
             qaContextWindowTokens = qaContextWindow,
             qaMaxSourceChunks = qaMaxSources,
             qaMaxResponseTokens = qaMaxTokens,
@@ -153,7 +169,9 @@ object KnowledgeIndexingSettings {
         maxChunksPerFile: Int,
         maxFilesPerPass: Int,
         extraExcludedFoldersRaw: String,
-        extensionsRaw: String
+        extensionsRaw: String,
+        chunkWordLimit: Int = DEFAULT_CHUNK_WORD_LIMIT_AUTO,
+        chunkWordOverlap: Int = DEFAULT_CHUNK_WORD_OVERLAP
     ) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val cleanedExcluded = parseCommaList(extraExcludedFoldersRaw)
@@ -162,6 +180,9 @@ object KnowledgeIndexingSettings {
             putInt(KEY_MAX_FILE_SIZE_MB, maxFileSizeMb.coerceIn(MIN_FILE_SIZE_MB, MAX_FILE_SIZE_MB))
             putInt(KEY_MAX_CHUNKS_PER_FILE, maxChunksPerFile.coerceIn(MIN_CHUNKS_PER_FILE, MAX_CHUNKS_PER_FILE))
             putInt(KEY_MAX_FILES_PER_PASS, maxFilesPerPass.coerceIn(MIN_FILES_PER_PASS, MAX_FILES_PER_PASS))
+            val validChunkLimit = if (chunkWordLimit in CHUNK_WORD_LIMIT_PRESETS) chunkWordLimit else DEFAULT_CHUNK_WORD_LIMIT_AUTO
+            putInt(KEY_CHUNK_WORD_LIMIT, validChunkLimit)
+            putInt(KEY_CHUNK_WORD_OVERLAP, chunkWordOverlap.coerceIn(MIN_CHUNK_WORD_OVERLAP, MAX_CHUNK_WORD_OVERLAP))
             if (cleanedExcluded.isEmpty()) {
                 remove(KEY_EXTRA_EXCLUDED_FOLDERS)
             } else {
@@ -184,6 +205,8 @@ object KnowledgeIndexingSettings {
             .remove(KEY_MAX_FILES_PER_PASS)
             .remove(KEY_EXTRA_EXCLUDED_FOLDERS)
             .remove(KEY_CUSTOM_EXTENSIONS)
+            .remove(KEY_CHUNK_WORD_LIMIT)
+            .remove(KEY_CHUNK_WORD_OVERLAP)
             .apply()
         KnowledgeLinkEvents.notifyChanged()
     }

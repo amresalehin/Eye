@@ -14,7 +14,8 @@ data class MediaKnowledgeDocument(
     val mediaUri: String,
     val fullText: String,
     val chunks: List<String>,
-    val contentHash: String
+    val contentHash: String,
+    val title: String = ""
 )
 
 /**
@@ -161,6 +162,17 @@ object MediaKnowledgeDocumentBuilder {
      * Synthesizes a chunked semantic knowledge document for a local Markdown note,
      * PDF, Office document, or web clip using a canonical `file://` or `note://` URI.
      */
+    private val MARKDOWN_HEADING_LINE_REGEX = Regex("^#{1,6}\s+(.+?)\s*#*$")
+    private val PAGE_BREAK_LINE_REGEX = Regex("^(?:---\s*Page\s+(\d+)\s*---|\[Page\s+(\d+)\]|Page\s+(\d+)\s*[:\-])$", RegexOption.IGNORE_CASE)
+    private val SENTENCE_SPLIT_REGEX = Regex("(?<=[.!?])\s+")
+    private val HORIZONTAL_WS_REGEX = Regex("[ \t\x0B\r]+")
+    private val MULTI_BLANK_LINE_REGEX = Regex("\n{3,}")
+
+    private data class DocumentSection(
+        val label: String?,
+        val body: String
+    )
+
     fun buildForFile(
         canonicalUri: String,
         fileName: String,
@@ -171,7 +183,7 @@ object MediaKnowledgeDocumentBuilder {
         lastModifiedMillis: Long = 0L,
         chunkWordLimit: Int = CHUNK_WORD_LIMIT,
         chunkWordOverlap: Int = CHUNK_WORD_OVERLAP,
-        maxChunks: Int = 32
+        maxChunks: Int = 256
     ): MediaKnowledgeDocument {
         val cleanTags = tags.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         val header = buildString {
@@ -195,22 +207,233 @@ object MediaKnowledgeDocumentBuilder {
             }
         }.trim()
 
-        val cleanBody = extractedText.replace(Regex("\\s+"), " ").trim()
-        val fullText = if (cleanBody.isNotBlank()) "$header\nContent: $cleanBody" else header
-        val chunks = chunkDocument(
+        // Preserve structural newlines, Markdown headings, and PDF page breaks so the
+        // recursive splitter respects semantic document boundaries (AnythingLLM style).
+        val normalizedBody = extractedText
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .replace("\u000C", "\n--- Page Break ---\n")
+            .lines()
+            .joinToString("\n") { it.replace(HORIZONTAL_WS_REGEX, " ").trimEnd() }
+            .replace(MULTI_BLANK_LINE_REGEX, "\n\n")
+            .trim()
+
+        val fullText = if (normalizedBody.isNotBlank()) "$header\n\n$normalizedBody" else header
+        val chunks = chunkStructuredDocument(
             header = header,
-            ocrText = cleanBody,
+            rawText = normalizedBody,
             chunkWordLimit = chunkWordLimit,
             chunkWordOverlap = chunkWordOverlap
         ).take(maxChunks.coerceAtLeast(1))
 
-        val hash = sha256Hex("file-v1|$fullText")
+        val hash = sha256Hex("file-v2|$chunkWordLimit|$chunkWordOverlap|$fullText")
         return MediaKnowledgeDocument(
             mediaUri = canonicalUri,
             fullText = fullText,
             chunks = chunks,
-            contentHash = hash
+            contentHash = hash,
+            title = fileName
         )
+    }
+
+    /**
+     * Structure-aware recursive text splitter (AnythingLLM-style):
+     * 1. Parses Markdown headings (`#`..`######`) and PDF page markers into labeled sections
+     *    carrying an active heading breadcrumb (`Heading > Subheading` or `Page N`).
+     * 2. Splits each section recursively by paragraph -> line -> sentence -> word boundaries
+     *    with configurable word overlap, keeping every chunk anchored with its document +
+     *    section label so dense embeddings and LLM citations stay grounded.
+     */
+    internal fun chunkStructuredDocument(
+        header: String,
+        rawText: String,
+        chunkWordLimit: Int = CHUNK_WORD_LIMIT,
+        chunkWordOverlap: Int = CHUNK_WORD_OVERLAP
+    ): List<String> {
+        if (rawText.isBlank()) return listOf(header)
+
+        val limit = chunkWordLimit.coerceAtLeast(60)
+        val overlap = chunkWordOverlap.coerceIn(0, limit / 2)
+        val sections = parseIntoSections(rawText)
+        if (sections.isEmpty()) return listOf(header)
+
+        val shortDocAnchor = header.take(160).trimEnd()
+        val chunks = ArrayList<String>()
+
+        for ((secIdx, section) in sections.withIndex()) {
+            val sectionPrefix = buildString {
+                append(if (secIdx == 0 && chunks.isEmpty()) header else shortDocAnchor)
+                if (!section.label.isNullOrBlank()) {
+                    append("\n[").append(section.label).append("]")
+                }
+            }
+            val prefixWords = countWords(sectionPrefix)
+            val bodyBudget = (limit - prefixWords).coerceAtLeast(45)
+            val effectiveOverlap = overlap.coerceAtMost(bodyBudget / 2)
+
+            val pieces = splitTextRecursively(section.body, bodyBudget, effectiveOverlap)
+            for (piece in pieces) {
+                val trimmed = piece.trim()
+                if (trimmed.isNotEmpty()) {
+                    chunks.add("$sectionPrefix\n$trimmed")
+                }
+            }
+        }
+
+        return if (chunks.isEmpty()) listOf(header) else chunks
+    }
+
+    private fun parseIntoSections(rawText: String): List<DocumentSection> {
+        val sections = ArrayList<DocumentSection>()
+        val headingStack = ArrayDeque<Pair<Int, String>>()
+        var currentPage: String? = null
+        val buffer = StringBuilder()
+
+        fun activeLabel(): String? {
+            val headingPath = headingStack.joinToString(" > ") { it.second }.take(96)
+            return when {
+                currentPage != null && headingPath.isNotBlank() -> "$currentPage · $headingPath"
+                currentPage != null -> currentPage
+                headingPath.isNotBlank() -> headingPath
+                else -> null
+            }
+        }
+
+        fun flush() {
+            val body = buffer.toString().trim()
+            if (body.isNotEmpty()) {
+                sections.add(DocumentSection(label = activeLabel(), body = body))
+            }
+            buffer.setLength(0)
+        }
+
+        var implicitPageCounter = 1
+        for (line in rawText.lines()) {
+            val trimmed = line.trim()
+            if (trimmed == "--- Page Break ---") {
+                flush()
+                implicitPageCounter++
+                currentPage = "Page $implicitPageCounter"
+                continue
+            }
+            val pageMatch = PAGE_BREAK_LINE_REGEX.matchEntire(trimmed)
+            if (pageMatch != null) {
+                flush()
+                val pageNum = pageMatch.groupValues.drop(1).firstOrNull { it.isNotBlank() }
+                if (pageNum != null) {
+                    currentPage = "Page $pageNum"
+                    pageNum.toIntOrNull()?.let { implicitPageCounter = it }
+                }
+                continue
+            }
+            val headingMatch = MARKDOWN_HEADING_LINE_REGEX.matchEntire(trimmed)
+            if (headingMatch != null) {
+                flush()
+                val level = trimmed.takeWhile { it == '#' }.length
+                val title = headingMatch.groupValues[1].trim().take(64)
+                while (headingStack.isNotEmpty() && headingStack.last().first >= level) {
+                    headingStack.removeLast()
+                }
+                if (title.isNotEmpty()) {
+                    headingStack.addLast(level to title)
+                }
+                continue
+            }
+            if (buffer.isNotEmpty()) buffer.append('\n')
+            buffer.append(line)
+        }
+        flush()
+        return sections
+    }
+
+    private fun splitTextRecursively(text: String, maxWords: Int, overlapWords: Int): List<String> {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        if (countWords(trimmed) <= maxWords) return listOf(trimmed)
+
+        // Step 1: Split into atomic units by paragraphs -> lines -> sentences -> words
+        val units = ArrayList<String>()
+        for (para in trimmed.split(Regex("\n\s*\n"))) {
+            val cleanPara = para.trim()
+            if (cleanPara.isEmpty()) continue
+            if (countWords(cleanPara) <= maxWords) {
+                units.add(cleanPara)
+                continue
+            }
+            for (line in cleanPara.lines()) {
+                val cleanLine = line.trim()
+                if (cleanLine.isEmpty()) continue
+                if (countWords(cleanLine) <= maxWords) {
+                    units.add(cleanLine)
+                    continue
+                }
+                val sentences = cleanLine.split(SENTENCE_SPLIT_REGEX).map { it.trim() }.filter { it.isNotEmpty() }
+                for (sent in sentences) {
+                    if (countWords(sent) <= maxWords) {
+                        units.add(sent)
+                    } else {
+                        // Last resort: slice long sentence by words
+                        val words = sent.split(Regex("\s+")).filter { it.isNotEmpty() }
+                        val step = (maxWords - overlapWords).coerceAtLeast(20)
+                        var idx = 0
+                        while (idx < words.size) {
+                            val end = minOf(idx + maxWords, words.size)
+                            units.add(words.subList(idx, end).joinToString(" "))
+                            if (end >= words.size) break
+                            idx += step
+                        }
+                    }
+                }
+            }
+        }
+
+        // Step 2: Pack atomic units into chunks up to maxWords with trailing overlap
+        val out = ArrayList<String>()
+        var current = ArrayList<String>()
+        var currentWords = 0
+
+        for (unit in units) {
+            val uWords = countWords(unit)
+            if (currentWords > 0 && currentWords + uWords > maxWords) {
+                val joined = current.joinToString("\n")
+                out.add(joined)
+
+                // Carry tail overlap into next chunk
+                val tailWords = joined.split(Regex("\s+")).filter { it.isNotEmpty() }
+                val overlapText = if (overlapWords > 0 && tailWords.size > overlapWords) {
+                    tailWords.takeLast(overlapWords).joinToString(" ")
+                } else {
+                    ""
+                }
+                current = ArrayList()
+                currentWords = 0
+                if (overlapText.isNotEmpty() && countWords(overlapText) + uWords <= maxWords) {
+                    current.add(overlapText)
+                    currentWords = countWords(overlapText)
+                }
+            }
+            current.add(unit)
+            currentWords += uWords
+        }
+        if (current.isNotEmpty()) {
+            out.add(current.joinToString("\n"))
+        }
+        return out
+    }
+
+    private fun countWords(text: String): Int {
+        if (text.isBlank()) return 0
+        var count = 0
+        var inWord = false
+        for (ch in text) {
+            if (ch.isWhitespace()) {
+                inWord = false
+            } else if (!inWord) {
+                inWord = true
+                count++
+            }
+        }
+        return count
     }
 
     internal fun chunkDocument(

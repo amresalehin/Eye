@@ -1,6 +1,6 @@
 package com.amresalehin.emregallery.ui
 
-import android.content.Intent
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -207,6 +207,10 @@ private fun encodeImageAttachmentBase64(
     "image/jpeg" to Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
 }.getOrNull()
 
+private const val ASK_EMRE_UI_PREFS_NAME = "ask_emre_ui_state"
+private const val ASK_EMRE_ACTIVE_WORKSPACE_KEY = "active_workspace_id"
+private const val ASK_EMRE_ACTIVE_THREAD_KEY = "active_thread_id"
+
 /**
  * True multi-turn streaming LLM chat screen ("Ask Emre") with optional Vault RAG grounding,
  * workspace system prompts, live SSE streaming + stop generation, Markdown/code rendering,
@@ -223,6 +227,9 @@ fun AskEmreScreen(
     onExternalAskEmreRequestConsumed: ((Long) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val askEmreUiPrefs = remember(context) {
+        context.getSharedPreferences(ASK_EMRE_UI_PREFS_NAME, Context.MODE_PRIVATE)
+    }
     val clipboard = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
@@ -246,10 +253,28 @@ fun AskEmreScreen(
     var totalIndexedFiles by remember { mutableStateOf(0) }
 
     var workspaces by remember { mutableStateOf<List<VaultWorkspace>>(emptyList()) }
-    var activeWorkspaceId by rememberSaveable { mutableStateOf(VaultWorkspace.DEFAULT_WORKSPACE_ID) }
+    var activeWorkspaceId by rememberSaveable {
+        mutableStateOf(
+            askEmreUiPrefs.getString(ASK_EMRE_ACTIVE_WORKSPACE_KEY, VaultWorkspace.DEFAULT_WORKSPACE_ID)
+                ?: VaultWorkspace.DEFAULT_WORKSPACE_ID
+        )
+    }
     var threads by remember { mutableStateOf<List<VaultChatThread>>(emptyList()) }
-    var activeThreadId by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeThreadId by rememberSaveable {
+        mutableStateOf(askEmreUiPrefs.getString(ASK_EMRE_ACTIVE_THREAD_KEY, null))
+    }
     var chatTurns by remember { mutableStateOf<List<VaultQaTurn>>(emptyList()) }
+
+    LaunchedEffect(activeWorkspaceId, activeThreadId) {
+        askEmreUiPrefs.edit().apply {
+            putString(ASK_EMRE_ACTIVE_WORKSPACE_KEY, activeWorkspaceId)
+            if (activeThreadId.isNullOrBlank()) {
+                remove(ASK_EMRE_ACTIVE_THREAD_KEY)
+            } else {
+                putString(ASK_EMRE_ACTIVE_THREAD_KEY, activeThreadId)
+            }
+        }.apply()
+    }
 
     // Live streaming state
     var streamingJob by remember { mutableStateOf<Job?>(null) }
@@ -379,6 +404,16 @@ fun AskEmreScreen(
             Toast.makeText(context, "File no longer exists", Toast.LENGTH_SHORT).show()
             return
         }
+        // Save before leaving this destination so returning from FILE_VIEWER restores
+        // the same workspace and persisted conversation thread.
+        askEmreUiPrefs.edit().apply {
+            putString(ASK_EMRE_ACTIVE_WORKSPACE_KEY, activeWorkspaceId)
+            if (activeThreadId.isNullOrBlank()) {
+                remove(ASK_EMRE_ACTIVE_THREAD_KEY)
+            } else {
+                putString(ASK_EMRE_ACTIVE_THREAD_KEY, activeThreadId)
+            }
+        }.apply()
         onOpenLocalFile(file)
     }
 

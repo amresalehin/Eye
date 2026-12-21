@@ -161,31 +161,14 @@ fun SearchScreen(
     var showCustomizeSuggestionsDialog by remember { mutableStateOf(false) }
     var rediscoverShuffleSeed by remember { mutableIntStateOf(0) }
     var discoverStats by remember { mutableStateOf(DiscoverLibraryStats()) }
-    var recentVaultNotes by remember {
-        mutableStateOf<List<com.amresalehin.emregallery.pkm.UnifiedKnowledgeHit>>(emptyList())
-    }
     var activeSuggestionNoteFile by remember { mutableStateOf<java.io.File?>(null) }
 
     val rediscoverItems = remember(allMedia, rediscoverShuffleSeed) {
         computeRediscoverItems(allMedia, shuffleSeed = rediscoverShuffleSeed)
     }
-    val knowledgeVersion by com.amresalehin.emregallery.pkm.KnowledgeLinkEvents.version.collectAsStateWithLifecycle()
-
     LaunchedEffect(allMedia.size) {
         discoverStats = withContext(Dispatchers.IO) {
             computeDiscoverLibraryStats(context.applicationContext, allMedia)
-        }
-    }
-
-    LaunchedEffect(knowledgeVersion) {
-        recentVaultNotes = withContext(Dispatchers.IO) {
-            runCatching {
-                com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.searchVaultAndIndexedDocs(
-                    context = context.applicationContext,
-                    query = "",
-                    limit = 8
-                )
-            }.getOrDefault(emptyList())
         }
     }
 
@@ -889,34 +872,6 @@ fun SearchScreen(
                                 keyboardController?.hide()
                                 onSubmitSearch(q)
                             },
-                            recentVaultNotes = recentVaultNotes,
-                            onOpenNoteHit = { hit ->
-                                val localPath = com.amresalehin.emregallery.pkm.KnowledgeUri.extractLocalPath(hit.uri)
-                                val file = localPath?.let { java.io.File(it) }
-                                if (file != null && file.exists() && file.isFile) {
-                                    activeSuggestionNoteFile = file
-                                } else {
-                                    onOpenAskEmre()
-                                }
-                            },
-                            onCreateDailyNote = {
-                                scope.launch {
-                                    val dailyFile = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            com.amresalehin.emregallery.pkm.KnowledgeVaultManager.ensureDailyNoteFile(
-                                                context = context.applicationContext
-                                            )
-                                        }.getOrNull()
-                                    }
-                                    if (dailyFile != null) {
-                                        activeSuggestionNoteFile = dailyFile
-                                        com.amresalehin.emregallery.pkm.KnowledgeLinkEvents.notifyChanged()
-                                    } else {
-                                        Toast.makeText(context, "Could not open Daily Note", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            onOpenAskEmre = onOpenAskEmre,
                             onOpenIndexingStatus = onOpenIndexingStatus,
                             onOpenFiles = onOpenFiles,
                             onOpenCustomizeSuggestions = { showCustomizeSuggestionsDialog = true },
@@ -1008,9 +963,6 @@ private fun DiscoveryContent(
     onOpenMedia: (MediaItem, List<MediaItem>) -> Unit = { _, _ -> },
     discoverStats: DiscoverLibraryStats = DiscoverLibraryStats(),
     onApplyQuickFilter: (SearchFilterState, String) -> Unit = { _, _ -> },
-    recentVaultNotes: List<com.amresalehin.emregallery.pkm.UnifiedKnowledgeHit> = emptyList(),
-    onOpenNoteHit: (com.amresalehin.emregallery.pkm.UnifiedKnowledgeHit) -> Unit = {},
-    onCreateDailyNote: () -> Unit = {},
     onOpenAskEmre: () -> Unit = {},
     onOpenIndexingStatus: () -> Unit = {},
     onOpenFiles: () -> Unit = {},
@@ -1229,17 +1181,6 @@ private fun DiscoveryContent(
             }
         }
 
-                }
-                SearchSuggestionSectionId.VAULT_NOTES -> {
-                    item(key = "search_suggest_vault_notes") {
-                        SearchVaultNotesSection(
-                            recentNotes = recentVaultNotes,
-                            onOpenNoteHit = onOpenNoteHit,
-                            onCreateDailyNote = onCreateDailyNote,
-                            onOpenAskEmre = onOpenAskEmre,
-                            isDark = isDark
-                        )
-                    }
                 }
                 SearchSuggestionSectionId.COLORS -> {
                     item(key = "search_suggest_colors") {

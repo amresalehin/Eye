@@ -825,8 +825,7 @@ fun AskEmreScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .imeNestedScroll(),
+                    .weight(1f),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,

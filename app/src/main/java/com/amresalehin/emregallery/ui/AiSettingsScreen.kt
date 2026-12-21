@@ -135,12 +135,6 @@ fun AiSettingsScreen(
         configuredProviders.firstOrNull { it.id == config.providerId } ?: configuredProviders.firstOrNull()
     }
 
-    fun slotLabel(slot: AiFeatureSlot): String {
-        val assignedId = featureAssignments[slot]
-        val assigned = assignedId?.let { id -> configuredProviders.firstOrNull { it.id == id } }
-        return assigned?.name ?: (defaultProvider?.name?.let { "Default · $it" } ?: "Default")
-    }
-
     val topLevelBottomBar: @Composable () -> Unit = {
         AiBottomNavigationBar(
             activeDestination = destination,
@@ -207,44 +201,6 @@ fun AiSettingsScreen(
                     )
                 }
 
-                // Feature Model Assignments (also accessible directly via bottom bar)
-                AiSectionLabel("Feature Models")
-                AiGroupedCard {
-                    AiNavRow(
-                        icon = Icons.Filled.Image,
-                        title = "Media Analysis",
-                        trailingValue = slotLabel(AiFeatureSlot.MEDIA_ANALYSIS),
-                        onClick = { destination = AiSettingsDestination.MEDIA_ANALYSIS },
-                        modifier = Modifier.testTag("ai_nav_media_analysis")
-                    )
-                }
-                AiGroupedCard {
-                    AiNavRow(
-                        icon = Icons.Outlined.Search,
-                        title = "Ask Emre",
-                        trailingValue = slotLabel(AiFeatureSlot.ASK_EMRE),
-                        onClick = { destination = AiSettingsDestination.ASK_EMRE },
-                        modifier = Modifier.testTag("ai_nav_ask_emre")
-                    )
-                }
-                AiGroupedCard {
-                    AiNavRow(
-                        icon = Icons.Filled.Language,
-                        title = "Bookmarks",
-                        trailingValue = slotLabel(AiFeatureSlot.BOOKMARKS),
-                        onClick = { destination = AiSettingsDestination.BOOKMARKS },
-                        modifier = Modifier.testTag("ai_nav_bookmarks")
-                    )
-                }
-                AiGroupedCard {
-                    AiNavRow(
-                        icon = Icons.Filled.TextFields,
-                        title = "OCR & Deep Read",
-                        trailingValue = slotLabel(AiFeatureSlot.OCR_DEEP_READ),
-                        onClick = { destination = AiSettingsDestination.OCR_DEEP_READ },
-                        modifier = Modifier.testTag("ai_nav_ocr")
-                    )
-                }
             }
         }
 

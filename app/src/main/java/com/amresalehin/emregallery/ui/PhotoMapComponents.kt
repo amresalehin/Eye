@@ -101,6 +101,7 @@ import com.amresalehin.emregallery.data.FuzzySearchMatcher
 import com.amresalehin.emregallery.data.TimelineBackupSummary
 import com.amresalehin.emregallery.data.TrajectoryEstimationReport
 import com.amresalehin.emregallery.data.TrajectoryLocationEstimator
+import com.amresalehin.emregallery.metadata.MetadataWriteMode
 
 enum class PhotoMapTab {
     EXPLORE,
@@ -1728,6 +1729,47 @@ fun CustomPlaceEditorCard(
  * choosing an accuracy threshold, previewing matched unlocated media, toggling
  * the reconstructed trajectory path on the map, and batch-writing GPS metadata.
  */
+enum class TimelineApplyTarget(
+    val chipLabel: String,
+    val helperText: String,
+    val writeMode: MetadataWriteMode?
+) {
+    MAP_ONLY(
+        chipLabel = "Map only",
+        helperText = "Shows estimated pins on this map without modifying any files or sidecars.",
+        writeMode = null
+    ),
+    SIDECAR_ONLY(
+        chipLabel = "XMP sidecar",
+        helperText = "Writes companion .xmp sidecars only; original media files stay untouched.",
+        writeMode = MetadataWriteMode.SIDECAR_ONLY
+    ),
+    SMART_AUTO(
+        chipLabel = "Smart EXIF",
+        helperText = "Embeds GPS losslessly when supported, or uses .xmp sidecar otherwise.",
+        writeMode = MetadataWriteMode.AUTO
+    ),
+    EMBEDDED_ONLY(
+        chipLabel = "Embedded",
+        helperText = "Writes GPS directly into EXIF metadata inside each media file.",
+        writeMode = MetadataWriteMode.EMBEDDED_ONLY
+    )
+}
+
+enum class TimelineMediaScope(val chipLabel: String) {
+    ALL("Photos & videos"),
+    PHOTOS_ONLY("Photos only")
+}
+
+data class TimelineFolderOption(
+    val folderPath: String,
+    val displayName: String,
+    val matchedCount: Int
+)
+
+internal fun normalizeTimelineFolder(relativePath: String): String =
+    relativePath.trim().trimEnd('/').ifBlank { "Root" }
+
 @Composable
 fun TimelineImportDialog(
     fileName: String,
@@ -1736,23 +1778,27 @@ fun TimelineImportDialog(
     errorMessage: String?,
     summary: TimelineBackupSummary?,
     report: TrajectoryEstimationReport?,
+    applicableCount: Int,
+    applyTarget: TimelineApplyTarget,
+    onSelectApplyTarget: (TimelineApplyTarget) -> Unit,
+    folderOptions: List<TimelineFolderOption>,
+    selectedFolders: Set<String>,
+    onToggleFolder: (String) -> Unit,
+    onSelectAllFolders: () -> Unit,
+    onClearFolders: () -> Unit,
+    mediaScope: TimelineMediaScope,
+    hasMatchedVideos: Boolean,
+    onSelectMediaScope: (TimelineMediaScope) -> Unit,
     maxAccuracyMeters: Double,
-    hasActiveTrajectoryOverlay: Boolean,
     onSelectMaxAccuracy: (Double) -> Unit,
+    hasActiveTrajectoryOverlay: Boolean,
     onToggleTrajectoryPath: () -> Unit,
+    activeMapOnlyPinCount: Int,
+    onClearMapOnlyPins: () -> Unit,
     onPickAnotherFile: () -> Unit,
     onApplyEstimates: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val applicableCount = remember(report, maxAccuracyMeters) {
-        report?.let {
-            TrajectoryLocationEstimator.filterApplicableEstimates(
-                estimates = it.estimates,
-                maxAccuracyMeters = maxAccuracyMeters
-            ).size
-        } ?: 0
-    }
-
     val formatLabel = when (summary?.format ?: report?.format) {
         "android_timeline_json" -> "Android Timeline JSON"
         "ios_timeline_json" -> "iOS Timeline JSON"
@@ -1761,29 +1807,59 @@ fun TimelineImportDialog(
         else -> "Timeline JSON"
     }
 
+    val confirmLabel = when (applyTarget) {
+        TimelineApplyTarget.MAP_ONLY -> "Show $applicableCount on map"
+        TimelineApplyTarget.SIDECAR_ONLY -> "Write $applicableCount .xmp"
+        TimelineApplyTarget.SMART_AUTO,
+        TimelineApplyTarget.EMBEDDED_ONLY -> "Apply to $applicableCount"
+    }
+
     AlertDialog(
         onDismissRequest = { if (!isApplying) onDismiss() },
         shape = RoundedCornerShape(24.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Google Maps Timeline",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = fileName,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Google Maps Timeline",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = fileName,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!isLoading && !isApplying) {
+                    TextButton(
+                        onClick = onPickAnotherFile,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Change",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
             }
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when {
@@ -1823,6 +1899,7 @@ fun TimelineImportDialog(
                     }
 
                     summary != null && report != null -> {
+                        // Backup summary card
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1858,6 +1935,104 @@ fun TimelineImportDialog(
                         }
 
                         if (report.matchedCount > 0) {
+                            // 1. Storage / metadata write mode selector
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Where to save GPS",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    TimelineApplyTarget.entries.forEach { target ->
+                                        PhotoMapFilterChip(
+                                            label = target.chipLabel,
+                                            selected = applyTarget == target,
+                                            onClick = { onSelectApplyTarget(target) }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = applyTarget.helperText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            // 2. Folder multi-select filter
+                            if (folderOptions.isNotEmpty()) {
+                                val allSelected = selectedFolders.size == folderOptions.size
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Folders (${selectedFolders.size}/${folderOptions.size})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = if (allSelected) "Clear all" else "Select all",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    if (allSelected) onClearFolders() else onSelectAllFolders()
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        folderOptions.forEach { folder ->
+                                            PhotoMapFilterChip(
+                                                label = "${folder.displayName} (${folder.matchedCount})",
+                                                selected = folder.folderPath in selectedFolders,
+                                                onClick = { onToggleFolder(folder.folderPath) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 3. Media scope selector (only when videos are present in matches)
+                            if (hasMatchedVideos) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Media scope",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        TimelineMediaScope.entries.forEach { scope ->
+                                            PhotoMapFilterChip(
+                                                label = scope.chipLabel,
+                                                selected = mediaScope == scope,
+                                                onClick = { onSelectMediaScope(scope) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 4. Accuracy threshold
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
                                     text = "Accuracy threshold",
@@ -1883,13 +2058,18 @@ fun TimelineImportDialog(
                                     }
                                 }
                                 Text(
-                                    text = "$applicableCount item(s) qualify · Undoable in Metadata → History",
+                                    text = if (applyTarget.writeMode == null) {
+                                        "$applicableCount item(s) ready · No files will be modified"
+                                    } else {
+                                        "$applicableCount item(s) ready · Undoable in Metadata → History"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
 
+                        // Map overlay controls
                         OutlinedButton(
                             onClick = onToggleTrajectoryPath,
                             shape = RoundedCornerShape(14.dp),
@@ -1904,6 +2084,22 @@ fun TimelineImportDialog(
                             Text(
                                 text = if (hasActiveTrajectoryOverlay) "Hide trajectory path" else "Show trajectory path on map"
                             )
+                        }
+
+                        if (activeMapOnlyPinCount > 0) {
+                            OutlinedButton(
+                                onClick = onClearMapOnlyPins,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Clear $activeMapOnlyPinCount map-only pin(s)")
+                            }
                         }
                     }
                 }
@@ -1929,7 +2125,7 @@ fun TimelineImportDialog(
                         Spacer(Modifier.width(8.dp))
                         Text("Applying…")
                     } else {
-                        Text("Apply to $applicableCount")
+                        Text(confirmLabel)
                     }
                 }
             } else if (!isLoading) {

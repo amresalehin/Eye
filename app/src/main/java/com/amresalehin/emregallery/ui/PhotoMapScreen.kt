@@ -308,8 +308,14 @@ fun PhotoMapScreen(
     var timelineSummary by remember { mutableStateOf<TimelineBackupSummary?>(null) }
     var timelineReport by remember { mutableStateOf<TrajectoryEstimationReport?>(null) }
     var timelineMaxAccuracyMeters by remember { mutableDoubleStateOf(250.0) }
+    var timelineApplyTarget by remember { mutableStateOf(TimelineApplyTarget.MAP_ONLY) }
+    var timelineMediaScope by remember { mutableStateOf(TimelineMediaScope.ALL) }
+    var timelineSelectedFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var mapOnlyEstimatedMedia by remember { mutableStateOf<List<Pair<MediaItem, GeoPoint>>>(emptyList()) }
     var trajectorySegments by remember { mutableStateOf<List<ReconstructedTrajectorySegment>>(emptyList()) }
     var activeTrajectoryOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
+
+    val mediaByUri = remember(media) { media.associateBy { it.uri } }
 
     val timelinePickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
@@ -356,6 +362,12 @@ fun PhotoMapScreen(
                         mediaItems = unlocatedMedia
                     )
                     timelineReport = report
+                    if (report.success) {
+                        val matchedFolders = report.estimates.mapNotNullTo(LinkedHashSet()) { est ->
+                            mediaByUri[est.id]?.let { normalizeTimelineFolder(it.relativePath) }
+                        }
+                        timelineSelectedFolders = matchedFolders
+                    }
                     if (!report.success) {
                         timelineError = report.error ?: "Failed to match photos against Timeline history."
                     }
@@ -588,10 +600,63 @@ fun PhotoMapScreen(
         }
     }
 
+    val timelineFolderOptions = remember(timelineReport, mediaByUri) {
+        val estimates = timelineReport?.estimates.orEmpty()
+        if (estimates.isEmpty()) return@remember emptyList()
+        val counts = LinkedHashMap<String, Int>()
+        estimates.forEach { est ->
+            val item = mediaByUri[est.id] ?: return@forEach
+            val folder = normalizeTimelineFolder(item.relativePath)
+            counts[folder] = (counts[folder] ?: 0) + 1
+        }
+        counts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase() })
+            .map { (path, count) ->
+                TimelineFolderOption(
+                    folderPath = path,
+                    displayName = path,
+                    matchedCount = count
+                )
+            }
+    }
+
+    val timelineHasMatchedVideos = remember(timelineReport, mediaByUri) {
+        timelineReport?.estimates.orEmpty().any { est -> mediaByUri[est.id]?.isVideo == true }
+    }
+
+    val filteredTimelineEstimates = remember(
+        timelineReport,
+        timelineMaxAccuracyMeters,
+        timelineSelectedFolders,
+        timelineMediaScope,
+        mediaByUri
+    ) {
+        val report = timelineReport ?: return@remember emptyList()
+        val accuracyFiltered = TrajectoryLocationEstimator.filterApplicableEstimates(
+            estimates = report.estimates,
+            maxAccuracyMeters = timelineMaxAccuracyMeters
+        )
+        accuracyFiltered.filter { est ->
+            val item = mediaByUri[est.id] ?: return@filter false
+            val folderOk = timelineSelectedFolders.contains(normalizeTimelineFolder(item.relativePath))
+            val mediaOk = timelineMediaScope == TimelineMediaScope.ALL || !item.isVideo
+            folderOk && mediaOk
+        }
+    }
+
+    val displayedLocatedMedia = remember(uiState.filteredLocatedMedia, mapOnlyEstimatedMedia) {
+        if (mapOnlyEstimatedMedia.isEmpty()) {
+            uiState.filteredLocatedMedia
+        } else {
+            val existingUris = uiState.filteredLocatedMedia.mapTo(HashSet()) { it.first.uri }
+            uiState.filteredLocatedMedia + mapOnlyEstimatedMedia.filter { it.first.uri !in existingUris }
+        }
+    }
+
     val onFitAllPhotos: () -> Unit = {
         viewModel.focusCustomPlace(null)
         mapRef?.let { map ->
-            fitPointsToMap(map, uiState.filteredLocatedMedia.map { it.second }, animated = true)
+            fitPointsToMap(map, displayedLocatedMedia.map { it.second }, animated = true)
         }
     }
 
@@ -767,7 +832,7 @@ fun PhotoMapScreen(
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Column(Modifier.fillMaxSize()) {
                         PhotoMapViewContainer(
-                            locatedMedia = uiState.filteredLocatedMedia,
+                            locatedMedia = displayedLocatedMedia,
                             mapLayer = uiState.mapLayer,
                             loading = uiState.loading,
                             scanProgress = uiState.scanProgress,
@@ -1050,21 +1115,27 @@ fun PhotoMapScreen(
                         onAddPlace = { startCreatingPlace(null) },
                         onSelectPlace = { place ->
                             isDrawerExpanded = false
+                            selectedTab = PhotoMapTab.EXPLORE
                             val custom = place.customPlace
                             if (place.isCustom && custom != null) {
                                 viewModel.focusCustomPlace(custom.id)
+                                val targetBounds = computeCustomPlaceBoundingBox(custom)
+                                viewModel.updateVisibleMapBounds(targetBounds)
                                 mapRef?.let { map ->
                                     fitBounds(
                                         map = map,
-                                        bounds = computeCustomPlaceBoundingBox(custom),
+                                        bounds = targetBounds,
                                         animated = true,
                                         maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
                                     )
                                 }
                             } else {
                                 viewModel.focusCustomPlace(null)
+                                val points = place.mediaItems.map { it.second }
+                                computeMediaBoundingBox(points)?.let { targetBounds ->
+                                    viewModel.updateVisibleMapBounds(targetBounds)
+                                }
                                 mapRef?.let { map ->
-                                    val points = place.mediaItems.map { it.second }
                                     if (points.isNotEmpty()) {
                                         fitPointsToMap(map, points, animated = true)
                                     } else {
@@ -1094,9 +1165,30 @@ fun PhotoMapScreen(
                 errorMessage = timelineError,
                 summary = timelineSummary,
                 report = timelineReport,
+                applicableCount = filteredTimelineEstimates.size,
+                applyTarget = timelineApplyTarget,
+                onSelectApplyTarget = { timelineApplyTarget = it },
+                folderOptions = timelineFolderOptions,
+                selectedFolders = timelineSelectedFolders,
+                onToggleFolder = { folder ->
+                    timelineSelectedFolders = if (folder in timelineSelectedFolders) {
+                        timelineSelectedFolders - folder
+                    } else {
+                        timelineSelectedFolders + folder
+                    }
+                },
+                onSelectAllFolders = {
+                    timelineSelectedFolders = timelineFolderOptions.mapTo(LinkedHashSet()) { it.folderPath }
+                },
+                onClearFolders = {
+                    timelineSelectedFolders = emptySet()
+                },
+                mediaScope = timelineMediaScope,
+                hasMatchedVideos = timelineHasMatchedVideos,
+                onSelectMediaScope = { timelineMediaScope = it },
                 maxAccuracyMeters = timelineMaxAccuracyMeters,
-                hasActiveTrajectoryOverlay = trajectorySegments.isNotEmpty(),
                 onSelectMaxAccuracy = { timelineMaxAccuracyMeters = it },
+                hasActiveTrajectoryOverlay = trajectorySegments.isNotEmpty(),
                 onToggleTrajectoryPath = {
                     if (trajectorySegments.isNotEmpty()) {
                         trajectorySegments = emptyList()
@@ -1126,40 +1218,72 @@ fun PhotoMapScreen(
                         }
                     }
                 },
+                activeMapOnlyPinCount = mapOnlyEstimatedMedia.size,
+                onClearMapOnlyPins = {
+                    mapOnlyEstimatedMedia = emptyList()
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = "Cleared map-only estimated pins",
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                },
                 onPickAnotherFile = { launchTimelinePicker() },
                 onApplyEstimates = {
-                    val currentReport = timelineReport ?: return@TimelineImportDialog
-                    if (timelineApplying) return@TimelineImportDialog
-                    timelineApplying = true
-                    coroutineScope.launch {
-                        try {
-                            val applySummary = TrajectoryLocationEstimator.applyEstimatesToMedia(
-                                context = context,
-                                mediaByUri = media.associateBy { it.uri },
-                                estimates = currentReport.estimates,
-                                maxAccuracyMeters = timelineMaxAccuracyMeters
-                            )
-                            timelineDialogVisible = false
-                            if (applySummary.appliedCount > 0) {
-                                viewModel.rescanMedia(media)
-                            }
-                            val msg = buildString {
-                                append("Applied GPS to ${applySummary.appliedCount} item(s)")
-                                if (applySummary.needsPermissionUris.isNotEmpty()) {
-                                    append(" · ${applySummary.needsPermissionUris.size} need write permission")
-                                }
-                                if (applySummary.failedReasons.isNotEmpty()) {
-                                    append(" · ${applySummary.failedReasons.size} failed")
-                                }
-                            }
+                    if (timelineApplying || filteredTimelineEstimates.isEmpty()) return@TimelineImportDialog
+                    val writeMode = timelineApplyTarget.writeMode
+                    if (writeMode == null) {
+                        // Map-only mode: display estimated pins on the map without modifying any files
+                        val previewPins = filteredTimelineEstimates.mapNotNull { est ->
+                            val item = mediaByUri[est.id] ?: return@mapNotNull null
+                            item to est.toGeoPoint()
+                        }
+                        mapOnlyEstimatedMedia = previewPins
+                        timelineDialogVisible = false
+                        mapRef?.let { map ->
+                            fitPointsToMap(map, previewPins.map { it.second }, animated = true)
+                        }
+                        coroutineScope.launch {
                             snackbarHostState.showSnackbar(
-                                message = msg,
+                                message = "Showing ${previewPins.size} estimated item(s) on map (no files modified)",
                                 duration = SnackbarDuration.Long
                             )
-                        } catch (t: Throwable) {
-                            timelineError = t.message ?: "Failed to write estimated GPS metadata."
-                        } finally {
-                            timelineApplying = false
+                        }
+                    } else {
+                        timelineApplying = true
+                        coroutineScope.launch {
+                            try {
+                                val applySummary = TrajectoryLocationEstimator.applyEstimatesToMedia(
+                                    context = context,
+                                    mediaByUri = mediaByUri,
+                                    estimates = filteredTimelineEstimates,
+                                    maxAccuracyMeters = timelineMaxAccuracyMeters,
+                                    writeMode = writeMode
+                                )
+                                timelineDialogVisible = false
+                                if (applySummary.appliedCount > 0) {
+                                    val writtenUris = filteredTimelineEstimates.mapTo(HashSet()) { it.id }
+                                    mapOnlyEstimatedMedia = mapOnlyEstimatedMedia.filter { it.first.uri !in writtenUris }
+                                    viewModel.rescanMedia(media)
+                                }
+                                val msg = buildString {
+                                    append("Applied GPS (${timelineApplyTarget.chipLabel}) to ${applySummary.appliedCount} item(s)")
+                                    if (applySummary.needsPermissionUris.isNotEmpty()) {
+                                        append(" · ${applySummary.needsPermissionUris.size} need write permission")
+                                    }
+                                    if (applySummary.failedReasons.isNotEmpty()) {
+                                        append(" · ${applySummary.failedReasons.size} failed")
+                                    }
+                                }
+                                snackbarHostState.showSnackbar(
+                                    message = msg,
+                                    duration = SnackbarDuration.Long
+                                )
+                            } catch (t: Throwable) {
+                                timelineError = t.message ?: "Failed to write estimated GPS metadata."
+                            } finally {
+                                timelineApplying = false
+                            }
                         }
                     }
                 },

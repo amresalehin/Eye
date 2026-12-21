@@ -1026,10 +1026,11 @@ object WebClipperEngine {
         }
         val answer = VaultGroundedQaEngine.streamChat(
             context = context,
-            userPrompt = prompt,
-            history = emptyList(),
+            userMessage = prompt,
+            conversationHistory = emptyList(),
             useVaultContext = false,
             engineMode = AskLlmEngineMode.AUTO,
+            enableAgentTools = false,
             onStatus = {},
             onDelta = {}
         )

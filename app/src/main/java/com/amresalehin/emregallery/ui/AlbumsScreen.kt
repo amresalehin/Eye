@@ -208,6 +208,17 @@ fun AlbumsScreen(
         repository.stacks.collect { stacks -> savedStackCount = stacks.size }
     }
 
+    var bookmarksCount by remember { mutableStateOf(0) }
+    val clipsVersion by com.amresalehin.emregallery.pkm.WebClipperEngine.clipsVersion.collectAsStateWithLifecycle()
+    LaunchedEffect(isVisible, context, clipsVersion) {
+        if (!isVisible) return@LaunchedEffect
+        bookmarksCount = withContext(Dispatchers.IO) {
+            runCatching {
+                com.amresalehin.emregallery.pkm.WebClipperEngine.listClips(context.applicationContext).size
+            }.getOrDefault(0)
+        }
+    }
+
     // Filter, group and build album collage previews in one background pass. Folder cards retain
     // only their count and four preview rows instead of copying the entire folder contents.
     LaunchedEffect(media, hidden, inBin, archive, favourites, customAlbums, hiddenFolders, isVisible) {
@@ -481,6 +492,24 @@ fun AlbumsScreen(
                     onClick = { onFilter("Video Editor") },
                     modifier = Modifier.weight(1f).testTag("albums_video_editor_tile")
                 )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CollectionTile(
+                    title = "Bookmarks",
+                    count = if (bookmarksCount == 1) "1 clip" else "$bookmarksCount clips",
+                    icon = Icons.Default.BookmarkAdd,
+                    iconTint = MaterialTheme.colorScheme.onSurface,
+                    iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    onClick = { onFilter("Bookmarks") },
+                    modifier = Modifier.weight(1f).testTag("albums_bookmarks_tile")
+                )
+                Spacer(Modifier.weight(1f))
             }
         }
 

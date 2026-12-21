@@ -104,7 +104,6 @@ enum class DownloaderViewMode {
     SEARCH_PAGE,
     DOWNLOADER_PAGE,
     SAVED_LIBRARY,
-    BOOKMARKS,
     ACTIVITY_PAGE,
     SEARCH_HISTORY_PAGE
 }
@@ -150,12 +149,6 @@ fun MediaInboxScreen(
     var selectedStackIds by remember { mutableStateOf(setOf<String>()) }
     val isSelectionMode = selectedStackIds.isNotEmpty()
     var showDeleteConfirmationDialog by remember { mutableStateOf(false) }
-    var bookmarksCount by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        bookmarksCount = withContext(Dispatchers.IO) {
-            com.amresalehin.emregallery.pkm.WebClipperEngine.listClips(context).size
-        }
-    }
 
     var currentViewMode by remember(initialViewMode) { mutableStateOf(initialViewMode) }
     val isInboxHome = currentViewMode == DownloaderViewMode.SEARCH_PAGE &&
@@ -192,8 +185,7 @@ fun MediaInboxScreen(
         } else if (currentViewMode == DownloaderViewMode.DOWNLOADER_PAGE) {
             currentViewMode = if (initialViewMode == DownloaderViewMode.SAVED_LIBRARY) DownloaderViewMode.SAVED_LIBRARY else DownloaderViewMode.SEARCH_PAGE
         } else if (currentViewMode == DownloaderViewMode.ACTIVITY_PAGE ||
-            currentViewMode == DownloaderViewMode.SEARCH_HISTORY_PAGE ||
-            currentViewMode == DownloaderViewMode.BOOKMARKS
+            currentViewMode == DownloaderViewMode.SEARCH_HISTORY_PAGE
         ) {
             currentViewMode = if (initialViewMode == DownloaderViewMode.SAVED_LIBRARY) DownloaderViewMode.SAVED_LIBRARY else DownloaderViewMode.SEARCH_PAGE
         } else if (currentViewMode == DownloaderViewMode.SAVED_LIBRARY && initialViewMode != DownloaderViewMode.SAVED_LIBRARY) {
@@ -465,9 +457,6 @@ fun MediaInboxScreen(
                             onViewSavedLibrary = {
                                 currentViewMode = DownloaderViewMode.SAVED_LIBRARY
                             },
-                            onViewBookmarks = {
-                                currentViewMode = DownloaderViewMode.BOOKMARKS
-                            },
                             onOpenActivity = {
                                 currentViewMode = DownloaderViewMode.ACTIVITY_PAGE
                             },
@@ -485,17 +474,7 @@ fun MediaInboxScreen(
                             onBack = onBack,
                             activeDownloadsCount = workInfos.count { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED },
                             savedStacksCount = stacks.size,
-                            bookmarksCount = bookmarksCount,
                             modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    } else if (currentViewMode == DownloaderViewMode.BOOKMARKS) {
-                        tabStateHolder.SaveableStateProvider("downloader_bookmarks") {
-                            WebClipBookmarksScreen(
-                                onBack = { currentViewMode = DownloaderViewMode.SEARCH_PAGE },
-                                onOpenBrowser = onOpenBrowser,
-                                onClipsChanged = { bookmarksCount = it },
-                                modifier = Modifier.fillMaxSize()
                             )
                         }
                     } else if (currentViewMode == DownloaderViewMode.ACTIVITY_PAGE) {

@@ -156,7 +156,6 @@ internal fun shouldInterceptMediaInboxBack(
     currentViewMode == DownloaderViewMode.DOWNLOADER_PAGE ||
     currentViewMode == DownloaderViewMode.ACTIVITY_PAGE ||
     currentViewMode == DownloaderViewMode.SEARCH_HISTORY_PAGE ||
-    currentViewMode == DownloaderViewMode.BOOKMARKS ||
     (currentViewMode == DownloaderViewMode.SAVED_LIBRARY && initialViewMode != DownloaderViewMode.SAVED_LIBRARY)
 
 /** Pure gating predicate for PeopleScreen's internal BackHandler. */

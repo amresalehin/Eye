@@ -388,6 +388,7 @@ class GalleryNavigationController {
                 "Albums" -> applyNavigation(s, Destination.ALBUM_CATALOG)
                 "Tag Tree" -> applyNavigation(s, Destination.TAG_TREE)
                 "Constellation" -> applyNavigation(s, Destination.CONSTELLATION)
+                "Bookmarks" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.BOOKMARKS)
                 "Image Toolbox" -> applyNavigation(s, Destination.IMAGE_TOOLBOX, newImageToolboxRequest = ImageToolboxRequest())
                 "Video Editor" -> applyNavigation(s, Destination.VIDEO_EDITOR, newVideoEditorRequest = VideoEditorRequest())
                 "Favourites" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.FAVOURITES)

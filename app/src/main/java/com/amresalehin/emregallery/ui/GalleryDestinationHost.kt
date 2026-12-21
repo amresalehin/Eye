@@ -654,6 +654,7 @@ fun GalleryDestinationHost(
         Destination.SEARCH_SETTINGS,
         Destination.ABOUT,
         Destination.MEDIA_INBOX,
+        Destination.BOOKMARKS,
         Destination.ASK_EMRE,
         Destination.SEARCH -> GalleryUtilityDestinationHost(
             baseDestination = baseDestination,
@@ -1134,5 +1135,6 @@ private val ALBUM_SHORTCUT_FILTERS = setOf(
     "Saved Library",
     "Media Downloader",
     "Media Inbox",
-    "Inbox"
+    "Inbox",
+    "Bookmarks"
 )

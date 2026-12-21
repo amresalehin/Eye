@@ -180,6 +180,12 @@ fun GalleryUtilityDestinationHost(
             onExternalAskEmreRequestConsumed = onExternalAskEmreRequestConsumed
         )
 
+        Destination.BOOKMARKS -> WebClipBookmarksScreen(
+            onBack = onBack,
+            onOpenBrowser = { url -> viewModel.navigation.openBrowser(url) },
+            modifier = Modifier.fillMaxSize()
+        )
+
         Destination.MEDIA_INBOX -> MediaInboxScreen(
             initialViewMode = navState.inboxInitialViewMode,
             initialStackForDetail = navState.inboxInitialStack,

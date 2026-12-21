@@ -9,15 +9,92 @@ import org.json.JSONObject
 import java.util.UUID
 import kotlin.math.*
 
+enum class CustomPlaceShape {
+    CIRCLE,
+    BOX,
+    POLYGON;
+
+    companion object {
+        fun fromStorage(raw: String?): CustomPlaceShape =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: CIRCLE
+    }
+}
+
+data class PlaceVertex(
+    val latitude: Double,
+    val longitude: Double
+)
+
 data class CustomMapPlace(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val latitude: Double,
     val longitude: Double,
-    val radiusMeters: Double = 500.0
+    val radiusMeters: Double = 500.0,
+    val shape: CustomPlaceShape = CustomPlaceShape.CIRCLE,
+    val vertices: List<PlaceVertex> = emptyList()
 ) {
-    fun contains(lat: Double, lon: Double): Boolean =
-        haversineMeters(latitude, longitude, lat, lon) <= radiusMeters
+    val effectiveShape: CustomPlaceShape
+        get() = when (shape) {
+            CustomPlaceShape.CIRCLE -> CustomPlaceShape.CIRCLE
+            CustomPlaceShape.BOX -> if (vertices.size >= 2) CustomPlaceShape.BOX else CustomPlaceShape.CIRCLE
+            CustomPlaceShape.POLYGON -> if (vertices.size >= 3) CustomPlaceShape.POLYGON else CustomPlaceShape.CIRCLE
+        }
+
+    /**
+     * Returns the ordered perimeter vertices for [CustomPlaceShape.BOX] (4 corners)
+     * or [CustomPlaceShape.POLYGON] (3+ vertices), or empty for [CustomPlaceShape.CIRCLE].
+     */
+    fun resolvedBoundaryVertices(): List<PlaceVertex> = when (effectiveShape) {
+        CustomPlaceShape.CIRCLE -> emptyList()
+        CustomPlaceShape.BOX -> {
+            val minLat = vertices.minOf { it.latitude }
+            val maxLat = vertices.maxOf { it.latitude }
+            val minLon = vertices.minOf { it.longitude }
+            val maxLon = vertices.maxOf { it.longitude }
+            listOf(
+                PlaceVertex(maxLat, minLon),
+                PlaceVertex(maxLat, maxLon),
+                PlaceVertex(minLat, maxLon),
+                PlaceVertex(minLat, minLon)
+            )
+        }
+        CustomPlaceShape.POLYGON -> vertices
+    }
+
+    fun contains(lat: Double, lon: Double): Boolean {
+        if (!lat.isFinite() || !lon.isFinite()) return false
+        return when (effectiveShape) {
+            CustomPlaceShape.CIRCLE -> haversineMeters(latitude, longitude, lat, lon) <= radiusMeters
+            CustomPlaceShape.BOX -> {
+                val minLat = vertices.minOf { it.latitude }
+                val maxLat = vertices.maxOf { it.latitude }
+                val minLon = vertices.minOf { it.longitude }
+                val maxLon = vertices.maxOf { it.longitude }
+                lat in minLat..maxLat && lon in minLon..maxLon
+            }
+            CustomPlaceShape.POLYGON -> pointInPolygon(lat, lon, vertices)
+        }
+    }
+
+    /**
+     * Approximate footprint area in square meters, used for UI labels and ranking nested places
+     * so more specific areas take precedence over broader regions.
+     */
+    fun estimatedAreaSquareMeters(): Double = when (effectiveShape) {
+        CustomPlaceShape.CIRCLE -> PI * radiusMeters * radiusMeters
+        CustomPlaceShape.BOX -> {
+            val minLat = vertices.minOf { it.latitude }
+            val maxLat = vertices.maxOf { it.latitude }
+            val minLon = vertices.minOf { it.longitude }
+            val maxLon = vertices.maxOf { it.longitude }
+            val midLat = 0.5 * (minLat + maxLat)
+            val heightM = haversineMeters(minLat, minLon, maxLat, minLon)
+            val widthM = haversineMeters(midLat, minLon, midLat, maxLon)
+            (widthM * heightM).coerceAtLeast(1.0)
+        }
+        CustomPlaceShape.POLYGON -> polygonAreaSquareMeters(vertices).coerceAtLeast(1.0)
+    }
 
     companion object {
         fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
@@ -28,11 +105,73 @@ data class CustomMapPlace(
                 cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
             return 2.0 * r * atan2(sqrt(a), sqrt((1.0 - a).coerceAtLeast(0.0)))
         }
+
+        fun computeCentroid(vertices: List<PlaceVertex>): PlaceVertex? {
+            if (vertices.isEmpty()) return null
+            val avgLat = vertices.sumOf { it.latitude } / vertices.size
+            val avgLon = vertices.sumOf { it.longitude } / vertices.size
+            return PlaceVertex(avgLat, avgLon)
+        }
+
+        /**
+         * Ray-casting point-in-polygon check with a fast bounding-box pre-filter.
+         */
+        fun pointInPolygon(lat: Double, lon: Double, polygon: List<PlaceVertex>): Boolean {
+            if (polygon.size < 3) return false
+            var minLat = Double.POSITIVE_INFINITY
+            var maxLat = Double.NEGATIVE_INFINITY
+            var minLon = Double.POSITIVE_INFINITY
+            var maxLon = Double.NEGATIVE_INFINITY
+            for (v in polygon) {
+                if (v.latitude < minLat) minLat = v.latitude
+                if (v.latitude > maxLat) maxLat = v.latitude
+                if (v.longitude < minLon) minLon = v.longitude
+                if (v.longitude > maxLon) maxLon = v.longitude
+            }
+            if (lat < minLat || lat > maxLat || lon < minLon || lon > maxLon) return false
+
+            var inside = false
+            var j = polygon.lastIndex
+            for (i in polygon.indices) {
+                val yi = polygon[i].latitude
+                val xi = polygon[i].longitude
+                val yj = polygon[j].latitude
+                val xj = polygon[j].longitude
+                val intersects = ((yi > lat) != (yj > lat)) &&
+                    (lon < (xj - xi) * (lat - yi) / ((yj - yi).takeIf { abs(it) > 1e-12 } ?: 1e-12) + xi)
+                if (intersects) inside = !inside
+                j = i
+            }
+            return inside
+        }
+
+        /**
+         * Shoelace area in local equirectangular meters around the polygon's centroid.
+         */
+        fun polygonAreaSquareMeters(polygon: List<PlaceVertex>): Double {
+            if (polygon.size < 3) return 0.0
+            val refLat = polygon.sumOf { it.latitude } / polygon.size
+            val refLon = polygon.sumOf { it.longitude } / polygon.size
+            val cosRef = cos(Math.toRadians(refLat)).coerceAtLeast(0.05)
+            val metersPerDegLat = 111_320.0
+            val metersPerDegLon = 111_320.0 * cosRef
+            var sum = 0.0
+            for (i in polygon.indices) {
+                val p1 = polygon[i]
+                val p2 = polygon[(i + 1) % polygon.size]
+                val x1 = (p1.longitude - refLon) * metersPerDegLon
+                val y1 = (p1.latitude - refLat) * metersPerDegLat
+                val x2 = (p2.longitude - refLon) * metersPerDegLon
+                val y2 = (p2.latitude - refLat) * metersPerDegLat
+                sum += (x1 * y2) - (x2 * y1)
+            }
+            return abs(sum) * 0.5
+        }
     }
 }
 
 /**
- * Local-first store for Ente-style named custom places on the Photo Map (center + radius).
+ * Local-first store for named custom places on the Photo Map (circle, box, or polygon).
  */
 class CustomPlaceStore private constructor(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -41,36 +180,40 @@ class CustomPlaceStore private constructor(context: Context) {
 
     fun getPlaces(): List<CustomMapPlace> = _places.value
 
-    fun addPlace(name: String, latitude: Double, longitude: Double, radiusMeters: Double = 500.0): CustomMapPlace {
-        val cleanName = name.trim().ifBlank { "Custom Place" }
-        val place = CustomMapPlace(
-            name = cleanName,
-            latitude = latitude,
-            longitude = longitude,
-            radiusMeters = radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS)
+    fun addPlace(
+        name: String,
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Double = 500.0,
+        shape: CustomPlaceShape = CustomPlaceShape.CIRCLE,
+        vertices: List<PlaceVertex> = emptyList()
+    ): CustomMapPlace {
+        val sanitized = sanitizePlace(
+            CustomMapPlace(
+                name = name,
+                latitude = latitude,
+                longitude = longitude,
+                radiusMeters = radiusMeters,
+                shape = shape,
+                vertices = vertices
+            )
         )
-        val updated = _places.value + place
+        val updated = _places.value + sanitized
         persist(updated)
-        return place
+        return sanitized
     }
 
     fun updatePlace(updatedPlace: CustomMapPlace) {
         val updated = _places.value.map {
             if (it.id == updatedPlace.id) {
-                updatedPlace.copy(
-                    name = updatedPlace.name.trim().ifBlank { it.name },
-                    radiusMeters = updatedPlace.radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS)
-                )
+                sanitizePlace(updatedPlace, fallbackName = it.name)
             } else it
         }
         persist(updated)
     }
 
     fun restorePlace(place: CustomMapPlace) {
-        val sanitized = place.copy(
-            name = place.name.trim().ifBlank { "Custom Place" },
-            radiusMeters = place.radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS)
-        )
+        val sanitized = sanitizePlace(place)
         val existing = _places.value
         val updated = if (existing.any { it.id == sanitized.id }) {
             existing.map { if (it.id == sanitized.id) sanitized else it }
@@ -87,12 +230,12 @@ class CustomPlaceStore private constructor(context: Context) {
     fun findMatchingPlace(latitude: Double, longitude: Double): CustomMapPlace? =
         _places.value
             .filter { it.contains(latitude, longitude) }
-            .minByOrNull { it.radiusMeters }
+            .minByOrNull { it.estimatedAreaSquareMeters() }
 
     fun findAllMatchingPlaces(latitude: Double, longitude: Double): List<CustomMapPlace> =
         _places.value
             .filter { it.contains(latitude, longitude) }
-            .sortedBy { it.radiusMeters }
+            .sortedBy { it.estimatedAreaSquareMeters() }
 
     fun searchByName(query: String): List<CustomMapPlace> {
         val q = query.trim()
@@ -110,6 +253,38 @@ class CustomPlaceStore private constructor(context: Context) {
             .map { it.first }
     }
 
+    private fun sanitizePlace(place: CustomMapPlace, fallbackName: String = "Custom Place"): CustomMapPlace {
+        val cleanName = place.name.trim().ifBlank { fallbackName }
+        val cleanVertices = place.vertices.filter { it.latitude.isFinite() && it.longitude.isFinite() }
+        val effective = when (place.shape) {
+            CustomPlaceShape.CIRCLE -> CustomPlaceShape.CIRCLE
+            CustomPlaceShape.BOX -> if (cleanVertices.size >= 2) CustomPlaceShape.BOX else CustomPlaceShape.CIRCLE
+            CustomPlaceShape.POLYGON -> if (cleanVertices.size >= 3) CustomPlaceShape.POLYGON else CustomPlaceShape.CIRCLE
+        }
+        val storedVertices = when (effective) {
+            CustomPlaceShape.CIRCLE -> emptyList()
+            CustomPlaceShape.BOX -> {
+                val minLat = cleanVertices.minOf { it.latitude }
+                val maxLat = cleanVertices.maxOf { it.latitude }
+                val minLon = cleanVertices.minOf { it.longitude }
+                val maxLon = cleanVertices.maxOf { it.longitude }
+                listOf(PlaceVertex(minLat, minLon), PlaceVertex(maxLat, maxLon))
+            }
+            CustomPlaceShape.POLYGON -> cleanVertices
+        }
+        val centroid = if (effective != CustomPlaceShape.CIRCLE) {
+            CustomMapPlace.computeCentroid(storedVertices)
+        } else null
+        return place.copy(
+            name = cleanName,
+            latitude = centroid?.latitude ?: place.latitude,
+            longitude = centroid?.longitude ?: place.longitude,
+            radiusMeters = place.radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS),
+            shape = effective,
+            vertices = storedVertices
+        )
+    }
+
     private fun loadFromPrefs(): List<CustomMapPlace> {
         val raw = prefs.getString(KEY_PLACES_JSON, null) ?: return emptyList()
         return runCatching {
@@ -123,14 +298,34 @@ class CustomPlaceStore private constructor(context: Context) {
                     val lat = obj.optDouble("lat", Double.NaN)
                     val lon = obj.optDouble("lon", Double.NaN)
                     val radius = obj.optDouble("radius", 500.0)
+                    val shape = CustomPlaceShape.fromStorage(obj.optString("shape", "CIRCLE"))
+                    val verticesArr = obj.optJSONArray("vertices")
+                    val vertices = if (verticesArr != null) {
+                        buildList(verticesArr.length()) {
+                            for (j in 0 until verticesArr.length()) {
+                                val v = verticesArr.optJSONObject(j) ?: continue
+                                val vLat = v.optDouble("lat", Double.NaN)
+                                val vLon = v.optDouble("lon", Double.NaN)
+                                if (vLat.isFinite() && vLon.isFinite()) {
+                                    add(PlaceVertex(vLat, vLon))
+                                }
+                            }
+                        }
+                    } else emptyList()
+
                     if (lat.isFinite() && lon.isFinite()) {
                         add(
-                            CustomMapPlace(
-                                id = id,
-                                name = name,
-                                latitude = lat,
-                                longitude = lon,
-                                radiusMeters = radius.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS)
+                            sanitizePlace(
+                                CustomMapPlace(
+                                    id = id,
+                                    name = name,
+                                    latitude = lat,
+                                    longitude = lon,
+                                    radiusMeters = radius.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS),
+                                    shape = shape,
+                                    vertices = vertices
+                                ),
+                                fallbackName = name
                             )
                         )
                     }
@@ -149,6 +344,18 @@ class CustomPlaceStore private constructor(context: Context) {
                     put("lat", p.latitude)
                     put("lon", p.longitude)
                     put("radius", p.radiusMeters)
+                    put("shape", p.effectiveShape.name)
+                    if (p.vertices.isNotEmpty()) {
+                        val vArr = JSONArray()
+                        for (v in p.vertices) {
+                            vArr.put(
+                                JSONObject()
+                                    .put("lat", v.latitude)
+                                    .put("lon", v.longitude)
+                            )
+                        }
+                        put("vertices", vArr)
+                    }
                 }
             )
         }

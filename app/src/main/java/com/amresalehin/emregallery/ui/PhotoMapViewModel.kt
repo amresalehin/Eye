@@ -5,7 +5,9 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.amresalehin.emregallery.data.CustomMapPlace
+import com.amresalehin.emregallery.data.CustomPlaceShape
 import com.amresalehin.emregallery.data.CustomPlaceStore
+import com.amresalehin.emregallery.data.PlaceVertex
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PhotoMapLocationCache
 import com.amresalehin.emregallery.data.PlaceLocationResolver
@@ -403,8 +405,22 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(focusedCustomPlaceId = placeId) }
     }
 
-    fun addCustomPlace(name: String, latitude: Double, longitude: Double, radiusMeters: Double): CustomMapPlace {
-        val created = customPlaceStore.addPlace(name, latitude, longitude, radiusMeters)
+    fun addCustomPlace(
+        name: String,
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Double,
+        shape: CustomPlaceShape = CustomPlaceShape.CIRCLE,
+        vertices: List<PlaceVertex> = emptyList()
+    ): CustomMapPlace {
+        val created = customPlaceStore.addPlace(
+            name = name,
+            latitude = latitude,
+            longitude = longitude,
+            radiusMeters = radiusMeters,
+            shape = shape,
+            vertices = vertices
+        )
         _uiState.update { it.copy(focusedCustomPlaceId = created.id) }
         return created
     }

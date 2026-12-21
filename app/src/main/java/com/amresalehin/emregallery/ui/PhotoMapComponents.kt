@@ -96,6 +96,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.setValue
 import com.amresalehin.emregallery.data.CustomMapPlace
+import com.amresalehin.emregallery.data.CustomPlaceShape
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
 
 enum class PhotoMapTab {
@@ -1341,8 +1342,11 @@ fun CustomPlaceEditorCard(
     areaLabel: String?,
     matchingItemCount: Int,
     onNameChange: (String) -> Unit,
+    onShapeChange: (CustomPlaceShape) -> Unit = {},
     onRadiusChange: (Double) -> Unit,
     onSelectRadiusPreset: (Double) -> Unit,
+    onUndoVertex: () -> Unit = {},
+    onClearVertices: () -> Unit = {},
     onSave: () -> Unit,
     onCancel: () -> Unit,
     onDelete: (() -> Unit)?,
@@ -1353,7 +1357,8 @@ fun CustomPlaceEditorCard(
     val safeCornerRadius = cornerRadius.coerceAtLeast(0.dp)
     val radiusLabel = formatPlaceRadius(editorState.radiusMeters)
     val sliderFraction = radiusMetersToSliderFraction(editorState.radiusMeters)
-    val coordsText = String.format(Locale.US, "%.4f, %.4f", editorState.latitude, editorState.longitude)
+    val previewCenter = editorState.center
+    val coordsText = String.format(Locale.US, "%.4f, %.4f", previewCenter.latitude, previewCenter.longitude)
     val itemCountLabel = when (matchingItemCount) {
         0 -> "No items"
         1 -> "1 item"
@@ -1464,13 +1469,44 @@ fun CustomPlaceEditorCard(
                     imeAction = ImeAction.Done
                 ),
                 keyboardActions = KeyboardActions(
-                    onDone = { if (editorState.name.isNotBlank()) onSave() }
+                    onDone = { if (editorState.canSave) onSave() }
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("custom_place_name_field")
             )
 
+            // Shape selector: Circle, Box (Rectangle), or Freeform Polygon
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Shape",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PhotoMapFilterChip(
+                        label = "Circle",
+                        selected = editorState.shape == CustomPlaceShape.CIRCLE,
+                        onClick = { onShapeChange(CustomPlaceShape.CIRCLE) }
+                    )
+                    PhotoMapFilterChip(
+                        label = "Box",
+                        selected = editorState.shape == CustomPlaceShape.BOX,
+                        onClick = { onShapeChange(CustomPlaceShape.BOX) }
+                    )
+                    PhotoMapFilterChip(
+                        label = "Polygon",
+                        selected = editorState.shape == CustomPlaceShape.POLYGON,
+                        onClick = { onShapeChange(CustomPlaceShape.POLYGON) }
+                    )
+                }
+            }
+
+            if (editorState.shape == CustomPlaceShape.CIRCLE) {
             // Accessible radius controls: step buttons, logarithmic slider, and quick presets
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -1572,6 +1608,60 @@ fun CustomPlaceEditorCard(
                     }
                 }
             }
+            } else {
+                // Box or Polygon interactive drawing controls
+                val vertexCount = editorState.vertices.size
+                val statusText = when (editorState.shape) {
+                    CustomPlaceShape.BOX -> when (vertexCount) {
+                        0 -> "Tap 2 opposite corners on the map"
+                        1 -> "Tap the opposite corner on the map"
+                        else -> "Box ready · ${formatPlaceArea(editorState.toPreviewPlace().estimatedAreaSquareMeters())}"
+                    }
+                    CustomPlaceShape.POLYGON -> when {
+                        vertexCount == 0 -> "Tap 3 or more points on the map"
+                        vertexCount < 3 -> "$vertexCount of 3+ points placed — tap to add"
+                        else -> "$vertexCount points · ${formatPlaceArea(editorState.toPreviewPlace().estimatedAreaSquareMeters())}"
+                    }
+                    CustomPlaceShape.CIRCLE -> ""
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (vertexCount > 0) {
+                            TextButton(
+                                onClick = onUndoVertex,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("custom_place_undo_vertex")
+                            ) {
+                                Text("Undo", style = MaterialTheme.typography.labelMedium)
+                            }
+                            TextButton(
+                                onClick = onClearVertices,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("custom_place_clear_vertices")
+                            ) {
+                                Text("Clear", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
 
             // Action buttons
             Row(
@@ -1611,7 +1701,7 @@ fun CustomPlaceEditorCard(
                     }
                     Button(
                         onClick = onSave,
-                        enabled = editorState.name.isNotBlank(),
+                        enabled = editorState.canSave,
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.inverseSurface,

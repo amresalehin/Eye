@@ -315,4 +315,60 @@ class PlacesAndMapBehaviorTest {
         assertTrue(bounds.latNorth > homePoint.latitude && bounds.latSouth < homePoint.latitude)
         assertTrue(bounds.lonEast > homePoint.longitude && bounds.lonWest < homePoint.longitude)
     }
+
+    @Test
+    fun customPlaceBoxAndNonConvexPolygonMatchingAndRanking() {
+        // Box around Ballygunge
+        val boxPlace = customPlaceStore.addPlace(
+            name = "Campus Box",
+            latitude = 22.5280,
+            longitude = 88.3650,
+            shape = CustomPlaceShape.BOX,
+            vertices = listOf(
+                PlaceVertex(22.5250, 88.3600),
+                PlaceVertex(22.5310, 88.3700)
+            )
+        )
+        assertEquals(CustomPlaceShape.BOX, boxPlace.effectiveShape)
+        assertTrue(boxPlace.contains(22.5280, 88.3650))
+        assertFalse(boxPlace.contains(22.5350, 88.3650))
+
+        // L-shaped non-convex polygon: covers west & south arms, excludes NE notch (22.538, 88.378)
+        val lPoly = customPlaceStore.addPlace(
+            name = "L-Shaped Park",
+            latitude = 22.5350,
+            longitude = 88.3750,
+            shape = CustomPlaceShape.POLYGON,
+            vertices = listOf(
+                PlaceVertex(22.5300, 88.3700),
+                PlaceVertex(22.5400, 88.3700),
+                PlaceVertex(22.5400, 88.3740),
+                PlaceVertex(22.5340, 88.3740),
+                PlaceVertex(22.5340, 88.3800),
+                PlaceVertex(22.5300, 88.3800)
+            )
+        )
+        assertEquals(CustomPlaceShape.POLYGON, lPoly.effectiveShape)
+        assertTrue("Point inside west arm should match", lPoly.contains(22.5370, 88.3720))
+        assertTrue("Point inside south arm should match", lPoly.contains(22.5320, 88.3780))
+        assertFalse("Point inside concave NE notch must NOT match", lPoly.contains(22.5380, 88.3780))
+
+        // Smaller box nested inside larger 5km circle -> findMatchingPlace must prefer the smaller box
+        customPlaceStore.addPlace(
+            name = "South Kolkata",
+            latitude = 22.5280,
+            longitude = 88.3650,
+            radiusMeters = 5_000.0,
+            shape = CustomPlaceShape.CIRCLE
+        )
+        val best = customPlaceStore.findMatchingPlace(22.5280, 88.3650)
+        assertEquals("Campus Box", best?.name)
+
+        // Bounding box frames polygon vertices cleanly
+        val polyBounds = computeCustomPlaceBoundingBox(lPoly)
+        assertTrue(polyBounds.latNorth > 22.5400)
+        assertTrue(polyBounds.latSouth < 22.5300)
+        assertTrue(polyBounds.lonEast > 88.3800)
+        assertTrue(polyBounds.lonWest < 88.3700)
+    }
 }

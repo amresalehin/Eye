@@ -1,7 +1,9 @@
 package com.amresalehin.emregallery.ui
 
 import com.amresalehin.emregallery.data.CustomMapPlace
+import com.amresalehin.emregallery.data.CustomPlaceShape
 import com.amresalehin.emregallery.data.CustomPlaceStore
+import com.amresalehin.emregallery.data.PlaceVertex
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PlaceLocationResolver
 import org.osmdroid.util.BoundingBox
@@ -37,11 +39,62 @@ data class CustomPlaceEditorState(
     val name: String = "",
     val latitude: Double,
     val longitude: Double,
-    val radiusMeters: Double = 500.0
+    val radiusMeters: Double = 500.0,
+    val shape: CustomPlaceShape = CustomPlaceShape.CIRCLE,
+    val vertices: List<PlaceVertex> = emptyList()
 ) {
     val isEditing: Boolean get() = editingPlaceId != null
-    val center: GeoPoint get() = GeoPoint(latitude, longitude)
+
+    val hasValidGeometry: Boolean
+        get() = when (shape) {
+            CustomPlaceShape.CIRCLE -> true
+            CustomPlaceShape.BOX -> vertices.size >= 2
+            CustomPlaceShape.POLYGON -> vertices.size >= 3
+        }
+
+    val canSave: Boolean get() = name.isNotBlank() && hasValidGeometry
+
+    val center: GeoPoint
+        get() {
+            val c = if (shape != CustomPlaceShape.CIRCLE) CustomMapPlace.computeCentroid(vertices) else null
+            return if (c != null) GeoPoint(c.latitude, c.longitude) else GeoPoint(latitude, longitude)
+        }
+
+    fun toPreviewPlace(): CustomMapPlace {
+        val c = center
+        return CustomMapPlace(
+            id = editingPlaceId ?: "preview_place",
+            name = name.trim().ifBlank { "New place" },
+            latitude = c.latitude,
+            longitude = c.longitude,
+            radiusMeters = radiusMeters,
+            shape = shape,
+            vertices = vertices
+        )
+    }
 }
+
+fun formatPlaceArea(areaSquareMeters: Double): String {
+    val safe = areaSquareMeters.coerceAtLeast(1.0)
+    return if (safe >= 1_000_000.0) {
+        val km2 = safe / 1_000_000.0
+        if (km2 >= 10.0) {
+            String.format(Locale.US, "%.1f km²", km2)
+        } else {
+            String.format(Locale.US, "%.2f km²", km2)
+        }
+    } else if (safe >= 10_000.0) {
+        val ha = safe / 10_000.0
+        String.format(Locale.US, "%.1f ha", ha)
+    } else {
+        "${safe.toInt()} m²"
+    }
+}
+
+fun countMediaInCustomPlace(
+    locatedMedia: List<Pair<MediaItem, GeoPoint>>,
+    place: CustomMapPlace
+): Int = locatedMedia.count { (_, pt) -> place.contains(pt.latitude, pt.longitude) }
 
 fun formatPlaceRadius(radiusMeters: Double): String {
     val clamped = radiusMeters.coerceIn(
@@ -156,12 +209,21 @@ data class PhotoMapUiState(
                 .sortedByDescending { (item, _) ->
                     if (item.dateTakenMillis > 0L) item.dateTakenMillis else (item.dateAddedSeconds * 1000L)
                 }
-            val radiusLabel = formatPlaceRadius(place.radiusMeters)
+            val shapeDetail = when (place.effectiveShape) {
+                CustomPlaceShape.CIRCLE -> "${formatPlaceRadius(place.radiusMeters)} radius"
+                CustomPlaceShape.BOX -> "Box · ${formatPlaceArea(place.estimatedAreaSquareMeters())}"
+                CustomPlaceShape.POLYGON -> "Polygon · ${formatPlaceArea(place.estimatedAreaSquareMeters())}"
+            }
+            val shortDetail = when (place.effectiveShape) {
+                CustomPlaceShape.CIRCLE -> formatPlaceRadius(place.radiusMeters)
+                CustomPlaceShape.BOX -> "Box · ${formatPlaceArea(place.estimatedAreaSquareMeters())}"
+                CustomPlaceShape.POLYGON -> "Polygon · ${formatPlaceArea(place.estimatedAreaSquareMeters())}"
+            }
             val areaName = PlaceLocationResolver.getCachedPlaceForPoint(place.latitude, place.longitude)
             val subtitle = if (!areaName.isNullOrBlank() && !areaName.equals(place.name, ignoreCase = true)) {
-                "$areaName · $radiusLabel"
+                "$areaName · $shortDetail"
             } else {
-                "$radiusLabel radius"
+                shapeDetail
             }
             MapPlaceItem(
                 id = "custom_${place.id}",

@@ -1880,7 +1880,7 @@ object WebClipperEngine {
         runCatching {
             clip.file.writeText(KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, parsed.body))
             UnifiedKnowledgeIndexer.indexSingleFile(appCtx, clip.file, isVaultRoot = true)
-            invalidateClipCache(clip.file)
+            invalidateCacheFor(clip.file)
             notifyClipsChanged()
             true
         }.getOrDefault(false)

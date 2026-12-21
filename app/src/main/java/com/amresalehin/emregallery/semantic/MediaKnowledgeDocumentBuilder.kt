@@ -162,10 +162,10 @@ object MediaKnowledgeDocumentBuilder {
      * Synthesizes a chunked semantic knowledge document for a local Markdown note,
      * PDF, Office document, or web clip using a canonical `file://` or `note://` URI.
      */
-    private val MARKDOWN_HEADING_LINE_REGEX = Regex("^#{1,6}\s+(.+?)\s*#*$")
-    private val PAGE_BREAK_LINE_REGEX = Regex("^(?:---\s*Page\s+(\d+)\s*---|\[Page\s+(\d+)\]|Page\s+(\d+)\s*[:\-])$", RegexOption.IGNORE_CASE)
-    private val SENTENCE_SPLIT_REGEX = Regex("(?<=[.!?])\s+")
-    private val HORIZONTAL_WS_REGEX = Regex("[ \t\x0B\r]+")
+    private val MARKDOWN_HEADING_LINE_REGEX = Regex("""^#{1,6}\s+(.+?)\s*#*$""")
+    private val PAGE_BREAK_LINE_REGEX = Regex("""^(?:---\s*Page\s+(\d+)\s*---|\[Page\s+(\d+)\]|Page\s+(\d+)\s*[:\-])$""", RegexOption.IGNORE_CASE)
+    private val SENTENCE_SPLIT_REGEX = Regex("""(?<=[.!?])\s+""")
+    private val HORIZONTAL_WS_REGEX = Regex("[ \t\u000B\r]+")
     private val MULTI_BLANK_LINE_REGEX = Regex("\n{3,}")
 
     private data class DocumentSection(
@@ -370,7 +370,7 @@ object MediaKnowledgeDocumentBuilder {
 
         // Step 1: Split into atomic units by paragraphs -> lines -> sentences -> words
         val units = ArrayList<String>()
-        for (para in trimmed.split(Regex("\n\s*\n"))) {
+        for (para in trimmed.split(Regex("""\n\s*\n"""))) {
             val cleanPara = para.trim()
             if (cleanPara.isEmpty()) continue
             if (countWords(cleanPara) <= maxWords) {
@@ -390,7 +390,7 @@ object MediaKnowledgeDocumentBuilder {
                         units.add(sent)
                     } else {
                         // Last resort: slice long sentence by words
-                        val words = sent.split(Regex("\s+")).filter { it.isNotEmpty() }
+                        val words = sent.split(Regex("""\s+""")).filter { it.isNotEmpty() }
                         val step = (maxWords - overlapWords).coerceAtLeast(20)
                         var idx = 0
                         while (idx < words.size) {
@@ -416,7 +416,7 @@ object MediaKnowledgeDocumentBuilder {
                 out.add(joined)
 
                 // Carry tail overlap into next chunk
-                val tailWords = joined.split(Regex("\s+")).filter { it.isNotEmpty() }
+                val tailWords = joined.split(Regex("""\s+""")).filter { it.isNotEmpty() }
                 val overlapText = if (overlapWords > 0 && tailWords.size > overlapWords) {
                     tailWords.takeLast(overlapWords).joinToString(" ")
                 } else {

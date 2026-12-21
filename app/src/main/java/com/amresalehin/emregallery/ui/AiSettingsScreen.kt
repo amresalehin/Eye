@@ -68,7 +68,7 @@ internal enum class AiSettingsDestination(val title: String) {
 fun AiSettingsScreen(
     onBack: () -> Unit,
     preloadedConfigFlow: StateFlow<AiConfig>? = null,
-    preloadedProvidersFlow: StateFlow<List<AiProviderProfile>>? = null
+    preloadedProvidersFlow: StateFlow<List<AiProviderProfile>?>? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()

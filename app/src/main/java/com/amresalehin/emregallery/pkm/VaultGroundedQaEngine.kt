@@ -626,13 +626,17 @@ object VaultGroundedQaEngine {
 
         if (isStrictQueryMode && citations.isEmpty() && attachedFilesContext.isBlank() && attachedImages.isEmpty()) {
             val refusal = workspace?.effectiveQueryRefusalResponse ?: VaultWorkspace.DEFAULT_QUERY_REFUSAL_RESPONSE
-            onToken(refusal)
-            return Result.success(
-                VaultQaAnswer(
-                    answerText = refusal,
-                    citations = emptyList(),
-                    engineLabel = engineSummary.label
-                )
+            onDelta(refusal)
+            val refusalEngineLabel = if (usingCloud) {
+                remoteConfig?.model?.ifBlank { "Cloud AI" } ?: "Cloud AI"
+            } else {
+                installedModel?.first?.shortName ?: "Ask Emre"
+            }
+            return@withContext VaultQaAnswer(
+                answerText = refusal,
+                citations = emptyList(),
+                engineLabel = refusalEngineLabel,
+                isExtractiveFallback = false
             )
         }
 
@@ -1130,7 +1134,7 @@ object VaultGroundedQaEngine {
                             mimeType = ""
                         )
                         com.amresalehin.emregallery.files.FileContentSearchEngine.extractSearchableText(entry)
-                    }.getOrDefault("")
+                    }.getOrNull().orEmpty()
                 if (fullText.isBlank()) continue
                 directlyPinnedUris.add(uri)
                 pinnedDirectChunks.add(

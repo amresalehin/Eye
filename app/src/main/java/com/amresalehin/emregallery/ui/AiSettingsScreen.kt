@@ -36,6 +36,7 @@ import com.amresalehin.emregallery.ai.EndpointCapabilityReport
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.isOllamaEndpoint
+import com.amresalehin.emregallery.pkm.AskEmrePromptProfile
 import com.amresalehin.emregallery.pkm.KnowledgeIndexingSettings
 import com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
 import kotlinx.coroutines.CancellationException
@@ -1806,8 +1807,23 @@ fun AiSettingsScreen(
             var qaContextWindow by remember { mutableIntStateOf(initialKnowledgeConfig.qaContextWindowTokens) }
             var qaMaxSources by remember { mutableIntStateOf(initialKnowledgeConfig.qaMaxSourceChunks) }
             var qaMaxTokens by remember { mutableIntStateOf(initialKnowledgeConfig.qaMaxResponseTokens) }
-            var qaPromptInput by remember { mutableStateOf(initialKnowledgeConfig.qaSystemPrompt) }
             var qaSaveMessage by remember { mutableStateOf<String?>(null) }
+            var selectedPromptProfileKey by remember {
+                mutableStateOf(AskEmrePromptProfile.GLOBAL_INSTRUCTIONS.storageKey)
+            }
+            val selectedPromptProfile = AskEmrePromptProfile.entries.firstOrNull {
+                it.storageKey == selectedPromptProfileKey
+            } ?: AskEmrePromptProfile.GLOBAL_INSTRUCTIONS
+            var isPromptProfileMenuExpanded by remember { mutableStateOf(false) }
+            var promptProfileInput by remember(selectedPromptProfile) {
+                mutableStateOf(initialKnowledgeConfig.promptFor(selectedPromptProfile))
+            }
+            var promptProfileSavedValue by remember(selectedPromptProfile) {
+                mutableStateOf(initialKnowledgeConfig.promptFor(selectedPromptProfile))
+            }
+            var promptProfileSaveMessage by remember(selectedPromptProfile) {
+                mutableStateOf<String?>(null)
+            }
 
             Card(
                 shape = RoundedCornerShape(22.dp),
@@ -1822,7 +1838,116 @@ fun AiSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Ask Emre prompt & Vault context",
+                        text = "Prompt Management",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { isPromptProfileMenuExpanded = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_prompt_profile_selector")
+                        ) {
+                            Text(
+                                text = selectedPromptProfile.title,
+                                modifier = Modifier.weight(1f),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Start
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.ArrowDropDown,
+                                contentDescription = null
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = isPromptProfileMenuExpanded,
+                            onDismissRequest = { isPromptProfileMenuExpanded = false }
+                        ) {
+                            AskEmrePromptProfile.entries.forEach { profile ->
+                                DropdownMenuItem(
+                                    text = { Text(profile.title) },
+                                    onClick = {
+                                        selectedPromptProfileKey = profile.storageKey
+                                        isPromptProfileMenuExpanded = false
+                                        keyboardController?.hide()
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = promptProfileInput,
+                        onValueChange = {
+                            promptProfileInput = it
+                            promptProfileSaveMessage = null
+                        },
+                        label = { Text(selectedPromptProfile.title) },
+                        minLines = 4,
+                        maxLines = 9,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_prompt_profile_editor")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                keyboardController?.hide()
+                                KnowledgeIndexingSettings.resetPromptProfile(context, selectedPromptProfile)
+                                val defaultPrompt = KnowledgeIndexingSettings.defaultPromptFor(selectedPromptProfile)
+                                promptProfileInput = defaultPrompt
+                                promptProfileSavedValue = defaultPrompt
+                                promptProfileSaveMessage = "Default restored"
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_prompt_profile_reset")
+                        ) {
+                            Text("Reset")
+                        }
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                val savedPrompt = promptProfileInput.trim().ifBlank {
+                                    KnowledgeIndexingSettings.defaultPromptFor(selectedPromptProfile)
+                                }
+                                KnowledgeIndexingSettings.savePromptProfile(
+                                    context = context,
+                                    profile = selectedPromptProfile,
+                                    prompt = savedPrompt
+                                )
+                                promptProfileInput = savedPrompt
+                                promptProfileSavedValue = savedPrompt
+                                promptProfileSaveMessage = "Saved"
+                            },
+                            enabled = promptProfileInput.trim() != promptProfileSavedValue.trim(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_prompt_profile_save")
+                        ) {
+                            Text("Save")
+                        }
+                    }
+
+                    promptProfileSaveMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("ai_prompt_profile_feedback")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                    Text(
+                        text = "Vault Context",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1960,21 +2085,6 @@ fun AiSettingsScreen(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = qaPromptInput,
-                        onValueChange = {
-                            qaPromptInput = it
-                            qaSaveMessage = null
-                        },
-                        label = { Text("System Prompt") },
-                        minLines = 3,
-                        maxLines = 8,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ai_vault_qa_prompt_input")
-                    )
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1982,12 +2092,11 @@ fun AiSettingsScreen(
                         OutlinedButton(
                             onClick = {
                                 keyboardController?.hide()
-                                KnowledgeIndexingSettings.resetQaTuning(context)
+                                KnowledgeIndexingSettings.resetQaParameters(context)
                                 qaContextWindow = KnowledgeIndexingSettings.DEFAULT_QA_CONTEXT_WINDOW_AUTO
                                 qaMaxSources = KnowledgeIndexingSettings.DEFAULT_QA_MAX_SOURCE_CHUNKS
                                 qaMaxTokens = KnowledgeIndexingSettings.DEFAULT_QA_MAX_RESPONSE_TOKENS
-                                qaPromptInput = KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT
-                                qaSaveMessage = "Default AI prompt and Vault settings restored"
+                                qaSaveMessage = "Default Vault settings restored"
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -2003,12 +2112,9 @@ fun AiSettingsScreen(
                                     contextWindowTokens = qaContextWindow,
                                     maxSourceChunks = qaMaxSources,
                                     maxResponseTokens = qaMaxTokens,
-                                    systemPrompt = qaPromptInput
+                                    systemPrompt = KnowledgeIndexingSettings.load(context).qaSystemPrompt
                                 )
-                                if (qaPromptInput.isBlank()) {
-                                    qaPromptInput = KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT
-                                }
-                                qaSaveMessage = "AI prompt and Vault settings saved"
+                                qaSaveMessage = "Vault settings saved"
                             },
                             modifier = Modifier
                                 .weight(1f)

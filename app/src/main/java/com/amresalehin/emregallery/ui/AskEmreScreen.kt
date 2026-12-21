@@ -145,6 +145,7 @@ private val SLASH_COMMAND_HINTS = listOf(
 )
 
 private val TRAILING_ACTION_FRAGMENT_REGEX = Regex("""\[ACTION:[^\]]*$""")
+private val SLASH_SPLIT_REGEX = Regex("\\s+")
 
 private data class AskEmrePendingAttachment(
     val uri: Uri,
@@ -447,7 +448,7 @@ fun AskEmreScreen(
         var effectivePrompt = trimmed
         var ragOverride: Boolean? = null
         if (!replaceLastTurn && trimmed.startsWith("/")) {
-            val parts = trimmed.split(Regex("\\s+"), limit = 2)
+            val parts = trimmed.split(SLASH_SPLIT_REGEX, limit = 2)
             val cmd = parts[0].lowercase()
             val arg = parts.getOrNull(1)?.trim().orEmpty()
             when (cmd) {
@@ -832,7 +833,7 @@ fun AskEmreScreen(
                                 scope.launch {
                                     val newThread = withContext(Dispatchers.IO) {
                                         val created = workspaceStore.createThread(wsId, "Fork: ${turn.question.take(40)}")
-                                        forkedTurns.forEach { t -> workspaceStore.appendTurn(created.id, t) }
+                                        workspaceStore.appendTurnsBatch(created.id, forkedTurns)
                                         created
                                     }
                                     activeThreadId = newThread.id
@@ -1802,7 +1803,9 @@ private fun AskEmreStreamingTurnItem(
                     )
                 }
 
-                val visibleStreamed = streamedText.replace(TRAILING_ACTION_FRAGMENT_REGEX, "")
+                val visibleStreamed = remember(streamedText) {
+                    streamedText.replace(TRAILING_ACTION_FRAGMENT_REGEX, "")
+                }
                 if (visibleStreamed.isNotEmpty()) {
                     AskEmreMarkdownContent(text = "$visibleStreamed▍", selectable = false)
                 }
@@ -2287,6 +2290,18 @@ private fun formatInlineMarkdown(
         }
 
         val lineStart = length
+        if (!cleanLine.contains('*') && !cleanLine.contains('`') && !cleanLine.contains('[')) {
+            append(cleanLine)
+            if (headingLevel > 0) {
+                val hSize = when (headingLevel) {
+                    1 -> 19.sp
+                    2 -> 17.sp
+                    else -> 15.sp
+                }
+                addStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = hSize), lineStart, length)
+            }
+            return@forEachIndexed
+        }
         var i = 0
         while (i < cleanLine.length) {
             when {

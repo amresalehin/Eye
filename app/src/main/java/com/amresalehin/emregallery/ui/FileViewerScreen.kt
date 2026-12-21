@@ -249,6 +249,10 @@ fun FileViewerScreen(
                                         com.amresalehin.emregallery.pkm.KnowledgeLinkEvents.notifyChanged()
                                     }
                                 }
+                                com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.indexSingleFileAsync(
+                                    context = context.applicationContext,
+                                    file = File(entry.path)
+                                )
                             }
                         }
                     }

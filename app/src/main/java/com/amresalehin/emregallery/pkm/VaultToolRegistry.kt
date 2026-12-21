@@ -60,25 +60,33 @@ object VaultToolRegistry {
     private const val MAX_FILE_READ_CHARS = 8_000
     private const val DUCKDUCKGO_HTML_ENDPOINT = "https://html.duckduckgo.com/html/"
 
-    fun defaultWebClient(): OkHttpClient = CustomAiClient.defaultHttpClient().newBuilder()
-        .connectTimeout(WEB_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .readTimeout(WEB_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .writeTimeout(WEB_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .followRedirects(false)
-        .build()
+    private val sharedWebClient: OkHttpClient by lazy {
+        CustomAiClient.defaultHttpClient().newBuilder()
+            .connectTimeout(WEB_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(WEB_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .writeTimeout(WEB_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .build()
+    }
 
-    fun defaultTools(): List<VaultAgentTool> = listOf(
-        VaultSearchTool(),
-        VaultReadFileTool(),
-        VaultSaveNoteTool(),
-        VaultAppendDailyNoteTool(),
-        VaultTagFilesTool(),
-        WebSearchTool(),
-        WebFetchTool(),
-        AndroidCalendarEventTool(),
-        AndroidDraftEmailTool(),
-        AndroidShareTextTool()
-    )
+    private val cachedDefaultTools: List<VaultAgentTool> by lazy {
+        listOf(
+            VaultSearchTool(),
+            VaultReadFileTool(),
+            VaultSaveNoteTool(),
+            VaultAppendDailyNoteTool(),
+            VaultTagFilesTool(),
+            WebSearchTool(),
+            WebFetchTool(),
+            AndroidCalendarEventTool(),
+            AndroidDraftEmailTool(),
+            AndroidShareTextTool()
+        )
+    }
+
+    fun defaultWebClient(): OkHttpClient = sharedWebClient
+
+    fun defaultTools(): List<VaultAgentTool> = cachedDefaultTools
 
     fun toPromptSchemaBlock(tools: List<VaultAgentTool>): String = buildString {
         appendLine("Available tools (invoke ONLY when needed using <tool_call>{\"name\":\"...\",\"arguments\":{...}}</tool_call>):")

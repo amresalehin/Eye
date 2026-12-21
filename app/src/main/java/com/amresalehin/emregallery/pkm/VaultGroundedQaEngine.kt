@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
@@ -285,18 +286,31 @@ object VaultGroundedQaEngine {
             )
 
             onStatus("Searching Vault context…")
-            val pinnedUris = if (workspace != null) {
-                VaultWorkspaceStore.resolveWorkspacePinnedUris(appCtx, workspace)
-            } else {
-                emptySet()
+            val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+            val (pinnedUris, vaultHits, precomputedQueryVec) = coroutineScope {
+                val pinnedDeferred = async(Dispatchers.IO) {
+                    if (workspace != null) {
+                        VaultWorkspaceStore.resolveWorkspacePinnedUris(appCtx, workspace)
+                    } else {
+                        emptySet()
+                    }
+                }
+                val lexicalDeferred = async(Dispatchers.IO) {
+                    suspendRunCatching {
+                        UnifiedKnowledgeIndexer.searchVaultAndIndexedDocs(
+                            context = appCtx,
+                            query = retrievalQuery,
+                            limit = if (usingCloud) 24 else 16
+                        )
+                    }.getOrDefault(emptyList())
+                }
+                val embedDeferred = async(Dispatchers.IO) {
+                    suspendRunCatching {
+                        MediaKnowledgeEmbedder.embedQuery(appCtx, retrievalQuery, profile)
+                    }.getOrNull()
+                }
+                Triple(pinnedDeferred.await(), lexicalDeferred.await(), embedDeferred.await())
             }
-            val vaultHits = suspendRunCatching {
-                UnifiedKnowledgeIndexer.searchVaultAndIndexedDocs(
-                    context = appCtx,
-                    query = retrievalQuery,
-                    limit = if (usingCloud) 24 else 16
-                )
-            }.getOrDefault(emptyList())
 
             val scopedHits = if (isScopedWorkspace) {
                 val folders = workspace!!.pinnedFolders
@@ -326,7 +340,8 @@ object VaultGroundedQaEngine {
                     pinnedUris = pinnedUris,
                     isScopedWorkspace = isScopedWorkspace,
                     maxChunks = maxChunks,
-                    minSimilarity = wsSimilarityThreshold
+                    minSimilarity = wsSimilarityThreshold,
+                    precomputedQueryVec = precomputedQueryVec
                 )
                 if (rankedChunks.isNotEmpty()) {
                     val selectedChunks = if (usingCloud) {
@@ -684,15 +699,15 @@ object VaultGroundedQaEngine {
         if (words.isEmpty() || (words.size <= 2 && words.all { it in GREETING_OR_ACK })) {
             return cleanQuery
         }
-        val looksLikeFollowUp = words.size <= 7 || words.any { it in FOLLOW_UP_CUES }
-        if (!looksLikeFollowUp) return cleanQuery
+        val hasFollowUpCue = words.any { it in FOLLOW_UP_CUES }
+        if (!hasFollowUpCue) return cleanQuery
 
-        // Fast deterministic LLM rewrite when cloud/Ollama is available (4s cap)
+        // Fast deterministic LLM rewrite when cloud/Ollama is available (1.8s cap)
         if (cloudConfig != null) {
             val recentContext = conversationHistory.takeLast(2).joinToString("\n") { (u, a) ->
                 "User: ${u.take(200)}\nAssistant: ${a.take(240)}"
             }
-            val rewritten = withTimeoutOrNull(4_000L) {
+            val rewritten = withTimeoutOrNull(1_800L) {
                 suspendRunCatching {
                     CustomAiClient.shared.streamChat(
                         config = cloudConfig,
@@ -745,7 +760,8 @@ object VaultGroundedQaEngine {
         pinnedUris: Set<String>,
         isScopedWorkspace: Boolean,
         maxChunks: Int,
-        minSimilarity: Float = 0.15f
+        minSimilarity: Float = 0.15f,
+        precomputedQueryVec: FloatArray? = null
     ): List<GroundedContextChunk> {
         val hitByUri = LinkedHashMap<String, UnifiedKnowledgeHit>(vaultHits.size)
         vaultHits.forEach { hitByUri.putIfAbsent(it.uri, it) }
@@ -770,7 +786,7 @@ object VaultGroundedQaEngine {
         val coveredUris = HashSet<String>()
 
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
-        val queryVec = suspendRunCatching {
+        val queryVec = precomputedQueryVec ?: suspendRunCatching {
             MediaKnowledgeEmbedder.embedQuery(appCtx, query, profile)
         }.getOrNull()
 
@@ -868,14 +884,20 @@ object VaultGroundedQaEngine {
         return uri
     }
 
+    private val EXCERPT_TEXT_EXTENSIONS = setOf(
+        "md", "markdown", "txt", "json", "csv", "tsv", "log", "org", "html", "htm", "xhtml",
+        "xml", "yaml", "yml", "toml", "ini", "conf", "srt", "vtt", "tex", "bib", "ics", "vcf",
+        "kt", "java", "py", "js", "ts", "tsx", "c", "cpp", "h", "rs", "go", "sql", "sh"
+    )
+
     private fun readExcerptForQa(localPath: String?, fallback: String): String {
         if (localPath.isNullOrBlank()) return fallback
         val file = File(localPath)
         if (!file.exists() || !file.isFile || !file.canRead()) return fallback
         val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
-        if (ext !in setOf("md", "markdown", "txt", "json", "csv", "tsv", "log", "org", "html", "htm", "xhtml", "xml", "yaml", "yml", "toml", "ini", "conf", "srt", "vtt", "tex", "bib", "ics", "vcf", "kt", "java", "py", "js", "ts", "tsx", "c", "cpp", "h", "rs", "go", "sql", "sh")) return fallback
+        if (ext !in EXCERPT_TEXT_EXTENSIONS) return fallback
         return runCatching {
-            val raw = file.readText(Charsets.UTF_8)
+            val raw = UnifiedKnowledgeIndexer.readHeadUtf8(file, MAX_FILE_READ_CHARS * 4)
             val cleaned = if (ext == "md" || ext == "markdown") {
                 KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, file.nameWithoutExtension).body
             } else {

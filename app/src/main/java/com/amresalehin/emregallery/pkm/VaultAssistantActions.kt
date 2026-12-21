@@ -152,7 +152,7 @@ object VaultAssistantActions {
                 body = body,
                 tags = tags
             )
-            runCatching { UnifiedKnowledgeIndexer.indexSingleFile(appCtx, saved, isVaultRoot = true) }
+            UnifiedKnowledgeIndexer.indexSingleFileAsync(appCtx, saved, isVaultRoot = true)
             KnowledgeLinkEvents.notifyChanged()
             VaultActionResult(
                 success = true,
@@ -199,7 +199,7 @@ object VaultAssistantActions {
                 entryText = entry,
                 tags = listOf("ai-synthesis")
             )
-            runCatching { UnifiedKnowledgeIndexer.indexSingleFile(appCtx, dailyFile, isVaultRoot = true) }
+            UnifiedKnowledgeIndexer.indexSingleFileAsync(appCtx, dailyFile, isVaultRoot = true)
             KnowledgeLinkEvents.notifyChanged()
             VaultActionResult(
                 success = true,

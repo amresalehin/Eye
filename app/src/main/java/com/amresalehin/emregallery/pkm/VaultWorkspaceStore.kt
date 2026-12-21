@@ -360,6 +360,34 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
         }
     }
 
+    @Synchronized
+    fun appendTurnsBatch(threadId: String, turns: List<VaultQaTurn>) {
+        if (turns.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            turns.forEachIndexed { idx, turn ->
+                val cv = ContentValues().apply {
+                    put("thread_id", threadId)
+                    put("question", turn.question)
+                    put("answer_text", turn.answer.answerText)
+                    put("engine_label", turn.answer.engineLabel)
+                    put("is_extractive", if (turn.answer.isExtractiveFallback) 1 else 0)
+                    put("citations_json", encodeCitations(turn.answer.citations))
+                    put("actions_json", encodeActions(turn.answer.suggestedActions))
+                    put("created_at_millis", now + idx)
+                }
+                db.insert(TABLE_TURNS, null, cv)
+            }
+            val touch = ContentValues().apply { put("updated_at_millis", now) }
+            db.update(TABLE_THREADS, touch, "id = ?", arrayOf(threadId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun loadTurns(threadId: String): List<VaultQaTurn> {
         val turns = ArrayList<VaultQaTurn>()
         readableDatabase.rawQuery(

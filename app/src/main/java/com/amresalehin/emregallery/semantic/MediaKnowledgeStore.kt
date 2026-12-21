@@ -229,6 +229,30 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         writableDatabase.delete(TABLE_FAILED, "model_id = ?", arrayOf(modelId))
     }
 
+    fun getIndexedHash(
+        mediaUri: String,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+    ): String? {
+        readableDatabase.rawQuery(
+            "SELECT content_hash FROM $TABLE_DOCS WHERE media_uri = ? AND model_id = ? LIMIT 1",
+            arrayOf(mediaUri, modelId)
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }
+
+    fun getFailedHash(
+        mediaUri: String,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+    ): String? {
+        readableDatabase.rawQuery(
+            "SELECT content_hash FROM $TABLE_FAILED WHERE media_uri = ? AND model_id = ? LIMIT 1",
+            arrayOf(mediaUri, modelId)
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }
+
     fun getIndexedHashes(modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID): Map<String, String> {
         val map = HashMap<String, String>()
         readableDatabase.rawQuery(

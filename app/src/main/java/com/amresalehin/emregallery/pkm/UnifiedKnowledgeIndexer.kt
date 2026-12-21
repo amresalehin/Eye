@@ -7,10 +7,15 @@ import com.amresalehin.emregallery.semantic.MediaKnowledgeDocumentBuilder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 data class UnifiedKnowledgeHit(
     val uri: String,
@@ -43,6 +48,47 @@ object UnifiedKnowledgeIndexer {
     const val MAX_FILE_SIZE_BYTES = 15L * 1024L * 1024L
     const val MAX_CHUNKS_PER_FILE = 32
     const val DEFAULT_RRF_K = 60f
+
+    private const val MAX_SEARCH_DIRS = 2_000
+    private const val MAX_SEARCH_DEPTH = 8
+    private const val MAX_SEARCH_FILES = 1_500
+    private const val SEARCH_HEAD_BYTES = 16 * 1024
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val asyncIndexScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val fastFingerprintCache = ConcurrentHashMap<String, String>()
+
+    internal fun readHeadUtf8(file: File, maxBytes: Int = SEARCH_HEAD_BYTES): String {
+        if (!file.exists() || !file.isFile) return ""
+        val len = file.length()
+        if (len <= 0L) return ""
+        return runCatching {
+            if (len <= maxBytes) {
+                file.readText(Charsets.UTF_8)
+            } else {
+                file.inputStream().use { input ->
+                    val buf = ByteArray(maxBytes)
+                    var offset = 0
+                    while (offset < maxBytes) {
+                        val n = input.read(buf, offset, maxBytes - offset)
+                        if (n <= 0) break
+                        offset += n
+                    }
+                    if (offset > 0) String(buf, 0, offset, Charsets.UTF_8) else ""
+                }
+            }
+        }.getOrDefault("")
+    }
+
+    fun indexSingleFileAsync(
+        context: Context,
+        file: File,
+        isVaultRoot: Boolean? = null
+    ) {
+        val appCtx = context.applicationContext
+        asyncIndexScope.launch {
+            runCatching { indexSingleFile(appCtx, file, isVaultRoot) }
+        }
+    }
 
     val DEFAULT_IGNORED_DIRECTORIES: Set<String> = setOf(
         ".git", ".hg", ".svn", ".ts", ".gradle", ".idea", ".cache", ".venv",
@@ -130,6 +176,13 @@ object UnifiedKnowledgeIndexer {
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
         val knowledgeStore = MediaKnowledgeStore.getInstance(appCtx)
         val existingHashes = knowledgeStore.getIndexedHashes(profile.knowledgeModelId)
+        val failedHashes = if (rescanAll) {
+            emptyMap()
+        } else {
+            runCatching { knowledgeStore.getFailedHashes(profile.knowledgeModelId) }.getOrDefault(emptyMap())
+        }
+        val parentTagCache = HashMap<String, List<String>>()
+        val visitedDirs = HashSet<String>()
 
         var indexed = 0
         val stack = ArrayDeque<File>()
@@ -137,6 +190,8 @@ object UnifiedKnowledgeIndexer {
 
         while (stack.isNotEmpty() && indexed < effectiveMaxFiles) {
             val current = stack.removeFirst()
+            val canonicalDir = runCatching { current.canonicalPath }.getOrDefault(current.absolutePath)
+            if (!visitedDirs.add(canonicalDir)) continue
             val children = current.listFiles() ?: continue
             for (child in children) {
                 if (indexed >= effectiveMaxFiles) break
@@ -161,7 +216,9 @@ object UnifiedKnowledgeIndexer {
                     isVaultRoot = isVaultRoot,
                     profile = profile,
                     knowledgeStore = knowledgeStore,
-                    existingHashes = existingHashes,
+                    existingHashLookup = { uri -> existingHashes[uri] },
+                    failedHashLookup = { uri -> failedHashes[uri] },
+                    parentTagCache = parentTagCache,
                     effectiveExtensions = effectiveExtensions,
                     maxFileSizeBytes = maxFileSizeBytes,
                     maxChunksPerFile = maxChunksPerFile,
@@ -189,7 +246,6 @@ object UnifiedKnowledgeIndexer {
         val tuning = KnowledgeIndexingSettings.load(appCtx)
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
         val knowledgeStore = MediaKnowledgeStore.getInstance(appCtx)
-        val existingHashes = knowledgeStore.getIndexedHashes(profile.knowledgeModelId)
         val resolvedIsVault = isVaultRoot ?: isPathInsideRoot(
             file.absolutePath,
             KnowledgeVaultManager.resolveVaultRoot(appCtx).absolutePath
@@ -200,7 +256,9 @@ object UnifiedKnowledgeIndexer {
             isVaultRoot = resolvedIsVault,
             profile = profile,
             knowledgeStore = knowledgeStore,
-            existingHashes = existingHashes,
+            existingHashLookup = { uri -> knowledgeStore.getIndexedHash(uri, profile.knowledgeModelId) },
+            failedHashLookup = { uri -> knowledgeStore.getFailedHash(uri, profile.knowledgeModelId) },
+            parentTagCache = null,
             effectiveExtensions = tuning.effectiveExtensions,
             maxFileSizeBytes = tuning.maxFileSizeBytes,
             maxChunksPerFile = tuning.maxChunksPerFile
@@ -213,25 +271,30 @@ object UnifiedKnowledgeIndexer {
         isVaultRoot: Boolean,
         profile: com.amresalehin.emregallery.semantic.SemanticModelProfile,
         knowledgeStore: MediaKnowledgeStore,
-        existingHashes: Map<String, String>,
+        existingHashLookup: (String) -> String?,
+        failedHashLookup: (String) -> String?,
+        parentTagCache: MutableMap<String, List<String>>?,
         effectiveExtensions: Set<String>,
         maxFileSizeBytes: Long,
         maxChunksPerFile: Int,
         rescanAll: Boolean = false
     ): Boolean {
-        val decision = evaluateFileForIndexing(
-            file = file,
-            allowedExtensions = effectiveExtensions,
-            maxFileSizeBytes = maxFileSizeBytes
-        )
-        if (!decision.shouldIndex) return false
-
         val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
         val canonicalUri = if (isVaultRoot && (ext == "md" || ext == "markdown")) {
             KnowledgeUri.forNote(file.absolutePath)
         } else {
             KnowledgeUri.forFile(file.absolutePath)
         }
+        val fpKey = "${profile.knowledgeModelId}|$canonicalUri"
+        val cachedFp = if (rescanAll) null else fastFingerprintCache[fpKey]
+        val decision = evaluateFileForIndexing(
+            file = file,
+            cachedFingerprint = cachedFp,
+            allowedExtensions = effectiveExtensions,
+            maxFileSizeBytes = maxFileSizeBytes
+        )
+        if (!decision.shouldIndex) return false
+        val currentFp = fastFingerprint(file)
 
         var extractedText = runCatching {
             val entry = FileEntry(
@@ -255,11 +318,19 @@ object UnifiedKnowledgeIndexer {
         }
 
         val sidecar = TagSpacesSidecarCodec.readFileSidecar(file)
-        val parentFolderTags = file.parentFile
-            ?.let { TagSpacesSidecarCodec.readFileSidecar(it)?.tags?.map { t -> t.title } }
-            .orEmpty()
-        val tags = (TagSpacesSidecarCodec.getAllTagsForFile(file) + parentFolderTags).distinct()
+        val sidecarTags = sidecar?.tags?.map { it.title }.orEmpty()
+        val filenameTags = TagSpacesSidecarCodec.extractFilenameTags(file.name)
+        val parentFolderTags = file.parentFile?.let { parent ->
+            val pKey = parent.absolutePath
+            parentTagCache?.get(pKey) ?: run {
+                val loaded = TagSpacesSidecarCodec.readFileSidecar(parent)?.tags?.map { t -> t.title }.orEmpty()
+                parentTagCache?.put(pKey, loaded)
+                loaded
+            }
+        }.orEmpty()
+        val tags = (sidecarTags + filenameTags + parentFolderTags).distinct()
         if (extractedText.isBlank() && sidecar?.description.isNullOrBlank() && tags.isEmpty()) {
+            fastFingerprintCache[fpKey] = currentFp
             return false
         }
 
@@ -277,11 +348,15 @@ object UnifiedKnowledgeIndexer {
         )
 
         if (!rescanAll) {
-            if (existingHashes[canonicalUri] == doc.contentHash) return false
-            val failedHash = runCatching {
-                knowledgeStore.getFailedHashes(profile.knowledgeModelId)[canonicalUri]
-            }.getOrNull()
-            if (failedHash == doc.contentHash) return false
+            if (existingHashLookup(canonicalUri) == doc.contentHash) {
+                fastFingerprintCache[fpKey] = currentFp
+                return false
+            }
+            val failedHash = runCatching { failedHashLookup(canonicalUri) }.getOrNull()
+            if (failedHash == doc.contentHash) {
+                fastFingerprintCache[fpKey] = currentFp
+                return false
+            }
         }
 
         val vectors = ArrayList<FloatArray>(doc.chunks.size)
@@ -310,6 +385,7 @@ object UnifiedKnowledgeIndexer {
             chunkEmbeddings = vectors,
             modelId = profile.knowledgeModelId
         )
+        fastFingerprintCache[fpKey] = currentFp
         return true
     }
 
@@ -423,6 +499,9 @@ object UnifiedKnowledgeIndexer {
 
     fun invalidateCountCache() {
         cachedAllFilesAtMs = 0L
+        if (fastFingerprintCache.size > 4_000) {
+            fastFingerprintCache.clear()
+        }
     }
 
     fun countAllKnowledgeFiles(context: Context, forceRefresh: Boolean = false): Int {
@@ -522,30 +601,41 @@ object UnifiedKnowledgeIndexer {
         val roots = KnowledgeVaultManager.getAllKnowledgeRoots(appCtx)
         if (roots.isEmpty()) return emptyList()
         val tokens = query.trim().lowercase(Locale.ROOT)
-            .split(Regex("\\s+"))
+            .split(WHITESPACE_REGEX)
             .filter { it.isNotBlank() }
 
         val seenPaths = HashSet<String>()
+        val visitedDirs = HashSet<String>()
+        var scannedDirs = 0
+        var scannedFiles = 0
         val candidates = ArrayList<Pair<Long, UnifiedKnowledgeHit>>()
         for ((root, isVaultRoot) in roots) {
+            if (scannedDirs >= MAX_SEARCH_DIRS || scannedFiles >= MAX_SEARCH_FILES) break
             if (!root.exists() || !root.isDirectory) continue
-            val stack = ArrayDeque<File>()
-            stack.add(root)
-            while (stack.isNotEmpty()) {
-                val dir = stack.removeFirst()
+            val stack = ArrayDeque<Pair<File, Int>>()
+            stack.add(root to 0)
+            while (stack.isNotEmpty() && scannedDirs < MAX_SEARCH_DIRS && scannedFiles < MAX_SEARCH_FILES) {
+                val (dir, depth) = stack.removeFirst()
+                val canonicalDir = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+                if (!visitedDirs.add(canonicalDir)) continue
+                scannedDirs++
                 val children = dir.listFiles() ?: continue
                 for (child in children) {
+                    if (scannedFiles >= MAX_SEARCH_FILES) break
                     if (child.isDirectory) {
-                        if (!isIgnoredDirectoryName(child.name, effectiveIgnored)) stack.add(child)
+                        if (depth < MAX_SEARCH_DEPTH && !isIgnoredDirectoryName(child.name, effectiveIgnored)) {
+                            stack.add(child to (depth + 1))
+                        }
                         continue
                     }
                     val ext = TagSpacesSidecarCodec.extractFileExtension(child.name)
                     if (ext !in effectiveExtensions || child.length() > maxFileSizeBytes) continue
                     if (!seenPaths.add(child.absolutePath)) continue
+                    scannedFiles++
 
                     val rawText = when (ext) {
                         "md", "markdown", "txt", "org", "json", "csv", "log" -> {
-                            runCatching { child.readText(Charsets.UTF_8).take(32_768) }.getOrDefault("")
+                            readHeadUtf8(child, SEARCH_HEAD_BYTES)
                         }
                         else -> ""
                     }
@@ -557,33 +647,41 @@ object UnifiedKnowledgeIndexer {
                     val sidecar = TagSpacesSidecarCodec.readFileSidecar(child)
                     val title = parsed?.metadata?.title ?: child.name
                     val body = parsed?.body ?: rawText
-                    val tags = (parsed?.metadata?.tags.orEmpty() + TagSpacesSidecarCodec.getAllTagsForFile(child)).distinct()
-                    val searchable = buildString {
-                        append(title).append(' ')
-                        append(child.name).append(' ')
-                        append(tags.joinToString(" ")).append(' ')
-                        append(sidecar?.description.orEmpty()).append(' ')
-                        append(body)
-                    }.lowercase(Locale.ROOT)
+                    val tags = (
+                        parsed?.metadata?.tags.orEmpty() +
+                            sidecar?.tags?.map { it.title }.orEmpty() +
+                            TagSpacesSidecarCodec.extractFilenameTags(child.name)
+                    ).distinct()
+                    val lowerTitle = title.lowercase(Locale.ROOT)
+                    val lowerBody = body.lowercase(Locale.ROOT)
+                    val searchable = buildString(lowerTitle.length + child.name.length + lowerBody.length + 64) {
+                        append(lowerTitle).append(' ')
+                        append(child.name.lowercase(Locale.ROOT)).append(' ')
+                        if (tags.isNotEmpty()) append(tags.joinToString(" ").lowercase(Locale.ROOT)).append(' ')
+                        sidecar?.description?.takeIf { it.isNotBlank() }?.let {
+                            append(it.lowercase(Locale.ROOT)).append(' ')
+                        }
+                        append(lowerBody)
+                    }
 
                     val score: Float
                     val snippet: String
                     if (tokens.isEmpty()) {
                         score = 1.0f
-                        snippet = body.replace(Regex("\\s+"), " ").trim().take(160)
+                        snippet = body.take(220).replace(WHITESPACE_REGEX, " ").trim().take(160)
                     } else {
                         val matchedTokens = tokens.count { it in searchable }
                         if (matchedTokens == 0) continue
-                        val titleHits = tokens.count { it in title.lowercase(Locale.ROOT) }
+                        val titleHits = tokens.count { it in lowerTitle }
                         score = (matchedTokens.toFloat() / tokens.size.toFloat()) + (titleHits * 0.5f)
-                        val firstTok = tokens.firstOrNull { it in body.lowercase(Locale.ROOT) }
+                        val firstTok = tokens.firstOrNull { it in lowerBody }
                         snippet = if (firstTok != null) {
-                            val idx = body.lowercase(Locale.ROOT).indexOf(firstTok)
+                            val idx = lowerBody.indexOf(firstTok)
                             val start = (idx - 40).coerceAtLeast(0)
                             val end = (idx + 120).coerceAtMost(body.length)
-                            body.substring(start, end).replace(Regex("\\s+"), " ").trim()
+                            body.substring(start, end).replace(WHITESPACE_REGEX, " ").trim()
                         } else {
-                            body.replace(Regex("\\s+"), " ").trim().take(160)
+                            body.take(220).replace(WHITESPACE_REGEX, " ").trim().take(160)
                         }
                     }
 

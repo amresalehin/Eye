@@ -155,6 +155,8 @@ fun FilesScreen(
         tabs = tabs.map { if (it.id == activeTab.id) transform(it) else it }
     }
 
+    var vaultRootPath by remember { mutableStateOf<String?>(null) }
+
     fun navigateToPath(targetPath: String, newVolumeRoot: String? = null) {
         val resolvedRoot = when {
             newVolumeRoot != null -> newVolumeRoot
@@ -162,6 +164,9 @@ fun FilesScreen(
                 val treeUri = SafStorageBridge.decodeSafPath(targetPath)?.first
                 storageVolumes.firstOrNull { it.safTreeUri == treeUri }?.rootPath ?: activeVolumeRoot
             }
+            vaultRootPath != null &&
+                activeVolumeRoot == vaultRootPath &&
+                FileExplorerHardening.isWithinRoot(targetPath, vaultRootPath!!) -> vaultRootPath!!
             else -> storageVolumes
                 .firstOrNull { !SafStorageBridge.isSafPath(it.rootPath) && FileExplorerHardening.isWithinRoot(targetPath, it.rootPath) }
                 ?.rootPath
@@ -416,9 +421,14 @@ fun FilesScreen(
     var vaultNoteCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(isVisible) {
         if (isVisible) {
-            vaultNoteCount = withContext(Dispatchers.IO) {
-                com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.countVaultNotes(context)
+            val (resolvedVaultPath, count) = withContext(Dispatchers.IO) {
+                val appCtx = context.applicationContext
+                val rootPath = com.amresalehin.emregallery.pkm.KnowledgeVaultManager.resolveVaultRoot(appCtx).absolutePath
+                val notes = com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.countVaultNotes(appCtx)
+                rootPath to notes
             }
+            vaultRootPath = resolvedVaultPath
+            vaultNoteCount = count
         }
     }
     var treeInitialRoot by remember { mutableStateOf<String?>(null) }
@@ -978,11 +988,15 @@ fun FilesScreen(
         }
     }
 
-    val currentFolderName = remember(currentPath, activeVolumeRoot, activeCategory, isOnLanding, storageVolumes) {
+    val currentFolderName = remember(currentPath, activeVolumeRoot, activeCategory, isOnLanding, storageVolumes, vaultRootPath) {
         when {
             activeCategory != null -> activeCategory.label
             isOnLanding -> "Files"
-            currentPath == activeVolumeRoot -> storageVolumes.firstOrNull { it.rootPath == activeVolumeRoot }?.name ?: "Internal storage"
+            currentPath == activeVolumeRoot -> when {
+                vaultRootPath != null && activeVolumeRoot == vaultRootPath -> "Vault"
+                else -> storageVolumes.firstOrNull { it.rootPath == activeVolumeRoot }?.name
+                    ?: File(activeVolumeRoot).name.ifBlank { "Internal storage" }
+            }
             SafStorageBridge.isSafPath(currentPath) -> {
                 val docId = SafStorageBridge.decodeSafPath(currentPath)?.second.orEmpty()
                 docId.substringAfterLast('/').substringAfterLast(':').ifBlank { "SAF Folder" }
@@ -1182,7 +1196,12 @@ fun FilesScreen(
             if (!isOnLanding && !isSearchActive && activeCategory == null && !isCurrentSaf) {
                 PathBreadcrumbBar(
                     rootPath = activeVolumeRoot,
-                    rootLabel = if (activeVolumeRoot == "/") "/" else storageVolumes.firstOrNull { it.rootPath == activeVolumeRoot }?.name ?: "Internal",
+                    rootLabel = when {
+                        activeVolumeRoot == "/" -> "/"
+                        vaultRootPath != null && activeVolumeRoot == vaultRootPath -> "Vault"
+                        else -> storageVolumes.firstOrNull { it.rootPath == activeVolumeRoot }?.name
+                            ?: File(activeVolumeRoot).name.ifBlank { "Internal" }
+                    },
                     currentPath = currentPath,
                     onSelectPath = { target ->
                         closeSearch()
@@ -1547,13 +1566,10 @@ fun FilesScreen(
                                             val vaultRoot = withContext(Dispatchers.IO) {
                                                 com.amresalehin.emregallery.pkm.KnowledgeVaultManager.resolveVaultRoot(context.applicationContext)
                                             }
-                                            val matchingVolume = storageVolumes.firstOrNull {
-                                                !SafStorageBridge.isSafPath(it.rootPath) &&
-                                                    FileExplorerHardening.isWithinRoot(vaultRoot.absolutePath, it.rootPath)
-                                            }
+                                            vaultRootPath = vaultRoot.absolutePath
                                             navigateToPath(
                                                 targetPath = vaultRoot.absolutePath,
-                                                newVolumeRoot = matchingVolume?.rootPath ?: "/"
+                                                newVolumeRoot = vaultRoot.absolutePath
                                             )
                                         }
                                     },

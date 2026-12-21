@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -96,15 +98,19 @@ internal fun AiFeatureProviderSelector(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(enabled = configuredProviders.isNotEmpty()) { menuExpanded = true }
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                AiRowIconBadge(
+                    icon = Icons.Outlined.AutoAwesome,
+                    highlighted = assignedProvider != null || defaultProvider != null
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = assignedProvider?.name ?: "Default",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -114,8 +120,9 @@ internal fun AiFeatureProviderSelector(
                     if (!modelSubtitle.isNullOrBlank()) {
                         Text(
                             text = modelSubtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -178,7 +185,8 @@ internal fun AiMediaAnalysisScreen(
     assignedProviderId: String?,
     defaultProvider: AiProviderProfile?,
     prefs: PreferencesRepository,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    bottomBar: (@Composable () -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -191,7 +199,7 @@ internal fun AiMediaAnalysisScreen(
     var requirementsInput by remember(config.analysisOutputRequirements) { mutableStateOf(config.analysisOutputRequirements) }
     var saveMessage by remember { mutableStateOf<String?>(null) }
 
-    AiScreenScaffold(title = "Media Analysis", onBack = onBack) {
+    AiScreenScaffold(title = "Media Analysis", onBack = onBack, bottomBar = bottomBar) {
         AiFeatureProviderSelector(
             slot = AiFeatureSlot.MEDIA_ANALYSIS,
             configuredProviders = configuredProviders,
@@ -203,12 +211,15 @@ internal fun AiMediaAnalysisScreen(
         AiSectionLabel("Automation")
         AiGroupedCard {
             AiSwitchRow(
+                icon = Icons.Outlined.AutoAwesome,
                 title = "Auto-apply tags",
                 checked = config.autoApplyTags,
                 onCheckedChange = { scope.launch { prefs.setAiAutoApplyTags(it) } }
             )
-            AiCardDivider()
+        }
+        AiGroupedCard {
             AiSwitchRow(
+                icon = Icons.Outlined.Folder,
                 title = "Auto-organize collections",
                 checked = config.autoOrganizeCollections,
                 onCheckedChange = { scope.launch { prefs.setAiAutoOrganizeCollections(it) } }
@@ -225,7 +236,7 @@ internal fun AiMediaAnalysisScreen(
                 .testTag("ai_request_delay_card")
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -282,7 +293,7 @@ internal fun AiMediaAnalysisScreen(
                 .testTag("ai_custom_prompt_card")
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
@@ -362,7 +373,8 @@ internal fun AiAskEmreScreen(
     assignedProviderId: String?,
     defaultProvider: AiProviderProfile?,
     prefs: PreferencesRepository,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    bottomBar: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -381,7 +393,7 @@ internal fun AiAskEmreScreen(
     var qaMaxTokens by remember { mutableIntStateOf(initial.qaMaxResponseTokens) }
     var qaFeedback by remember { mutableStateOf<String?>(null) }
 
-    AiScreenScaffold(title = "Ask Emre", onBack = onBack) {
+    AiScreenScaffold(title = "Ask Emre", onBack = onBack, bottomBar = bottomBar) {
         AiFeatureProviderSelector(
             slot = AiFeatureSlot.ASK_EMRE,
             configuredProviders = configuredProviders,
@@ -400,7 +412,7 @@ internal fun AiAskEmreScreen(
                 .testTag("ai_vault_qa_card")
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -499,7 +511,7 @@ internal fun AiAskEmreScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
@@ -622,7 +634,8 @@ internal fun AiBookmarksScreen(
     assignedProviderId: String?,
     defaultProvider: AiProviderProfile?,
     prefs: PreferencesRepository,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    bottomBar: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -632,7 +645,7 @@ internal fun AiBookmarksScreen(
     var promptInput by remember(settings.aiEnrichmentPrompt) { mutableStateOf(settings.aiEnrichmentPrompt) }
     var feedback by remember { mutableStateOf<String?>(null) }
 
-    AiScreenScaffold(title = "Bookmarks", onBack = onBack) {
+    AiScreenScaffold(title = "Bookmarks", onBack = onBack, bottomBar = bottomBar) {
         AiFeatureProviderSelector(
             slot = AiFeatureSlot.BOOKMARKS,
             configuredProviders = configuredProviders,
@@ -641,8 +654,10 @@ internal fun AiBookmarksScreen(
             prefs = prefs
         )
 
+        AiSectionLabel("Automation")
         AiGroupedCard {
             AiSwitchRow(
+                icon = Icons.Outlined.AutoAwesome,
                 title = "Auto AI enrichment",
                 checked = settings.autoAiEnrichment,
                 onCheckedChange = { enabled ->
@@ -659,7 +674,7 @@ internal fun AiBookmarksScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
@@ -726,14 +741,15 @@ internal fun AiOcrScreen(
     assignedProviderId: String?,
     defaultProvider: AiProviderProfile?,
     prefs: PreferencesRepository,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    bottomBar: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var ocrPrompt by remember { mutableStateOf(AiOcrEnricher.resolveEnrichmentInstructions(context)) }
     var feedback by remember { mutableStateOf<String?>(null) }
 
-    AiScreenScaffold(title = "OCR & Deep Read", onBack = onBack) {
+    AiScreenScaffold(title = "OCR & Deep Read", onBack = onBack, bottomBar = bottomBar) {
         AiFeatureProviderSelector(
             slot = AiFeatureSlot.OCR_DEEP_READ,
             configuredProviders = configuredProviders,
@@ -752,7 +768,7 @@ internal fun AiOcrScreen(
                 .testTag("ai_ocr_prompt_card")
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
@@ -871,7 +887,7 @@ internal fun AiKnowledgeIndexingScreen(
                 .testTag("ai_knowledge_indexing_card")
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
@@ -1057,7 +1073,7 @@ internal fun AiKnowledgeIndexingScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(

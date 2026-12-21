@@ -177,8 +177,8 @@ fun AiSettingsScreen(
                     )
                 }
 
-                // Credentials & Models
-                AiSectionLabel("Providers & Keys")
+                // Credentials, Local Models & Knowledge Indexing
+                AiSectionLabel("Providers, Models & Indexing")
                 AiGroupedCard {
                     AiNavRow(
                         icon = Icons.Outlined.Tune,
@@ -197,9 +197,18 @@ fun AiSettingsScreen(
                         modifier = Modifier.testTag("ai_nav_local_models")
                     )
                 }
+                AiGroupedCard {
+                    AiNavRow(
+                        icon = Icons.Outlined.Folder,
+                        title = "Knowledge Indexing",
+                        trailingValue = null,
+                        onClick = { destination = AiSettingsDestination.KNOWLEDGE_INDEXING },
+                        modifier = Modifier.testTag("ai_nav_knowledge_indexing")
+                    )
+                }
 
-                // Independent Feature Routing & Configuration
-                AiSectionLabel("Features")
+                // Feature Model Assignments (also accessible directly via bottom bar)
+                AiSectionLabel("Feature Models")
                 AiGroupedCard {
                     AiNavRow(
                         icon = Icons.Filled.Image,
@@ -236,15 +245,6 @@ fun AiSettingsScreen(
                         modifier = Modifier.testTag("ai_nav_ocr")
                     )
                 }
-                AiGroupedCard {
-                    AiNavRow(
-                        icon = Icons.Outlined.Folder,
-                        title = "Knowledge Indexing",
-                        trailingValue = null,
-                        onClick = { destination = AiSettingsDestination.KNOWLEDGE_INDEXING },
-                        modifier = Modifier.testTag("ai_nav_knowledge_indexing")
-                    )
-                }
             }
         }
 
@@ -254,7 +254,7 @@ fun AiSettingsScreen(
             providersLoaded = providersLoaded,
             prefs = prefs,
             onBack = navigateBack,
-            bottomBar = topLevelBottomBar
+            bottomBar = null
         )
 
         AiSettingsDestination.LOCAL_MODELS -> AiLocalModelsScreen(
@@ -262,7 +262,7 @@ fun AiSettingsScreen(
             configuredProviders = configuredProviders,
             prefs = prefs,
             onBack = navigateBack,
-            bottomBar = topLevelBottomBar
+            bottomBar = null
         )
 
         AiSettingsDestination.MEDIA_ANALYSIS -> AiMediaAnalysisScreen(
@@ -271,7 +271,8 @@ fun AiSettingsScreen(
             assignedProviderId = featureAssignments[AiFeatureSlot.MEDIA_ANALYSIS],
             defaultProvider = defaultProvider,
             prefs = prefs,
-            onBack = navigateBack
+            onBack = navigateBack,
+            bottomBar = topLevelBottomBar
         )
 
         AiSettingsDestination.ASK_EMRE -> AiAskEmreScreen(
@@ -279,7 +280,8 @@ fun AiSettingsScreen(
             assignedProviderId = featureAssignments[AiFeatureSlot.ASK_EMRE],
             defaultProvider = defaultProvider,
             prefs = prefs,
-            onBack = navigateBack
+            onBack = navigateBack,
+            bottomBar = topLevelBottomBar
         )
 
         AiSettingsDestination.BOOKMARKS -> AiBookmarksScreen(
@@ -287,7 +289,8 @@ fun AiSettingsScreen(
             assignedProviderId = featureAssignments[AiFeatureSlot.BOOKMARKS],
             defaultProvider = defaultProvider,
             prefs = prefs,
-            onBack = navigateBack
+            onBack = navigateBack,
+            bottomBar = topLevelBottomBar
         )
 
         AiSettingsDestination.OCR_DEEP_READ -> AiOcrScreen(
@@ -295,12 +298,13 @@ fun AiSettingsScreen(
             assignedProviderId = featureAssignments[AiFeatureSlot.OCR_DEEP_READ],
             defaultProvider = defaultProvider,
             prefs = prefs,
-            onBack = navigateBack
+            onBack = navigateBack,
+            bottomBar = topLevelBottomBar
         )
 
         AiSettingsDestination.KNOWLEDGE_INDEXING -> AiKnowledgeIndexingScreen(
             onBack = navigateBack,
-            bottomBar = topLevelBottomBar
+            bottomBar = null
         )
     }
 }
@@ -441,10 +445,11 @@ private fun AiBottomNavigationBar(
     modifier: Modifier = Modifier
 ) {
     val items = listOf(
-        Triple(AiSettingsDestination.HUB, "Overview", Icons.Outlined.AutoAwesome),
-        Triple(AiSettingsDestination.PROVIDERS, "API Keys", Icons.Outlined.Tune),
-        Triple(AiSettingsDestination.LOCAL_MODELS, "Models", Icons.Filled.Storage),
-        Triple(AiSettingsDestination.KNOWLEDGE_INDEXING, "Indexing", Icons.Outlined.Folder)
+        Triple(AiSettingsDestination.HUB, "General", Icons.Outlined.AutoAwesome),
+        Triple(AiSettingsDestination.MEDIA_ANALYSIS, "Media", Icons.Filled.Image),
+        Triple(AiSettingsDestination.ASK_EMRE, "Ask", Icons.Outlined.Search),
+        Triple(AiSettingsDestination.BOOKMARKS, "Bookmarks", Icons.Filled.Language),
+        Triple(AiSettingsDestination.OCR_DEEP_READ, "OCR", Icons.Filled.TextFields)
     )
     Surface(
         shape = RoundedCornerShape(28.dp),
@@ -460,7 +465,7 @@ private fun AiBottomNavigationBar(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -506,7 +511,7 @@ private fun AiBottomNavigationBar(
                             },
                             modifier = Modifier
                                 .height(30.dp)
-                                .width(if (selected) 52.dp else 36.dp)
+                                .width(if (selected) 48.dp else 34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(

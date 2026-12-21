@@ -44,7 +44,7 @@ class AskEmreRequestPayloadTest {
             taskProfile = AskEmrePromptProfile.GENERAL_CHAT
         )
 
-        assertTrue(prompt.contains("Task-specific instructions (General Chat)"))
+        assertFalse(prompt.contains("Task-specific instructions (General Chat)"))
         assertFalse(prompt.contains("Source-context handling:"))
         assertFalse(prompt.contains("Output constraints:"))
         assertFalse(prompt.contains("Workspace instructions:"))

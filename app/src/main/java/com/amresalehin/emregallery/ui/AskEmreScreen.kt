@@ -278,9 +278,6 @@ fun AskEmreScreen(
     var useVaultContext by rememberSaveable {
         mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_USE_VAULT_CONTEXT_KEY, true))
     }
-    var globalSystemPrompt by rememberSaveable {
-        mutableStateOf(KnowledgeIndexingSettings.load(context.applicationContext).qaSystemPrompt)
-    }
     var showBottomNavBar by rememberSaveable {
         mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_SHOW_BOTTOM_NAV_KEY, false))
     }
@@ -422,9 +419,6 @@ fun AskEmreScreen(
     LaunchedEffect(engineMode, resumeNonce) {
         engineSummary = withContext(Dispatchers.IO) {
             VaultGroundedQaEngine.resolveActiveEngineSummary(context.applicationContext, engineMode)
-        }
-        globalSystemPrompt = withContext(Dispatchers.IO) {
-            KnowledgeIndexingSettings.load(context.applicationContext).qaSystemPrompt
         }
     }
 
@@ -1045,10 +1039,27 @@ fun AskEmreScreen(
 
     if (showChatOptionsSheet) {
         var selectedEngineMode by remember(engineMode) { mutableStateOf(engineMode) }
-        var editedGlobalSystemPrompt by remember(globalSystemPrompt) {
-            mutableStateOf(globalSystemPrompt)
+        var selectedPromptProfileKey by rememberSaveable {
+            mutableStateOf(AskEmrePromptProfile.GLOBAL_INSTRUCTIONS.storageKey)
         }
-        var systemPromptDirty by remember(globalSystemPrompt) { mutableStateOf(false) }
+        val selectedPromptProfile = AskEmrePromptProfile.entries.firstOrNull {
+            it.storageKey == selectedPromptProfileKey
+        } ?: AskEmrePromptProfile.GLOBAL_INSTRUCTIONS
+        var promptProfileInput by remember(selectedPromptProfile) {
+            mutableStateOf(
+                KnowledgeIndexingSettings.load(context.applicationContext)
+                    .promptFor(selectedPromptProfile)
+            )
+        }
+        var promptProfileSavedValue by remember(selectedPromptProfile) {
+            mutableStateOf(
+                KnowledgeIndexingSettings.load(context.applicationContext)
+                    .promptFor(selectedPromptProfile)
+            )
+        }
+        var promptProfileSaveMessage by remember(selectedPromptProfile) {
+            mutableStateOf<String?>(null)
+        }
         val applyChatOptions = {
             engineMode = selectedEngineMode
         }
@@ -1125,49 +1136,122 @@ fun AskEmreScreen(
                     )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "System Prompt",
+                        text = "Prompt Management",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("ask_emre_prompt_profile_selector"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AskEmrePromptProfile.entries.forEach { profile ->
+                            val selected = profile == selectedPromptProfile
+                            Surface(
+                                onClick = {
+                                    selectedPromptProfileKey = profile.storageKey
+                                    keyboardController?.hide()
+                                },
+                                shape = CircleShape,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.inverseSurface
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = if (selected) {
+                                    null
+                                } else {
+                                    BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                    )
+                                },
+                                modifier = Modifier.testTag("ask_emre_prompt_profile_${profile.storageKey}")
+                            ) {
+                                Text(
+                                    text = profile.title,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.inverseOnSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
-                        value = editedGlobalSystemPrompt,
+                        value = promptProfileInput,
                         onValueChange = {
-                            editedGlobalSystemPrompt = it
-                            systemPromptDirty = it != globalSystemPrompt
+                            promptProfileInput = it
+                            promptProfileSaveMessage = null
                         },
+                        label = { Text(selectedPromptProfile.title) },
                         minLines = 4,
                         maxLines = 9,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("ask_emre_global_system_prompt")
+                            .testTag("ask_emre_prompt_profile_editor")
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        OutlinedButton(
+                            onClick = {
+                                keyboardController?.hide()
+                                KnowledgeIndexingSettings.resetPromptProfile(
+                                    context.applicationContext,
+                                    selectedPromptProfile
+                                )
+                                promptProfileInput = ""
+                                promptProfileSavedValue = ""
+                                promptProfileSaveMessage = "Reset to empty"
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ask_emre_prompt_profile_reset")
+                        ) {
+                            Text("Reset")
+                        }
                         Button(
                             onClick = {
-                                val current = KnowledgeIndexingSettings.load(context.applicationContext)
-                                val cleaned = editedGlobalSystemPrompt.trim()
-                                KnowledgeIndexingSettings.saveQaTuning(
+                                keyboardController?.hide()
+                                val savedPrompt = promptProfileInput.trim()
+                                KnowledgeIndexingSettings.savePromptProfile(
                                     context = context.applicationContext,
-                                    contextWindowTokens = current.qaContextWindowTokens,
-                                    maxSourceChunks = current.qaMaxSourceChunks,
-                                    maxResponseTokens = current.qaMaxResponseTokens,
-                                    systemPrompt = cleaned
+                                    profile = selectedPromptProfile,
+                                    prompt = savedPrompt
                                 )
-                                globalSystemPrompt = cleaned
-                                editedGlobalSystemPrompt = cleaned
-                                systemPromptDirty = false
-                                Toast.makeText(context, "System prompt saved", Toast.LENGTH_SHORT).show()
+                                promptProfileInput = savedPrompt
+                                promptProfileSavedValue = savedPrompt
+                                promptProfileSaveMessage = if (savedPrompt.isEmpty()) "Cleared" else "Saved"
                             },
-                            enabled = systemPromptDirty,
-                            modifier = Modifier.testTag("ask_emre_global_system_prompt_save")
-                        ) { Text("Save Prompt") }
+                            enabled = promptProfileInput.trim() != promptProfileSavedValue.trim(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ask_emre_prompt_profile_save")
+                        ) {
+                            Text("Save")
+                        }
+                    }
+                    promptProfileSaveMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("ask_emre_prompt_profile_feedback")
+                        )
                     }
                 }
 

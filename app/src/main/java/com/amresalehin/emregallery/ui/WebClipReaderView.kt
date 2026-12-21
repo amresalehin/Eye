@@ -159,6 +159,7 @@ internal fun WebClipReaderOverlay(
 
     var bodyMarkdown by remember(clip.file.absolutePath) { mutableStateOf("") }
     var isRefreshing by remember { mutableStateOf(false) }
+    var isEnrichingAi by remember { mutableStateOf(false) }
     var isCheckingWayback by remember { mutableStateOf(false) }
     var waybackResult by remember { mutableStateOf<WaybackLookupResult?>(null) }
     var isEnrichingGitHub by remember { mutableStateOf(false) }
@@ -542,6 +543,28 @@ internal fun WebClipReaderOverlay(
                             }
                         }
                     )
+                    if (!isTrashed) {
+                        ReaderPill(
+                            label = if (isEnrichingAi) "Enriching…" else "AI Enrich",
+                            icon = Icons.Outlined.AutoAwesome,
+                            palette = palette,
+                            onClick = {
+                                if (!isEnrichingAi) {
+                                    isEnrichingAi = true
+                                    scope.launch {
+                                        val ok = WebClipperEngine.enrichClipWithAi(context, clip)
+                                        isEnrichingAi = false
+                                        Toast.makeText(
+                                            context,
+                                            if (ok) "Enriched" else "No AI model available",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        if (ok) onUpdated()
+                                    }
+                                }
+                            }
+                        )
+                    }
                     ReaderPill(
                         label = "Highlight",
                         icon = Icons.Outlined.Edit,

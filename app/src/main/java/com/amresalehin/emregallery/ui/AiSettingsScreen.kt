@@ -1974,21 +1974,13 @@ fun AiSettingsScreen(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Text(
-                        text = "Used by the Bookmarks background enrichment task. This prompt is separate from Ask Emre chat profiles.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     OutlinedTextField(
                         value = bookmarkEnhancementPromptInput,
                         onValueChange = {
                             bookmarkEnhancementPromptInput = it
                             bookmarkEnhancementPromptSaveMessage = null
                         },
-                        label = { Text("Bookmark enhancement prompt") },
-                        supportingText = {
-                            Text("Placeholders: {{title}}, {{content}}, {{categories}}")
-                        },
+                        label = { Text("Prompt") },
                         minLines = 5,
                         maxLines = 12,
                         shape = RoundedCornerShape(14.dp),

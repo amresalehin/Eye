@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -858,7 +859,7 @@ object WebClipperEngine {
         // Optional AI summary + tags + category when an LLM is configured
         if (settings.autoAiEnrichment && bodyMarkdown.length > 120) {
             val aiEnrichment = runCatching {
-                generateAiEnrichment(appCtx, effectiveTitle, bodyMarkdown.take(3500))
+                generateAiEnrichment(appCtx, effectiveTitle, bodyMarkdown)
             }.getOrNull()
             if (aiEnrichment != null) {
                 if (!aiEnrichment.summary.isNullOrBlank()) summary = aiEnrichment.summary
@@ -1716,7 +1717,11 @@ object WebClipperEngine {
         return ReadItLaterParsers.extractArticleWithJsoup(html, baseUrl)
     }
 
-    private data class AiClipEnrichment(
+    private const val BOOKMARK_ENRICHMENT_SYSTEM_PROMPT =
+        "You are a concise metadata extractor. Return ONLY a single valid JSON object matching the requested schema. No markdown fences, no commentary."
+    private const val AI_ENRICHMENT_TIMEOUT_MS = 25_000L
+
+    internal data class AiClipEnrichment(
         val summary: String?,
         val category: String?,
         val tags: List<String>
@@ -1739,44 +1744,183 @@ object WebClipperEngine {
         }
     }
 
+    /**
+     * Strips markdown image/URL noise and large code blocks so token budget goes to prose,
+     * keeping both the opening and conclusion of long articles.
+     */
+    internal fun prepareAiExcerpt(markdown: String, maxChars: Int = 3500): String {
+        val cleaned = markdown
+            .replace(Regex("""!\[[^\]]*]\([^)]+\)"""), "")
+            .replace(Regex("""```[\s\S]*?```""")) { m ->
+                if (m.value.length > 400) "[code snippet]" else m.value
+            }
+            .replace(Regex("""\[([^\]]+)]\(https?://[^)]+\)"""), "$1")
+            .replace(Regex("""https?://\S+"""), "")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .replace(Regex("""[ \t]{2,}"""), " ")
+            .trim()
+        if (cleaned.length <= maxChars) return cleaned
+        val headLen = (maxChars * 0.72).toInt().coerceAtLeast(200)
+        val tailLen = (maxChars - headLen - 5).coerceAtLeast(100)
+        return cleaned.take(headLen).trimEnd() + "\n...\n" + cleaned.takeLast(tailLen).trimStart()
+    }
+
+    /**
+     * Resilient JSON parser for LLM enrichment output:
+     * - Strips <think>...</think> reasoning blocks and markdown fences
+     * - Extracts balanced JSON objects even if commentary contains braces
+     * - Matches categories case-insensitively against KNOWN_CATEGORIES
+     * - Accepts tags as either a JSON array or a comma-separated string
+     */
+    internal fun parseAiEnrichmentJson(rawOutput: String): AiClipEnrichment? {
+        val stripped = rawOutput
+            .replace(Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""```(?:json)?""", RegexOption.IGNORE_CASE), "")
+            .replace("```", "")
+            .trim()
+        if (stripped.isEmpty()) return null
+
+        val json = extractFirstEnrichmentJsonObject(stripped) ?: return null
+        val aiSummary = json.optString("summary").trim().takeIf { it.isNotBlank() }?.take(260)
+        val rawCat = json.optString("category").trim()
+        val aiCategory = KNOWN_CATEGORIES.firstOrNull { it.equals(rawCat, ignoreCase = true) }
+
+        val rawTags = LinkedHashSet<String>()
+        val tagsArr = json.optJSONArray("tags")
+        if (tagsArr != null) {
+            for (i in 0 until tagsArr.length()) {
+                tagsArr.optString(i)?.let { rawTags.add(it) }
+            }
+        } else {
+            val tagString = json.optString("tags").trim()
+            if (tagString.isNotEmpty() && !tagString.startsWith("[")) {
+                tagString.split(',', ';').forEach { rawTags.add(it) }
+            }
+        }
+        val tags = rawTags
+            .map { it.trim().removePrefix("#").lowercase(Locale.ROOT).replace(Regex("""\s+"""), "-") }
+            .filter { it.isNotBlank() && it.length <= 32 }
+            .distinct()
+            .take(6)
+
+        if (aiSummary == null && aiCategory == null && tags.isEmpty()) return null
+        return AiClipEnrichment(summary = aiSummary, category = aiCategory, tags = tags)
+    }
+
+    private fun extractFirstEnrichmentJsonObject(text: String): JSONObject? {
+        var idx = 0
+        while (idx < text.length) {
+            val start = text.indexOf('{', idx)
+            if (start < 0) break
+            var depth = 0
+            var inString = false
+            var escaped = false
+            var end = -1
+            for (i in start until text.length) {
+                val c = text[i]
+                if (inString) {
+                    if (escaped) {
+                        escaped = false
+                    } else if (c == '\\') {
+                        escaped = true
+                    } else if (c == '"') {
+                        inString = false
+                    }
+                } else {
+                    when (c) {
+                        '"' -> inString = true
+                        '{' -> depth++
+                        '}' -> {
+                            depth--
+                            if (depth == 0) {
+                                end = i
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+            if (end > start) {
+                val candidate = runCatching { JSONObject(text.substring(start, end + 1)) }.getOrNull()
+                if (candidate != null && (candidate.has("summary") || candidate.has("category") || candidate.has("tags"))) {
+                    return candidate
+                }
+                idx = end + 1
+            } else {
+                idx = start + 1
+            }
+        }
+        return null
+    }
+
+    /**
+     * On-demand AI enrichment for an already-saved bookmark without re-downloading the page.
+     * Preserves all user highlights, personal notes, read state, and archive metadata.
+     */
+    suspend fun enrichClipWithAi(context: Context, clip: WebClipRecord): Boolean = withContext(Dispatchers.IO) {
+        if (!clip.file.exists()) return@withContext false
+        val appCtx = context.applicationContext
+        val raw = runCatching { clip.file.readText() }.getOrNull() ?: return@withContext false
+        val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = clip.title)
+        if (parsed.body.trim().length < 40) return@withContext false
+
+        val enrichment = generateAiEnrichment(appCtx, parsed.metadata.title, parsed.body) ?: return@withContext false
+        val mergedTags = LinkedHashSet<String>().apply {
+            parsed.metadata.tags.forEach { if (it.isNotBlank()) add(it) }
+            enrichment.tags.forEach { t ->
+                TagSpacesSidecarCodec.sanitizeTagTitle(t)?.let { add(it) }
+            }
+        }
+        val updatedMeta = parsed.metadata.copy(
+            summary = enrichment.summary ?: parsed.metadata.summary,
+            category = enrichment.category ?: parsed.metadata.category,
+            tags = mergedTags.toList()
+        )
+        runCatching {
+            clip.file.writeText(KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, parsed.body))
+            UnifiedKnowledgeIndexer.indexSingleFile(appCtx, clip.file, isVaultRoot = true)
+            invalidateClipCache(clip.file)
+            notifyClipsChanged()
+            true
+        }.getOrDefault(false)
+    }
+
     private suspend fun generateAiEnrichment(
         context: Context,
         title: String,
-        excerpt: String
+        bodyMarkdown: String
     ): AiClipEnrichment? {
         val summaryInfo = VaultGroundedQaEngine.resolveActiveEngineSummary(context, AskLlmEngineMode.AUTO)
         if (!summaryInfo.hasAnyLlm) return null
+
+        val excerpt = prepareAiExcerpt(bodyMarkdown, maxChars = 3500)
+        if (excerpt.length < 40) return null
 
         val prompt = buildAiEnrichmentPrompt(
             title = title,
             excerpt = excerpt,
             template = getSettings(context).aiEnrichmentPrompt
         )
-        val answer = VaultGroundedQaEngine.streamChat(
-            context = context,
-            userMessage = prompt,
-            conversationHistory = emptyList(),
-            useVaultContext = false,
-            engineMode = AskLlmEngineMode.AUTO,
-            enableAgentTools = false,
-            onStatus = {},
-            onDelta = {}
-        )
-        val raw = answer.answerText.trim()
-        val jsonStart = raw.indexOf('{')
-        val jsonEnd = raw.lastIndexOf('}')
-        if (jsonStart < 0 || jsonEnd <= jsonStart) return null
-        val json = runCatching { JSONObject(raw.substring(jsonStart, jsonEnd + 1)) }.getOrNull() ?: return null
-        val aiSummary = json.optString("summary").trim().takeIf { it.isNotBlank() }?.take(260)
-        val aiCategory = json.optString("category").trim().takeIf { it in KNOWN_CATEGORIES }
-        val tagsArr = json.optJSONArray("tags")
-        val tags = ArrayList<String>()
-        if (tagsArr != null) {
-            for (i in 0 until minOf(tagsArr.length(), 6)) {
-                tagsArr.optString(i)?.trim()?.takeIf { it.isNotBlank() }?.let(tags::add)
-            }
-        }
-        return AiClipEnrichment(summary = aiSummary, category = aiCategory, tags = tags)
+        val answer = withTimeoutOrNull(AI_ENRICHMENT_TIMEOUT_MS) {
+            VaultGroundedQaEngine.streamChat(
+                context = context,
+                userMessage = prompt,
+                conversationHistory = emptyList(),
+                useVaultContext = false,
+                engineMode = AskLlmEngineMode.AUTO,
+                enableAgentTools = false,
+                onRequestReview = { draft ->
+                    draft.copy(
+                        systemPrompt = BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
+                        temperature = 0.15,
+                        maxTokens = 320
+                    )
+                },
+                onStatus = {},
+                onDelta = {}
+            )
+        } ?: return null
+        return parseAiEnrichmentJson(answer.answerText)
     }
 
     private fun serializeRulesJson(rules: List<WebClipRule>): String {

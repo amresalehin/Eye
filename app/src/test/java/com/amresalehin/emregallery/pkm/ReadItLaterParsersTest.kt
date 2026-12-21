@@ -217,4 +217,35 @@ class ReadItLaterParsersTest {
             ReadItLaterParsers.parseContentDispositionFileName("inline; filename*=UTF-8''report.pdf")
         )
     }
+
+    @Test
+    fun parseAiEnrichmentJson_handlesThinkBlocksFencesCaseAndStringTags() {
+        val raw = """
+            <think>Let me analyze {draft: true} carefully.</think>
+            ```json
+            {"summary":"Concise summary of the post.","category":"dev & tech","tags":"#Kotlin, Read It Later, pkm"}
+            ```
+            Done!
+        """.trimIndent()
+        val parsed = WebClipperEngine.parseAiEnrichmentJson(raw)
+        assertNotNull(parsed)
+        assertEquals("Concise summary of the post.", parsed!!.summary)
+        assertEquals("Dev & Tech", parsed.category)
+        assertEquals(listOf("kotlin", "read-it-later", "pkm"), parsed.tags)
+    }
+
+    @Test
+    fun prepareAiExcerpt_stripsImageNoiseAndSamplesHeadAndTail() {
+        val md = "![cover](https://cdn.example.com/huge.png)
+
+" +
+            "Intro paragraph. " + "A".repeat(2800) + "
+
+Conclusion takeaway."
+        val excerpt = WebClipperEngine.prepareAiExcerpt(md, maxChars = 1200)
+        assertTrue(!excerpt.contains("huge.png"))
+        assertTrue(excerpt.contains("Intro paragraph."))
+        assertTrue(excerpt.contains("Conclusion takeaway."))
+        assertTrue(excerpt.length <= 1205)
+    }
 }

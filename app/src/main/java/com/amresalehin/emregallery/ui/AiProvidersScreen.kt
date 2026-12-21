@@ -17,6 +17,8 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -167,16 +169,20 @@ internal fun AiProvidersScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(enabled = configuredProviders.isNotEmpty()) { defaultMenuExpanded = true }
-                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
                         .testTag("ai_default_model_selector"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    AiRowIconBadge(
+                        icon = Icons.Outlined.AutoAwesome,
+                        highlighted = defaultProvider != null
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = defaultProvider?.name ?: "None",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -184,8 +190,9 @@ internal fun AiProvidersScreen(
                         if (defaultProvider != null) {
                             Text(
                                 text = defaultProvider.modelId,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -246,28 +253,38 @@ internal fun AiProvidersScreen(
             } else {
                 remoteProviders.forEach { provider ->
                     AiGroupedCard {
+                        val isActiveProvider = provider.id == config.providerId
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { scope.launch { prefs.selectAiProvider(provider.id) } }
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
                                 .testTag("ai_configured_model_${provider.id}"),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
+                            AiRowIconBadge(
+                                icon = Icons.Outlined.Tune,
+                                highlighted = isActiveProvider
+                            )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = provider.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (provider.id == config.providerId) FontWeight.SemiBold else FontWeight.Medium,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = provider.modelId.ifBlank { provider.baseUrl },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isActiveProvider) FontWeight.Medium else FontWeight.Normal,
+                                    color = if (isActiveProvider) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

@@ -486,25 +486,21 @@ internal fun SearchColorsSection(
                     color = cardSurface,
                     border = BorderStroke(1.dp, dividerCol),
                     modifier = Modifier
-                        .height(34.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
-                        .clickable { onSelectColor(colorFilter) }
+                        .clickable(onClickLabel = "Filter by ${colorFilter.label}") {
+                            onSelectColor(colorFilter)
+                        }
                 ) {
-                    Row(
-                        modifier = Modifier.padding(start = 10.dp, end = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(12.dp)
+                                .size(14.dp)
                                 .clip(CircleShape)
                                 .background(Color(colorFilter.sampleArgb))
-                        )
-                        Text(
-                            text = colorFilter.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = textColor
                         )
                     }
                 }

@@ -10,9 +10,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,7 +40,6 @@ import com.amresalehin.emregallery.data.MediaItem
  * Renders the top/bottom floating chrome, edge gradient blurs, multi-select toolbar,
  * side navigation drawer, persistent web browser host, and snackbar host.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BoxScope.GalleryChromeAndOverlays(
     navState: GalleryNavigationState,
@@ -104,26 +100,28 @@ fun BoxScope.GalleryChromeAndOverlays(
                 )
         )
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .fillMaxHeight(0.045f)
-                .graphicsLayer {
-                    val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
-                    val pp = maxOf(cp, predictiveBackProgress().coerceIn(0f, 1f))
-                    alpha = (1f - pp).coerceIn(0f, 1f)
-                }
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
-                            MaterialTheme.colorScheme.background.copy(alpha = 0.95f)
+        if (baseDestination != Destination.ASK_EMRE) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.045f)
+                    .graphicsLayer {
+                        val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
+                        val pp = maxOf(cp, predictiveBackProgress().coerceIn(0f, 1f))
+                        alpha = (1f - pp).coerceIn(0f, 1f)
+                    }
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.95f)
+                            )
                         )
                     )
-                )
-        )
+            )
+        }
     }
 
     val showSearchBar = baseDestination in setOf(Destination.HOME, Destination.ALBUMS) &&
@@ -166,10 +164,8 @@ fun BoxScope.GalleryChromeAndOverlays(
         Destination.HOME,
         Destination.ALBUMS,
         Destination.FILES,
-        Destination.ASK_EMRE,
         Destination.SETTINGS
     )
-    val hideNavForAskEmreIme = baseDestination == Destination.ASK_EMRE && WindowInsets.isImeVisible
     val shouldShowMainNavigation = supportsMainNavigation &&
         (baseDestination != Destination.MEDIA_INBOX || navState.showInboxGlobalNavigation) &&
         (baseDestination != Destination.FILES || navState.showFilesGlobalNavigation)
@@ -196,7 +192,7 @@ fun BoxScope.GalleryChromeAndOverlays(
                     }
             ) {
                 AnimatedVisibility(
-                    visible = navState.albumFilter == null && shouldShowMainNavigation && !hideNavForAskEmreIme,
+                    visible = navState.albumFilter == null && shouldShowMainNavigation,
                     enter = fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 2 },
                     exit = fadeOut(tween(120)) + slideOutVertically(tween(140)) { it / 2 }
                 ) {

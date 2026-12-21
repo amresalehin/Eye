@@ -8,7 +8,6 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateDpAsState
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -21,7 +20,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,7 +34,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -225,8 +228,9 @@ private const val ASK_EMRE_ACTIVE_THREAD_KEY = "active_thread_id"
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
+@Suppress("UNUSED_PARAMETER")
 fun AskEmreScreen(
-    bottomContentPadding: Dp,
+    bottomContentPadding: Dp = 0.dp,
     onOpenMenu: () -> Unit,
     onOpenAiSettings: () -> Unit = {},
     onOpenLocalFile: (File) -> Unit = {},
@@ -390,8 +394,10 @@ fun AskEmreScreen(
         }
     }
 
-    // Auto-scroll to bottom when near bottom and not actively dragging
-    LaunchedEffect(chatTurns.size, pendingUserPrompt, streamingBuffer.length / 120) {
+    val isImeVisible = WindowInsets.isImeVisible
+
+    // Auto-scroll to bottom when near bottom and not actively dragging (including when IME opens)
+    LaunchedEffect(chatTurns.size, pendingUserPrompt, streamingBuffer.length / 120, isImeVisible) {
         val itemCount = chatTurns.size + if (pendingUserPrompt != null) 1 else 0
         if (itemCount > 0 && shouldAutoScroll && !listState.isScrollInProgress) {
             runCatching { listState.scrollToItem(itemCount - 1) }
@@ -699,7 +705,7 @@ fun AskEmreScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .imePadding()
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
     ) {
         // Keep the conversation as the primary surface. Workspace, model and grounding
         // controls live in the Chat Options sheet instead of occupying permanent rows.
@@ -734,7 +740,8 @@ fun AskEmreScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f)
+                    .imeNestedScroll(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
@@ -902,11 +909,6 @@ fun AskEmreScreen(
         }
 
         // 5. Pinned Bottom Chat Composer
-        val isImeVisible = WindowInsets.isImeVisible
-        val animatedBottomPadding by animateDpAsState(
-            targetValue = if (isImeVisible) 8.dp else bottomContentPadding + 8.dp,
-            label = "composerBottomPadding"
-        )
         AskEmreChatComposer(
             value = composerText,
             onValueChange = { composerText = it },
@@ -917,7 +919,7 @@ fun AskEmreScreen(
             },
             isStreaming = isStreaming,
             isListening = voiceInput.isListening,
-            bottomPadding = animatedBottomPadding,
+            bottomPadding = 10.dp,
             onAttach = {
                 attachmentPicker.launch(
                     arrayOf(
@@ -1504,6 +1506,7 @@ private fun AskEmreWorkspaceBar(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AskEmreEmptyChatState(
     modifier: Modifier,
@@ -1512,7 +1515,10 @@ private fun AskEmreEmptyChatState(
     onPickStarter: (String) -> Unit
 ) {
     Column(
-        modifier = modifier.padding(horizontal = 20.dp),
+        modifier = modifier
+            .imeNestedScroll()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

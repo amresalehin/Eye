@@ -665,28 +665,90 @@ object WebClipperEngine {
 
         val clipId = existingFile?.let { parseClipFile(it)?.id } ?: UUID.randomUUID().toString().replace("-", "")
 
-        // 1. Try site-specific parsers first (PDF, YouTube oEmbed, Reddit JSON, GitHub API+README)
+        // 1. Try site-specific parsers first (.pdf, YouTube oEmbed, Reddit JSON, GitHub API+README)
         val specialExtracted = runCatching {
             ReadItLaterParsers.tryParseSpecialUrl(appCtx, httpClient, url, clipId)
         }.getOrNull()
 
-        val extracted = if (specialExtracted != null) {
+        var resolvedArchivePath = archivePath
+        var rawHtmlForHeuristic: String? = null
+        var isPdfPayload = false
+
+        var extracted: ExtractedWebPage? = if (specialExtracted != null) {
             specialExtracted
         } else {
-            val fetchedHtml = runCatching { fetchHtmlBounded(url) }.getOrNull()
-            if (!fetchedHtml.isNullOrBlank()) {
-                extractFromHtml(fetchedHtml, baseUrl = url)
-            } else {
-                return@withContext WebClipResult.Failed("Could not fetch page content")
+            when (val fetched = runCatching { fetchUrlPayload(url) }.getOrNull()) {
+                is FetchedUrlPayload.Pdf -> {
+                    isPdfPayload = true
+                    ReadItLaterParsers.extractPdfFromBytes(
+                        context = appCtx,
+                        bytes = fetched.bytes,
+                        url = url,
+                        clipId = clipId,
+                        suggestedFileName = fetched.suggestedFileName
+                    )
+                }
+                is FetchedUrlPayload.Html -> {
+                    rawHtmlForHeuristic = fetched.html
+                    extractFromHtml(fetched.html, baseUrl = url)
+                }
+                else -> null
             }
         }
+
+        // 2. Off-screen WebView fallback for JS-rendered SPAs AND background `.mht` archiving
+        val needsSpaFallback = specialExtracted == null && !isPdfPayload &&
+            HeadlessWebViewClipper.isLikelyJsShellOrThinExtraction(extracted, rawHtmlForHeuristic)
+        val needsBackgroundArchive = settings.saveOfflineArchive &&
+            resolvedArchivePath.isNullOrBlank() &&
+            !isPdfPayload
+
+        if (needsSpaFallback || needsBackgroundArchive) {
+            val archiveTargetFile = if (needsBackgroundArchive) {
+                val archiveDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "clips/archives").apply { mkdirs() }
+                val stem = existingFile?.nameWithoutExtension ?: "clip_$clipId"
+                File(archiveDir, "$stem.mht")
+            } else {
+                null
+            }
+            val wvCapture = runCatching {
+                HeadlessWebViewClipper.capture(
+                    context = appCtx,
+                    url = url,
+                    saveArchiveFile = archiveTargetFile
+                )
+            }.getOrNull()
+
+            if (wvCapture != null) {
+                if (!wvCapture.archivePath.isNullOrBlank()) {
+                    resolvedArchivePath = wvCapture.archivePath
+                }
+                val wvPage = wvCapture.extracted
+                if (wvPage != null && needsSpaFallback) {
+                    val prevLen = extracted?.markdown?.length ?: 0
+                    if (wvPage.markdown.length > prevLen || extracted == null) {
+                        extracted = wvPage.copy(
+                            title = wvPage.title?.takeIf { it.isNotBlank() } ?: extracted?.title,
+                            description = wvPage.description?.takeIf { it.isNotBlank() } ?: extracted?.description,
+                            imageUrl = wvPage.imageUrl?.takeIf { it.isNotBlank() } ?: extracted?.imageUrl,
+                            author = wvPage.author?.takeIf { it.isNotBlank() } ?: extracted?.author,
+                            siteName = wvPage.siteName?.takeIf { it.isNotBlank() } ?: extracted?.siteName,
+                            publishedIso = wvPage.publishedIso?.takeIf { it.isNotBlank() } ?: extracted?.publishedIso
+                        )
+                    }
+                }
+            }
+        }
+
+        val finalExtracted = extracted
+            ?: return@withContext WebClipResult.Failed("Could not fetch page content")
 
         saveExtractedClip(
             context = appCtx,
             url = url,
-            extracted = extracted.copy(title = extracted.title?.takeIf { it.isNotBlank() } ?: fallbackTitle),
+            extracted = finalExtracted.copy(title = finalExtracted.title?.takeIf { it.isNotBlank() } ?: fallbackTitle),
             baseTags = baseTags,
-            archivePath = archivePath,
+            archivePath = resolvedArchivePath,
             createdIsoOverride = createdIsoOverride,
             existingFileOverride = existingFile,
             forceRefresh = forceRefresh,
@@ -1597,31 +1659,52 @@ object WebClipperEngine {
         return "https://i.ytimg.com/vi/$ytId/hqdefault.jpg"
     }
 
-    private fun fetchHtmlBounded(url: String): String {
+    private sealed interface FetchedUrlPayload {
+        data class Html(val html: String) : FetchedUrlPayload
+        data class Pdf(val bytes: ByteArray, val suggestedFileName: String?) : FetchedUrlPayload
+    }
+
+    private fun fetchUrlPayload(url: String): FetchedUrlPayload? {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept", "text/html,application/xhtml+xml,application/pdf,application/xml;q=0.9,*/*;q=0.8")
             .get()
             .build()
         httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return ""
+            if (!response.isSuccessful) return null
             val contentType = response.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
-            if (contentType.isNotEmpty() && !contentType.contains("html") && !contentType.contains("xml") && !contentType.contains("text/")) {
-                return ""
+            val isPdfHeader = contentType.contains("application/pdf") || contentType.contains("application/x-pdf")
+            val isTextOrHtml = contentType.isEmpty() || contentType.contains("html") || contentType.contains("xml") || contentType.contains("text/")
+            if (!isPdfHeader && !isTextOrHtml && !contentType.contains("octet-stream")) {
+                return null
             }
-            val body = response.body ?: return ""
+            val maxBytes = if (isPdfHeader) 12 * 1024 * 1024 else MAX_FETCH_BYTES
+            val body = response.body ?: return null
             val stream = body.byteStream()
             val out = java.io.ByteArrayOutputStream()
             val buf = ByteArray(8192)
             var total = 0
-            while (total < MAX_FETCH_BYTES) {
-                val read = stream.read(buf, 0, minOf(buf.size, MAX_FETCH_BYTES - total))
+            while (total < maxBytes) {
+                val read = stream.read(buf, 0, minOf(buf.size, maxBytes - total))
                 if (read <= 0) break
                 out.write(buf, 0, read)
                 total += read
             }
-            return out.toString(Charsets.UTF_8.name())
+            val bytes = out.toByteArray()
+            if (bytes.isEmpty()) return null
+            val hasPdfMagic = bytes.size >= 5 &&
+                bytes[0] == '%'.code.toByte() &&
+                bytes[1] == 'P'.code.toByte() &&
+                bytes[2] == 'D'.code.toByte() &&
+                bytes[3] == 'F'.code.toByte() &&
+                bytes[4] == '-'.code.toByte()
+            if (isPdfHeader || hasPdfMagic) {
+                val dispName = ReadItLaterParsers.parseContentDispositionFileName(response.header("Content-Disposition"))
+                return FetchedUrlPayload.Pdf(bytes, dispName)
+            }
+            if (!isTextOrHtml) return null
+            return FetchedUrlPayload.Html(String(bytes, Charsets.UTF_8))
         }
     }
 

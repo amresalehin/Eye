@@ -334,54 +334,80 @@ object ReadItLaterParsers {
                     return null
                 }
                 val body = resp.body ?: return null
-                val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/assets/$clipId").apply { mkdirs() }
-                val rawName = url.substringBefore('?').substringAfterLast('/').ifBlank { "document.pdf" }
-                val safeName = rawName.replace(Regex("[^a-zA-Z0-9._-]"), "_").let {
-                    if (it.endsWith(".pdf", ignoreCase = true)) it else "$it.pdf"
-                }
-                val pdfFile = File(assetsDir, safeName)
+                val out = java.io.ByteArrayOutputStream()
                 body.byteStream().use { input ->
-                    pdfFile.outputStream().use { output ->
-                        val buf = ByteArray(8192)
-                        var total = 0
-                        while (total < MAX_PDF_DOWNLOAD_BYTES) {
-                            val r = input.read(buf, 0, min(buf.size, MAX_PDF_DOWNLOAD_BYTES - total))
-                            if (r <= 0) break
-                            output.write(buf, 0, r)
-                            total += r
-                        }
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (total < MAX_PDF_DOWNLOAD_BYTES) {
+                        val r = input.read(buf, 0, min(buf.size, MAX_PDF_DOWNLOAD_BYTES - total))
+                        if (r <= 0) break
+                        out.write(buf, 0, r)
+                        total += r
                     }
                 }
-                if (!pdfFile.exists() || pdfFile.length() < 16L) return null
-                var extractedText = FileContentSearchEngine.extractPdfText(pdfFile).trim()
-                if (extractedText.length < PdfOcrExtractor.MIN_EMBEDDED_TEXT_CHARS) {
-                    val ocrText = PdfOcrExtractor.extractTextFromScannedPdf(context, pdfFile, maxPages = 8)
-                    if (ocrText.length > extractedText.length) {
-                        extractedText = ocrText
-                    }
-                }
-                val title = safeName.removeSuffix(".pdf").replace('_', ' ').replace('-', ' ').trim()
-                val md = buildString {
-                    appendLine("**PDF Document** — [Open Original PDF]($url)")
-                    appendLine()
-                    if (extractedText.isNotBlank()) {
-                        appendLine(extractedText)
-                    } else {
-                        appendLine("_PDF downloaded locally (${pdfFile.length() / 1024} KB). No extractable text layer was detected._")
-                    }
-                }.trim().take(MAX_CLIP_MARKDOWN_CHARS)
-
-                ExtractedWebPage(
-                    title = title.ifBlank { "PDF Document" },
-                    description = extractedText.replace(Regex("\\s+"), " ").take(220).ifBlank { "Saved PDF document" },
-                    imageUrl = null,
-                    author = null,
-                    siteName = WebClipperEngine.extractDomain(url),
-                    publishedIso = null,
-                    markdown = md
-                )
+                val dispName = parseContentDispositionFileName(resp.header("Content-Disposition"))
+                extractPdfFromBytes(context, out.toByteArray(), url, clipId, dispName)
             }
         }.getOrNull()
+    }
+
+    /**
+     * Persists a downloaded PDF payload into `clips/assets/<clipId>/` and extracts readable text
+     * via [FileContentSearchEngine.extractPdfText] with [PdfOcrExtractor] fallback for scanned PDFs.
+     * Supports both `.pdf` URLs and extensionless PDFs (e.g. `arxiv.org/pdf/2401.12345`).
+     */
+    fun extractPdfFromBytes(
+        context: Context,
+        bytes: ByteArray,
+        url: String,
+        clipId: String,
+        suggestedFileName: String? = null
+    ): ExtractedWebPage? {
+        if (bytes.size < 16) return null
+        return runCatching {
+            val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/assets/$clipId").apply { mkdirs() }
+            val rawName = suggestedFileName?.takeIf { it.isNotBlank() }
+                ?: url.substringBefore('?').substringBefore('#').substringAfterLast('/').ifBlank { "document.pdf" }
+            val safeName = rawName.replace(Regex("[^a-zA-Z0-9._-]"), "_").let {
+                if (it.endsWith(".pdf", ignoreCase = true)) it else "$it.pdf"
+            }
+            val pdfFile = File(assetsDir, safeName)
+            pdfFile.writeBytes(bytes)
+
+            var extractedText = FileContentSearchEngine.extractPdfText(pdfFile).trim()
+            if (extractedText.length < PdfOcrExtractor.MIN_EMBEDDED_TEXT_CHARS) {
+                val ocrText = PdfOcrExtractor.extractTextFromScannedPdf(context, pdfFile, maxPages = 8)
+                if (ocrText.length > extractedText.length) {
+                    extractedText = ocrText
+                }
+            }
+            val title = safeName.removeSuffix(".pdf").replace('_', ' ').replace('-', ' ').trim()
+            val md = buildString {
+                appendLine("**PDF Document** — [Open Original PDF]($url)")
+                appendLine()
+                if (extractedText.isNotBlank()) {
+                    appendLine(extractedText)
+                } else {
+                    appendLine("_PDF downloaded locally (${pdfFile.length() / 1024} KB). No extractable text layer was detected._")
+                }
+            }.trim().take(MAX_CLIP_MARKDOWN_CHARS)
+
+            ExtractedWebPage(
+                title = title.ifBlank { "PDF Document" },
+                description = extractedText.replace(Regex("\\s+"), " ").take(220).ifBlank { "Saved PDF document" },
+                imageUrl = null,
+                author = null,
+                siteName = WebClipperEngine.extractDomain(url),
+                publishedIso = null,
+                markdown = md
+            )
+        }.getOrNull()
+    }
+
+    internal fun parseContentDispositionFileName(header: String?): String? {
+        if (header.isNullOrBlank()) return null
+        val match = Regex("filename\\*?=(?:UTF-8''|\")?([^\";\\r\\n]+)", RegexOption.IGNORE_CASE).find(header)
+        return match?.groupValues?.getOrNull(1)?.trim()?.trim('"')?.takeIf { it.isNotBlank() }
     }
 
     // -------------------------------------------------------------------------

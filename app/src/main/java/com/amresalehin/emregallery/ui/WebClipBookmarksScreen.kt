@@ -1091,7 +1091,7 @@ fun WebClipBookmarksScreen(
                 )
                 SettingsToggleRow(
                     title = "Save offline archive (.mht)",
-                    subtitle = "Saves a full WebView snapshot alongside Markdown when clipping from browser",
+                    subtitle = "Saves a full WebView .mht snapshot alongside Markdown for both browser and background clips",
                     checked = settings.saveOfflineArchive,
                     onCheckedChange = { enabled ->
                         WebClipperEngine.updateSettings(context) { it.copy(saveOfflineArchive = enabled) }

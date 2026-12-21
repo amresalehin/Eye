@@ -182,4 +182,39 @@ class ReadItLaterParsersTest {
         assertEquals("2026-08-14T10:30:00Z", parsed.metadata.publishedIso)
         assertEquals("ready", parsed.metadata.clipStatus)
     }
+
+    @Test
+    fun spaHeuristic_detectsJsShellAndSkipsFullArticles() {
+        val jsShell = ExtractedWebPage(
+            title = "App",
+            description = null,
+            imageUrl = null,
+            author = null,
+            siteName = null,
+            markdown = "Please turn on JavaScript to view this page."
+        )
+        assertTrue(HeadlessWebViewClipper.isLikelyJsShellOrThinExtraction(jsShell, "<div id=\"root\"></div>"))
+
+        val fullArticle = ExtractedWebPage(
+            title = "Full Article",
+            description = "Summary",
+            imageUrl = null,
+            author = "Author",
+            siteName = "Blog",
+            markdown = "A".repeat(450)
+        )
+        assertTrue(!HeadlessWebViewClipper.isLikelyJsShellOrThinExtraction(fullArticle, "<article><p>Body</p></article>"))
+    }
+
+    @Test
+    fun contentDisposition_extractsPdfFilename() {
+        assertEquals(
+            "paper_2401.pdf",
+            ReadItLaterParsers.parseContentDispositionFileName("attachment; filename=\"paper_2401.pdf\"")
+        )
+        assertEquals(
+            "report.pdf",
+            ReadItLaterParsers.parseContentDispositionFileName("inline; filename*=UTF-8''report.pdf")
+        )
+    }
 }

@@ -98,6 +98,9 @@ import androidx.compose.runtime.setValue
 import com.amresalehin.emregallery.data.CustomMapPlace
 import com.amresalehin.emregallery.data.CustomPlaceShape
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
+import com.amresalehin.emregallery.data.TimelineBackupSummary
+import com.amresalehin.emregallery.data.TrajectoryEstimationReport
+import com.amresalehin.emregallery.data.TrajectoryLocationEstimator
 
 enum class PhotoMapTab {
     EXPLORE,
@@ -116,6 +119,7 @@ fun PhotoMapTopBar(
     selectedTab: PhotoMapTab = PhotoMapTab.EXPLORE,
     onSelectTab: (PhotoMapTab) -> Unit = {},
     onAddPlace: () -> Unit = {},
+    onImportTimeline: () -> Unit = {},
     isEditingCustomPlace: Boolean = false,
     editingPlaceTitle: String = "New place",
     onCancelEditPlace: () -> Unit = {},
@@ -260,17 +264,17 @@ fun PhotoMapTopBar(
                 }
             } else {
                 Surface(
-                    onClick = onAddPlace,
+                    onClick = onImportTimeline,
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.inverseSurface,
                     modifier = Modifier
                         .size(38.dp)
-                        .testTag("photo_map_top_add_place_button")
+                        .testTag("photo_map_import_timeline_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            Icons.Default.AddLocationAlt,
-                            contentDescription = "Add place",
+                            Icons.Default.UploadFile,
+                            contentDescription = "Import Google Maps Timeline JSON",
                             modifier = Modifier.size(18.dp),
                             tint = MaterialTheme.colorScheme.inverseOnSurface
                         )
@@ -1716,4 +1720,231 @@ fun CustomPlaceEditorCard(
             }
         }
     }
+}
+
+
+/**
+ * Material 3 dialog for inspecting an imported Google Maps Timeline JSON backup,
+ * choosing an accuracy threshold, previewing matched unlocated media, toggling
+ * the reconstructed trajectory path on the map, and batch-writing GPS metadata.
+ */
+@Composable
+fun TimelineImportDialog(
+    fileName: String,
+    isLoading: Boolean,
+    isApplying: Boolean,
+    errorMessage: String?,
+    summary: TimelineBackupSummary?,
+    report: TrajectoryEstimationReport?,
+    maxAccuracyMeters: Double,
+    hasActiveTrajectoryOverlay: Boolean,
+    onSelectMaxAccuracy: (Double) -> Unit,
+    onToggleTrajectoryPath: () -> Unit,
+    onPickAnotherFile: () -> Unit,
+    onApplyEstimates: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val applicableCount = remember(report, maxAccuracyMeters) {
+        report?.let {
+            TrajectoryLocationEstimator.filterApplicableEstimates(
+                estimates = it.estimates,
+                maxAccuracyMeters = maxAccuracyMeters
+            ).size
+        } ?: 0
+    }
+
+    val formatLabel = when (summary?.format ?: report?.format) {
+        "android_timeline_json" -> "Android Timeline JSON"
+        "ios_timeline_json" -> "iOS Timeline JSON"
+        "takeout_records_json" -> "Takeout Records.json"
+        "takeout_semantic_json" -> "Takeout Semantic History"
+        else -> "Timeline JSON"
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isApplying) onDismiss() },
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Google Maps Timeline",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = fileName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                when {
+                    isLoading -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.5.dp
+                            )
+                            Text(
+                                text = "Reconstructing trajectories and matching unlocated media…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    !errorMessage.isNullOrBlank() -> {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    summary != null && report != null -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = formatLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "${summary.cleanObservationCount} GPS fixes · ${summary.visitCount} visits · ${report.anchorCount} EXIF anchors",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = if (report.queryCount == 0) {
+                                        "All photos in your gallery already have GPS coordinates."
+                                    } else {
+                                        "Matched ${report.matchedCount} of ${report.queryCount} unlocated items."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        if (report.matchedCount > 0) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Accuracy threshold",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        50.0 to "≤ 50 m",
+                                        250.0 to "≤ 250 m",
+                                        1000.0 to "≤ 1 km"
+                                    ).forEach { (meters, label) ->
+                                        PhotoMapFilterChip(
+                                            label = label,
+                                            selected = abs(maxAccuracyMeters - meters) < 1.0,
+                                            onClick = { onSelectMaxAccuracy(meters) }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "$applicableCount item(s) qualify · Undoable in Metadata → History",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onToggleTrajectoryPath,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Timeline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (hasActiveTrajectoryOverlay) "Hide trajectory path" else "Show trajectory path on map"
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!isLoading && errorMessage == null && applicableCount > 0) {
+                Button(
+                    onClick = onApplyEstimates,
+                    enabled = !isApplying,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                    )
+                ) {
+                    if (isApplying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.inverseOnSurface
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Applying…")
+                    } else {
+                        Text("Apply to $applicableCount")
+                    }
+                }
+            } else if (!isLoading) {
+                TextButton(onClick = onPickAnotherFile) {
+                    Text("Pick file")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isApplying
+            ) {
+                Text("Close")
+            }
+        }
+    )
 }

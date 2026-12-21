@@ -27,8 +27,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.amresalehin.emregallery.data.CustomMapPlace
 import com.amresalehin.emregallery.data.CustomPlaceShape
 import com.amresalehin.emregallery.data.PlaceVertex
+import android.provider.OpenableColumns
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.ReconstructedTrajectorySegment
+import com.amresalehin.emregallery.data.TimelineBackupSummary
+import com.amresalehin.emregallery.data.TrajectoryEstimationReport
+import com.amresalehin.emregallery.data.TrajectoryLocationEstimator
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlinx.coroutines.launch
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
@@ -291,6 +299,79 @@ fun PhotoMapScreen(
         if (isGranted) viewModel.rescanMedia(media)
     }
 
+    var timelineDialogVisible by remember { mutableStateOf(false) }
+    var timelineFileName by remember { mutableStateOf("") }
+    var timelineCachePath by remember { mutableStateOf<String?>(null) }
+    var timelineLoading by remember { mutableStateOf(false) }
+    var timelineApplying by remember { mutableStateOf(false) }
+    var timelineError by remember { mutableStateOf<String?>(null) }
+    var timelineSummary by remember { mutableStateOf<TimelineBackupSummary?>(null) }
+    var timelineReport by remember { mutableStateOf<TrajectoryEstimationReport?>(null) }
+    var timelineMaxAccuracyMeters by remember { mutableDoubleStateOf(250.0) }
+    var trajectorySegments by remember { mutableStateOf<List<ReconstructedTrajectorySegment>>(emptyList()) }
+    var activeTrajectoryOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
+
+    val timelinePickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val displayName = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+        }.getOrNull().orEmpty().ifBlank { "Timeline.json" }
+
+        timelineFileName = displayName
+        timelineDialogVisible = true
+        timelineLoading = true
+        timelineError = null
+        timelineSummary = null
+        timelineReport = null
+
+        coroutineScope.launch {
+            try {
+                val cachedFile = withContext(Dispatchers.IO) {
+                    val outFile = File(context.cacheDir, "timeline_import_active.json")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        outFile.outputStream().use { output -> input.copyTo(output) }
+                    } ?: error("Unable to open the selected file.")
+                    outFile
+                }
+                timelineCachePath = cachedFile.absolutePath
+
+                val summary = TrajectoryLocationEstimator.inspectBackup(
+                    context = context,
+                    timelineFilePath = cachedFile.absolutePath
+                )
+                timelineSummary = summary
+                if (!summary.success) {
+                    timelineError = summary.error ?: "Could not parse Google Maps Timeline JSON."
+                } else {
+                    val locatedUris = uiState.locatedMedia.mapTo(HashSet()) { it.first.uri }
+                    val unlocatedMedia = media.filter { it.uri !in locatedUris }
+                    val report = TrajectoryLocationEstimator.estimateMissingMediaLocations(
+                        context = context,
+                        timelineFilePath = cachedFile.absolutePath,
+                        mediaItems = unlocatedMedia
+                    )
+                    timelineReport = report
+                    if (!report.success) {
+                        timelineError = report.error ?: "Failed to match photos against Timeline history."
+                    }
+                }
+            } catch (t: Throwable) {
+                timelineError = t.message ?: "Failed to read Timeline backup file."
+            } finally {
+                timelineLoading = false
+            }
+        }
+    }
+
+    val launchTimelinePicker: () -> Unit = {
+        timelinePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+    }
+
     LaunchedEffect(Unit) {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
             !hasMediaLocationPermission(context)
@@ -404,6 +485,25 @@ fun PhotoMapScreen(
 
         createdOverlays.forEach { map.overlays.add(it) }
         activePlaceOverlays = createdOverlays
+        map.invalidate()
+    }
+
+    LaunchedEffect(mapRef, trajectorySegments) {
+        val map = mapRef ?: return@LaunchedEffect
+        activeTrajectoryOverlays.forEach { map.overlays.remove(it) }
+        val createdPolylines = ArrayList<Overlay>()
+        trajectorySegments.forEach { segment ->
+            if (segment.points.size >= 2) {
+                val polyline = Polyline(map).apply {
+                    setPoints(segment.points.map { it.toGeoPoint() })
+                    outlinePaint.color = android.graphics.Color.argb(210, 0, 150, 136)
+                    outlinePaint.strokeWidth = 6f
+                }
+                createdPolylines.add(polyline)
+            }
+        }
+        createdPolylines.forEach { map.overlays.add(0, it) }
+        activeTrajectoryOverlays = createdPolylines
         map.invalidate()
     }
 
@@ -637,6 +737,13 @@ fun PhotoMapScreen(
                         }
                     },
                     onAddPlace = { startCreatingPlace(null) },
+                    onImportTimeline = {
+                        if (timelineCachePath != null && (timelineSummary != null || timelineReport != null)) {
+                            timelineDialogVisible = true
+                        } else {
+                            launchTimelinePicker()
+                        }
+                    },
                     isEditingCustomPlace = placeEditor != null,
                     editingPlaceTitle = if (placeEditor?.isEditing == true) "Edit place" else "New place",
                     onCancelEditPlace = { placeEditor = null },
@@ -977,6 +1084,91 @@ fun PhotoMapScreen(
                     )
                 }
             }
+        }
+
+        if (timelineDialogVisible) {
+            TimelineImportDialog(
+                fileName = timelineFileName,
+                isLoading = timelineLoading,
+                isApplying = timelineApplying,
+                errorMessage = timelineError,
+                summary = timelineSummary,
+                report = timelineReport,
+                maxAccuracyMeters = timelineMaxAccuracyMeters,
+                hasActiveTrajectoryOverlay = trajectorySegments.isNotEmpty(),
+                onSelectMaxAccuracy = { timelineMaxAccuracyMeters = it },
+                onToggleTrajectoryPath = {
+                    if (trajectorySegments.isNotEmpty()) {
+                        trajectorySegments = emptyList()
+                    } else {
+                        val path = timelineCachePath ?: return@TimelineImportDialog
+                        coroutineScope.launch {
+                            val polyReport = TrajectoryLocationEstimator.reconstructPolylines(
+                                context = context,
+                                timelineFilePath = path
+                            )
+                            if (polyReport.success && polyReport.segments.isNotEmpty()) {
+                                trajectorySegments = polyReport.segments
+                                val allPoints = polyReport.segments.flatMap { seg ->
+                                    seg.points.map { it.toGeoPoint() }
+                                }
+                                mapRef?.let { map ->
+                                    fitPointsToMap(map, allPoints, animated = true)
+                                }
+                                timelineDialogVisible = false
+                                snackbarHostState.showSnackbar(
+                                    message = "Showing ${polyReport.segmentCount} trajectory segment(s) on map",
+                                    duration = SnackbarDuration.Short
+                                )
+                            } else {
+                                timelineError = polyReport.error ?: "No trajectory path segments found in this backup."
+                            }
+                        }
+                    }
+                },
+                onPickAnotherFile = { launchTimelinePicker() },
+                onApplyEstimates = {
+                    val currentReport = timelineReport ?: return@TimelineImportDialog
+                    if (timelineApplying) return@TimelineImportDialog
+                    timelineApplying = true
+                    coroutineScope.launch {
+                        try {
+                            val applySummary = TrajectoryLocationEstimator.applyEstimatesToMedia(
+                                context = context,
+                                mediaByUri = media.associateBy { it.uri },
+                                estimates = currentReport.estimates,
+                                maxAccuracyMeters = timelineMaxAccuracyMeters
+                            )
+                            timelineDialogVisible = false
+                            if (applySummary.appliedCount > 0) {
+                                viewModel.rescanMedia(media)
+                            }
+                            val msg = buildString {
+                                append("Applied GPS to ${applySummary.appliedCount} item(s)")
+                                if (applySummary.needsPermissionUris.isNotEmpty()) {
+                                    append(" · ${applySummary.needsPermissionUris.size} need write permission")
+                                }
+                                if (applySummary.failedReasons.isNotEmpty()) {
+                                    append(" · ${applySummary.failedReasons.size} failed")
+                                }
+                            }
+                            snackbarHostState.showSnackbar(
+                                message = msg,
+                                duration = SnackbarDuration.Long
+                            )
+                        } catch (t: Throwable) {
+                            timelineError = t.message ?: "Failed to write estimated GPS metadata."
+                        } finally {
+                            timelineApplying = false
+                        }
+                    }
+                },
+                onDismiss = {
+                    if (!timelineApplying) {
+                        timelineDialogVisible = false
+                    }
+                }
+            )
         }
 
         GalleryFloatingSnackbarHost(

@@ -36,8 +36,14 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -52,7 +58,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -843,33 +854,115 @@ fun PhotoMapDetailsCard(
     }
 }
 
+/**
+ * Standard 24dp Material-style outlined pentagon icon (2dp stroke) to pair cleanly
+ * with `Icons.Filled.RadioButtonUnchecked` (Circle) and `Icons.Filled.CheckBoxOutlineBlank` (Box).
+ */
+private val PolygonShapeIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "PolygonShape",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12f, 3f)
+            lineTo(20.5f, 9.2f)
+            lineTo(17.3f, 19.2f)
+            lineTo(6.7f, 19.2f)
+            lineTo(3.5f, 9.2f)
+            close()
+        }
+    }.build()
+}
+
+private fun customPlaceShapeIcon(shape: CustomPlaceShape): ImageVector = when (shape) {
+    CustomPlaceShape.CIRCLE -> Icons.Filled.RadioButtonUnchecked
+    CustomPlaceShape.BOX -> Icons.Filled.CheckBoxOutlineBlank
+    CustomPlaceShape.POLYGON -> PolygonShapeIcon
+}
+
+@Composable
+private fun MapSectionLabel(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        trailing?.invoke()
+    }
+}
+
 @Composable
 private fun PhotoMapFilterChip(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    leadingIcon: ImageVector? = null
 ) {
+    val contentColor = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
     Surface(
         shape = CircleShape,
         color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(
             1.dp,
-            if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+            if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         ),
         modifier = Modifier
-            .height(32.dp)
+            .height(34.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick)
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 12.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(
+                start = if (leadingIcon != null) 10.dp else 12.dp,
+                end = 12.dp
+            )
         ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                color = contentColor
             )
         }
     }
@@ -1257,6 +1350,27 @@ private fun MapPlaceCoverCard(
                     )
             )
 
+            // Subtle shape indicator badge in top-left corner for custom places
+            place.customPlace?.let { custom ->
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.46f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .size(28.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = customPlaceShapeIcon(custom.effectiveShape),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+
             // Custom place edit/delete menu in top-right corner
             if (onEdit != null && onDelete != null) {
                 Box(
@@ -1405,14 +1519,15 @@ fun CustomPlaceEditorCard(
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.size(36.dp)
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier.size(38.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Outlined.LocationOn,
+                            imageVector = customPlaceShapeIcon(editorState.shape),
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(19.dp)
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -1458,6 +1573,14 @@ fun CustomPlaceEditorCard(
                 placeholder = { Text("e.g. Home, Office, Campus") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.LocationOn,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                },
                 trailingIcon = if (editorState.name.isNotEmpty()) {
                     {
                         IconButton(onClick = { onNameChange("") }) {
@@ -1482,31 +1605,32 @@ fun CustomPlaceEditorCard(
             )
 
             // Shape selector: Circle, Box (Rectangle), or Freeform Polygon
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Shape",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MapSectionLabel(
+                    icon = Icons.Filled.Layers,
+                    title = "Boundary shape"
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     PhotoMapFilterChip(
                         label = "Circle",
                         selected = editorState.shape == CustomPlaceShape.CIRCLE,
-                        onClick = { onShapeChange(CustomPlaceShape.CIRCLE) }
+                        onClick = { onShapeChange(CustomPlaceShape.CIRCLE) },
+                        leadingIcon = Icons.Filled.RadioButtonUnchecked
                     )
                     PhotoMapFilterChip(
                         label = "Box",
                         selected = editorState.shape == CustomPlaceShape.BOX,
-                        onClick = { onShapeChange(CustomPlaceShape.BOX) }
+                        onClick = { onShapeChange(CustomPlaceShape.BOX) },
+                        leadingIcon = Icons.Filled.CheckBoxOutlineBlank
                     )
                     PhotoMapFilterChip(
                         label = "Polygon",
                         selected = editorState.shape == CustomPlaceShape.POLYGON,
-                        onClick = { onShapeChange(CustomPlaceShape.POLYGON) }
+                        onClick = { onShapeChange(CustomPlaceShape.POLYGON) },
+                        leadingIcon = PolygonShapeIcon
                     )
                 }
             }
@@ -1521,20 +1645,35 @@ fun CustomPlaceEditorCard(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Text(
                             text = "Radius",
                             style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            text = radiusLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.testTag("custom_place_radius_value")
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = radiusLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .padding(horizontal = 9.dp, vertical = 2.dp)
+                                    .testTag("custom_place_radius_value")
+                            )
+                        }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1642,6 +1781,12 @@ fun CustomPlaceEditorCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Icon(
+                            imageVector = customPlaceShapeIcon(editorState.shape),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
                         Text(
                             text = statusText,
                             style = MaterialTheme.typography.bodySmall,
@@ -1651,16 +1796,28 @@ fun CustomPlaceEditorCard(
                         if (vertexCount > 0) {
                             TextButton(
                                 onClick = onUndoVertex,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("custom_place_undo_vertex")
                             ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Restore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
                                 Text("Undo", style = MaterialTheme.typography.labelMedium)
                             }
                             TextButton(
                                 onClick = onClearVertices,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("custom_place_clear_vertices")
                             ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
                                 Text("Clear", style = MaterialTheme.typography.labelMedium)
                             }
                         }
@@ -1712,9 +1869,15 @@ fun CustomPlaceEditorCard(
                             containerColor = MaterialTheme.colorScheme.inverseSurface,
                             contentColor = MaterialTheme.colorScheme.inverseOnSurface
                         ),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                         modifier = Modifier.testTag("custom_place_save_button")
                     ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
                         Text("Save", fontWeight = FontWeight.SemiBold)
                     }
                 }
@@ -1822,14 +1985,29 @@ fun TimelineImportDialog(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "Google Maps Timeline",
+                        text = "Location Estimator",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1846,6 +2024,12 @@ fun TimelineImportDialog(
                         onClick = onPickAnotherFile,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Filled.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             text = "Change",
                             style = MaterialTheme.typography.labelMedium
@@ -1886,15 +2070,27 @@ fun TimelineImportDialog(
                     !errorMessage.isNullOrBlank() -> {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = errorMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(12.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = errorMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
 
@@ -1908,14 +2104,25 @@ fun TimelineImportDialog(
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(
-                                    text = formatLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.TravelExplore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Text(
+                                        text = formatLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 Text(
                                     text = "${summary.cleanObservationCount} GPS fixes · ${summary.visitCount} visits · ${report.anchorCount} EXIF anchors",
                                     style = MaterialTheme.typography.bodySmall,
@@ -1936,11 +2143,10 @@ fun TimelineImportDialog(
 
                         if (report.matchedCount > 0) {
                             // 1. Storage / metadata write mode selector
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = "Where to save GPS",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                MapSectionLabel(
+                                    icon = Icons.Filled.Layers,
+                                    title = "Where to save GPS"
                                 )
                                 Row(
                                     modifier = Modifier
@@ -1949,10 +2155,17 @@ fun TimelineImportDialog(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     TimelineApplyTarget.entries.forEach { target ->
+                                        val targetIcon = when (target) {
+                                            TimelineApplyTarget.MAP_ONLY -> Icons.Filled.Map
+                                            TimelineApplyTarget.SIDECAR_ONLY -> Icons.Filled.InsertDriveFile
+                                            TimelineApplyTarget.SMART_AUTO -> Icons.Outlined.AutoAwesome
+                                            TimelineApplyTarget.EMBEDDED_ONLY -> Icons.Outlined.Photo
+                                        }
                                         PhotoMapFilterChip(
                                             label = target.chipLabel,
                                             selected = applyTarget == target,
-                                            onClick = { onSelectApplyTarget(target) }
+                                            onClick = { onSelectApplyTarget(target) },
+                                            leadingIcon = targetIcon
                                         )
                                     }
                                 }
@@ -1966,30 +2179,25 @@ fun TimelineImportDialog(
                             // 2. Folder multi-select filter
                             if (folderOptions.isNotEmpty()) {
                                 val allSelected = selectedFolders.size == folderOptions.size
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "Folders (${selectedFolders.size}/${folderOptions.size})",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = if (allSelected) "Clear all" else "Select all",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable {
-                                                    if (allSelected) onClearFolders() else onSelectAllFolders()
-                                                }
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
+                                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    MapSectionLabel(
+                                        icon = Icons.Outlined.Folder,
+                                        title = "Folders (${selectedFolders.size}/${folderOptions.size})",
+                                        trailing = {
+                                            Text(
+                                                text = if (allSelected) "Clear all" else "Select all",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        if (allSelected) onClearFolders() else onSelectAllFolders()
+                                                    }
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    )
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1997,10 +2205,12 @@ fun TimelineImportDialog(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         folderOptions.forEach { folder ->
+                                            val isSelected = folder.folderPath in selectedFolders
                                             PhotoMapFilterChip(
                                                 label = "${folder.displayName} (${folder.matchedCount})",
-                                                selected = folder.folderPath in selectedFolders,
-                                                onClick = { onToggleFolder(folder.folderPath) }
+                                                selected = isSelected,
+                                                onClick = { onToggleFolder(folder.folderPath) },
+                                                leadingIcon = if (isSelected) Icons.Outlined.Check else Icons.Outlined.Folder
                                             )
                                         }
                                     }
@@ -2009,11 +2219,10 @@ fun TimelineImportDialog(
 
                             // 3. Media scope selector (only when videos are present in matches)
                             if (hasMatchedVideos) {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        text = "Media scope",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    MapSectionLabel(
+                                        icon = Icons.Filled.PermMedia,
+                                        title = "Media scope"
                                     )
                                     Row(
                                         modifier = Modifier
@@ -2022,10 +2231,15 @@ fun TimelineImportDialog(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         TimelineMediaScope.entries.forEach { scope ->
+                                            val scopeIcon = when (scope) {
+                                                TimelineMediaScope.ALL -> Icons.Filled.PermMedia
+                                                TimelineMediaScope.PHOTOS_ONLY -> Icons.Outlined.Photo
+                                            }
                                             PhotoMapFilterChip(
                                                 label = scope.chipLabel,
                                                 selected = mediaScope == scope,
-                                                onClick = { onSelectMediaScope(scope) }
+                                                onClick = { onSelectMediaScope(scope) },
+                                                leadingIcon = scopeIcon
                                             )
                                         }
                                     }
@@ -2033,11 +2247,10 @@ fun TimelineImportDialog(
                             }
 
                             // 4. Accuracy threshold
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = "Accuracy threshold",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                MapSectionLabel(
+                                    icon = Icons.Filled.FilterCenterFocus,
+                                    title = "Accuracy threshold"
                                 )
                                 Row(
                                     modifier = Modifier
@@ -2050,10 +2263,12 @@ fun TimelineImportDialog(
                                         250.0 to "≤ 250 m",
                                         1000.0 to "≤ 1 km"
                                     ).forEach { (meters, label) ->
+                                        val isSelected = abs(maxAccuracyMeters - meters) < 1.0
                                         PhotoMapFilterChip(
                                             label = label,
-                                            selected = abs(maxAccuracyMeters - meters) < 1.0,
-                                            onClick = { onSelectMaxAccuracy(meters) }
+                                            selected = isSelected,
+                                            onClick = { onSelectMaxAccuracy(meters) },
+                                            leadingIcon = if (isSelected) Icons.Outlined.Check else null
                                         )
                                     }
                                 }
@@ -2076,7 +2291,7 @@ fun TimelineImportDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(
-                                imageVector = Icons.Default.TravelExplore,
+                                imageVector = if (hasActiveTrajectoryOverlay) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -2093,7 +2308,7 @@ fun TimelineImportDialog(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Close,
+                                    imageVector = Icons.Filled.DeleteSweep,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -2125,7 +2340,13 @@ fun TimelineImportDialog(
                         Spacer(Modifier.width(8.dp))
                         Text("Applying…")
                     } else {
-                        Text(confirmLabel)
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(confirmLabel, fontWeight = FontWeight.SemiBold)
                     }
                 }
             } else if (!isLoading) {

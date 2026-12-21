@@ -71,7 +71,7 @@ object ReadItLaterParsers {
         """(article|body|content|entry|hentry|main|page|post|story|text|blog|markdown|prose|wiki|readme)""",
         RegexOption.IGNORE_CASE
     )
-    private val INLINE_IMAGE_MD_REGEX = Regex("""!\[([^\]\n]*)]\((https?://[^)\s]+)\)""")
+    private val INLINE_IMAGE_MD_REGEX = Regex("""!\[([^\]\n]*)\]\((https?://[^)\s]+)\)""")
 
     // -------------------------------------------------------------------------
     // 1. Site-specific parser dispatch (obsidian-readitlater style)
@@ -1140,7 +1140,7 @@ object ReadItLaterParsers {
             if (trimmed.startsWith("> ")) {
                 var content = trimmed.removePrefix("> ").trim()
                 var color = "yellow"
-                val colorTagMatch = Regex("""^\[!(yellow|green|blue|pink)]\s*(.*)$""", RegexOption.IGNORE_CASE)
+                val colorTagMatch = Regex("""^\[!(yellow|green|blue|pink)\]\s*(.*)$""", RegexOption.IGNORE_CASE)
                     .find(content)
                 if (colorTagMatch != null) {
                     color = colorTagMatch.groupValues[1].lowercase(Locale.ROOT)

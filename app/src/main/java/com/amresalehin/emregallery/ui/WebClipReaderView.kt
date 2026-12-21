@@ -103,6 +103,7 @@ import com.amresalehin.emregallery.pkm.ReaderThemeOption
 import com.amresalehin.emregallery.pkm.WaybackLookupResult
 import com.amresalehin.emregallery.pkm.WebClipRecord
 import com.amresalehin.emregallery.pkm.WebClipperEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -552,11 +553,18 @@ internal fun WebClipReaderOverlay(
                                 if (!isEnrichingAi) {
                                     isEnrichingAi = true
                                     scope.launch {
-                                        val ok = WebClipperEngine.enrichClipWithAi(context, clip)
-                                        isEnrichingAi = false
+                                        val ok = try {
+                                            WebClipperEngine.enrichClipWithAi(context, clip)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Throwable) {
+                                            false
+                                        } finally {
+                                            isEnrichingAi = false
+                                        }
                                         Toast.makeText(
                                             context,
-                                            if (ok) "Enriched" else "No AI model available",
+                                            if (ok) "Enriched" else "AI enrichment unavailable",
                                             Toast.LENGTH_SHORT
                                         ).show()
                                         if (ok) onUpdated()

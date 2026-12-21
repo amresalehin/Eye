@@ -1,9 +1,11 @@
 package com.amresalehin.emregallery.pkm
 
 import android.content.Context
+import android.util.Log
 import com.amresalehin.emregallery.data.MediaClassifier
 import com.amresalehin.emregallery.data.OkHttpDownloader
 import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -1803,7 +1805,7 @@ object WebClipperEngine {
     ): String {
         val categories = KNOWN_CATEGORIES.joinToString(", ")
         val effectiveTemplate = template.takeIf { it.isNotBlank() } ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
-        return Regex("""\{\{(title|content|categories)}}""").replace(effectiveTemplate) { match ->
+        return Regex("""\{\{(title|content|categories)\}\}""").replace(effectiveTemplate) { match ->
             when (match.groupValues[1]) {
                 "title" -> title
                 "content" -> excerpt
@@ -1819,11 +1821,11 @@ object WebClipperEngine {
      */
     internal fun prepareAiExcerpt(markdown: String, maxChars: Int = 3500): String {
         val cleaned = markdown
-            .replace(Regex("""!\[[^\]]*]\([^)]+\)"""), "")
+            .replace(Regex("""!\[[^\]]*\]\([^)]+\)"""), "")
             .replace(Regex("""```[\s\S]*?```""")) { m ->
                 if (m.value.length > 400) "[code snippet]" else m.value
             }
-            .replace(Regex("""\[([^\]]+)]\(https?://[^)]+\)"""), "$1")
+            .replace(Regex("""\[([^\]]+)\]\(https?://[^)]+\)"""), "$1")
             .replace(Regex("""https?://\S+"""), "")
             .replace(Regex("""\n{3,}"""), "\n\n")
             .replace(Regex("""[ \t]{2,}"""), " ")
@@ -1927,31 +1929,36 @@ object WebClipperEngine {
      * Preserves all user highlights, personal notes, read state, and archive metadata.
      */
     suspend fun enrichClipWithAi(context: Context, clip: WebClipRecord): Boolean = withContext(Dispatchers.IO) {
-        if (!clip.file.exists()) return@withContext false
-        val appCtx = context.applicationContext
-        val raw = runCatching { clip.file.readText() }.getOrNull() ?: return@withContext false
-        val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = clip.title)
-        if (parsed.body.trim().length < 40) return@withContext false
+        try {
+            if (!clip.file.exists()) return@withContext false
+            val appCtx = context.applicationContext
+            val raw = runCatching { clip.file.readText() }.getOrNull() ?: return@withContext false
+            val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = clip.title)
+            if (parsed.body.trim().length < 40) return@withContext false
 
-        val enrichment = generateAiEnrichment(appCtx, parsed.metadata.title, parsed.body) ?: return@withContext false
-        val mergedTags = LinkedHashSet<String>().apply {
-            parsed.metadata.tags.forEach { if (it.isNotBlank()) add(it) }
-            enrichment.tags.forEach { t ->
-                TagSpacesSidecarCodec.sanitizeTagTitle(t)?.let { add(it) }
+            val enrichment = generateAiEnrichment(appCtx, parsed.metadata.title, parsed.body) ?: return@withContext false
+            val mergedTags = LinkedHashSet<String>().apply {
+                parsed.metadata.tags.forEach { if (it.isNotBlank()) add(it) }
+                enrichment.tags.forEach { t ->
+                    TagSpacesSidecarCodec.sanitizeTagTitle(t)?.let { add(it) }
+                }
             }
-        }
-        val updatedMeta = parsed.metadata.copy(
-            summary = enrichment.summary ?: parsed.metadata.summary,
-            category = enrichment.category ?: parsed.metadata.category,
-            tags = mergedTags.toList()
-        )
-        runCatching {
+            val updatedMeta = parsed.metadata.copy(
+                summary = enrichment.summary ?: parsed.metadata.summary,
+                category = enrichment.category ?: parsed.metadata.category,
+                tags = mergedTags.toList()
+            )
             clip.file.writeText(KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, parsed.body))
             UnifiedKnowledgeIndexer.indexSingleFile(appCtx, clip.file, isVaultRoot = true)
             invalidateCacheFor(clip.file)
             notifyClipsChanged()
             true
-        }.getOrDefault(false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.w("WebClipperEngine", "AI enrichment failed for clip ${clip.id}", t)
+            false
+        }
     }
 
     private suspend fun generateAiEnrichment(
@@ -1959,38 +1966,45 @@ object WebClipperEngine {
         title: String,
         bodyMarkdown: String
     ): AiClipEnrichment? {
-        val summaryInfo = VaultGroundedQaEngine.resolveActiveEngineSummary(context, AskLlmEngineMode.AUTO, featureSlot = AiFeatureSlot.BOOKMARKS)
-        if (!summaryInfo.hasAnyLlm) return null
+        return try {
+            val summaryInfo = VaultGroundedQaEngine.resolveActiveEngineSummary(context, AskLlmEngineMode.AUTO, featureSlot = AiFeatureSlot.BOOKMARKS)
+            if (!summaryInfo.hasAnyLlm) return null
 
-        val excerpt = prepareAiExcerpt(bodyMarkdown, maxChars = 3500)
-        if (excerpt.length < 40) return null
+            val excerpt = prepareAiExcerpt(bodyMarkdown, maxChars = 3500)
+            if (excerpt.length < 40) return null
 
-        val prompt = buildAiEnrichmentPrompt(
-            title = title,
-            excerpt = excerpt,
-            template = getSettings(context).aiEnrichmentPrompt
-        )
-        val answer = withTimeoutOrNull(AI_ENRICHMENT_TIMEOUT_MS) {
-            VaultGroundedQaEngine.streamChat(
-                context = context,
-                userMessage = prompt,
-                conversationHistory = emptyList(),
-                useVaultContext = false,
-                engineMode = AskLlmEngineMode.AUTO,
-                enableAgentTools = false,
-                featureSlot = AiFeatureSlot.BOOKMARKS,
-                onRequestReview = { draft ->
-                    draft.copy(
-                        systemPrompt = BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
-                        temperature = 0.15,
-                        maxTokens = 320
-                    )
-                },
-                onStatus = {},
-                onDelta = {}
+            val prompt = buildAiEnrichmentPrompt(
+                title = title,
+                excerpt = excerpt,
+                template = getSettings(context).aiEnrichmentPrompt
             )
-        } ?: return null
-        return parseAiEnrichmentJson(answer.answerText)
+            val answer = withTimeoutOrNull(AI_ENRICHMENT_TIMEOUT_MS) {
+                VaultGroundedQaEngine.streamChat(
+                    context = context,
+                    userMessage = prompt,
+                    conversationHistory = emptyList(),
+                    useVaultContext = false,
+                    engineMode = AskLlmEngineMode.AUTO,
+                    enableAgentTools = false,
+                    featureSlot = AiFeatureSlot.BOOKMARKS,
+                    onRequestReview = { draft ->
+                        draft.copy(
+                            systemPrompt = BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
+                            temperature = 0.15,
+                            maxTokens = 320
+                        )
+                    },
+                    onStatus = {},
+                    onDelta = {}
+                )
+            } ?: return null
+            parseAiEnrichmentJson(answer.answerText)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.w("WebClipperEngine", "generateAiEnrichment failed", t)
+            null
+        }
     }
 
     private fun serializeRulesJson(rules: List<WebClipRule>): String {

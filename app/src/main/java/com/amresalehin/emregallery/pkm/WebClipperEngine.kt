@@ -718,7 +718,7 @@ object WebClipperEngine {
         if (smart.clipType != null && !clip.clipType.equals(smart.clipType, ignoreCase = true)) return false
         if (smart.maxReadingMinutes != null && clip.readingMinutes > smart.maxReadingMinutes) return false
         if (smart.query.isNotBlank()) {
-            val tokens = smart.query.lowercase(Locale.ROOT).split(Regex("\s+")).filter { it.isNotBlank() }
+            val tokens = smart.query.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotBlank() }
             val haystack = "${clip.title} ${clip.domain} ${clip.summary.orEmpty()} ${clip.category} ${clip.tags.joinToString(" ")}".lowercase(Locale.ROOT)
             if (!tokens.all { haystack.contains(it) }) return false
         }
@@ -1616,7 +1616,7 @@ object WebClipperEngine {
                 rawContent = cleanBody,
                 isHtml = false,
                 tags = mergedTags.toList(),
-                summary = cleanBody.replace(Regex("\s+"), " ").take(180),
+                summary = cleanBody.replace(Regex("\\s+"), " ").take(180),
                 category = resolvedCategory ?: "Notes",
                 isPinned = autoPin,
                 isArchived = autoArchive,
@@ -1695,7 +1695,7 @@ object WebClipperEngine {
         val mergedAiTags = LinkedHashSet<String>()
         val mergedLists = LinkedHashSet<String>(listIds.filter { it.isNotBlank() })
         var resolvedCategory = category?.trim()?.takeIf { it.isNotEmpty() }
-        var summary = ocrText.replace(Regex("\s+"), " ").take(180).takeIf { it.isNotBlank() } ?: note?.trim()?.take(180)
+        var summary = ocrText.replace(Regex("\\s+"), " ").take(180).takeIf { it.isNotBlank() } ?: note?.trim()?.take(180)
         var autoPin = false
         var autoArchive = false
 
@@ -1990,7 +1990,7 @@ object WebClipperEngine {
             if (semanticHits.isNotEmpty()) {
                 return@withContext semanticHits.mapNotNull { hit ->
                     val clip = byUri[hit.mediaUri] ?: return@mapNotNull null
-                    val snippet = hit.chunkText.replace(Regex("\s+"), " ").trim().take(160)
+                    val snippet = hit.chunkText.replace(Regex("\\s+"), " ").trim().take(160)
                     clip to if (snippet.isNotBlank()) "…$snippet…" else null
                 }
             }
@@ -2029,7 +2029,7 @@ object WebClipperEngine {
             val path = clip.file.absolutePath
             scores[path] = (scores[path] ?: 0f) + 1.0f / (rrfK + idx + 1)
             if (!snippets.containsKey(path)) {
-                val s = hit.chunkText.replace(Regex("\s+"), " ").trim().take(160)
+                val s = hit.chunkText.replace(Regex("\\s+"), " ").trim().take(160)
                 if (s.isNotBlank()) snippets[path] = "…$s…"
             }
         }
@@ -2038,7 +2038,7 @@ object WebClipperEngine {
             val path = clip.file.absolutePath
             scores[path] = (scores[path] ?: 0f) + 1.1f / (rrfK + idx + 1)
             if (!snippets.containsKey(path)) {
-                val s = hit.chunkText.replace(Regex("\s+"), " ").trim().take(160)
+                val s = hit.chunkText.replace(Regex("\\s+"), " ").trim().take(160)
                 if (s.isNotBlank()) snippets[path] = "…$s…"
             }
         }

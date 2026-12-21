@@ -29,6 +29,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -365,70 +374,73 @@ private fun ShareReceiverScreen(
                 )
                 .testTag("share_receiver_bottom_sheet")
         ) {
+            var isClipping by remember { mutableStateOf(false) }
+
             androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
-                // Unified top bar: centered drag handle + monochrome "Clip to Vault" pill
+                // Centered drag handle
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(
-                            start = androidx.compose.ui.unit.Dp(16f),
-                            end = androidx.compose.ui.unit.Dp(16f),
-                            top = androidx.compose.ui.unit.Dp(10f),
-                            bottom = androidx.compose.ui.unit.Dp(4f)
-                        )
+                        .padding(top = 10.dp, bottom = 10.dp),
+                    contentAlignment = androidx.compose.ui.Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .align(androidx.compose.ui.Alignment.Center)
-                            .width(androidx.compose.ui.unit.Dp(38f))
-                            .height(androidx.compose.ui.unit.Dp(4f))
+                            .width(38.dp)
+                            .height(4.dp)
                             .background(
                                 androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
                                 androidx.compose.foundation.shape.CircleShape
                             )
                     )
-                    androidx.compose.material3.Surface(
-                        shape = androidx.compose.foundation.shape.CircleShape,
-                        color = androidx.compose.material3.MaterialTheme.colorScheme.inverseSurface,
-                        modifier = Modifier
-                            .align(androidx.compose.ui.Alignment.CenterEnd)
-                            .clickable {
-                                scope.launch {
-                                    val clipFile = withContext(Dispatchers.IO) {
-                                        val file = com.amresalehin.emregallery.pkm.KnowledgeVaultManager.clipWebContentToVault(
-                                            context = context.applicationContext,
-                                            url = url,
-                                            title = null,
-                                            rawContent = url,
-                                            isHtml = false,
-                                            tags = listOf("web-clip")
-                                        )
-                                        runCatching {
-                                            com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.indexSingleFile(
-                                                context = context.applicationContext,
-                                                file = file,
-                                                isVaultRoot = true
-                                            )
-                                        }
-                                        file
-                                    }
-                                    Toast.makeText(
-                                        context,
-                                        "Clipped to Vault: ${clipFile.name}",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                    onDismiss()
-                                }
+                }
+
+                // Wide monochrome Webclip capsule matching the downloader top bar geometry
+                androidx.compose.material3.Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(26.dp),
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.inverseSurface,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                        .height(48.dp)
+                        .testTag("share_sheet_webclip_button"),
+                    onClick = {
+                        if (isClipping) return@Surface
+                        isClipping = true
+                        scope.launch {
+                            val appCtx = context.applicationContext
+                            val msg = when (val res = com.amresalehin.emregallery.pkm.WebClipperEngine.enqueueDurableUrlClip(appCtx, url)) {
+                                is com.amresalehin.emregallery.pkm.WebClipResult.Saved ->
+                                    if (res.updatedExisting) "Refreshing bookmark in background…" else "Saved! Enriching in background…"
+                                is com.amresalehin.emregallery.pkm.WebClipResult.DuplicateSkipped ->
+                                    "Already bookmarked: ${res.existing.title}"
+                                is com.amresalehin.emregallery.pkm.WebClipResult.Failed ->
+                                    "Clip failed: ${res.message}"
                             }
+                            Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
+                            onDismiss()
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.CenterHorizontally),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
                     ) {
+                        Icon(
+                            imageVector = Icons.Filled.BookmarkAdd,
+                            contentDescription = null,
+                            tint = androidx.compose.material3.MaterialTheme.colorScheme.inverseOnSurface,
+                            modifier = Modifier.size(19.dp)
+                        )
                         androidx.compose.material3.Text(
-                            text = "Clip to Vault",
-                            style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-                            color = androidx.compose.material3.MaterialTheme.colorScheme.inverseOnSurface,
-                            modifier = Modifier.padding(
-                                horizontal = androidx.compose.ui.unit.Dp(12f),
-                                vertical = androidx.compose.ui.unit.Dp(6f)
-                            )
+                            text = if (isClipping) "Clipping to Vault…" else "Webclip to Vault",
+                            style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.inverseOnSurface
                         )
                     }
                 }

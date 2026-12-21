@@ -16,6 +16,16 @@ data class VaultNoteMetadata(
     val createdIso: String = KnowledgeVaultManager.nowIsoUtc(),
     val updatedIso: String = createdIso,
     val sourceUrl: String? = null,
+    val canonicalUrl: String? = null,
+    val summary: String? = null,
+    val author: String? = null,
+    val siteName: String? = null,
+    val thumbnailUrl: String? = null,
+    val archivePath: String? = null,
+    val category: String? = null,
+    val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
+    val readingMinutes: Int? = null,
     val linkedMediaUri: String? = null,
     val tags: List<String> = emptyList()
 )
@@ -191,17 +201,45 @@ object KnowledgeVaultManager {
         sourceUrl: String? = null,
         linkedMediaUri: String? = null,
         subFolder: String = "notes",
-        vaultRootOverride: File? = null
+        vaultRootOverride: File? = null,
+        canonicalUrl: String? = null,
+        summary: String? = null,
+        author: String? = null,
+        siteName: String? = null,
+        thumbnailUrl: String? = null,
+        archivePath: String? = null,
+        category: String? = null,
+        isPinned: Boolean? = null,
+        isArchived: Boolean? = null,
+        readingMinutes: Int? = null,
+        createdIsoOverride: String? = null,
+        existingFileOverride: File? = null
     ): File {
         val root = vaultRootOverride ?: resolveVaultRoot(context)
         val folder = File(root, subFolder).apply { mkdirs() }
         val cleanTitle = title.trim().ifBlank { "Untitled Note" }
         val slug = sanitizeFileName(cleanTitle)
-        val targetFile = resolveUniqueFile(folder, "$slug.md")
+        val targetFile = existingFileOverride ?: resolveUniqueFile(folder, "$slug.md")
+        val existingMeta = existingFileOverride?.takeIf { it.exists() }?.let {
+            runCatching { parseMarkdownWithFrontmatter(readUtf8Bounded(it), cleanTitle).metadata }.getOrNull()
+        }
 
         val meta = VaultNoteMetadata(
+            id = existingMeta?.id ?: UUID.randomUUID().toString().replace("-", ""),
             title = cleanTitle,
+            createdIso = createdIsoOverride ?: existingMeta?.createdIso ?: nowIsoUtc(),
+            updatedIso = nowIsoUtc(),
             sourceUrl = sourceUrl?.trim()?.takeIf { it.isNotEmpty() },
+            canonicalUrl = canonicalUrl?.trim()?.takeIf { it.isNotEmpty() },
+            summary = summary?.trim()?.takeIf { it.isNotEmpty() },
+            author = author?.trim()?.takeIf { it.isNotEmpty() },
+            siteName = siteName?.trim()?.takeIf { it.isNotEmpty() },
+            thumbnailUrl = thumbnailUrl?.trim()?.takeIf { it.isNotEmpty() },
+            archivePath = archivePath?.trim()?.takeIf { it.isNotEmpty() },
+            category = category?.trim()?.takeIf { it.isNotEmpty() } ?: existingMeta?.category,
+            isPinned = isPinned ?: existingMeta?.isPinned ?: false,
+            isArchived = isArchived ?: existingMeta?.isArchived ?: false,
+            readingMinutes = readingMinutes ?: existingMeta?.readingMinutes,
             linkedMediaUri = linkedMediaUri?.trim()?.takeIf { it.isNotEmpty() },
             tags = tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct()
         )
@@ -395,6 +433,26 @@ object KnowledgeVaultManager {
     /**
      * Clips a shared web page or text snippet into `clips/` as clean Markdown with YAML frontmatter.
      */
+    fun findClipByCanonicalUrl(
+        context: Context,
+        canonicalUrl: String,
+        vaultRootOverride: File? = null
+    ): File? {
+        val root = vaultRootOverride ?: resolveVaultRoot(context)
+        val clipsDir = File(root, "clips")
+        if (!clipsDir.exists() || !clipsDir.isDirectory) return null
+        val target = canonicalUrl.trim()
+        if (target.isEmpty()) return null
+        return clipsDir.listFiles()?.firstOrNull { file ->
+            if (!file.isFile || !file.extension.equals("md", ignoreCase = true)) return@firstOrNull false
+            val meta = runCatching {
+                parseMarkdownWithFrontmatter(readUtf8Bounded(file, 32 * 1024), file.nameWithoutExtension).metadata
+            }.getOrNull() ?: return@firstOrNull false
+            val existingCanonical = meta.canonicalUrl ?: WebClipperEngine.canonicalizeUrl(meta.sourceUrl)
+            existingCanonical != null && existingCanonical.equals(target, ignoreCase = true)
+        }
+    }
+
     fun clipWebContentToVault(
         context: Context,
         url: String?,
@@ -402,7 +460,19 @@ object KnowledgeVaultManager {
         rawContent: String,
         isHtml: Boolean = false,
         tags: List<String> = listOf("web-clip"),
-        vaultRootOverride: File? = null
+        vaultRootOverride: File? = null,
+        canonicalUrl: String? = null,
+        summary: String? = null,
+        author: String? = null,
+        siteName: String? = null,
+        thumbnailUrl: String? = null,
+        archivePath: String? = null,
+        category: String? = null,
+        isPinned: Boolean? = null,
+        isArchived: Boolean? = null,
+        readingMinutes: Int? = null,
+        createdIsoOverride: String? = null,
+        existingFileOverride: File? = null
     ): File {
         val cleanedBody = if (isHtml) htmlToReadableText(rawContent) else rawContent.trim()
         val effectiveTitle = title?.trim()?.takeIf { it.isNotEmpty() }
@@ -413,6 +483,10 @@ object KnowledgeVaultManager {
             appendLine()
             if (!url.isNullOrBlank()) {
                 appendLine("Source: $url")
+                appendLine()
+            }
+            if (!summary.isNullOrBlank()) {
+                appendLine("> ${summary.trim()}")
                 appendLine()
             }
             if (cleanedBody.isNotBlank()) {
@@ -426,7 +500,19 @@ object KnowledgeVaultManager {
             tags = tags,
             sourceUrl = url,
             subFolder = "clips",
-            vaultRootOverride = vaultRootOverride
+            vaultRootOverride = vaultRootOverride,
+            canonicalUrl = canonicalUrl,
+            summary = summary,
+            author = author,
+            siteName = siteName,
+            thumbnailUrl = thumbnailUrl,
+            archivePath = archivePath,
+            category = category,
+            isPinned = isPinned,
+            isArchived = isArchived,
+            readingMinutes = readingMinutes,
+            createdIsoOverride = createdIsoOverride,
+            existingFileOverride = existingFileOverride
         )
     }
 
@@ -459,6 +545,36 @@ object KnowledgeVaultManager {
             append("updated: \"").append(escapeYamlString(meta.updatedIso)).append("\"\n")
             meta.sourceUrl?.let {
                 append("url: \"").append(escapeYamlString(it)).append("\"\n")
+            }
+            meta.canonicalUrl?.let {
+                append("canonical_url: \"").append(escapeYamlString(it)).append("\"\n")
+            }
+            meta.summary?.let {
+                append("summary: \"").append(escapeYamlString(it)).append("\"\n")
+            }
+            meta.author?.let {
+                append("author: \"").append(escapeYamlString(it)).append("\"\n")
+            }
+            meta.siteName?.let {
+                append("site_name: \"").append(escapeYamlString(it)).append("\"\n")
+            }
+            meta.thumbnailUrl?.let {
+                append("thumbnail: \"").append(escapeYamlString(it)).append("\"\n")
+            }
+            meta.archivePath?.let {
+                append("archive: \"").append(escapeYamlString(it)).append("\"\n")
+            }
+            meta.category?.let {
+                append("category: \"").append(escapeYamlString(it)).append("\"\n")
+            }
+            if (meta.isPinned) {
+                append("pinned: true\n")
+            }
+            if (meta.isArchived) {
+                append("archived: true\n")
+            }
+            meta.readingMinutes?.let {
+                append("reading_minutes: ").append(it).append("\n")
             }
             meta.linkedMediaUri?.let {
                 append("linked_media: \"").append(escapeYamlString(it)).append("\"\n")
@@ -496,6 +612,16 @@ object KnowledgeVaultManager {
         var created = nowIsoUtc()
         var updated = created
         var sourceUrl: String? = null
+        var canonicalUrl: String? = null
+        var summary: String? = null
+        var author: String? = null
+        var siteName: String? = null
+        var thumbnailUrl: String? = null
+        var archivePath: String? = null
+        var category: String? = null
+        var isPinned = false
+        var isArchived = false
+        var readingMinutes: Int? = null
         var linkedMedia: String? = null
         val tags = ArrayList<String>()
         var inTagsList = false
@@ -518,6 +644,16 @@ object KnowledgeVaultManager {
                 "date", "created" -> if (value.isNotEmpty()) created = value
                 "updated" -> if (value.isNotEmpty()) updated = value
                 "url" -> if (value.isNotEmpty()) sourceUrl = value
+                "canonical_url" -> if (value.isNotEmpty()) canonicalUrl = value
+                "summary" -> if (value.isNotEmpty()) summary = value
+                "author" -> if (value.isNotEmpty()) author = value
+                "site_name" -> if (value.isNotEmpty()) siteName = value
+                "thumbnail" -> if (value.isNotEmpty()) thumbnailUrl = value
+                "archive" -> if (value.isNotEmpty()) archivePath = value
+                "category" -> if (value.isNotEmpty()) category = value
+                "pinned" -> isPinned = value.equals("true", ignoreCase = true)
+                "archived" -> isArchived = value.equals("true", ignoreCase = true)
+                "reading_minutes" -> readingMinutes = value.toIntOrNull()
                 "linked_media" -> if (value.isNotEmpty()) linkedMedia = value
                 "tags" -> {
                     if (value.isEmpty()) {
@@ -540,6 +676,16 @@ object KnowledgeVaultManager {
                 createdIso = created,
                 updatedIso = updated,
                 sourceUrl = sourceUrl,
+                canonicalUrl = canonicalUrl,
+                summary = summary,
+                author = author,
+                siteName = siteName,
+                thumbnailUrl = thumbnailUrl,
+                archivePath = archivePath,
+                category = category,
+                isPinned = isPinned,
+                isArchived = isArchived,
+                readingMinutes = readingMinutes,
                 linkedMediaUri = linkedMedia,
                 tags = tags.distinct()
             ),

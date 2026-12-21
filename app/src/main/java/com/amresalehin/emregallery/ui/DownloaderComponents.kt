@@ -231,12 +231,14 @@ fun DownloaderSearchMainPage(
     onFetchUrl: (String) -> Unit,
     onOpenBrowser: ((String) -> Unit)? = null,
     onViewSavedLibrary: () -> Unit,
+    onViewBookmarks: () -> Unit = {},
     onOpenActivity: () -> Unit = {},
     onOpenMedia: ((DownloadActivityItem) -> Unit)? = null,
     onOpenSearchHistory: () -> Unit = {},
     onBack: () -> Unit = {},
     activeDownloadsCount: Int = 0,
     savedStacksCount: Int = 0,
+    bookmarksCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -487,6 +489,21 @@ fun DownloaderSearchMainPage(
                         .weight(1f)
                         .testTag("downloader_home_clean_btn")
                 )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CollectionTile(
+                    title = "Bookmark",
+                    count = if (bookmarksCount == 1) "1 clip" else "$bookmarksCount clips",
+                    icon = Icons.Default.BookmarkAdd,
+                    onClick = onViewBookmarks,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("downloader_home_bookmark_btn")
+                )
+                Spacer(modifier = Modifier.weight(1f))
             }
         }
 

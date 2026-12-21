@@ -566,6 +566,10 @@ class GalleryNavigationController {
         _state.update { it.copy(showFilesGlobalNavigation = visible) }
     }
 
+    fun setAskEmreGlobalNavigation(visible: Boolean) {
+        _state.update { it.copy(showAskEmreGlobalNavigation = visible) }
+    }
+
     private companion object {
         val TOP_LEVEL_DESTINATIONS = setOf(
             Destination.HOME,

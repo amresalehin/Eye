@@ -175,6 +175,7 @@ fun GalleryUtilityDestinationHost(
             onOpenMenu = { viewModel.navigation.setSidePanelVisible(true) },
             onOpenAiSettings = { viewModel.navigation.navigateTo(Destination.AI_SETTINGS) },
             onOpenLocalFile = ::openAskEmreLocalFile,
+            onGlobalNavigationVisibilityChanged = { viewModel.navigation.setAskEmreGlobalNavigation(it) },
             externalAskEmreRequest = externalAskEmreRequest,
             onExternalAskEmreRequestConsumed = onExternalAskEmreRequestConsumed
         )

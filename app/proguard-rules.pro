@@ -49,6 +49,9 @@
 -keep class com.amresalehin.emregallery.data.MediaDownloadWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
+-keep class com.amresalehin.emregallery.pkm.WebClipWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
 
 # ONNX Runtime JNI
 -keep class ai.onnxruntime.** { *; }

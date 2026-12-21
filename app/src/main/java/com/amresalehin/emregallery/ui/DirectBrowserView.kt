@@ -1238,47 +1238,53 @@ fun DirectBrowserView(
                                     val clipTitle = pageTitleRef.get().ifBlank { null }
                                     if (clipUrl.isNotBlank()) {
                                         val wv = webViewInstance
-                                        val persistClip: (String) -> Unit = { extractedText ->
+                                        val persistClip: (com.amresalehin.emregallery.pkm.ExtractedWebPage) -> Unit = { extracted ->
                                             coroutineScope.launch {
-                                                val clipFile = withContext(Dispatchers.IO) {
-                                                    val appCtx = context.applicationContext
-                                                    val bodyText = extractedText.trim().ifBlank { clipUrl }
-                                                    val file = com.amresalehin.emregallery.pkm.KnowledgeVaultManager.clipWebContentToVault(
-                                                        context = appCtx,
-                                                        url = clipUrl,
-                                                        title = clipTitle,
-                                                        rawContent = bodyText,
-                                                        isHtml = false,
-                                                        tags = listOf("web-clip")
+                                                val appCtx = context.applicationContext
+                                                val clipperSettings = com.amresalehin.emregallery.pkm.WebClipperEngine.getSettings(appCtx)
+                                                val res = com.amresalehin.emregallery.pkm.WebClipperEngine.saveExtractedClip(
+                                                    context = appCtx,
+                                                    url = clipUrl,
+                                                    extracted = extracted.copy(
+                                                        title = extracted.title?.takeIf { it.isNotBlank() } ?: clipTitle
                                                     )
-                                                    runCatching {
-                                                        com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.indexSingleFile(
-                                                            context = appCtx,
-                                                            file = file,
-                                                            isVaultRoot = true
-                                                        )
+                                                )
+                                                when (res) {
+                                                    is com.amresalehin.emregallery.pkm.WebClipResult.Saved -> {
+                                                        if (clipperSettings.saveOfflineArchive && wv != null) {
+                                                            val archiveFile = com.amresalehin.emregallery.pkm.WebClipperEngine.resolveArchiveOutputFile(appCtx, res.record.file)
+                                                            runCatching {
+                                                                wv.saveWebArchive(archiveFile.absolutePath, false) { savedPath ->
+                                                                    if (!savedPath.isNullOrBlank()) {
+                                                                        com.amresalehin.emregallery.pkm.WebClipperEngine.attachArchivePath(appCtx, res.record.file, savedPath)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        val label = if (res.updatedExisting) "Updated bookmark" else "Bookmarked"
+                                                        android.widget.Toast.makeText(context, "$label: ${res.record.title}", android.widget.Toast.LENGTH_SHORT).show()
                                                     }
-                                                    file
+                                                    is com.amresalehin.emregallery.pkm.WebClipResult.DuplicateSkipped -> {
+                                                        android.widget.Toast.makeText(context, "Already bookmarked: ${res.existing.title}", android.widget.Toast.LENGTH_SHORT).show()
+                                                    }
+                                                    is com.amresalehin.emregallery.pkm.WebClipResult.Failed -> {
+                                                        android.widget.Toast.makeText(context, "Clip failed: ${res.message}", android.widget.Toast.LENGTH_SHORT).show()
+                                                    }
                                                 }
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    "Clipped to Vault: ${clipFile.name}",
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
                                             }
                                         }
                                         if (wv != null) {
                                             wv.evaluateJavascript(
-                                                "(function(){try{return (document.body&&document.body.innerText)?document.body.innerText.slice(0,60000):'';}catch(e){return '';}})()"
+                                                com.amresalehin.emregallery.pkm.WebClipperEngine.DOM_MARKDOWN_EXTRACTOR_JS
                                             ) { rawJsResult ->
-                                                val decoded = runCatching {
+                                                val decodedJson = runCatching {
                                                     val parsed = org.json.JSONTokener(rawJsResult.orEmpty()).nextValue()
                                                     parsed as? String ?: ""
                                                 }.getOrDefault("")
-                                                persistClip(decoded)
+                                                persistClip(com.amresalehin.emregallery.pkm.WebClipperEngine.parseExtractedJson(decodedJson))
                                             }
                                         } else {
-                                            persistClip(clipUrl)
+                                            persistClip(com.amresalehin.emregallery.pkm.ExtractedWebPage(clipTitle, null, null, null, null, clipUrl))
                                         }
                                     }
                                 },

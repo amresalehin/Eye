@@ -56,6 +56,7 @@ data class GalleryNavigationState(
     val inboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
     val inboxInitialStack: MediaInboxStack? = null,
     val showInboxGlobalNavigation: Boolean = true,
+    val showAskEmreGlobalNavigation: Boolean = false,
     val hasOpenedAlbumBrowser: Boolean = false,
     val isAlbumBrowserVisible: Boolean = false,
     val albumBrowserInitialUrl: String = "",

@@ -1,11 +1,16 @@
 package com.amresalehin.emregallery.ui
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.widget.Toast
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeNestedScroll
@@ -97,6 +103,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -108,6 +118,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
@@ -220,6 +231,7 @@ private fun encodeImageAttachmentBase64(
 private const val ASK_EMRE_UI_PREFS_NAME = "ask_emre_ui_state"
 private const val ASK_EMRE_ACTIVE_WORKSPACE_KEY = "active_workspace_id"
 private const val ASK_EMRE_ACTIVE_THREAD_KEY = "active_thread_id"
+private const val ASK_EMRE_SHOW_BOTTOM_NAV_KEY = "show_bottom_nav_bar"
 
 /**
  * True multi-turn streaming LLM chat screen ("Ask Emre") with optional Vault RAG grounding,
@@ -234,6 +246,7 @@ fun AskEmreScreen(
     onOpenMenu: () -> Unit,
     onOpenAiSettings: () -> Unit = {},
     onOpenLocalFile: (File) -> Unit = {},
+    onGlobalNavigationVisibilityChanged: (Boolean) -> Unit = {},
     externalAskEmreRequest: AskEmreOpenRequest? = null,
     onExternalAskEmreRequestConsumed: ((Long) -> Unit)? = null
 ) {
@@ -249,6 +262,9 @@ fun AskEmreScreen(
 
     var composerText by rememberSaveable { mutableStateOf("") }
     var useVaultContext by rememberSaveable { mutableStateOf(true) }
+    var showBottomNavBar by rememberSaveable {
+        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_SHOW_BOTTOM_NAV_KEY, false))
+    }
     var engineMode by rememberSaveable { mutableStateOf(AskLlmEngineMode.AUTO) }
 
     var engineSummary by remember {
@@ -274,6 +290,11 @@ fun AskEmreScreen(
         mutableStateOf(askEmreUiPrefs.getString(ASK_EMRE_ACTIVE_THREAD_KEY, null))
     }
     var chatTurns by remember { mutableStateOf<List<VaultQaTurn>>(emptyList()) }
+
+    LaunchedEffect(showBottomNavBar) {
+        askEmreUiPrefs.edit().putBoolean(ASK_EMRE_SHOW_BOTTOM_NAV_KEY, showBottomNavBar).apply()
+        onGlobalNavigationVisibilityChanged(showBottomNavBar)
+    }
 
     LaunchedEffect(activeWorkspaceId, activeThreadId) {
         askEmreUiPrefs.edit().apply {
@@ -909,6 +930,11 @@ fun AskEmreScreen(
         }
 
         // 5. Pinned Bottom Chat Composer
+        val composerBottomPadding by animateDpAsState(
+            targetValue = if (showBottomNavBar && !isImeVisible) 86.dp else 10.dp,
+            animationSpec = tween(160),
+            label = "ask_emre_composer_bottom_padding"
+        )
         AskEmreChatComposer(
             value = composerText,
             onValueChange = { composerText = it },
@@ -919,7 +945,7 @@ fun AskEmreScreen(
             },
             isStreaming = isStreaming,
             isListening = voiceInput.isListening,
-            bottomPadding = 10.dp,
+            bottomPadding = composerBottomPadding,
             onAttach = {
                 attachmentPicker.launch(
                     arrayOf(
@@ -1069,6 +1095,38 @@ fun AskEmreScreen(
                         checked = selectedUseVaultContext,
                         onCheckedChange = { selectedUseVaultContext = it },
                         modifier = Modifier.testTag("ask_emre_vault_rag_toggle")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "Bottom Navigation Bar",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (showBottomNavBar) {
+                                "Show floating navigation bar (auto-hides with keyboard)."
+                            } else {
+                                "Hide floating navigation bar for full-screen chat."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = showBottomNavBar,
+                        onCheckedChange = { showBottomNavBar = it },
+                        modifier = Modifier.testTag("ask_emre_bottom_nav_toggle")
                     )
                 }
 
@@ -2137,7 +2195,11 @@ private fun AskEmreChatComposer(
 
 private sealed interface MarkdownBlock {
     data class Code(val language: String, val content: String) : MarkdownBlock
-    data class Table(val headers: List<String>, val rows: List<List<String>>) : MarkdownBlock
+    data class Table(
+        val headers: List<String>,
+        val rows: List<List<String>>,
+        val alignments: List<TextAlign> = emptyList()
+    ) : MarkdownBlock
     data class Blockquote(val text: String) : MarkdownBlock
     data object HorizontalRule : MarkdownBlock
     data class Paragraph(val text: String) : MarkdownBlock
@@ -2148,12 +2210,43 @@ private fun isMarkdownTableSeparator(line: String): Boolean {
     if (trimmed.isEmpty() || !line.contains('|')) return false
     return trimmed.split('|').all { cell ->
         val c = cell.trim()
-        c.length >= 3 && c.all { it == '-' || it == ':' }
+        c.isNotEmpty() && c.any { it == '-' } && c.all { it == '-' || it == ':' }
     }
 }
 
-private fun splitMarkdownTableRow(line: String): List<String> =
-    line.trim().trim('|').split('|').map { it.trim() }
+private fun parseMarkdownTableAlignments(line: String): List<TextAlign> =
+    line.trim().trim('|').split('|').map { cell ->
+        val c = cell.trim()
+        when {
+            c.startsWith(":") && c.endsWith(":") -> TextAlign.Center
+            c.endsWith(":") -> TextAlign.End
+            else -> TextAlign.Start
+        }
+    }
+
+private fun splitMarkdownTableRow(line: String): List<String> {
+    val trimmed = line.trim()
+    val stripped = trimmed.removePrefix("|").removeSuffix("|")
+    val cells = mutableListOf<String>()
+    val buf = StringBuilder()
+    var i = 0
+    while (i < stripped.length) {
+        val ch = stripped[i]
+        if (ch == '\\' && i + 1 < stripped.length && stripped[i + 1] == '|') {
+            buf.append('|')
+            i += 2
+        } else if (ch == '|') {
+            cells.add(buf.toString().trim())
+            buf.clear()
+            i++
+        } else {
+            buf.append(ch)
+            i++
+        }
+    }
+    cells.add(buf.toString().trim())
+    return cells
+}
 
 private fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
     val blocks = mutableListOf<MarkdownBlock>()
@@ -2205,13 +2298,14 @@ private fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
         } else if (line.contains('|') && i + 1 < lines.size && isMarkdownTableSeparator(lines[i + 1])) {
             flushPara()
             val headers = splitMarkdownTableRow(line)
+            val alignments = parseMarkdownTableAlignments(lines[i + 1])
             i += 2
             val rows = mutableListOf<List<String>>()
             while (i < lines.size && lines[i].contains('|') && lines[i].isNotBlank()) {
                 rows.add(splitMarkdownTableRow(lines[i]))
                 i++
             }
-            blocks.add(MarkdownBlock.Table(headers, rows))
+            blocks.add(MarkdownBlock.Table(headers, rows, alignments))
         } else {
             paraBuf.appendLine(line)
             i++
@@ -2277,107 +2371,106 @@ private fun AskEmreMarkdownContent(text: String, selectable: Boolean = false) {
                     }
                 }
                 is MarkdownBlock.Table -> {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .padding(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                    AskEmreMarkdownTable(
+                        table = block,
+                        codeBg = codeBg,
+                        inlineCodeColor = inlineCodeColor,
+                        linkColor = linkColor,
+                        selectable = selectable,
+                        onCopy = {
+                            val tsv = buildString {
+                                appendLine(block.headers.joinToString("\t"))
+                                block.rows.forEach { r ->
+                                    appendLine(block.headers.indices.joinToString("\t") { idx -> r.getOrNull(idx).orEmpty() })
+                                }
+                            }.trimEnd()
+                            clipboard.setText(AnnotatedString(tsv))
+                            Toast.makeText(context, "Table copied", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+                is MarkdownBlock.Code -> {
+                    val normalizedLang = block.language.trim().lowercase()
+                    val isMermaid = normalizedLang == "mermaid"
+                    val isSvg = normalizedLang == "svg" ||
+                        (normalizedLang in setOf("", "xml", "html") &&
+                            block.content.trimStart().startsWith("<svg", ignoreCase = true))
+                    if (isMermaid || isSvg) {
+                        AskEmreDiagramBlock(
+                            source = block.content,
+                            isMermaid = isMermaid,
+                            codeBg = codeBg,
+                            selectable = selectable,
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(block.content))
+                                Toast.makeText(context, "Diagram source copied", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = codeBg,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                block.headers.forEach { header ->
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = header,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
+                                        text = block.language.ifBlank { "code" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "Copy",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.widthIn(min = 72.dp, max = 180.dp)
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                clipboard.setText(AnnotatedString(block.content))
+                                                Toast.makeText(context, "Code copied", Toast.LENGTH_SHORT).show()
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
-                            }
-                            HorizontalDivider(
-                                thickness = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            )
-                            block.rows.forEach { row ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    block.headers.indices.forEach { colIdx ->
+                                Spacer(Modifier.height(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                ) {
+                                    if (selectable) {
+                                        SelectionContainer {
+                                            Text(
+                                                text = block.content,
+                                                softWrap = false,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontFamily = FontFamily.Monospace,
+                                                    lineHeight = 18.sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    } else {
                                         Text(
-                                            text = row.getOrNull(colIdx).orEmpty(),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.widthIn(min = 72.dp, max = 180.dp)
+                                            text = block.content,
+                                            softWrap = false,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                                lineHeight = 18.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-                is MarkdownBlock.Code -> {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = codeBg,
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = block.language.ifBlank { "code" },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "Copy",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            clipboard.setText(AnnotatedString(block.content))
-                                            Toast.makeText(context, "Code copied", Toast.LENGTH_SHORT).show()
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            if (selectable) {
-                                SelectionContainer {
-                                    Text(
-                                        text = block.content,
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                            lineHeight = 18.sp
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = block.content,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        lineHeight = 18.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
                             }
                         }
                     }
@@ -2401,6 +2494,458 @@ private fun AskEmreMarkdownContent(text: String, selectable: Boolean = false) {
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AskEmreDiagramBlock(
+    source: String,
+    isMermaid: Boolean,
+    codeBg: androidx.compose.ui.graphics.Color,
+    selectable: Boolean,
+    onCopy: () -> Unit
+) {
+    val context = LocalContext.current
+    var showCode by remember(source) { mutableStateOf(false) }
+    var showFullscreen by remember { mutableStateOf(false) }
+    val bgColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val fgColor = MaterialTheme.colorScheme.onSurface
+    val bgHex = remember(bgColor) { String.format(java.util.Locale.US, "#%06X", 0xFFFFFF and bgColor.toArgb()) }
+    val fgHex = remember(fgColor) { String.format(java.util.Locale.US, "#%06X", 0xFFFFFF and fgColor.toArgb()) }
+    val isDarkSurface = remember(bgColor) {
+        val argb = bgColor.toArgb()
+        val r = (argb shr 16) and 0xFF
+        val g = (argb shr 8) and 0xFF
+        val b = argb and 0xFF
+        (0.299 * r + 0.587 * g + 0.114 * b) < 128.0
+    }
+    val hasLocalMermaidAsset = remember(context, isMermaid) {
+        if (!isMermaid) false else runCatching {
+            context.assets.open("mermaid.min.js").use { true }
+        }.getOrDefault(false)
+    }
+
+    val htmlDoc = remember(source, isMermaid, bgHex, fgHex, isDarkSurface, hasLocalMermaidAsset) {
+        buildDiagramHtmlDocument(
+            source = source,
+            isMermaid = isMermaid,
+            bgHex = bgHex,
+            fgHex = fgHex,
+            isDark = isDarkSurface,
+            hasLocalMermaidAsset = hasLocalMermaidAsset
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isMermaid) "Mermaid Diagram" else "SVG Graphic",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (showCode) "Preview" else "Code",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { showCode = !showCode }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                    if (!showCode) {
+                        Text(
+                            text = "Zoom",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { showFullscreen = true }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = "Copy",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onCopy)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            )
+
+            if (showCode) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(codeBg)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(12.dp)
+                ) {
+                    if (selectable) {
+                        SelectionContainer {
+                            Text(
+                                text = source,
+                                softWrap = false,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = 18.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = source,
+                            softWrap = false,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                lineHeight = 18.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            } else {
+                DiagramWebView(
+                    html = htmlDoc,
+                    enableJs = isMermaid,
+                    allowZoom = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(240.dp)
+                )
+            }
+        }
+    }
+
+    if (showFullscreen) {
+        Dialog(
+            onDismissRequest = { showFullscreen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                color = bgColor,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isMermaid) "Mermaid Diagram" else "SVG Graphic",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = fgColor
+                        )
+                        IconButton(onClick = { showFullscreen = false }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Close diagram",
+                                tint = fgColor
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    DiagramWebView(
+                        html = htmlDoc,
+                        enableJs = isMermaid,
+                        allowZoom = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun DiagramWebView(
+    html: String,
+    enableJs: Boolean,
+    allowZoom: Boolean,
+    modifier: Modifier = Modifier
+) {
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            WebView(ctx).apply {
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                settings.javaScriptEnabled = enableJs
+                settings.domStorageEnabled = false
+                settings.allowContentAccess = false
+                settings.allowFileAccess = true
+                settings.loadWithOverviewMode = true
+                settings.useWideViewPort = allowZoom
+                settings.setSupportZoom(allowZoom)
+                settings.builtInZoomControls = allowZoom
+                settings.displayZoomControls = false
+                webViewClient = WebViewClient()
+                tag = html
+                loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null)
+            }
+        },
+        update = { wv ->
+            if (wv.tag != html) {
+                wv.tag = html
+                wv.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null)
+            }
+        }
+    )
+}
+
+private fun buildDiagramHtmlDocument(
+    source: String,
+    isMermaid: Boolean,
+    bgHex: String,
+    fgHex: String,
+    isDark: Boolean,
+    hasLocalMermaidAsset: Boolean
+): String {
+    if (!isMermaid) {
+        return """
+            <!DOCTYPE html><html><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1.0">
+            <style>
+              html,body{margin:0;padding:12px;background:$bgHex;color:$fgHex;display:flex;justify-content:center;align-items:center;min-height:100%;box-sizing:border-box;}
+              svg{max-width:100%;height:auto;display:block;}
+            </style></head><body>$source</body></html>
+        """.trimIndent()
+    }
+    val escaped = source
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    val scriptSrc = if (hasLocalMermaidAsset) {
+        "file:///android_asset/mermaid.min.js"
+    } else {
+        "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"
+    }
+    val mermaidTheme = if (isDark) "dark" else "neutral"
+    return """
+        <!DOCTYPE html><html><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1.0">
+        <style>
+          html,body{margin:0;padding:12px;background:$bgHex;color:$fgHex;font-family:sans-serif;box-sizing:border-box;}
+          .mermaid{display:flex;justify-content:center;overflow-x:auto;}
+          .mermaid svg{max-width:100%;height:auto;}
+          .fallback{font-family:monospace;font-size:12px;white-space:pre;overflow-x:auto;opacity:0.85;}
+        </style>
+        <script src="$scriptSrc" onerror="document.getElementById('m').className='fallback';"></script>
+        </head><body>
+        <div id="m" class="mermaid">$escaped</div>
+        <script>
+          if (window.mermaid) {
+            mermaid.initialize({ startOnLoad: true, theme: '$mermaidTheme', securityLevel: 'strict' });
+          }
+        </script>
+        </body></html>
+    """.trimIndent()
+}
+
+@Composable
+private fun AskEmreMarkdownTable(
+    table: MarkdownBlock.Table,
+    codeBg: androidx.compose.ui.graphics.Color,
+    inlineCodeColor: androidx.compose.ui.graphics.Color,
+    linkColor: androidx.compose.ui.graphics.Color,
+    selectable: Boolean,
+    onCopy: () -> Unit
+) {
+    val colCount = maxOf(table.headers.size, table.rows.maxOfOrNull { it.size } ?: 0)
+    if (colCount == 0) return
+
+    // Compute fixed per-column widths so every row aligns cleanly into a true grid
+    val columnWidths = remember(table.headers, table.rows) {
+        List(colCount) { colIdx ->
+            val headerLen = table.headers.getOrNull(colIdx)?.length ?: 0
+            val maxBodyLen = table.rows.maxOfOrNull { row ->
+                row.getOrNull(colIdx)
+                    ?.replace("**", "")
+                    ?.replace("`", "")
+                    ?.length ?: 0
+            } ?: 0
+            val maxChars = maxOf(headerLen, maxBodyLen)
+            val estimated = (maxChars * 7.5f + 32f).dp
+            estimated.coerceIn(92.dp, 220.dp)
+        }
+    }
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val totalTableWidth = remember(columnWidths) {
+        columnWidths.fold(0.dp) { acc, w -> acc + w } + ((colCount - 1).coerceAtLeast(0) * 1).dp
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, dividerColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Compact header bar with row count & Copy pill (matches Code block chrome)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (table.rows.size == 1) "Table • 1 row" else "Table • ${table.rows.size} rows",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Copy",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onCopy)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+            HorizontalDivider(thickness = 1.dp, color = dividerColor)
+
+            // Horizontally scrollable grid with aligned columns and row striping
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                val tableGrid: @Composable () -> Unit = {
+                    Column(modifier = Modifier.width(totalTableWidth)) {
+                        // Header row
+                        Row(
+                            modifier = Modifier
+                                .width(totalTableWidth)
+                                .height(IntrinsicSize.Min)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        ) {
+                            for (colIdx in 0 until colCount) {
+                                if (colIdx > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .width(1.dp)
+                                            .background(dividerColor.copy(alpha = 0.55f))
+                                    )
+                                }
+                                val rawHeader = table.headers.getOrNull(colIdx).orEmpty()
+                                val styledHeader = remember(rawHeader, codeBg, inlineCodeColor, linkColor) {
+                                    formatInlineMarkdown(rawHeader, codeBg, inlineCodeColor, linkColor)
+                                }
+                                Text(
+                                    text = styledHeader,
+                                    style = MaterialTheme.typography.labelMedium.copy(lineHeight = 18.sp),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = table.alignments.getOrNull(colIdx) ?: TextAlign.Start,
+                                    modifier = Modifier
+                                        .width(columnWidths[colIdx])
+                                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = dividerColor,
+                            modifier = Modifier.width(totalTableWidth)
+                        )
+
+                        // Data rows
+                        table.rows.forEachIndexed { rowIdx, row ->
+                            val rowBg = if (rowIdx % 2 == 1) {
+                                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .width(totalTableWidth)
+                                    .height(IntrinsicSize.Min)
+                                    .background(rowBg)
+                            ) {
+                                for (colIdx in 0 until colCount) {
+                                    if (colIdx > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxHeight()
+                                                .width(1.dp)
+                                                .background(dividerColor.copy(alpha = 0.4f))
+                                        )
+                                    }
+                                    val rawCell = row.getOrNull(colIdx).orEmpty()
+                                    val styledCell = remember(rawCell, codeBg, inlineCodeColor, linkColor) {
+                                        formatInlineMarkdown(rawCell, codeBg, inlineCodeColor, linkColor)
+                                    }
+                                    Text(
+                                        text = styledCell,
+                                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = table.alignments.getOrNull(colIdx) ?: TextAlign.Start,
+                                        modifier = Modifier
+                                            .width(columnWidths[colIdx])
+                                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                                    )
+                                }
+                            }
+                            if (rowIdx < table.rows.lastIndex) {
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = dividerColor.copy(alpha = 0.55f),
+                                    modifier = Modifier.width(totalTableWidth)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (selectable) {
+                    SelectionContainer { tableGrid() }
+                } else {
+                    tableGrid()
                 }
             }
         }

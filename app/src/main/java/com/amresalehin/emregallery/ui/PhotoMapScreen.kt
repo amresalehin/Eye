@@ -1408,6 +1408,7 @@ fun PhotoMapScreen(
                     PhotoMapPlacesTabContent(
                         customPlaceItems = uiState.customPlaceItems,
                         geocodedPlaces = uiState.geocodedPlaces,
+                        visibleBounds = uiState.visibleBounds,
                         isResolvingPlaces = uiState.isResolvingPlaces,
                         focusedCustomPlaceId = uiState.focusedCustomPlaceId,
                         onAddPlace = { startCreatingPlace(null) },

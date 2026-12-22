@@ -1019,10 +1019,38 @@ private fun PhotoMapFilterChip(
 }
 
 
+private fun isPointInViewportBounds(lat: Double, lon: Double, bounds: BoundingBox): Boolean {
+    if (lat > bounds.latNorth || lat < bounds.latSouth) return false
+    return if (bounds.lonWest <= bounds.lonEast) {
+        lon >= bounds.lonWest && lon <= bounds.lonEast
+    } else {
+        lon >= bounds.lonWest || lon <= bounds.lonEast
+    }
+}
+
+private fun isPlaceInViewportBounds(place: MapPlaceItem, bounds: BoundingBox): Boolean {
+    if (isPointInViewportBounds(place.latitude, place.longitude, bounds)) return true
+    if (place.mediaItems.any { (_, pt) -> isPointInViewportBounds(pt.latitude, pt.longitude, bounds) }) return true
+    val customBounds = place.customPlace?.computeBounds() ?: return false
+    val latOverlap = customBounds.maxLat >= bounds.latSouth && customBounds.minLat <= bounds.latNorth
+    if (!latOverlap) return false
+    val viewportCrosses = bounds.lonWest > bounds.lonEast
+    return when {
+        !customBounds.crossesAntimeridian && !viewportCrosses ->
+            customBounds.eastLon >= bounds.lonWest && customBounds.westLon <= bounds.lonEast
+        customBounds.crossesAntimeridian && viewportCrosses -> true
+        customBounds.crossesAntimeridian ->
+            bounds.lonEast >= customBounds.westLon || bounds.lonWest <= customBounds.eastLon
+        else ->
+            customBounds.eastLon >= bounds.lonWest || customBounds.westLon <= bounds.lonEast
+    }
+}
+
 @Composable
 fun PhotoMapPlacesTabContent(
     customPlaceItems: List<MapPlaceItem>,
     geocodedPlaces: List<MapPlaceItem>,
+    visibleBounds: BoundingBox? = null,
     isResolvingPlaces: Boolean,
     focusedCustomPlaceId: String?,
     onAddPlace: () -> Unit,
@@ -1049,18 +1077,28 @@ fun PhotoMapPlacesTabContent(
     }
     val trimmedQuery = if (isExpanded) searchQuery.trim() else ""
 
-    val filteredCustom = remember(customPlaceItems, trimmedQuery) {
-        if (trimmedQuery.isEmpty()) customPlaceItems
-        else customPlaceItems.filter {
-            FuzzySearchMatcher.matches(it.name, trimmedQuery) ||
-                it.subtitle.contains(trimmedQuery, ignoreCase = true)
+    val filteredCustom = remember(customPlaceItems, trimmedQuery, visibleBounds) {
+        if (trimmedQuery.isNotEmpty()) {
+            customPlaceItems.filter {
+                FuzzySearchMatcher.matches(it.name, trimmedQuery) ||
+                    it.subtitle.contains(trimmedQuery, ignoreCase = true)
+            }
+        } else if (visibleBounds != null) {
+            customPlaceItems.filter { isPlaceInViewportBounds(it, visibleBounds) }
+        } else {
+            customPlaceItems
         }
     }
-    val filteredGeocoded = remember(geocodedPlaces, trimmedQuery) {
-        if (trimmedQuery.isEmpty()) geocodedPlaces
-        else geocodedPlaces.filter {
-            FuzzySearchMatcher.matches(it.name, trimmedQuery) ||
-                it.subtitle.contains(trimmedQuery, ignoreCase = true)
+    val filteredGeocoded = remember(geocodedPlaces, trimmedQuery, visibleBounds) {
+        if (trimmedQuery.isNotEmpty()) {
+            geocodedPlaces.filter {
+                FuzzySearchMatcher.matches(it.name, trimmedQuery) ||
+                    it.subtitle.contains(trimmedQuery, ignoreCase = true)
+            }
+        } else if (visibleBounds != null) {
+            geocodedPlaces.filter { isPlaceInViewportBounds(it, visibleBounds) }
+        } else {
+            geocodedPlaces
         }
     }
 
@@ -1260,7 +1298,11 @@ fun PhotoMapPlacesTabContent(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No places matching \"$trimmedQuery\"",
+                            text = if (trimmedQuery.isNotEmpty()) {
+                                "No places matching \"$trimmedQuery\""
+                            } else {
+                                "No places in this area"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center

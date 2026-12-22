@@ -42,10 +42,10 @@ data class HeadlessWebViewCaptureResult(
  *
  * Security invariants:
  * - Every initial URL, redirect, and subresource request is validated against
- *   [WebClipperEngine.isSafePublicHttpUrl] and executed via [WebClipperEngine.executeSafeRequest]
- *   with an isolated cookie-free OkHttp client (`CookieJar.NO_COOKIES`) and DNS-pinned public-IP
- *   validation, so the headless clipper never reads or mutates the in-app browser's [CookieManager]
- *   cookies and cannot access loopback, RFC1918, link-local, metadata, or IPv6 ULA hosts.
+ *   [WebClipperEngine.isSafePublicHttpUrl] and executed through the DNS-pinned safe HTTP client.
+ *   Browser cookies are read from the shared session jar only when the user enables
+ *   `useBrowserCookies`; the clipper never writes response cookies back to the browser session.
+ *   Public-IP validation blocks loopback, RFC1918, link-local, metadata, and IPv6 ULA hosts.
  * - Local file and content URI access are explicitly disabled on the WebView.
  *
  * Serialized behind a [Mutex] with strict timeouts and guaranteed `WebView.destroy()` cleanup.
@@ -148,7 +148,6 @@ object HeadlessWebViewClipper {
                     }
 
                     val pageFinished = CompletableDeferred<Boolean>()
-                    var mainFrameLoadFailed = false
                     wv.webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(
                             view: WebView?,
@@ -168,9 +167,9 @@ object HeadlessWebViewClipper {
                             if (!WebClipperEngine.isSafePublicHttpUrl(reqUrl)) {
                                 return blockedWebResourceResponse()
                             }
-                            // Proxy GET requests through the cookie-free, DNS-pinned safe OkHttp client
-                            // so DirectBrowserView's CookieManager cookies are never sent to clipped pages
-                            // and DNS rebinding / redirect SSRF is blocked for every subresource.
+                            // Proxy GET requests through the DNS-pinned safe HTTP client. It uses
+                            // the read-only browser cookie jar only when the bookmark setting allows it;
+                            // DNS rebinding / redirect SSRF is blocked for every subresource.
                             if (!req.method.equals("GET", ignoreCase = true)) {
                                 return blockedWebResourceResponse()
                             }
@@ -250,11 +249,8 @@ object HeadlessWebViewClipper {
                             request: WebResourceRequest?,
                             error: WebResourceError?
                         ) {
-                            if (request?.isForMainFrame == true) {
-                                mainFrameLoadFailed = true
-                                if (!pageFinished.isCompleted) {
-                                    pageFinished.complete(false)
-                                }
+                            if (request?.isForMainFrame == true && !pageFinished.isCompleted) {
+                                pageFinished.complete(false)
                             }
                         }
                     }
@@ -313,7 +309,7 @@ object HeadlessWebViewClipper {
                     }
 
                     var savedScreenshotPath: String? = null
-                    if (saveScreenshotFile != null && extracted?.imageUrl.isNullOrBlank()) {
+                    if (saveScreenshotFile != null) {
                         wv.invalidate()
                         delay(250L)
                         savedScreenshotPath = runCatching {

@@ -338,6 +338,65 @@ class ReadItLaterParsersTest {
     }
 
     @Test
+    fun screenshotFallbackSurvivesFailedRemoteThumbnailCache() {
+        val screenshot = "/vault/clips/assets/clip123/thumb_screenshot.jpg"
+        val unresolvedRemoteImage = "https://cdn.example.com/image-that-rejected-download.png"
+
+        val resolved = WebClipperEngine.resolveBookmarkThumbnailAfterCache(
+            candidateThumbnail = unresolvedRemoteImage,
+            screenshotFallbackPath = screenshot,
+            thumbnailCachedLocally = false,
+            downloadImagesOffline = true
+        )
+
+        assertEquals(screenshot, resolved)
+    }
+
+    @Test
+    fun cachedLocalThumbnailWinsOverScreenshotFallback() {
+        val cachedThumbnail = "/vault/clips/assets/clip123/img_abc123.jpg"
+        val screenshot = "/vault/clips/assets/clip123/thumb_screenshot.jpg"
+
+        val resolved = WebClipperEngine.resolveBookmarkThumbnailAfterCache(
+            candidateThumbnail = cachedThumbnail,
+            screenshotFallbackPath = screenshot,
+            thumbnailCachedLocally = true,
+            downloadImagesOffline = true
+        )
+
+        assertEquals(cachedThumbnail, resolved)
+    }
+
+    @Test
+    fun screenshotFallbackReplacesUnsupportedSvgEvenWhenOfflineCachingIsDisabled() {
+        val screenshot = "/vault/clips/assets/clip123/thumb_screenshot.jpg"
+
+        val resolved = WebClipperEngine.resolveBookmarkThumbnailAfterCache(
+            candidateThumbnail = "https://cdn.example.com/cover.svg?width=800",
+            screenshotFallbackPath = screenshot,
+            thumbnailCachedLocally = false,
+            downloadImagesOffline = false
+        )
+
+        assertEquals(screenshot, resolved)
+    }
+
+    @Test
+    fun screenshotFallbackDoesNotReplaceRemoteImageWhenOfflineCachingIsDisabled() {
+        val remoteImage = "https://cdn.example.com/cover.jpg"
+        val screenshot = "/vault/clips/assets/clip123/thumb_screenshot.jpg"
+
+        val resolved = WebClipperEngine.resolveBookmarkThumbnailAfterCache(
+            candidateThumbnail = remoteImage,
+            screenshotFallbackPath = screenshot,
+            thumbnailCachedLocally = false,
+            downloadImagesOffline = false
+        )
+
+        assertEquals(remoteImage, resolved)
+    }
+
+    @Test
     fun screenshotFallbackAttachesScreenshotToPartialExtraction() {
         val partial = ExtractedWebPage(
             title = "Partial title",

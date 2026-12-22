@@ -366,7 +366,9 @@ fun WebClipBookmarksScreen(
         val pdfCount = activeClips.count { it.clipType.equals("pdf", ignoreCase = true) }
         val failedCount = activeClips.count { it.clipStatus.equals("failed", ignoreCase = true) }
         val archivedCount = clips.count { it.isArchived }
-        val categoryCounts = activeClips.groupingBy { it.category }.eachCount()
+        val categoryCounts = activeClips
+            .mapNotNull { it.category.trim().takeIf { c -> c.isNotEmpty() } }
+            .groupingBy { it }.eachCount()
             .entries.sortedByDescending { it.value }
 
         buildList {
@@ -2936,19 +2938,21 @@ private fun WebClipBookmarkCard(
                 }
 
                 // Quiet monochrome category pill
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.86f),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                ) {
-                    Text(
-                        text = clip.category,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
+                if (clip.category.isNotBlank()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.86f),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = clip.category,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
                 }
 
                 if (clip.isPinned) {

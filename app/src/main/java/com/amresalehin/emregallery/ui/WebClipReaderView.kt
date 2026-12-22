@@ -486,7 +486,7 @@ internal fun WebClipReaderOverlay(
                 // Quiet metadata line
                 val metaParts = buildList {
                     add(clip.domain)
-                    add(clip.category)
+                    clip.category.takeIf { it.isNotBlank() }?.let { add(it) }
                     add("${clip.readingMinutes} min read")
                     clip.publishedIso?.take(10)?.takeIf { it.length == 10 }?.let { add(it) }
                 }
@@ -630,7 +630,7 @@ internal fun WebClipReaderOverlay(
                                             fallbackTitle = clip.title,
                                             existingFileOverride = clip.file,
                                             forceRefresh = true,
-                                            categoryOverride = clip.category
+                                            categoryOverride = clip.category.takeIf { it.isNotBlank() }
                                         )
                                         isRefreshing = false
                                         when (res) {

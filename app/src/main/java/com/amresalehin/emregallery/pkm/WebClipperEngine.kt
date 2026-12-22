@@ -1125,25 +1125,6 @@ object WebClipperEngine {
         return u.contains("/reel/") || u.contains("/shorts/") || u.contains("/watch")
     }
 
-    fun inferCategory(url: String?, tags: List<String>, title: String?): String {
-        val domain = extractDomain(url)
-        val combined = "${url.orEmpty()} ${title.orEmpty()} ${tags.joinToString(" ")}".lowercase(Locale.ROOT)
-        return when {
-            isVideoUrl(url) -> "Videos"
-            domain.contains("github") || domain.contains("gitlab") || domain.contains("stackoverflow") ||
-                domain.contains("kotlinlang") || domain.contains("developer.android") ||
-                domain.contains("news.ycombinator") || domain.contains("dev.to") -> "Dev & Tech"
-            domain.contains("arxiv") || domain.contains("pubmed") || domain.contains("scholar.google") ||
-                domain.contains("wikipedia") || domain.contains("nature.com") || domain.contains("ncbi.nlm") -> "Research"
-            domain.contains("amazon.") || domain.contains("flipkart.") || domain.contains("ebay.") -> "Shopping"
-            domain.contains("figma") || domain.contains("dribbble") || domain.contains("behance") -> "Design"
-            domain.contains("reddit.com") || domain.contains("x.com") || domain.contains("twitter.com") ||
-                domain.contains("instagram.com") || domain.contains("threads.net") -> "Social"
-            combined.contains("tool") || combined.contains("calculator") || combined.contains("generator") -> "Tools"
-            else -> "Articles"
-        }
-    }
-
     fun estimateReadingMinutes(text: String): Int {
         val words = text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
         return max(1, (words + 199) / 200)
@@ -1207,7 +1188,7 @@ object WebClipperEngine {
             canonicalUrl = canonical,
             summary = "Fetching article in background…",
             thumbnailUrl = resolveVideoFallbackThumbnail(url),
-            category = categoryOverride?.takeIf { it.isNotBlank() } ?: inferCategory(url, baseTags, fallbackTitle),
+            category = categoryOverride?.takeIf { it.isNotBlank() },
             clipStatus = "pending",
             readingMinutes = 1
         )
@@ -1415,7 +1396,7 @@ object WebClipperEngine {
                 url = url,
                 fallbackTitle = clip.title,
                 tags = clip.tags,
-                categoryOverride = clip.category,
+                categoryOverride = clip.category.takeIf { it.isNotBlank() },
                 existingFile = clip.file
             )
             queued++
@@ -1519,8 +1500,7 @@ object WebClipperEngine {
         }
 
         val resolvedCategory = category
-            ?: existingRecord?.category?.takeIf { it.isNotBlank() && it != "Articles" }
-            ?: inferCategory(url, mergedTags.toList(), effectiveTitle)
+            ?: existingRecord?.category?.takeIf { it.isNotBlank() }
         var resolvedThumb = extracted.imageUrl?.takeIf { it.isNotBlank() } ?: resolveVideoFallbackThumbnail(url)
         val effectiveArchivePath = archivePath?.takeIf { it.isNotBlank() } ?: existingRecord?.archivePath
 
@@ -1727,7 +1707,7 @@ object WebClipperEngine {
                 tags = tags,
                 canonicalUrl = canonical,
                 thumbnailUrl = resolveVideoFallbackThumbnail(entry.url),
-                category = inferCategory(entry.url, tags, entry.title),
+                category = null,
                 clipStatus = if (enrichInBackground) "pending" else "ready",
                 readingMinutes = 1,
                 listIds = listOfNotNull(leafListId),
@@ -1761,7 +1741,7 @@ object WebClipperEngine {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
         val outFile = File(outDir, "Emre_Bookmarks_$stamp.html")
 
-        val grouped = clips.groupBy { it.category }
+        val grouped = clips.groupBy { it.category.ifBlank { "Bookmarks" } }
         val html = buildString {
             appendLine("<!DOCTYPE NETSCAPE-Bookmark-file-1>")
             appendLine("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">")
@@ -1976,7 +1956,7 @@ object WebClipperEngine {
             val updated = meta.copy(
                 tags = cleanTags,
                 aiTags = meta.aiTags.filter { it.lowercase(Locale.ROOT) in cleanLower },
-                category = category?.trim()?.takeIf { c -> c.isNotEmpty() } ?: meta.category
+                category = if (category == null) meta.category else category.trim().takeIf { c -> c.isNotEmpty() }
             )
             if (rules.isNotEmpty()) applyRulesToMetadata(updated, rules) else updated
         }
@@ -2074,7 +2054,7 @@ object WebClipperEngine {
                 isHtml = false,
                 tags = mergedTags.toList(),
                 summary = cleanBody.replace(Regex("\\s+"), " ").take(180),
-                category = resolvedCategory ?: "Notes",
+                category = resolvedCategory,
                 isPinned = autoPin,
                 isArchived = autoArchive,
                 clipStatus = "ready",
@@ -2194,7 +2174,7 @@ object WebClipperEngine {
                 tags = mergedTags.toList(),
                 summary = summary,
                 thumbnailUrl = localImageFile.absolutePath,
-                category = resolvedCategory ?: "Images",
+                category = resolvedCategory,
                 isPinned = autoPin,
                 isArchived = autoArchive,
                 clipStatus = "ready",
@@ -2298,7 +2278,7 @@ object WebClipperEngine {
                 tags = mergedTags.toList(),
                 summary = summary,
                 siteName = "PDF",
-                category = resolvedCategory ?: "Research",
+                category = resolvedCategory,
                 isPinned = autoPin,
                 isArchived = autoArchive,
                 clipStatus = "ready",
@@ -2897,8 +2877,7 @@ object WebClipperEngine {
             val meta = parsed.metadata
             val createdMillis = parseIsoToMillis(meta.createdIso) ?: file.lastModified()
             val domain = extractDomain(meta.sourceUrl)
-            val category = meta.category?.takeIf { it.isNotBlank() }
-                ?: inferCategory(meta.sourceUrl, meta.tags, meta.title)
+            val category = meta.category?.trim().orEmpty()
             val thumb = meta.thumbnailUrl?.takeIf { it.isNotBlank() } ?: resolveVideoFallbackThumbnail(meta.sourceUrl)
             val canonical = meta.canonicalUrl ?: canonicalizeUrl(meta.sourceUrl)
             val highlightsCount = ReadItLaterParsers.parseHighlightsFromBody(parsed.body).size

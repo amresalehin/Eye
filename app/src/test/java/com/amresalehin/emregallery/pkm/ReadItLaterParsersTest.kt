@@ -228,14 +228,13 @@ class ReadItLaterParsersTest {
         val raw = """
             <think>Let me analyze {draft: true} carefully.</think>
             ```json
-            {"summary":"Concise summary of the post.","category":"dev & tech","tags":"#Kotlin, Read It Later, pkm"}
+            {"summary":"Concise summary of the post.","tags":"#Kotlin, Read It Later, pkm","category":"ignored legacy field"}
             ```
             Done!
         """.trimIndent()
         val parsed = WebClipperEngine.parseAiEnrichmentJson(raw)
         assertNotNull(parsed)
         assertEquals("Concise summary of the post.", parsed!!.summary)
-        assertEquals("Dev & Tech", parsed.category)
         assertEquals(listOf("kotlin", "read-it-later", "pkm"), parsed.tags)
     }
 

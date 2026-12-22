@@ -228,7 +228,6 @@ private fun WebClipShareSheet(
     var titleInput by remember(url, plainText, initialTitle) { mutableStateOf(initialTitle) }
     var tagsInput by remember(url, plainText) { mutableStateOf("") }
     var highlightInput by remember(url, initialQuote) { mutableStateOf(initialQuote) }
-    var selectedCategory by remember(url, plainText) { mutableStateOf<String?>(null) }
     var showDetails by remember(url, initialQuote) { mutableStateOf(initialQuote.isNotBlank()) }
     var isSaving by remember { mutableStateOf(false) }
     var alreadySavedTitle by remember(url) { mutableStateOf<String?>(null) }
@@ -429,40 +428,6 @@ private fun WebClipShareSheet(
                     }
                 }
 
-                // Category pills (for URL clips)
-                if (url != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val options = listOf<String?>(null) + WebClipperEngine.KNOWN_CATEGORIES
-                        options.forEach { cat ->
-                            val selected = selectedCategory == cat
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                ),
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { selectedCategory = cat }
-                            ) {
-                                Text(
-                                    text = cat ?: "Auto",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
                 // Optional metadata toggle (keeps 1-tap share clean; auto-expands when a quote is shared)
                 Row(
                     modifier = Modifier
@@ -549,7 +514,7 @@ private fun WebClipShareSheet(
                                             title = customTitle,
                                             note = plainText,
                                             tags = parsedTags,
-                                            category = selectedCategory
+                                            
                                         )
                                     ) {
                                         is WebClipResult.Saved -> "Saved image bookmark (OCR indexed)"
@@ -564,7 +529,7 @@ private fun WebClipShareSheet(
                                             pdfUri = sharedUri,
                                             title = customTitle,
                                             tags = parsedTags,
-                                            category = selectedCategory
+                                            
                                         )
                                     ) {
                                         is WebClipResult.Saved -> "Saved PDF bookmark"
@@ -580,7 +545,7 @@ private fun WebClipShareSheet(
                                             url = url,
                                             fallbackTitle = customTitle,
                                             baseTags = baseTags,
-                                            categoryOverride = selectedCategory,
+                                            
                                             initialHighlight = initialHighlight
                                         )
                                     ) {
@@ -601,7 +566,7 @@ private fun WebClipShareSheet(
                                             title = customTitle,
                                             body = plainText.orEmpty(),
                                             tags = parsedTags,
-                                            category = selectedCategory
+                                            
                                         )
                                     ) {
                                         is WebClipResult.Saved -> "Saved note bookmark"

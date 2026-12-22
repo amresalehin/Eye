@@ -141,6 +141,7 @@ object HeadlessWebViewClipper {
                     }
 
                     val pageFinished = CompletableDeferred<Boolean>()
+                    var mainFrameLoadFailed = false
                     wv.webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(
                             view: WebView?,
@@ -238,8 +239,11 @@ object HeadlessWebViewClipper {
                             request: WebResourceRequest?,
                             error: WebResourceError?
                         ) {
-                            if (request?.isForMainFrame == true && !pageFinished.isCompleted) {
-                                pageFinished.complete(false)
+                            if (request?.isForMainFrame == true) {
+                                mainFrameLoadFailed = true
+                                if (!pageFinished.isCompleted) {
+                                    pageFinished.complete(false)
+                                }
                             }
                         }
                     }
@@ -255,35 +259,42 @@ object HeadlessWebViewClipper {
                     }
                     wv.loadUrl(url)
                     val loaded = withTimeoutOrNull(PAGE_LOAD_TIMEOUT_MS) { pageFinished.await() } ?: false
-                    if (!loaded) {
+                    if (!loaded && (saveScreenshotFile == null || mainFrameLoadFailed)) {
                         return@withContext null
                     }
 
-                    // Allow client-side SPA frameworks a brief settle window after onPageFinished
-                    delay(JS_HYDRATION_DELAY_MS)
-
-                    val jsDeferred = CompletableDeferred<String>()
-                    wv.evaluateJavascript(WebClipperEngine.DOM_MARKDOWN_EXTRACTOR_JS) { raw ->
-                        if (!jsDeferred.isCompleted) jsDeferred.complete(raw.orEmpty())
-                    }
-                    val rawJs = withTimeoutOrNull(EVAL_TIMEOUT_MS) { jsDeferred.await() }
-                    val decodedJson = rawJs?.let {
-                        runCatching { JSONTokener(it).nextValue() as? String ?: "" }.getOrDefault("")
-                    }
-                    val extracted = decodedJson
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { WebClipperEngine.parseExtractedJson(it) }
-
+                    var extracted: ExtractedWebPage? = null
                     var savedArchivePath: String? = null
-                    if (saveArchiveFile != null) {
-                        saveArchiveFile.parentFile?.mkdirs()
-                        val archiveDeferred = CompletableDeferred<String?>()
-                        wv.saveWebArchive(saveArchiveFile.absolutePath, false) { path ->
-                            if (!archiveDeferred.isCompleted) {
-                                archiveDeferred.complete(path?.takeIf { it.isNotBlank() })
-                            }
+                    if (loaded) {
+                        // Allow client-side SPA frameworks a brief settle window after onPageFinished
+                        delay(JS_HYDRATION_DELAY_MS)
+
+                        val jsDeferred = CompletableDeferred<String>()
+                        wv.evaluateJavascript(WebClipperEngine.DOM_MARKDOWN_EXTRACTOR_JS) { raw ->
+                            if (!jsDeferred.isCompleted) jsDeferred.complete(raw.orEmpty())
                         }
-                        savedArchivePath = withTimeoutOrNull(ARCHIVE_TIMEOUT_MS) { archiveDeferred.await() }
+                        val rawJs = withTimeoutOrNull(EVAL_TIMEOUT_MS) { jsDeferred.await() }
+                        val decodedJson = rawJs?.let {
+                            runCatching { JSONTokener(it).nextValue() as? String ?: "" }.getOrDefault("")
+                        }
+                        extracted = decodedJson
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { WebClipperEngine.parseExtractedJson(it) }
+
+                        if (saveArchiveFile != null) {
+                            saveArchiveFile.parentFile?.mkdirs()
+                            val archiveDeferred = CompletableDeferred<String?>()
+                            wv.saveWebArchive(saveArchiveFile.absolutePath, false) { path ->
+                                if (!archiveDeferred.isCompleted) {
+                                    archiveDeferred.complete(path?.takeIf { it.isNotBlank() })
+                                }
+                            }
+                            savedArchivePath = withTimeoutOrNull(ARCHIVE_TIMEOUT_MS) { archiveDeferred.await() }
+                        }
+                    } else {
+                        // A navigation timeout may still leave a partially rendered page.
+                        // Capture that visual state rather than discarding the preview entirely.
+                        delay(250L)
                     }
 
                     var savedScreenshotPath: String? = null

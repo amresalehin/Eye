@@ -17,7 +17,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,7 +70,6 @@ import androidx.lifecycle.lifecycleScope
 import com.amresalehin.emregallery.data.MediaClassifier
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.pkm.KnowledgeVaultManager
-import com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
 import com.amresalehin.emregallery.pkm.WebClipResult
 import com.amresalehin.emregallery.pkm.WebClipperEngine
 import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme

@@ -14,7 +14,6 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -122,14 +121,8 @@ internal fun AiLocalModelsScreen(
         onBack = onBack,
         bottomBar = bottomBar
     ) {
-        AiCollapsibleCard(
-            title = "On-Device Models",
-            icon = Icons.Filled.Storage,
-            summary = "${installedIds.size} installed",
-            initiallyExpanded = true,
-            contentPadding = PaddingValues(0.dp),
-            verticalSpacing = 0.dp
-        ) {
+        AiSectionLabel("On-Device Models")
+        AiGroupedCard {
             models.forEachIndexed { idx, model ->
                 if (idx > 0) AiCardDivider()
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -262,14 +255,14 @@ internal fun AiLocalModelsScreen(
         }
 
         if (onNavigateDestination != null) {
-            AiCollapsibleCard(
-                title = "Parameters",
-                icon = Icons.Outlined.Tune,
-                initiallyExpanded = false,
+            AiSectionLabel("Parameters")
+            AiGroupedCard(
                 modifier = Modifier.testTag("ai_local_models_inference_summary")
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(

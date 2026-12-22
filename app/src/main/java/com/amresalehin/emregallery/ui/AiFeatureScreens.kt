@@ -27,8 +27,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -107,13 +105,8 @@ internal fun AiFeatureProviderSelector(
         assignedProviderId?.let { id -> configuredProviders.firstOrNull { it.id == id } }
     }
 
-    AiCollapsibleCard(
-        title = "Model",
-        icon = Icons.Outlined.AutoAwesome,
-        summary = assignedProvider?.name ?: defaultProvider?.name ?: "Default",
-        initiallyExpanded = false,
-        contentPadding = PaddingValues(0.dp),
-        verticalSpacing = 0.dp,
+    AiSectionLabel("Model")
+    AiGroupedCard(
         modifier = Modifier.testTag("ai_slot_${slot.key}_selector_card")
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -435,13 +428,8 @@ internal fun AiMediaAnalysisScreen(
             prefs = prefs
         )
 
-        AiCollapsibleCard(
-            title = "Automation",
-            icon = Icons.Outlined.AutoAwesome,
-            initiallyExpanded = false,
-            contentPadding = PaddingValues(0.dp),
-            verticalSpacing = 0.dp
-        ) {
+        AiSectionLabel("Automation")
+        AiGroupedCard {
             AiSwitchRow(
                 icon = Icons.Outlined.AutoAwesome,
                 title = "Auto-apply tags",
@@ -457,15 +445,14 @@ internal fun AiMediaAnalysisScreen(
             )
         }
 
-        AiCollapsibleCard(
-            title = "Request Delay",
-            icon = Icons.Outlined.Refresh,
-            summary = "${String.format("%.1f", delayMs / 1000f)} s",
-            initiallyExpanded = false,
+        AiSectionLabel("Request Delay")
+        AiGroupedCard(
             modifier = Modifier.testTag("ai_request_delay_card")
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -1256,14 +1243,8 @@ internal fun AiBookmarksScreen(
             prefs = prefs
         )
 
-        AiCollapsibleCard(
-            title = "Automation",
-            icon = Icons.Outlined.AutoAwesome,
-            summary = if (settings.autoAiEnrichment) "Auto" else "Manual",
-            initiallyExpanded = false,
-            contentPadding = PaddingValues(0.dp),
-            verticalSpacing = 0.dp
-        ) {
+        AiSectionLabel("Automation")
+        AiGroupedCard {
             AiSwitchRow(
                 icon = Icons.Outlined.AutoAwesome,
                 title = "Auto AI enrichment",
@@ -1462,7 +1443,7 @@ internal fun AiOcrScreen(
         AiCollapsibleCard(
             title = "Prompt",
             icon = Icons.Outlined.Edit,
-            initiallyExpanded = false,
+            initiallyExpanded = true,
             modifier = Modifier.testTag("ai_ocr_prompt_card")
         ) {
             Column(
@@ -1793,15 +1774,14 @@ internal fun AiKnowledgeIndexingScreen(
             }
         }
 
-        AiCollapsibleCard(
-            title = "Reranker",
-            icon = Icons.Outlined.Search,
-            summary = if (rerankerInstalled) "Installed" else OnDeviceReranker.APPROX_SIZE_LABEL,
-            initiallyExpanded = false,
+        AiSectionLabel("Reranker")
+        AiGroupedCard(
             modifier = Modifier.testTag("ai_knowledge_reranker_card")
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(

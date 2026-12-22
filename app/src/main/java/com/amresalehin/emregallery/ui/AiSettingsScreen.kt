@@ -154,14 +154,8 @@ fun AiSettingsScreen(
                 onBack = navigateBack,
                 bottomBar = topLevelBottomBar
             ) {
-                AiCollapsibleCard(
-                    title = "Controls",
-                    icon = Icons.Outlined.Tune,
-                    summary = if (config.enabled) "On" else "Paused",
-                    initiallyExpanded = true,
-                    contentPadding = PaddingValues(0.dp),
-                    verticalSpacing = 0.dp
-                ) {
+                AiSectionLabel("Controls")
+                AiGroupedCard {
                     AiSwitchRow(
                         icon = Icons.Outlined.AutoAwesome,
                         title = "AI Features",
@@ -181,14 +175,8 @@ fun AiSettingsScreen(
                     )
                 }
 
-                AiCollapsibleCard(
-                    title = "Providers, Models & Indexing",
-                    icon = Icons.Filled.Storage,
-                    summary = defaultProvider?.name ?: "$installedLocalCount local",
-                    initiallyExpanded = true,
-                    contentPadding = PaddingValues(0.dp),
-                    verticalSpacing = 0.dp
-                ) {
+                AiSectionLabel("Providers, Models & Indexing")
+                AiGroupedCard {
                     AiNavRow(
                         icon = Icons.Outlined.Tune,
                         title = "API Keys & Providers",

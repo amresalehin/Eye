@@ -1163,17 +1163,6 @@ object WebClipperEngine {
         return updateClipMetadata(context, file) { it.copy(listIds = cleanIds) }
     }
 
-    fun bulkAddToList(context: Context, files: List<File>, listId: String) {
-        val cleanId = listId.trim()
-        if (cleanId.isEmpty()) return
-        files.forEach { file ->
-            updateClipMetadata(context, file, notifyListeners = false) { meta ->
-                meta.copy(listIds = (meta.listIds + cleanId).distinct())
-            }
-        }
-        notifyClipsChanged()
-    }
-
     fun canonicalizeUrl(rawUrl: String?): String? {
         val trimmed = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         return runCatching {
@@ -2056,9 +2045,6 @@ object WebClipperEngine {
         if (restored > 0) notifyClipsChanged()
         restored
     }
-
-    suspend fun tidyUpTags(context: Context): TagTidyResult =
-        applyTidyUpTags(context, previewTidyUpTags(context))
 
     fun togglePin(context: Context, file: File): WebClipRecord? =
         updateClipMetadata(context, file) { it.copy(isPinned = !it.isPinned) }

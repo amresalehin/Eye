@@ -249,4 +249,67 @@ class ReadItLaterParsersTest {
         assertTrue(excerpt.contains("Conclusion takeaway."))
         assertTrue(excerpt.length <= 1205)
     }
+    @Test
+    fun screenshotFallbackCreatesBookmarkWhenDomExtractionIsMissing() {
+        val url = "https://example.com/articles/preview"
+        val screenshot = "/vault/clips/assets/thumb_preview.jpg"
+
+        val result = WebClipperEngine.attachScreenshotFallback(
+            extracted = null,
+            screenshotPath = screenshot,
+            url = url,
+            fallbackTitle = "Shared article"
+        )
+
+        assertNotNull(result)
+        assertEquals("Shared article", result?.title)
+        assertEquals(screenshot, result?.imageUrl)
+        assertEquals(url, result?.markdown)
+        assertTrue(result?.description?.contains("text extraction was unavailable") == true)
+    }
+
+    @Test
+    fun screenshotFallbackPreservesExtractedContentAndExistingImage() {
+        val existing = ExtractedWebPage(
+            title = "Article title",
+            description = "Article description",
+            imageUrl = "https://cdn.example.com/cover.jpg",
+            author = "Author",
+            siteName = "Example",
+            markdown = "Article body"
+        )
+
+        val result = WebClipperEngine.attachScreenshotFallback(
+            extracted = existing,
+            screenshotPath = "/vault/thumb.jpg",
+            url = "https://example.com/article",
+            fallbackTitle = null
+        )
+
+        assertEquals(existing, result)
+    }
+
+    @Test
+    fun screenshotFallbackAttachesScreenshotToPartialExtraction() {
+        val partial = ExtractedWebPage(
+            title = "Partial title",
+            description = null,
+            imageUrl = null,
+            author = null,
+            siteName = null,
+            markdown = ""
+        )
+
+        val result = WebClipperEngine.attachScreenshotFallback(
+            extracted = partial,
+            screenshotPath = "/vault/thumb.jpg",
+            url = "https://example.com/article",
+            fallbackTitle = null
+        )
+
+        assertEquals("Partial title", result?.title)
+        assertEquals("/vault/thumb.jpg", result?.imageUrl)
+        assertEquals("https://example.com/article", result?.markdown)
+    }
+
 }

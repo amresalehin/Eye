@@ -1401,6 +1401,7 @@ object WebClipperEngine {
             (extracted?.imageUrl.isNullOrBlank() || needsSpaFallback) &&
             resolveVideoFallbackThumbnail(url).isNullOrBlank()
 
+        var screenshotFallbackPath: String? = null
         if ((needsSpaFallback || needsBackgroundArchive || needsFallbackScreenshot) && isSafePublicHttpUrl(url)) {
             val archiveTargetFile = if (needsBackgroundArchive) {
                 val archiveDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "clips/archives").apply { mkdirs() }
@@ -1410,8 +1411,8 @@ object WebClipperEngine {
                 null
             }
             val screenshotTargetFile = if (needsFallbackScreenshot) {
-                val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "clips/assets").apply { mkdirs() }
-                File(assetsDir, "thumb_$clipId.jpg")
+                val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "clips/assets/$clipId").apply { mkdirs() }
+                File(assetsDir, "thumb_screenshot_${UUID.randomUUID().toString().take(8)}.jpg")
             } else {
                 null
             }
@@ -1447,18 +1448,19 @@ object WebClipperEngine {
                 if (wvDiscoveredImage != null && extracted?.imageUrl.isNullOrBlank()) {
                     extracted = extracted?.copy(imageUrl = wvDiscoveredImage)
                 }
-                if (!wvCapture.screenshotPath.isNullOrBlank()) {
+                val capturedScreenshot = wvCapture.screenshotPath
+                    ?.takeIf { path -> File(path).let { it.isFile && it.length() > 1024L } }
+                if (capturedScreenshot != null) {
+                    // Keep the screenshot until thumbnail caching has confirmed that any
+                    // competing remote preview image was actually saved and is usable.
+                    screenshotFallbackPath = capturedScreenshot
                     extracted = attachScreenshotFallback(
                         extracted = extracted,
-                        screenshotPath = wvCapture.screenshotPath,
+                        screenshotPath = capturedScreenshot,
                         url = url,
                         fallbackTitle = fallbackTitle,
                         force = needsSpaFallback
                     )
-                    // Avoid orphaned fallback screenshots when another thumbnail won
-                    if (extracted?.imageUrl != wvCapture.screenshotPath) {
-                        runCatching { File(wvCapture.screenshotPath).delete() }
-                    }
                 }
             }
         }
@@ -1470,7 +1472,7 @@ object WebClipperEngine {
         val finalExtracted = extracted ?: createUnavailablePreview(url, fallbackTitle)
 
         val resolvedClipType = if (isPdfPayload || url.substringBefore('?').lowercase(Locale.ROOT).endsWith(".pdf")) "pdf" else null
-        saveExtractedClip(
+        val saveResult = saveExtractedClip(
             context = appCtx,
             url = url,
             extracted = finalExtracted.copy(title = finalExtracted.title?.takeIf { it.isNotBlank() } ?: fallbackTitle),
@@ -1480,8 +1482,20 @@ object WebClipperEngine {
             existingFileOverride = existingFile,
             forceRefresh = forceRefresh,
             clipTypeOverride = resolvedClipType,
-            clipStatusOverride = if (extractionIncomplete) "partial" else "ready"
+            clipStatusOverride = if (extractionIncomplete) "partial" else "ready",
+            screenshotFallbackPath = screenshotFallbackPath
         )
+        if (!screenshotFallbackPath.isNullOrBlank()) {
+            val screenshotWasPersisted = when (saveResult) {
+                is WebClipResult.Saved -> saveResult.record.thumbnailUrl == screenshotFallbackPath
+                is WebClipResult.DuplicateSkipped -> saveResult.existing.thumbnailUrl == screenshotFallbackPath
+                is WebClipResult.Failed -> false
+            }
+            if (!screenshotWasPersisted) {
+                runCatching { File(screenshotFallbackPath).delete() }
+            }
+        }
+        saveResult
     }
 
     fun markClipFailed(context: Context, file: File, reason: String) {
@@ -1579,6 +1593,32 @@ object WebClipperEngine {
         )
     }
 
+    internal fun resolveBookmarkThumbnailAfterCache(
+        candidateThumbnail: String?,
+        screenshotFallbackPath: String?,
+        thumbnailCachedLocally: Boolean,
+        downloadImagesOffline: Boolean
+    ): String? {
+        val candidate = candidateThumbnail?.trim()?.takeIf { it.isNotEmpty() }
+        val screenshot = screenshotFallbackPath?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return candidate
+        if (candidate == null) return screenshot
+        if (thumbnailCachedLocally) return candidate
+
+        val normalizedPath = candidate.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
+        val isSvg = normalizedPath.endsWith(".svg")
+        val isRemote = candidate.startsWith("http://", ignoreCase = true) ||
+            candidate.startsWith("https://", ignoreCase = true)
+        val isLocalPath = candidate.startsWith("/") || candidate.startsWith("file:", ignoreCase = true)
+
+        return when {
+            isSvg -> screenshot
+            isLocalPath -> screenshot
+            downloadImagesOffline && isRemote -> screenshot
+            else -> candidate
+        }
+    }
+
     suspend fun saveExtractedClip(
         context: Context,
         url: String,
@@ -1589,7 +1629,8 @@ object WebClipperEngine {
         existingFileOverride: File? = null,
         forceRefresh: Boolean = false,
         clipTypeOverride: String? = null,
-        clipStatusOverride: String? = null
+        clipStatusOverride: String? = null,
+        screenshotFallbackPath: String? = null
     ): WebClipResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val settings = getSettings(appCtx)
@@ -1639,9 +1680,14 @@ object WebClipperEngine {
         }
 
         var resolvedThumb = extracted.imageUrl?.takeIf { it.isNotBlank() } ?: resolveVideoFallbackThumbnail(url)
+        var thumbnailCachedLocally = resolvedThumb
+            ?.takeIf { it.startsWith("/") }
+            ?.let { path -> File(path).let { it.isFile && it.length() > 0L } }
+            ?: false
         val effectiveArchivePath = archivePath?.takeIf { it.isNotBlank() } ?: existingRecord?.archivePath
 
-        // Cache thumbnail & inline article images locally for true offline reading
+        // Cache thumbnail & inline article images locally for true offline reading. Keep a
+        // screenshot candidate until the cache result confirms that a replacement thumbnail exists.
         val clipIdForAssets = existingRecord?.id ?: UUID.randomUUID().toString().replace("-", "")
         if (settings.downloadImagesOffline) {
             val cachedImages = runCatching {
@@ -1656,9 +1702,19 @@ object WebClipperEngine {
             }.getOrNull()
             if (cachedImages != null) {
                 resolvedThumb = cachedImages.thumbnailPathOrUrl
+                thumbnailCachedLocally = cachedImages.thumbnailCachedLocally
                 bodyMarkdown = cachedImages.markdown
             }
         }
+        val usableScreenshotFallback = screenshotFallbackPath?.takeIf { path ->
+            File(path).let { it.isFile && it.length() > 1024L }
+        }
+        resolvedThumb = resolveBookmarkThumbnailAfterCache(
+            candidateThumbnail = resolvedThumb,
+            screenshotFallbackPath = usableScreenshotFallback,
+            thumbnailCachedLocally = thumbnailCachedLocally,
+            downloadImagesOffline = settings.downloadImagesOffline
+        )
 
         // Re-attach preserved user highlights & personal notes so Refresh never wipes them!
         bodyMarkdown = ReadItLaterParsers.mergeUserAnnotations(bodyMarkdown, preservedAnnotations)

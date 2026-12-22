@@ -784,7 +784,7 @@ internal fun WebClipReaderOverlay(
                         clip.tags.forEach { tag ->
                             val isAiTag = tag.lowercase(Locale.ROOT) in aiTagSet
                             Text(
-                                text = if (isAiTag) "✦#$tag" else "#$tag",
+                                text = if (isAiTag) "✦ $tag" else tag,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = palette.secondaryText,
                                 modifier = Modifier

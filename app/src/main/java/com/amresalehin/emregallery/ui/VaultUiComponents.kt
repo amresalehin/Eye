@@ -277,7 +277,7 @@ fun FileSidecarEditorDialog(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     ) {
                                         Text(
-                                            text = "#$tag",
+                                            text = tag,
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )

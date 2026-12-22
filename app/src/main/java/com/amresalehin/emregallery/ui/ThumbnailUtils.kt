@@ -224,8 +224,10 @@ object ThumbnailUtils {
         context: Context,
         uri: String,
         isVideo: Boolean,
-        isGif: Boolean = false
+        isGif: Boolean = false,
+        cacheVersion: String = ""
     ): ImageRequest {
+        val gridThumbKey = mediaThumbnailKey(uri, cacheVersion)
         val builder = ImageRequest.Builder(context)
             .data(Uri.parse(uri))
             .diskCachePolicy(CachePolicy.ENABLED)
@@ -236,14 +238,20 @@ object ThumbnailUtils {
                 .size(THUMBNAIL_DIMENSION, THUMBNAIL_DIMENSION)
                 .precision(Precision.INEXACT)
                 .crossfade(false)
-                .diskCacheKey(mediaThumbnailKey(uri))
-                .memoryCacheKey(mediaThumbnailKey(uri))
+                .placeholderMemoryCacheKey(gridThumbKey)
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .memoryCacheKey(gridThumbKey)
+            if (cacheVersion.isNotBlank()) {
+                builder.setParameter(PARAM_CACHE_VERSION, cacheVersion, memoryCacheKey = cacheVersion)
+            }
         } else if (isGif) {
+            val isRemote = uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true)
             builder
                 .size(Size.ORIGINAL)
-                .placeholderMemoryCacheKey(mediaThumbnailKey(uri))
+                .placeholderMemoryCacheKey(gridThumbKey)
                 // Animated content uses its own cache identity, separate from still-image decodes.
                 .diskCacheKey("${uri}:viewer-gif")
+                .diskCachePolicy(if (isRemote) CachePolicy.ENABLED else CachePolicy.DISABLED)
                 .memoryCacheKey("${uri}:viewer-gif")
                 // Keep animated frames software-backed, full ARGB_8888, uncached in RAM, and looping.
                 .memoryCachePolicy(CachePolicy.DISABLED)
@@ -258,7 +266,7 @@ object ThumbnailUtils {
             builder
                 .size(maxDim, maxDim)
                 .precision(Precision.INEXACT)
-                .placeholderMemoryCacheKey(mediaThumbnailKey(uri))
+                .placeholderMemoryCacheKey(gridThumbKey)
                 .diskCacheKey("${uri}:viewer-scaled")
                 .memoryCacheKey("${uri}:viewer-scaled")
                 // Keep recently viewed and prefetched viewer images in Coil's bounded RAM cache
@@ -285,12 +293,13 @@ object ThumbnailUtils {
         } else {
             GifDecoder.Factory(enforceMinimumFrameDelay = true)
         }
+        val isRemote = uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true)
         return ImageRequest.Builder(context)
             .data(Uri.parse(uri))
             .size(Size.ORIGINAL)
             .decoderFactory(decoderFactory)
             .diskCacheKey("${uri}:viewer-gif")
-            .diskCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(if (isRemote) CachePolicy.ENABLED else CachePolicy.DISABLED)
             .memoryCachePolicy(CachePolicy.DISABLED)
             .bitmapConfig(Bitmap.Config.ARGB_8888)
             .allowRgb565(false)
@@ -330,7 +339,15 @@ object ThumbnailUtils {
             if (candidate.isVideo || candidate.uri.isBlank()) continue
             if (com.amresalehin.emregallery.data.MediaClassifier.isGif(candidate)) continue
             if (memoryCache?.get(MemoryCache.Key(viewerScaledKey(candidate.uri))) != null) continue
-            loader.enqueue(buildViewerRequest(appContext, candidate.uri, isVideo = false, isGif = false))
+            loader.enqueue(
+                buildViewerRequest(
+                    context = appContext,
+                    uri = candidate.uri,
+                    isVideo = false,
+                    isGif = false,
+                    cacheVersion = thumbnailVersionToken(candidate)
+                )
+            )
         }
     }
 

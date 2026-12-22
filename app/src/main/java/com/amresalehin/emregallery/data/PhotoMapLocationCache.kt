@@ -233,6 +233,51 @@ class PhotoMapLocationCache(context: Context) :
     }
 
     /**
+     * Persists a batch of extracted locations in a single SQLite transaction with a compiled
+     * statement, eliminating thousands of individual per-photo WAL commits during map indexing.
+     */
+    @Synchronized
+    fun saveBatch(entries: List<Pair<String, CachedLocation?>>) {
+        if (entries.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val stmt = db.compileStatement(
+                "INSERT OR REPLACE INTO photo_locations (uri, latitude, longitude, source, accuracy_meters) VALUES (?, ?, ?, ?, ?)"
+            )
+            try {
+                for ((uri, loc) in entries) {
+                    val point = loc?.point
+                    stmt.clearBindings()
+                    stmt.bindString(1, uri)
+                    if (point == null) {
+                        stmt.bindNull(2)
+                        stmt.bindNull(3)
+                        stmt.bindString(4, SOURCE_EXIF)
+                        stmt.bindNull(5)
+                    } else {
+                        stmt.bindDouble(2, point.latitude)
+                        stmt.bindDouble(3, point.longitude)
+                        stmt.bindString(4, loc.source.ifBlank { SOURCE_EXIF })
+                        val acc = loc.accuracyMeters
+                        if (acc != null && acc.isFinite() && acc > 0.0) {
+                            stmt.bindDouble(5, acc)
+                        } else {
+                            stmt.bindNull(5)
+                        }
+                    }
+                    stmt.executeInsert()
+                }
+            } finally {
+                stmt.close()
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
      * Removes negative location results so they can be re-read after media-location
      * permission becomes available. Older app versions could cache redacted EXIF data
      * as "no GPS", which is not a reliable result.
@@ -465,19 +510,6 @@ class PhotoMapLocationCache(context: Context) :
         ): CachedLocation? {
             val uri = Uri.parse(uriString)
 
-            // Direct local file support
-            if (uri.scheme == null || uri.scheme == ContentResolver.SCHEME_FILE) {
-                val path = uri.path ?: uriString
-                val file = File(path)
-                if (file.exists() && file.canRead()) {
-                    val directLoc = runCatching {
-                        val exif = ExifInterface(file)
-                        getCachedLocationFromExif(exif)
-                    }.getOrNull()
-                    if (directLoc != null) return directLoc
-                }
-            }
-
             // On Android 10+ (API 29+), content URIs require MediaStore.setRequireOriginal(uri)
             // with ACCESS_MEDIA_LOCATION to prevent stripping of EXIF GPS coordinates.
             val targetUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == ContentResolver.SCHEME_CONTENT) {
@@ -486,46 +518,63 @@ class PhotoMapLocationCache(context: Context) :
                 uri
             }
 
-            // 1. Try ExifInterface with FileDescriptor (handles seekable streams correctly for TIFF/EXIF headers)
-            var parsedCleanly = false
-            val fromFd = runCatching {
-                context.contentResolver.openFileDescriptor(targetUri, "r")?.use { pfd ->
-                    val exif = ExifInterface(pfd.fileDescriptor)
-                    parsedCleanly = true
-                    getCachedLocationFromExif(exif)
+            // Videos store ISO 6709 coordinates in container metadata, not JPEG/TIFF EXIF.
+            // Skip ExifInterface entirely for videos to avoid up to 4 failed stream/FD opens per video.
+            if (!isVideo) {
+                // Direct local file support
+                if (uri.scheme == null || uri.scheme == ContentResolver.SCHEME_FILE) {
+                    val path = uri.path ?: uriString
+                    val file = File(path)
+                    if (file.exists() && file.canRead()) {
+                        val directLoc = runCatching {
+                            val exif = ExifInterface(file)
+                            getCachedLocationFromExif(exif)
+                        }.getOrNull()
+                        if (directLoc != null) return directLoc
+                    }
                 }
-            }.getOrNull()
-            if (fromFd != null) return fromFd
-            if (parsedCleanly && !isVideo) return null
 
-            // 2. Try ExifInterface with InputStream on targetUri
-            val fromStream = runCatching {
-                context.contentResolver.openInputStream(targetUri)?.use { stream ->
-                    val exif = ExifInterface(stream)
-                    parsedCleanly = true
-                    getCachedLocationFromExif(exif)
-                }
-            }.getOrNull()
-            if (fromStream != null) return fromStream
-            if (parsedCleanly && !isVideo) return null
-
-            // 3. Fallback to original uri (in case setRequireOriginal failed due to provider quirks)
-            if (targetUri != uri) {
-                val fromOrigFd = runCatching {
-                    context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                // 1. Try ExifInterface with FileDescriptor (handles seekable streams correctly for TIFF/EXIF headers)
+                var parsedCleanly = false
+                val fromFd = runCatching {
+                    context.contentResolver.openFileDescriptor(targetUri, "r")?.use { pfd ->
                         val exif = ExifInterface(pfd.fileDescriptor)
+                        parsedCleanly = true
                         getCachedLocationFromExif(exif)
                     }
                 }.getOrNull()
-                if (fromOrigFd != null) return fromOrigFd
+                if (fromFd != null) return fromFd
+                if (parsedCleanly) return null
 
-                val fromOrigStream = runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                // 2. Try ExifInterface with InputStream on targetUri
+                val fromStream = runCatching {
+                    context.contentResolver.openInputStream(targetUri)?.use { stream ->
                         val exif = ExifInterface(stream)
+                        parsedCleanly = true
                         getCachedLocationFromExif(exif)
                     }
                 }.getOrNull()
-                if (fromOrigStream != null) return fromOrigStream
+                if (fromStream != null) return fromStream
+                if (parsedCleanly) return null
+
+                // 3. Fallback to original uri (in case setRequireOriginal failed due to provider quirks)
+                if (targetUri != uri) {
+                    val fromOrigFd = runCatching {
+                        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                            val exif = ExifInterface(pfd.fileDescriptor)
+                            getCachedLocationFromExif(exif)
+                        }
+                    }.getOrNull()
+                    if (fromOrigFd != null) return fromOrigFd
+
+                    val fromOrigStream = runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            val exif = ExifInterface(stream)
+                            getCachedLocationFromExif(exif)
+                        }
+                    }.getOrNull()
+                    if (fromOrigStream != null) return fromOrigStream
+                }
             }
 
             // Avoid spinning up native media decoders for photos. This fallback is for video

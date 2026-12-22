@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -128,35 +131,51 @@ object PhotoMapBackgroundIndexer {
                 if (uncachedItems.isEmpty()) return@launch
 
                 var scanned = 0
-                for (item in uncachedItems) {
+                val chunkSize = 64
+                val workerCount = 4
+                for (chunk in uncachedItems.chunked(chunkSize)) {
                     ensureActive()
+                    // Yield once per chunk rather than stalling on every individual file.
                     UiResponsivenessCoordinator.awaitUiIdle()
-                    val loc = PhotoMapLocationCache.extractLocationWithMeta(appContext, item.uri, isVideo = item.isVideo)
-                    locationCache.save(
-                        uri = item.uri,
-                        point = loc?.point,
-                        source = loc?.source ?: PhotoMapLocationCache.SOURCE_EXIF,
-                        accuracyMeters = loc?.accuracyMeters
-                    )
-                    if (loc?.point != null) {
-                        locatedMap[item.uri] = loc.point
+                    val subChunkSize = ((chunk.size + workerCount - 1) / workerCount).coerceAtLeast(1)
+                    val extracted = coroutineScope {
+                        chunk.chunked(subChunkSize).map { subChunk ->
+                            async(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+                                runCatching {
+                                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                                }
+                                subChunk.map { item ->
+                                    ensureActive()
+                                    item.uri to PhotoMapLocationCache.extractLocationWithMeta(
+                                        appContext,
+                                        item.uri,
+                                        isVideo = item.isVideo
+                                    )
+                                }
+                            }
+                        }.awaitAll().flatten()
                     }
-                    scanned++
-                    if (scanned % 64 == 0 || scanned == uncachedItems.size) {
-                        ensureActive()
-                        val copyMap = HashMap(locatedMap)
-                        val currentScanned = scanned
-                        _snapshot.update { prev ->
-                            prev.copy(
-                                cachedLocations = copyMap,
-                                isIndexing = currentScanned < uncachedItems.size,
-                                scanProgress = currentScanned,
-                                scanTotal = uncachedItems.size,
-                                version = prev.version + 1L
-                            )
+                    // Commit all 64 extracted results in a single SQLite transaction.
+                    locationCache.saveBatch(extracted)
+                    for ((uri, loc) in extracted) {
+                        if (loc?.point != null) {
+                            locatedMap[uri] = loc.point
                         }
-                        yield()
                     }
+                    scanned += chunk.size
+                    ensureActive()
+                    val copyMap = HashMap(locatedMap)
+                    val currentScanned = scanned
+                    _snapshot.update { prev ->
+                        prev.copy(
+                            cachedLocations = copyMap,
+                            isIndexing = currentScanned < uncachedItems.size,
+                            scanProgress = currentScanned,
+                            scanTotal = uncachedItems.size,
+                            version = prev.version + 1L
+                        )
+                    }
+                    yield()
                 }
                 ensureActive()
                 _snapshot.update { prev ->
@@ -299,7 +318,7 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
                 refreshCustomPlaceItems()
-                refreshGeocodedPlaces(located)
+                refreshGeocodedPlaces(located, resolveUncached = !snap.isIndexing)
             }
         }
     }
@@ -309,7 +328,10 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
      * backed by SQLite so previously resolved places appear immediately and new locations
      * stream in progressively without blocking the UI.
      */
-    private fun refreshGeocodedPlaces(located: List<Pair<MediaItem, GeoPoint>>) {
+    private fun refreshGeocodedPlaces(
+        located: List<Pair<MediaItem, GeoPoint>>,
+        resolveUncached: Boolean = true
+    ) {
         geocodePlacesJob?.cancel()
         if (located.isEmpty()) {
             _uiState.update { it.copy(geocodedPlaces = emptyList(), isResolvingPlaces = false) }
@@ -333,32 +355,36 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
             _uiState.update {
                 it.copy(
                     geocodedPlaces = initialPlaces,
-                    isResolvingPlaces = uncachedBuckets.isNotEmpty()
+                    isResolvingPlaces = resolveUncached && uncachedBuckets.isNotEmpty()
                 )
             }
-            if (uncachedBuckets.isEmpty()) return@launch
+            if (!resolveUncached || uncachedBuckets.isEmpty()) return@launch
 
             var resolvedCount = 0
-            for ((item, point) in uncachedBuckets) {
+            for (batch in uncachedBuckets.chunked(6)) {
                 if (!isActive) return@launch
-                PlaceLocationResolver.resolvePlace(
-                    context = appContext,
-                    uri = item.uri,
-                    lat = point.latitude,
-                    lon = point.longitude
-                )
-                resolvedCount++
-                if (resolvedCount % 5 == 0 || resolvedCount == uncachedBuckets.size) {
-                    val updatedPlaces = buildGeocodedPlaceItems(located)
-                    val stillResolving = resolvedCount < uncachedBuckets.size
-                    _uiState.update {
-                        it.copy(
-                            geocodedPlaces = updatedPlaces,
-                            isResolvingPlaces = stillResolving
-                        )
-                    }
-                    yield()
+                coroutineScope {
+                    batch.map { (item, point) ->
+                        async(Dispatchers.IO) {
+                            PlaceLocationResolver.resolvePlace(
+                                context = appContext,
+                                uri = item.uri,
+                                lat = point.latitude,
+                                lon = point.longitude
+                            )
+                        }
+                    }.awaitAll()
                 }
+                resolvedCount += batch.size
+                val updatedPlaces = buildGeocodedPlaceItems(located)
+                val stillResolving = resolvedCount < uncachedBuckets.size
+                _uiState.update {
+                    it.copy(
+                        geocodedPlaces = updatedPlaces,
+                        isResolvingPlaces = stillResolving
+                    )
+                }
+                yield()
             }
         }
     }

@@ -219,11 +219,15 @@ fun AlbumsScreen(
         }
     }
 
-    // Filter, group and build album collage previews in one background pass. Folder cards retain
-    // only their count and four preview rows instead of copying the entire folder contents.
+    var lastComputedMediaSignature by remember { mutableStateOf<List<Any>?>(null) }
+
+    // Filter, group and build album collage previews in one background pass only when inputs
+    // actually change (avoiding a full-library rescan on every tab switch back to Discovery).
     LaunchedEffect(media, hidden, inBin, archive, favourites, customAlbums, hiddenFolders, isVisible) {
         if (!isVisible) return@LaunchedEffect
-        albumMediaData = withContext(Dispatchers.Default) {
+        val signature = listOf<Any>(media, hidden, inBin, archive, favourites, customAlbums, hiddenFolders)
+        if (lastComputedMediaSignature == signature) return@LaunchedEffect
+        val computed = withContext(Dispatchers.Default) {
             buildAlbumsScreenMediaData(
                 media = media,
                 hidden = hidden,
@@ -232,6 +236,34 @@ fun AlbumsScreen(
                 customAlbums = customAlbums,
                 hiddenFolders = hiddenFolders,
                 favourites = favourites
+            )
+        }
+        albumMediaData = computed
+        lastComputedMediaSignature = signature
+    }
+
+    // Warm the first visible + upcoming Album and Folder collage previews into Coil RAM cache
+    // using the exact versioned cache key shared with Home and PreparedThumbnailCache.
+    LaunchedEffect(isVisible, albumMediaData, orderedCustomAlbums, pinnedFolders) {
+        if (!isVisible) return@LaunchedEffect
+        val previewCandidates = buildList {
+            orderedCustomAlbums.take(6).forEach { album ->
+                albumMediaData.albumPreviews[album.id]?.take(4)?.let(::addAll)
+            }
+            val topFolders = if (pinnedFolders.isEmpty()) {
+                albumMediaData.folders
+            } else {
+                albumMediaData.folders.sortedByDescending { it.key in pinnedFolders }
+            }
+            topFolders.take(6).forEach { folder ->
+                addAll(folder.previewItems.take(4))
+            }
+        }
+        if (previewCandidates.isNotEmpty()) {
+            ThumbnailUtils.prefetchStartupMediaThumbnails(
+                context = context.applicationContext,
+                items = previewCandidates,
+                maxItems = 32
             )
         }
     }
@@ -253,6 +285,10 @@ fun AlbumsScreen(
     if (!isVisible) return
 
     val folders = albumMediaData.folders
+    val orderedFolders = remember(folders, pinnedFolders) {
+        if (pinnedFolders.isEmpty()) folders
+        else folders.sortedByDescending { it.key in pinnedFolders }
+    }
     val favouritesCount = albumMediaData.favouritesCount
     val binCount = albumMediaData.binCount
     val hiddenCount = lockedVaultCount + albumMediaData.legacyHiddenCount
@@ -623,6 +659,7 @@ fun AlbumsScreen(
                         }
                     } else {
                         androidx.compose.foundation.lazy.LazyRow(
+                            flingBehavior = rememberGalleryFlingBehavior(),
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -912,7 +949,6 @@ fun AlbumsScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            val orderedFolders = if (pinnedFolders.isEmpty()) folders else folders.sortedByDescending { it.key in pinnedFolders }
                             itemsIndexed(orderedFolders, key = { _, folder -> folder.key }) { folderIndex, folder ->
                                 val palette = FolderPalettes[folderIndex % FolderPalettes.size]
                                 val isPinned = folder.key in pinnedFolders
@@ -1465,8 +1501,14 @@ private fun CollageCell(
         if (item != null) {
             val context = LocalContext.current
             AsyncImage(
-                model = remember(item.uri, context) {
-                    ThumbnailUtils.buildThumbnailRequest(context, item.uri, 200, 200)
+                model = remember(item.uri, item.dateModifiedSeconds, item.sizeBytes, item.durationMillis, item.isVideo, context) {
+                    ThumbnailUtils.buildThumbnailRequest(
+                        context = context,
+                        uri = item.uri,
+                        widthPx = 200,
+                        heightPx = 200,
+                        cacheVersion = ThumbnailUtils.thumbnailVersionToken(item)
+                    )
                 },
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),

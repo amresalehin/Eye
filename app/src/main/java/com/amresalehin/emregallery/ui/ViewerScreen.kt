@@ -1132,7 +1132,7 @@ fun ViewerScreen(
                     transitionProgressProvider = { transitionProgress.value },
                     targetBounds = currentBounds,
                     dismissOffsetYProvider = { dismissOffsetY.value },
-                    isVideoSurfaceReady = hasCompletedEnterTransition && !isClosing,
+                    isVideoSurfaceReady = !isClosing && (!videoState.isUsingLibVlc || hasCompletedEnterTransition),
                     faceOverlayFaces = if (
                         isCurrent &&
                         isFaceOverlayActive &&
@@ -1999,12 +1999,15 @@ private fun ZoomableMediaItem(
         shouldUseAnimatedViewer(item)
     }
     var isGifPlaybackReady by remember(item.uri, isGif) { mutableStateOf(false) }
-    val imageRequest = remember(item.uri, isVideo, isGif, context) {
+    val cacheVersion = remember(item.uri, item.dateModifiedSeconds, item.sizeBytes, item.durationMillis, item.isVideo) {
+        ThumbnailUtils.thumbnailVersionToken(item)
+    }
+    val imageRequest = remember(item.uri, isVideo, isGif, cacheVersion, context) {
         if (isGif && !isVideo) {
             // Instant zero-latency placeholder from the grid thumbnail cache while ViewerGifPlayer decodes.
-            ThumbnailUtils.buildThumbnailRequest(context, item.uri)
+            ThumbnailUtils.buildThumbnailRequest(context, item.uri, cacheVersion = cacheVersion)
         } else {
-            ThumbnailUtils.buildViewerRequest(context, item.uri, isVideo, isGif = false)
+            ThumbnailUtils.buildViewerRequest(context, item.uri, isVideo, isGif = false, cacheVersion = cacheVersion)
         }
     }
 

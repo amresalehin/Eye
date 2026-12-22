@@ -105,7 +105,12 @@ fun PhotoStackSheet(
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
-                    model = ThumbnailUtils.buildViewerRequest(context, selectedItem.uri, selectedItem.isVideo),
+                    model = ThumbnailUtils.buildViewerRequest(
+                        context = context,
+                        uri = selectedItem.uri,
+                        isVideo = selectedItem.isVideo,
+                        cacheVersion = ThumbnailUtils.thumbnailVersionToken(selectedItem)
+                    ),
                     contentDescription = selectedItem.name,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()

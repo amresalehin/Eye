@@ -97,7 +97,6 @@ internal fun ViewerGifPlayer(
                 onIntrinsicSize(w, h)
             }
             decodedDrawable = drawable
-            onPlaybackReady(true)
         } else {
             onPlaybackReady(false)
         }
@@ -131,6 +130,7 @@ internal fun ViewerGifPlayer(
                     imageView.setImageDrawable(activeDrawable)
                 }
                 syncDrawablePlayback(activeDrawable, shouldPlay = shouldPlay)
+                onPlaybackReady(true)
             },
             onRelease = { imageView ->
                 syncDrawablePlayback(imageView.drawable, shouldPlay = false)
@@ -147,7 +147,60 @@ private suspend fun decodeAnimatedDrawable(context: Context, uri: String): Drawa
 
     currentCoroutineContext().ensureActive()
 
-    // Tier 1: Platform ImageDecoder (API 28+) or Coil GifDecoder (API < 28) with frame-delay protection.
+    val parsedUri = Uri.parse(uri)
+    val isRemote = parsedUri.scheme.equals("http", ignoreCase = true) ||
+        parsedUri.scheme.equals("https", ignoreCase = true)
+
+    // Fast path on API 28+ for local content:// and file:// GIFs: stream directly via platform
+    // ImageDecoder with screen-bounded target size, bypassing Coil fetcher/disk-cache overhead.
+    var directDrawable: Drawable? = null
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !isRemote) {
+        directDrawable = try {
+            val source = when (parsedUri.scheme) {
+                "file" -> parsedUri.path?.let { path ->
+                    val file = File(path)
+                    if (com.amresalehin.emregallery.data.VaultCrypto.isVaultFile(appContext, file) &&
+                        com.amresalehin.emregallery.data.VaultCrypto.isEncrypted(file)
+                    ) {
+                        val bytes = com.amresalehin.emregallery.data.VaultCrypto.readDecryptedBytesBounded(file)
+                        bytes?.let { ImageDecoder.createSource(java.nio.ByteBuffer.wrap(it)) }
+                    } else {
+                        ImageDecoder.createSource(file)
+                    }
+                }
+                else -> ImageDecoder.createSource(appContext.contentResolver, parsedUri)
+            }
+            source?.let {
+                ImageDecoder.decodeDrawable(it) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_DEFAULT
+                    val metrics = appContext.resources.displayMetrics
+                    val maxDim = maxOf(metrics.widthPixels, metrics.heightPixels).coerceIn(1080, 1920)
+                    val srcW = info.size.width
+                    val srcH = info.size.height
+                    if (srcW > maxDim || srcH > maxDim) {
+                        val scale = maxDim.toFloat() / maxOf(srcW, srcH).toFloat()
+                        decoder.setTargetSize(
+                            (srcW * scale).toInt().coerceAtLeast(1),
+                            (srcH * scale).toInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
+        if (directDrawable != null && isAnimatableDrawable(directDrawable)) {
+            configureRepeatCount(directDrawable)
+            return directDrawable
+        }
+    }
+
+    currentCoroutineContext().ensureActive()
+
+    // Tier 2: Coil ImageDecoder (for remote/edge cases) or GifDecoder (API < 28) with frame-delay protection.
     val primaryResult = try {
         imageLoader.execute(
             ThumbnailUtils.buildAnimatedDecodeRequest(
@@ -170,7 +223,7 @@ private suspend fun decodeAnimatedDrawable(context: Context, uri: String): Drawa
     currentCoroutineContext().ensureActive()
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        // Tier 2: Software Movie-based GifDecoder fallback for GIFs that Android's ImageDecoder rejects
+        // Tier 3: Software Movie-based GifDecoder fallback for GIFs that Android's ImageDecoder rejects
         // or decodes as a static first frame.
         val softwareResult = try {
             imageLoader.execute(
@@ -189,57 +242,10 @@ private suspend fun decodeAnimatedDrawable(context: Context, uri: String): Drawa
         if (softwareDrawable != null && isAnimatableDrawable(softwareDrawable)) {
             return softwareDrawable
         }
-
-        currentCoroutineContext().ensureActive()
-
-        // Tier 3: Direct ImageDecoder fallback for edge-case content:// or file:// sources.
-        val directDrawable = try {
-            val parsedUri = Uri.parse(uri)
-            val source = when (parsedUri.scheme) {
-                "file" -> parsedUri.path?.let { path ->
-                    val file = File(path)
-                    if (com.amresalehin.emregallery.data.VaultCrypto.isVaultFile(appContext, file) &&
-                        com.amresalehin.emregallery.data.VaultCrypto.isEncrypted(file)
-                    ) {
-                        val bytes = com.amresalehin.emregallery.data.VaultCrypto.readDecryptedBytesBounded(file)
-                        bytes?.let { ImageDecoder.createSource(java.nio.ByteBuffer.wrap(it)) }
-                    } else {
-                        ImageDecoder.createSource(file)
-                    }
-                }
-                else -> ImageDecoder.createSource(appContext.contentResolver, parsedUri)
-            }
-            source?.let {
-                ImageDecoder.decodeDrawable(it) { decoder, info, _ ->
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_DEFAULT
-                    val metrics = appContext.resources.displayMetrics
-                    val maxDim = maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(1080)
-                    val srcW = info.size.width
-                    val srcH = info.size.height
-                    if (srcW > maxDim || srcH > maxDim) {
-                        val scale = maxDim.toFloat() / maxOf(srcW, srcH).toFloat()
-                        decoder.setTargetSize(
-                            (srcW * scale).toInt().coerceAtLeast(1),
-                            (srcH * scale).toInt().coerceAtLeast(1)
-                        )
-                    }
-                }
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            null
-        }
-        if (directDrawable != null && isAnimatableDrawable(directDrawable)) {
-            configureRepeatCount(directDrawable)
-            return directDrawable
-        }
-
         return softwareDrawable ?: directDrawable ?: primaryDrawable
     }
 
-    return primaryDrawable
+    return primaryDrawable ?: directDrawable
 }
 
 private fun isAnimatableDrawable(drawable: Drawable?): Boolean = drawable is Animatable

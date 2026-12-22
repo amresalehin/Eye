@@ -38,6 +38,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 EARTH_RADIUS_M = 6_371_000.0
+# Isotropic 2D Gaussian 68% circular horizontal confidence radius factor: sqrt(-2 * ln(1 - 0.68)) ~= 1.51517
+RAYLEIGH_68_FACTOR = math.sqrt(-2.0 * math.log(1.0 - 0.68))
 DEG_TO_RAD = math.pi / 180.0
 RAD_TO_DEG = 180.0 / math.pi
 
@@ -618,6 +620,13 @@ def load_timeline_backup_with_meta(
     return fmt, obs, visits, dev_tags
 
 
+def clear_parse_cache() -> None:
+    """Clears the in-memory parsed timeline cache (called on dialog close / file cleanup)."""
+    global _PARSE_CACHE_KEY, _PARSE_CACHE_VAL
+    _PARSE_CACHE_KEY = None
+    _PARSE_CACHE_VAL = None
+
+
 def parse_anchor_observations(anchors: Sequence[Dict[str, Any]]) -> List[Observation]:
     out: List[Observation] = []
     for item in anchors:
@@ -894,6 +903,10 @@ def deduplicate_and_filter_outliers(
     if len(deduped) < 3:
         return deduped
 
+    def _effective_speed_limit(a: Observation, b: Observation) -> float:
+        dt = max(1.0, abs(b.timestamp_ms - a.timestamp_ms) / 1000.0)
+        return min(max_speed_mps, 120.0) if dt < 120.0 else max_speed_mps
+
     def _speed_between(a: Observation, b: Observation) -> float:
         dt = max(1.0, abs(b.timestamp_ms - a.timestamp_ms) / 1000.0)
         d = haversine_m(a.lat, a.lon, b.lat, b.lon)
@@ -903,8 +916,8 @@ def deduplicate_and_filter_outliers(
     start_idx = 0
     if (
         deduped[0].source not in ("exif_anchor", "visit")
-        and _speed_between(deduped[0], deduped[1]) > max_speed_mps
-        and _speed_between(deduped[1], deduped[2]) < max_speed_mps * 0.5
+        and _speed_between(deduped[0], deduped[1]) > _effective_speed_limit(deduped[0], deduped[1])
+        and _speed_between(deduped[1], deduped[2]) < _effective_speed_limit(deduped[1], deduped[2]) * 0.5
     ):
         start_idx = 1
 
@@ -913,8 +926,8 @@ def deduplicate_and_filter_outliers(
     if (
         end_idx - start_idx >= 3
         and deduped[end_idx - 1].source not in ("exif_anchor", "visit")
-        and _speed_between(deduped[end_idx - 2], deduped[end_idx - 1]) > max_speed_mps
-        and _speed_between(deduped[end_idx - 3], deduped[end_idx - 2]) < max_speed_mps * 0.5
+        and _speed_between(deduped[end_idx - 2], deduped[end_idx - 1]) > _effective_speed_limit(deduped[end_idx - 2], deduped[end_idx - 1])
+        and _speed_between(deduped[end_idx - 3], deduped[end_idx - 2]) < _effective_speed_limit(deduped[end_idx - 3], deduped[end_idx - 2]) * 0.5
     ):
         end_idx -= 1
 
@@ -934,7 +947,8 @@ def deduplicate_and_filter_outliers(
             i += 1
             continue
         v1 = _speed_between(prev_o, cur_o)
-        if v1 > max_speed_mps:
+        v_lim = _effective_speed_limit(prev_o, cur_o)
+        if v1 > v_lim:
             # Look ahead up to 3 points to see if the track returns near prev_o
             skipped_burst = False
             for burst_len in (1, 2, 3):
@@ -943,7 +957,7 @@ def deduplicate_and_filter_outliers(
                     break
                 nxt_o = pts[nxt_idx]
                 v_skip = _speed_between(prev_o, nxt_o)
-                if v_skip < max_speed_mps * 0.5:
+                if v_skip < _effective_speed_limit(prev_o, nxt_o) * 0.5:
                     i = nxt_idx
                     skipped_burst = True
                     break
@@ -1035,13 +1049,29 @@ def _smooth_segment(
             P_filt.append(P)
             continue
 
-        # Mahalanobis gating for all non-anchor, non-visit observations (catches tight-but-wrong fixes)
+        # Adaptive source-specific Mahalanobis gating across all observations:
+        # raw GPS is gated tightly; EXIF anchors and visits have higher thresholds so valid
+        # anchors still pull the track while mis-stamped/corrupt ones cannot hijack it.
         maha_sq = (
             y0 * (S_inv[0][0] * y0 + S_inv[0][1] * y1)
             + y1 * (S_inv[1][0] * y0 + S_inv[1][1] * y1)
         )
-        if seg_obs[k].source not in ("exif_anchor", "visit") and maha_sq > mahalanobis_gate_sq:
-            inflate = max(4.0, maha_sq / mahalanobis_gate_sq)
+        src_k = seg_obs[k].source
+        if src_k == "exif_anchor":
+            eff_gate_sq = max(64.0, mahalanobis_gate_sq * 2.0)
+        elif src_k == "visit":
+            eff_gate_sq = max(100.0, mahalanobis_gate_sq * 3.0)
+        else:
+            eff_gate_sq = min(25.0, mahalanobis_gate_sq)
+        if maha_sq > eff_gate_sq * 16.0:
+            # Extreme outlier (>4x gate radius): reject update completely so corrupt fixes/anchors cannot hijack the track
+            x, P = x_p, P_p
+            x_filt.append(x)
+            P_filt.append(P)
+            continue
+        if maha_sq > eff_gate_sq:
+            ratio = maha_sq / eff_gate_sq
+            inflate = min(1e6, max(4.0, ratio * ratio))
             r_eff = r_var * inflate
             S = [
                 [P_p[0][0] + r_eff, P_p[0][1]],
@@ -1149,7 +1179,8 @@ def _query_segment_at_time(
         st = seg.states[idx]
         cov = seg.covs[idx]
         lat, lon = enu_to_latlon(st[0], st[1], seg.ref_lat, seg.ref_lon)
-        acc = math.sqrt(max(1.0, 0.5 * (cov[0][0] + cov[1][1])))
+        sigma_1d = math.sqrt(max(1.0, 0.5 * (cov[0][0] + cov[1][1])))
+        acc = sigma_1d * RAYLEIGH_68_FACTOR
         return lat, lon, acc, 0.0, "rts_knot", seg.altitudes_m[idx]
 
     # Boundary extrapolation: opt-in only, with honest reachable-distance error radius
@@ -1163,11 +1194,11 @@ def _query_segment_at_time(
         st = seg.states[edge]
         cov = seg.covs[edge]
         lat, lon = enu_to_latlon(st[0], st[1], seg.ref_lat, seg.ref_lon)
-        base_var = max(1.0, 0.5 * (cov[0][0] + cov[1][1]))
+        base_r68 = math.sqrt(max(1.0, 0.5 * (cov[0][0] + cov[1][1]))) * RAYLEIGH_68_FACTOR
         # Use observed speed or 15 m/s (~54 km/h) conservative travel-speed floor
         obs_speed = math.hypot(st[2], st[3])
         reachable_speed = max(15.0, obs_speed)
-        acc = math.sqrt(base_var + (gap_s * reachable_speed) ** 2)
+        acc = math.hypot(base_r68, gap_s * reachable_speed)
         return lat, lon, acc, gap_s, "rts_boundary", seg.altitudes_m[edge]
 
     # Continuous-time two-endpoint Gaussian bridge between knot k and knot k+1
@@ -1206,11 +1237,11 @@ def _query_segment_at_time(
         rhs1 = Pf_inv[1][0] * xf[0] + Pf_inv[1][1] * xf[1] + Pb_inv[1][0] * xb[0] + Pb_inv[1][1] * xb[1]
         est_e = P_fused[0][0] * rhs0 + P_fused[0][1] * rhs1
         est_n = P_fused[1][0] * rhs0 + P_fused[1][1] * rhs1
-        acc = math.sqrt(max(1.0, 0.5 * (P_fused[0][0] + P_fused[1][1])))
+        acc = math.sqrt(max(1.0, 0.5 * (P_fused[0][0] + P_fused[1][1]))) * RAYLEIGH_68_FACTOR
     else:
         est_e = (1.0 - alpha) * seg.states[k][0] + alpha * seg.states[k + 1][0]
         est_n = (1.0 - alpha) * seg.states[k][1] + alpha * seg.states[k + 1][1]
-        acc = math.sqrt(max(25.0, (min(dt_f, dt_b) * 1.5) ** 2))
+        acc = math.sqrt(max(25.0, (min(dt_f, dt_b) * 1.5) ** 2)) * RAYLEIGH_68_FACTOR
 
     # Floor uncertainty by reachable-distance uncertainty when gap is large (> 5 min)
     nearest_gap = min(dt_f, dt_b)
@@ -1545,6 +1576,7 @@ def estimate_locations_for_timestamps(
             "queryCount": len(raw_queries),
             "matchedCount": matched_count,
             "appliedClockOffsetSeconds": applied_offset_s,
+            "accuracyDefinition": "horizontal_68_percent_radius_m",
             "deviceTags": dev_tags,
             "estimates": results,
         }

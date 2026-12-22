@@ -17,6 +17,15 @@ import org.osmdroid.util.GeoPoint
 import java.io.File
 
 /**
+ * Explicit location access state so permission-blocked reads are never conflated with confirmed missing GPS.
+ */
+enum class PhotoLocationAccessState {
+    LOCATED,
+    CONFIRMED_NO_GPS,
+    LOCATION_NOT_ACCESSIBLE
+}
+
+/**
  * Persistent SQLite cache for image and video GPS metadata, including media with no GPS coordinates.
  */
 class PhotoMapLocationCache(context: Context) :
@@ -62,6 +71,17 @@ class PhotoMapLocationCache(context: Context) :
         if (oldVersion in 3..4) {
             runCatching { db.execSQL("ALTER TABLE photo_locations ADD COLUMN source TEXT NOT NULL DEFAULT 'exif'") }
             runCatching { db.execSQL("ALTER TABLE photo_locations ADD COLUMN accuracy_meters REAL") }
+        }
+    }
+
+    /**
+     * Deletes cached "no GPS" rows (where latitude IS NULL) without discarding already-located photos,
+     * used when ACCESS_MEDIA_LOCATION permission is granted or revoked.
+     */
+    @Synchronized
+    fun invalidateUnlocatedEntries() {
+        runCatching {
+            writableDatabase.delete("photo_locations", "latitude IS NULL OR longitude IS NULL", null)
         }
     }
 
@@ -401,6 +421,22 @@ class PhotoMapLocationCache(context: Context) :
 
         private const val LOCATION_PERMISSION_PREFS = "photo_map_location_permission_state"
         private const val LOCATION_PERMISSION_GRANTED = "access_media_location_granted"
+
+        fun classifyLocationState(
+            context: Context,
+            uri: String,
+            cached: Map<String, CachedLocation>,
+            scanComplete: Boolean
+        ): PhotoLocationAccessState {
+            val entry = cached[uri]
+            if (entry?.point != null) return PhotoLocationAccessState.LOCATED
+            if (!hasMediaLocationPermission(context)) return PhotoLocationAccessState.LOCATION_NOT_ACCESSIBLE
+            return if (scanComplete && entry != null) {
+                PhotoLocationAccessState.CONFIRMED_NO_GPS
+            } else {
+                PhotoLocationAccessState.LOCATION_NOT_ACCESSIBLE
+            }
+        }
 
         fun hasMediaLocationPermission(context: Context): Boolean {
             return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||

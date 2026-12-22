@@ -1938,7 +1938,8 @@ data class TimelineFolderOption(
 data class TimelineReviewItem(
     val item: MediaItem,
     val estimate: com.amresalehin.emregallery.data.EstimatedPhotoLocation,
-    val captureTimeMs: Long
+    val captureTimeMs: Long,
+    val placeName: String? = null
 )
 
 internal fun normalizeTimelineFolder(relativePath: String): String =
@@ -1972,6 +1973,8 @@ fun TimelineImportDialog(
     report: TrajectoryEstimationReport?,
     applicableCount: Int,
     reviewItems: List<TimelineReviewItem> = emptyList(),
+    excludedItemIds: Set<String> = emptySet(),
+    onToggleReviewItem: (String) -> Unit = {},
     applyTarget: TimelineApplyTarget,
     onSelectApplyTarget: (TimelineApplyTarget) -> Unit,
     embeddedBlockedReason: String? = null,
@@ -2448,12 +2451,13 @@ fun TimelineImportDialog(
                                 )
                             }
 
-                            // 5. Compact per-shot review preview before apply
+                            // 5. Interactive per-shot review preview before apply (68% circular radius)
                             if (reviewItems.isNotEmpty()) {
+                                val shownRows = reviewItems.take(12)
                                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     MapSectionLabel(
                                         icon = Icons.Outlined.LocationOn,
-                                        title = "Preview (${reviewItems.size}${if (applicableCount > reviewItems.size) " of $applicableCount" else ""})"
+                                        title = "Review (${shownRows.size}${if (applicableCount > shownRows.size) " of $applicableCount selected" else " · $applicableCount selected"})"
                                     )
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
@@ -2461,10 +2465,11 @@ fun TimelineImportDialog(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            reviewItems.take(8).forEach { row ->
+                                            shownRows.forEach { row ->
+                                                val isIncluded = row.item.uri !in excludedItemIds
                                                 val srcLabel = when (row.estimate.source) {
                                                     "visit_lock" -> "Visit"
                                                     "exif_anchor_near" -> "EXIF"
@@ -2474,11 +2479,35 @@ fun TimelineImportDialog(
                                                 val gapText = if (row.estimate.nearestGapSeconds > 0.0) {
                                                     " · gap ${row.estimate.nearestGapSeconds.toInt()}s"
                                                 } else ""
+                                                val subLine = buildString {
+                                                    append(formatTimelineLocalDate(row.captureTimeMs))
+                                                    if (!row.placeName.isNullOrBlank()) {
+                                                        append(" · ")
+                                                        append(row.placeName)
+                                                    }
+                                                }
                                                 Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable { onToggleReviewItem(row.item.uri) }
+                                                        .padding(vertical = 2.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
+                                                    Checkbox(
+                                                        checked = isIncluded,
+                                                        onCheckedChange = { onToggleReviewItem(row.item.uri) },
+                                                        modifier = Modifier.size(32.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    AsyncImage(
+                                                        model = row.item.uri,
+                                                        contentDescription = row.item.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier
+                                                            .size(34.dp)
+                                                            .clip(RoundedCornerShape(7.dp))
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
                                                     Column(modifier = Modifier.weight(1f)) {
                                                         Text(
                                                             text = row.item.name,
@@ -2488,16 +2517,18 @@ fun TimelineImportDialog(
                                                             overflow = TextOverflow.Ellipsis
                                                         )
                                                         Text(
-                                                            text = formatTimelineLocalDate(row.captureTimeMs),
+                                                            text = subLine,
                                                             style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
                                                         )
                                                     }
-                                                    Spacer(Modifier.width(8.dp))
+                                                    Spacer(Modifier.width(6.dp))
                                                     Text(
-                                                        text = "$srcLabel · ±${row.estimate.accuracyMeters.toInt()}m$gapText",
+                                                        text = "$srcLabel · ±${row.estimate.accuracyMeters.toInt()}m (68%)$gapText",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.primary
+                                                        color = if (isIncluded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                             }

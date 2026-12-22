@@ -1,7 +1,9 @@
 package com.amresalehin.emregallery.ui
 
 import android.content.Context
+import android.location.Geocoder
 import android.os.SystemClock
+import java.util.Locale
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -341,6 +343,8 @@ fun PhotoMapScreen(
     var timelineAllowBoundary by remember { mutableStateOf(false) }
     var timelineClockOffsetMinutes by remember { mutableStateOf<Int?>(null) }
     var timelineSelectedDeviceTag by remember { mutableStateOf<String?>(null) }
+    var timelineExcludedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var timelinePlaceNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var timelineImportJob by remember { mutableStateOf<Job?>(null) }
     var mapOnlyEstimatedMedia by remember { mutableStateOf<List<Pair<MediaItem, GeoPoint>>>(emptyList()) }
     var trajectorySegments by remember { mutableStateOf<List<ReconstructedTrajectorySegment>>(emptyList()) }
@@ -355,6 +359,16 @@ fun PhotoMapScreen(
         }
         if (path == timelineCachePath) {
             timelineCachePath = null
+        }
+        coroutineScope.launch(Dispatchers.IO) {
+            runCatching { TrajectoryLocationEstimator.clearPythonParseCache(context) }
+        }
+    }
+
+    // Sweep orphaned timeline_import_* temp files from prior crashed sessions on startup
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            TrajectoryLocationEstimator.cleanupOrphanedCacheFiles(context, keepPath = timelineCachePath)
         }
     }
 
@@ -394,6 +408,8 @@ fun PhotoMapScreen(
                         options = options
                     )
                     timelineReport = report
+                    timelineExcludedIds = emptySet()
+                    timelinePlaceNames = emptyMap()
                     if (report.success) {
                         val matchedFolders = report.estimates.mapNotNullTo(LinkedHashSet()) { est ->
                             mediaByUri[est.id]?.let { normalizeTimelineFolder(it.relativePath) }
@@ -805,6 +821,12 @@ fun PhotoMapScreen(
         viewModel.loadAndScanMedia(media)
     }
 
+    // Re-scan unlocated entries automatically if ACCESS_MEDIA_LOCATION permission changes
+    val currentMediaLocationPerm = PhotoMapLocationCache.hasMediaLocationPermission(context)
+    LaunchedEffect(currentMediaLocationPerm, media) {
+        viewModel.onMediaLocationPermissionChanged(currentMediaLocationPerm, media)
+    }
+
     DisposableEffect(viewModel) {
         onDispose {
             viewModel.stopObserving()
@@ -893,6 +915,39 @@ fun PhotoMapScreen(
             val folderOk = timelineSelectedFolders.contains(normalizeTimelineFolder(item.relativePath))
             val mediaOk = timelineMediaScope == TimelineMediaScope.ALL || !item.isVideo
             folderOk && mediaOk
+        }
+    }
+
+    val selectedTimelineEstimates = remember(filteredTimelineEstimates, timelineExcludedIds) {
+        filteredTimelineEstimates.filter { it.id !in timelineExcludedIds }
+    }
+
+    // Reverse-geocode top review items asynchronously for place-name verification
+    LaunchedEffect(timelineDialogVisible, filteredTimelineEstimates) {
+        if (!timelineDialogVisible || filteredTimelineEstimates.isEmpty()) return@LaunchedEffect
+        val toResolve = filteredTimelineEstimates.take(12).filter { it.id !in timelinePlaceNames }
+        if (toResolve.isEmpty()) return@LaunchedEffect
+        val resolved = withContext(Dispatchers.IO) {
+            if (!Geocoder.isPresent()) return@withContext emptyMap<String, String>()
+            val geocoder = Geocoder(context, Locale.getDefault())
+            val out = LinkedHashMap<String, String>()
+            for (est in toResolve) {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    val addrs = geocoder.getFromLocation(est.latitude, est.longitude, 1)
+                    val addr = addrs?.firstOrNull()
+                    val label = listOfNotNull(
+                        addr?.subLocality,
+                        addr?.locality ?: addr?.subAdminArea,
+                        addr?.adminArea
+                    ).distinct().take(2).joinToString(", ")
+                    if (label.isNotBlank()) out[est.id] = label
+                }
+            }
+            out
+        }
+        if (resolved.isNotEmpty()) {
+            timelinePlaceNames = timelinePlaceNames + resolved
         }
     }
 
@@ -1402,7 +1457,7 @@ fun PhotoMapScreen(
                 uiState.loading -> "Wait for the gallery GPS scan to finish before writing embedded EXIF."
                 else -> null
             }
-            val reviewItems = remember(filteredTimelineEstimates, mediaByUri) {
+            val reviewItems = remember(filteredTimelineEstimates, mediaByUri, timelinePlaceNames, timelineUseFileTime) {
                 filteredTimelineEstimates.take(25).mapNotNull { est ->
                     val item = mediaByUri[est.id] ?: return@mapNotNull null
                     TimelineReviewItem(
@@ -1411,7 +1466,8 @@ fun PhotoMapScreen(
                         captureTimeMs = TrajectoryLocationEstimator.resolveCaptureTimestampMs(
                             item,
                             allowFileTimeFallback = timelineUseFileTime
-                        ) ?: 0L
+                        ) ?: 0L,
+                        placeName = timelinePlaceNames[est.id]
                     )
                 }
             }
@@ -1423,8 +1479,16 @@ fun PhotoMapScreen(
                 sizeWarning = timelineSizeWarning,
                 summary = timelineSummary,
                 report = timelineReport,
-                applicableCount = filteredTimelineEstimates.size,
+                applicableCount = selectedTimelineEstimates.size,
                 reviewItems = reviewItems,
+                excludedItemIds = timelineExcludedIds,
+                onToggleReviewItem = { itemId ->
+                    timelineExcludedIds = if (itemId in timelineExcludedIds) {
+                        timelineExcludedIds - itemId
+                    } else {
+                        timelineExcludedIds + itemId
+                    }
+                },
                 applyTarget = timelineApplyTarget,
                 onSelectApplyTarget = { timelineApplyTarget = it },
                 embeddedBlockedReason = embeddedBlockedReason,
@@ -1516,14 +1580,14 @@ fun PhotoMapScreen(
                 },
                 onPickAnotherFile = { launchTimelinePicker() },
                 onApplyEstimates = {
-                    if (timelineApplying || filteredTimelineEstimates.isEmpty()) return@TimelineImportDialog
+                    if (timelineApplying || selectedTimelineEstimates.isEmpty()) return@TimelineImportDialog
                     val writeMode = timelineApplyTarget.writeMode
                     if (writeMode != null && writeMode != com.amresalehin.emregallery.metadata.MetadataWriteMode.SIDECAR_ONLY && embeddedBlockedReason != null) {
                         timelineError = embeddedBlockedReason
                         return@TimelineImportDialog
                     }
                     if (writeMode == null) {
-                        val previewPins = filteredTimelineEstimates.mapNotNull { est ->
+                        val previewPins = selectedTimelineEstimates.mapNotNull { est ->
                             val item = mediaByUri[est.id] ?: return@mapNotNull null
                             item to est.toGeoPoint()
                         }
@@ -1545,15 +1609,23 @@ fun PhotoMapScreen(
                                 val applySummary = TrajectoryLocationEstimator.applyEstimatesToMedia(
                                     context = context,
                                     mediaByUri = mediaByUri,
-                                    estimates = filteredTimelineEstimates,
+                                    estimates = selectedTimelineEstimates,
                                     maxAccuracyMeters = timelineMaxAccuracyMeters,
                                     writeMode = writeMode
                                 )
-                                timelineDialogVisible = false
-                                if (applySummary.appliedCount > 0) {
-                                    val writtenUris = filteredTimelineEstimates.mapTo(HashSet()) { it.id }
-                                    mapOnlyEstimatedMedia = mapOnlyEstimatedMedia.filter { it.first.uri !in writtenUris }
+                                val appliedSet = applySummary.appliedUris.toHashSet()
+                                val unresolvedCount = applySummary.needsC2paUris.size +
+                                    applySummary.needsPermissionUris.size +
+                                    applySummary.failedReasons.size
+                                if (appliedSet.isNotEmpty()) {
+                                    // Remove only genuinely written URIs from map-only pins; retain unresolved items
+                                    mapOnlyEstimatedMedia = mapOnlyEstimatedMedia.filter { it.first.uri !in appliedSet }
                                     viewModel.rescanMedia(media)
+                                }
+                                if (unresolvedCount == 0) {
+                                    timelineDialogVisible = false
+                                } else {
+                                    timelineError = "$unresolvedCount item(s) could not be written (${applySummary.needsPermissionUris.size} permission, ${applySummary.needsC2paUris.size} C2PA, ${applySummary.failedReasons.size} failed). Adjust target or retry."
                                 }
                                 val msg = buildString {
                                     append("Applied GPS (${timelineApplyTarget.chipLabel}) to ${applySummary.appliedCount} item(s)")

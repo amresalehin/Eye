@@ -139,6 +139,7 @@ data class TrajectoryPolylinesReport(
 data class TrajectoryBatchApplySummary(
     val batchId: String,
     val appliedCount: Int,
+    val appliedUris: List<String> = emptyList(),
     val skippedLowConfidenceCount: Int,
     val skippedMissingMediaCount: Int,
     val needsPermissionUris: List<String>,
@@ -461,6 +462,34 @@ object TrajectoryLocationEstimator {
         }
     }
 
+    /**
+     * Sweeps any orphaned `timeline_import_*` temp files left in cacheDir after a crash or process kill.
+     */
+    fun cleanupOrphanedCacheFiles(context: Context, keepPath: String? = null) {
+        runCatching {
+            val keepFile = keepPath?.let { File(it).canonicalFile }
+            context.cacheDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.startsWith("timeline_import_")) {
+                    val isKept = keepFile != null && runCatching { file.canonicalFile == keepFile }.getOrDefault(false)
+                    if (!isKept) {
+                        runCatching { file.delete() }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Clears the in-memory Python parsed timeline cache when closing/cleaning up an import.
+     */
+    fun clearPythonParseCache(context: Context) {
+        runCatching {
+            if (PythonRuntimeBridge.start(context)) {
+                PythonRuntimeBridge.callModule(PYTHON_MODULE, "clear_parse_cache")
+            }
+        }
+    }
+
     private fun ensurePythonStarted(context: Context): String? {
         return runCatching {
             if (!PythonRuntimeBridge.start(context)) {
@@ -685,6 +714,7 @@ object TrajectoryLocationEstimator {
     ): TrajectoryBatchApplySummary = withContext(Dispatchers.IO) {
         val batchId = MetadataUndoStore.getInstance(context).newBatchId()
         var appliedCount = 0
+        val appliedUris = ArrayList<String>()
         var skippedLowConfidenceCount = 0
         var skippedMissingMediaCount = 0
         val needsPermissionUris = ArrayList<String>()
@@ -749,7 +779,10 @@ object TrajectoryLocationEstimator {
                     recordUndo = true
                 )
             ) {
-                is MetadataWriteOutcome.Success -> appliedCount++
+                is MetadataWriteOutcome.Success -> {
+                    appliedCount++
+                    appliedUris.add(item.uri)
+                }
                 is MetadataWriteOutcome.NeedsScopedStoragePermission -> {
                     needsPermissionUris.addAll(outcome.mediaUris)
                 }
@@ -765,6 +798,7 @@ object TrajectoryLocationEstimator {
         TrajectoryBatchApplySummary(
             batchId = batchId,
             appliedCount = appliedCount,
+            appliedUris = appliedUris,
             skippedLowConfidenceCount = skippedLowConfidenceCount,
             skippedMissingMediaCount = skippedMissingMediaCount,
             needsPermissionUris = needsPermissionUris.distinct(),

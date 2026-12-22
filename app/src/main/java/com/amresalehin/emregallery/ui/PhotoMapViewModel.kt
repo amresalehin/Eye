@@ -182,6 +182,7 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
     private var geocodePlacesJob: Job? = null
     private var customPlaceMembershipJob: Job? = null
     private var currentMedia: List<MediaItem> = emptyList()
+    private var lastObservedMediaLocationPermission: Boolean? = null
     private val deletedPlacesUndoStack = ArrayDeque<CustomMapPlace>()
 
     private val customPlaceStore = CustomPlaceStore.getInstance(appContext)
@@ -424,6 +425,22 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
 
     fun rescanMedia(media: List<MediaItem>) {
         loadAndScanMedia(media, forceRescan = true)
+    }
+
+    /**
+     * Reacts to runtime changes in ACCESS_MEDIA_LOCATION permission. When permission transitions
+     * from denied to granted, invalidates cached unlocated entries and triggers a background rescan
+     * so previously unreadable EXIF GPS tags are recovered without treating them as missing.
+     */
+    fun onMediaLocationPermissionChanged(granted: Boolean, media: List<MediaItem>) {
+        val previous = lastObservedMediaLocationPermission
+        lastObservedMediaLocationPermission = granted
+        if (previous == false && granted) {
+            viewModelScope.launch(Dispatchers.IO) {
+                locationCache.invalidateUnlocatedEntries()
+                loadAndScanMedia(media, forceRescan = true)
+            }
+        }
     }
 
     fun updateVisibleMapBounds(bounds: BoundingBox?) {

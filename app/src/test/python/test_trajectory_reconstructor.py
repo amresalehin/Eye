@@ -286,6 +286,8 @@ class TrajectoryReconstructorTest(unittest.TestCase):
         self.assertGreaterEqual(seg["pointCount"], 2)
 
 
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -527,3 +529,113 @@ class TrajectoryReconstructorRegressionTest(unittest.TestCase):
         self.assertEqual(summary["deviceTags"], ["111", "222"])
         summary_dev1 = json.loads(tr.inspect_timeline_json(zip_path, device_tag="111"))
         self.assertEqual(summary_dev1["rawObservationCount"], 1)
+
+    def test_68_percent_circular_accuracy_radius(self):
+        """Reported RTS accuracy should be scaled by the 2D 68% Rayleigh factor (~1.515x)."""
+        base_ms = 1_700_000_000_000
+        obs = [tr.Observation(base_ms, 22.5726, 88.3639, 20.0, "gps")]
+        segs = tr.build_smoothed_segments(obs)
+        self.assertEqual(len(segs), 1)
+        res = tr._query_segment_at_time(segs[0], base_ms, max_extrapolation_seconds=0.0)
+        self.assertIsNotNone(res)
+        # 20.0 * 1.51517 ~= 30.3 m
+        self.assertGreater(res[2], 29.0)
+        self.assertLess(res[2], 32.0)
+
+    def test_misstamped_exif_anchor_is_gated(self):
+        """A wildly wrong EXIF anchor should be gated/rejected rather than dragging the whole track."""
+        base_ms = 1_700_000_000_000
+        obs = [
+            tr.Observation(base_ms + i * 60_000, 22.5726 + i * 0.0005, 88.3639, 15.0, "gps")
+            for i in range(6)
+        ]
+        # Inject a corrupt EXIF anchor 5 km away at t = 180 s
+        obs.append(tr.Observation(base_ms + 3 * 60_000, 22.6200, 88.3639, 10.0, "exif_anchor"))
+        segs = tr.build_smoothed_segments(obs)
+        res = tr._query_segment_at_time(segs[0], base_ms + 3 * 60_000, max_extrapolation_seconds=0.0)
+        self.assertIsNotNone(res)
+        err_from_track = tr.haversine_m(res[0], res[1], 22.5726 + 3 * 0.0005, 88.3639)
+        self.assertLess(err_from_track, 100.0)
+
+    def test_parse_cache_clear(self):
+        """clear_parse_cache() resets the in-memory parsed timeline cache."""
+        p = os.path.join(self.tmp, "cache_test.json")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump({
+                "semanticSegments": [{
+                    "startTime": "2024-06-01T10:00:00Z",
+                    "endTime": "2024-06-01T10:30:00Z",
+                    "visit": {
+                        "probability": 0.95,
+                        "topCandidate": {"placeLocation": {"latLng": "22.5726°, 88.3639°"}}
+                    }
+                }]
+            }, fh)
+        tr.load_timeline_backup_with_meta(p)
+        self.assertIsNotNone(tr._PARSE_CACHE_KEY)
+        tr.clear_parse_cache()
+        self.assertIsNone(tr._PARSE_CACHE_KEY)
+        self.assertIsNone(tr._PARSE_CACHE_VAL)
+
+    def test_ground_truth_accuracy_benchmark(self):
+        """Deterministic holdout benchmark verifying median/P90 error and high-confidence calibration."""
+        import math as _m
+        import random
+        rng = random.Random(42)
+        base_ms = 1_710_000_000_000
+        raw_signals = []
+        for step in range(61):
+            t_ms = base_ms + step * 30_000
+            true_lat = 22.5700 + (step * 42.0) / 111_320.0
+            true_lon = 88.3600
+            noisy_lat = true_lat + rng.gauss(0.0, 12.0) / 111_320.0
+            noisy_lon = true_lon + rng.gauss(0.0, 12.0) / (111_320.0 * _m.cos(_m.radians(true_lat)))
+            raw_signals.append({
+                "position": {
+                    "LatLng": f"{noisy_lat:.7f}°, {noisy_lon:.7f}°",
+                    "accuracyMeters": 18,
+                    "timestamp": tr.datetime.fromtimestamp(t_ms / 1000.0, tz=tr.timezone.utc).isoformat().replace("+00:00", "Z"),
+                    "source": "GPS",
+                }
+            })
+
+        p = os.path.join(self.tmp, "benchmark_timeline.json")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump({"rawSignals": raw_signals}, fh)
+        queries = []
+        gt_by_id = {}
+        for step in range(60):
+            t_ms = base_ms + step * 30_000 + 15_000
+            true_lat = 22.5700 + ((step + 0.5) * 42.0) / 111_320.0
+            true_lon = 88.3600
+            qid = f"photo_{step}"
+            queries.append({"id": qid, "timestampMs": t_ms})
+            gt_by_id[qid] = (true_lat, true_lon)
+
+        out = json.loads(tr.estimate_locations_for_timestamps(p, json.dumps(queries), "[]", "{}"))
+        self.assertTrue(out["success"])
+        self.assertEqual(out.get("accuracyDefinition"), "horizontal_68_percent_radius_m")
+        estimates = out["estimates"]
+        coverage = len(estimates) / len(queries)
+        self.assertGreaterEqual(coverage, 0.95)
+
+        errors = []
+        high_conf_total = 0
+        high_conf_bad = 0
+        for est in estimates:
+            gt_lat, gt_lon = gt_by_id[est["id"]]
+            err = tr.haversine_m(est["latitude"], est["longitude"], gt_lat, gt_lon)
+            errors.append(err)
+            if est["confidence"] == "high":
+                high_conf_total += 1
+                if err > 100.0:
+                    high_conf_bad += 1
+
+        errors.sort()
+        median_err = errors[len(errors) // 2]
+        p90_err = errors[int(0.90 * (len(errors) - 1))]
+        fp_rate = (high_conf_bad / high_conf_total) if high_conf_total > 0 else 0.0
+        self.assertLess(median_err, 25.0)
+        self.assertLess(p90_err, 50.0)
+        self.assertLessEqual(fp_rate, 0.05)
+

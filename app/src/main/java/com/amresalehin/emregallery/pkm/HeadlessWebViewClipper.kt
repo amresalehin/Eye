@@ -303,7 +303,7 @@ object HeadlessWebViewClipper {
                     }
 
                     var savedScreenshotPath: String? = null
-                    if (saveScreenshotFile != null) {
+                    if (saveScreenshotFile != null && extracted?.imageUrl.isNullOrBlank()) {
                         wv.invalidate()
                         delay(250L)
                         savedScreenshotPath = runCatching {

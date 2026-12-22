@@ -1467,12 +1467,22 @@ object WebClipperEngine {
                         url = url,
                         fallbackTitle = fallbackTitle
                     )
+                    // Avoid orphaned fallback screenshots when another thumbnail won
+                    if (extracted?.imageUrl != wvCapture.screenshotPath) {
+                        runCatching { File(wvCapture.screenshotPath).delete() }
+                    }
                 }
             }
         }
 
         val finalExtracted = extracted
-            ?: return@withContext WebClipResult.Failed("Could not fetch page content")
+            ?: run {
+                // Clean up newly written archive if clip could not be saved
+                if (archivePath.isNullOrBlank() && !resolvedArchivePath.isNullOrBlank()) {
+                    runCatching { File(resolvedArchivePath).delete() }
+                }
+                return@withContext WebClipResult.Failed("Could not fetch page content")
+            }
 
         val resolvedClipType = if (isPdfPayload || url.substringBefore('?').lowercase(Locale.ROOT).endsWith(".pdf")) "pdf" else null
         saveExtractedClip(

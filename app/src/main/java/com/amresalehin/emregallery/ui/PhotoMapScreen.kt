@@ -1462,8 +1462,27 @@ fun PhotoMapScreen(
                         uiState.loading -> "Indexing GPS…"
                         else -> null
                     }
-                    val reviewItems = remember(filteredTimelineEstimates, mediaByUri, timelinePlaceNames, timelineUseFileTime) {
-                        filteredTimelineEstimates.mapNotNull { est ->
+                    val visibleBounds = uiState.visibleBounds
+                    val reviewItems = remember(
+                        filteredTimelineEstimates,
+                        visibleBounds,
+                        mediaByUri,
+                        timelinePlaceNames,
+                        timelineUseFileTime
+                    ) {
+                        val viewportEstimates = if (visibleBounds == null) {
+                            filteredTimelineEstimates
+                        } else {
+                            filteredTimelineEstimates.filter { est ->
+                                est.latitude <= visibleBounds.latNorth && est.latitude >= visibleBounds.latSouth &&
+                                    if (visibleBounds.lonWest <= visibleBounds.lonEast) {
+                                        est.longitude >= visibleBounds.lonWest && est.longitude <= visibleBounds.lonEast
+                                    } else {
+                                        est.longitude >= visibleBounds.lonWest || est.longitude <= visibleBounds.lonEast
+                                    }
+                            }
+                        }
+                        viewportEstimates.mapNotNull { est ->
                             val item = mediaByUri[est.id] ?: return@mapNotNull null
                             TimelineReviewItem(
                                 item = item,

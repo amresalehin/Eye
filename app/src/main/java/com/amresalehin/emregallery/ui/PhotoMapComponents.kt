@@ -3073,7 +3073,11 @@ fun PhotoMapTimelineTabContent(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "No matched photos",
+                                    text = if (applicableCount > 0 || excludedItemIds.isNotEmpty()) {
+                                        "No media in this area"
+                                    } else {
+                                        "No matched photos"
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

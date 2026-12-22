@@ -926,18 +926,19 @@ class ViewerVideoState(
         }
         if (isEncryptedVaultMedia && reusableVaultTempFile == null && probeLocalFile != null) {
             val ext = probeLocalFile.extension.ifBlank { "mp4" }
-            reusableVaultTempFile = runCatching {
+            val newlyDecryptedTempFile = runCatching {
                 com.amresalehin.emregallery.data.VaultCrypto.decryptToTempFile(context, probeLocalFile, ".$ext")
             }.getOrNull()
-            if (reusableVaultTempFile != null) {
+            reusableVaultTempFile = newlyDecryptedTempFile
+            if (newlyDecryptedTempFile != null) {
                 synchronized(playbackHandlerLock) {
                     if (!playbackReleased) {
-                        val oldTemp = decryptedVaultTempFile?.takeIf { it !== reusableVaultTempFile }
-                        decryptedVaultTempFile = reusableVaultTempFile
+                        val oldTemp = decryptedVaultTempFile?.takeIf { it !== newlyDecryptedTempFile }
+                        decryptedVaultTempFile = newlyDecryptedTempFile
                         decryptedVaultSourcePath = probeLocalFile.absolutePath
                         oldTemp?.let { runCatching { it.delete() } }
                     } else {
-                        runCatching { reusableVaultTempFile.delete() }
+                        runCatching { newlyDecryptedTempFile.delete() }
                         reusableVaultTempFile = null
                     }
                 }
@@ -1190,9 +1191,9 @@ class ViewerVideoState(
                     media.addOption(":http-forward-cookies")
                     val cookies = runCatching {
                         OkHttpDownloader.sharedCookieJar.getCookieString(mediaUri)
-                    }.getOrDefault("").replace("
-", "").replace("
-", "").trim()
+                    }.getOrDefault("")
+                        .filterNot { it == '\r' || it == '\n' }
+                        .trim()
                     if (cookies.isNotBlank()) media.addOption(":http-cookie=$cookies")
                 }
                 if (forceAvFormatDemux) {

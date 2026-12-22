@@ -2104,7 +2104,7 @@ private fun ZoomableMediaItem(
                                         // Hold anywhere on the video for temporary 2× playback speed.
                                         longPressTriggered = true
                                         speedBoostStarted = true
-                                        activeVideoState.setPlaybackSpeed(2f)
+                                        activeVideoState.updatePlaybackSpeed(2f)
                                     } else {
                                         longPressTriggered = true
                                         latestOnLongPress.value()
@@ -2208,7 +2208,7 @@ private fun ZoomableMediaItem(
                                 longPressJob.cancel()
                                 if (speedBoostStarted) {
                                     // Always restore normal speed on release, cancellation, or gesture disposal.
-                                    latestVideoState.value?.setPlaybackSpeed(1f)
+                                    latestVideoState.value?.updatePlaybackSpeed(1f)
                                 }
                                 if (latestIsStoryMode.value) latestOnStoryHoldingChanged.value(false)
                             }

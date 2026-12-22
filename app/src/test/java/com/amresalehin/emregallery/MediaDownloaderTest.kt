@@ -228,10 +228,27 @@ class MediaDownloaderTest {
 
     @Test
     fun browserJavaScriptDefaultMigrationRestoresScriptsAndPreservesLaterOptOut() {
-        val resolve = ::com.amresalehin.emregallery.data.preferences.resolveBrowserJavaScriptEnabled
-        assertTrue(resolve(false, false, false))
-        assertFalse(resolve(true, false, true))
-        assertTrue(resolve(true, null, null))
+        assertTrue(
+            com.amresalehin.emregallery.data.preferences.resolveBrowserJavaScriptEnabled(
+                migrationComplete = false,
+                dataStoreValue = false,
+                legacyPreferenceValue = false
+            )
+        )
+        assertFalse(
+            com.amresalehin.emregallery.data.preferences.resolveBrowserJavaScriptEnabled(
+                migrationComplete = true,
+                dataStoreValue = false,
+                legacyPreferenceValue = true
+            )
+        )
+        assertTrue(
+            com.amresalehin.emregallery.data.preferences.resolveBrowserJavaScriptEnabled(
+                migrationComplete = true,
+                dataStoreValue = null,
+                legacyPreferenceValue = null
+            )
+        )
     }
 
     @Test

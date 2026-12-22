@@ -250,6 +250,18 @@ class ReadItLaterParsersTest {
         assertTrue(excerpt.length <= 1205)
     }
     @Test
+    fun unavailablePageStillProducesAUsefulBookmarkPayload() {
+        val url = "https://members.example.com/articles/private"
+        val fallback = WebClipperEngine.createUnavailablePreview(url, "Private article")
+
+        assertEquals("Private article", fallback.title)
+        assertEquals("members.example.com", fallback.siteName)
+        assertTrue(fallback.description?.contains("signed-in session") == true)
+        assertEquals(url, fallback.markdown)
+        assertEquals(null, fallback.imageUrl)
+    }
+
+    @Test
     fun screenshotFallbackCreatesBookmarkWhenDomExtractionIsMissing() {
         val url = "https://example.com/articles/preview"
         val screenshot = "/vault/clips/assets/thumb_preview.jpg"

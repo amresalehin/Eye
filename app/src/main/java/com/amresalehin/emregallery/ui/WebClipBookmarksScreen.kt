@@ -398,11 +398,6 @@ fun WebClipBookmarksScreen(
                 val count = activeClips.count { WebClipperEngine.matchesSmartList(it, smart) }
                 add("smart:${smart.id}|✦ ${smart.name}" to count)
             }
-            val reservedLabels = setOf(
-                "all", "unread", "highlights", "pinned",
-                "notes", "images", "pdfs", "videos",
-                "failed", "archived", "trash"
-            )
             if (archivedCount > 0) add("Archived" to archivedCount)
             if (trashedClips.isNotEmpty()) add("Trash" to trashedClips.size)
         }

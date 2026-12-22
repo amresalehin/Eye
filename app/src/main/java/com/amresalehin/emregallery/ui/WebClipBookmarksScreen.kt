@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -46,7 +47,9 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.outlined.Add
@@ -57,6 +60,8 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
@@ -89,6 +94,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,6 +118,7 @@ import coil.request.ImageRequest
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
+import com.amresalehin.emregallery.data.OkHttpDownloader
 import com.amresalehin.emregallery.pkm.BookmarkList
 import com.amresalehin.emregallery.pkm.BookmarkSearchMode
 import com.amresalehin.emregallery.pkm.ClipHighlight
@@ -145,6 +152,12 @@ private enum class BookmarkLayoutMode {
     MOSAIC
 }
 
+private enum class BookmarkTab {
+    HOME,
+    TAGS,
+    SETTINGS
+}
+
 private val BARE_DOMAIN_URL_REGEX = Regex(
     "^[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)*\\.[a-zA-Z]{2,24}(:\\d+)?(/.*)?$"
 )
@@ -171,6 +184,8 @@ private fun extractSavableUrlOrNull(raw: String?): String? {
 fun WebClipBookmarksScreen(
     onBack: () -> Unit,
     onOpenBrowser: ((String) -> Unit)? = null,
+    onOpenMediaItem: ((String) -> Unit)? = null,
+    onOpenMediaWithList: ((String, List<String>) -> Unit)? = null,
     onClipsChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -201,8 +216,11 @@ fun WebClipBookmarksScreen(
     var activeFilter by remember { mutableStateOf("All") }
     var activeTagFilter by remember { mutableStateOf<String?>(null) }
     var layoutMode by remember { mutableStateOf(BookmarkLayoutMode.LIST) }
+    var activeTab by remember { mutableStateOf(BookmarkTab.HOME) }
+    var tagsTabSearchQuery by remember { mutableStateOf("") }
     val thumbnailAspectRatios = remember { mutableStateMapOf<String, Float>() }
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var activeReaderClipPath by rememberSaveable { mutableStateOf<String?>(null) }
     var activeReaderClip by remember { mutableStateOf<WebClipRecord?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -245,8 +263,11 @@ fun WebClipBookmarksScreen(
             if (activeFilter == "Trash" && trashed.isEmpty()) {
                 activeFilter = "All"
             }
-            activeReaderClip?.let { current ->
-                activeReaderClip = (loaded + trashed).firstOrNull { it.file.absolutePath == current.file.absolutePath }
+            val targetPath = activeReaderClip?.file?.absolutePath ?: activeReaderClipPath
+            if (targetPath != null) {
+                val resolved = (loaded + trashed).firstOrNull { it.file.absolutePath == targetPath }
+                activeReaderClip = resolved
+                if (resolved == null) activeReaderClipPath = null
             }
         }
     }
@@ -350,14 +371,22 @@ fun WebClipBookmarksScreen(
 
     BackHandler(
         enabled = activeReaderClip != null || isSelectionMode || isSearchFocused ||
-            searchQuery.isNotEmpty() || activeTagFilter != null || showSortSheet || showSettingsSheet
+            searchQuery.isNotEmpty() || activeTagFilter != null || showSortSheet ||
+            showSettingsSheet || activeTab != BookmarkTab.HOME
     ) {
         when {
             activeReaderClip != null -> {
                 activeReaderClip = null
+                activeReaderClipPath = null
                 refreshClips()
             }
             isSelectionMode -> selectedPaths = emptySet()
+            showSortSheet -> showSortSheet = false
+            showSettingsSheet -> showSettingsSheet = false
+            activeTab != BookmarkTab.HOME -> {
+                activeTab = BookmarkTab.HOME
+                tagsTabSearchQuery = ""
+            }
             activeTagFilter != null -> activeTagFilter = null
             isSearchFocused || searchQuery.isNotEmpty() -> {
                 searchQuery = ""
@@ -365,8 +394,6 @@ fun WebClipBookmarksScreen(
                 focusManager.clearFocus()
                 keyboardController?.hide()
             }
-            showSortSheet -> showSortSheet = false
-            showSettingsSheet -> showSettingsSheet = false
         }
     }
 
@@ -398,7 +425,11 @@ fun WebClipBookmarksScreen(
         val noteCount = activeClips.count { it.clipType.equals("note", ignoreCase = true) }
         val imageCount = activeClips.count { it.clipType.equals("image", ignoreCase = true) }
         val pdfCount = activeClips.count { it.clipType.equals("pdf", ignoreCase = true) }
-        val failedCount = activeClips.count { it.clipStatus.equals("failed", ignoreCase = true) }
+        val failedCount = activeClips.count {
+            it.clipStatus.equals("failed", ignoreCase = true) ||
+                it.clipStatus.equals("partial", ignoreCase = true) ||
+                it.clipStatus.equals("pending", ignoreCase = true)
+        }
         val archivedCount = clips.count { it.isArchived }
         buildList {
             add("All" to activeClips.size)
@@ -439,7 +470,13 @@ fun WebClipBookmarksScreen(
             activeFilter == "Images" -> clips.filter { it.clipType.equals("image", ignoreCase = true) && !it.isArchived }
             activeFilter == "PDFs" -> clips.filter { it.clipType.equals("pdf", ignoreCase = true) && !it.isArchived }
             activeFilter == "Videos" -> clips.filter { it.isVideo && !it.isArchived }
-            activeFilter == "Failed" -> clips.filter { it.clipStatus.equals("failed", ignoreCase = true) && !it.isArchived }
+            activeFilter == "Failed" -> clips.filter {
+                !it.isArchived && (
+                    it.clipStatus.equals("failed", ignoreCase = true) ||
+                        it.clipStatus.equals("partial", ignoreCase = true) ||
+                        it.clipStatus.equals("pending", ignoreCase = true)
+                    )
+            }
             activeFilter == "Archived" -> clips.filter { it.isArchived }
             activeFilter == "Trash" -> trashedClips
             activeFilter.startsWith("list:") -> {
@@ -800,7 +837,7 @@ fun WebClipBookmarksScreen(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { showSettingsSheet = true },
+                                    onClick = { activeTab = BookmarkTab.SETTINGS },
                                     modifier = Modifier
                                         .size(36.dp)
                                         .testTag("bookmarks_settings_btn")
@@ -1084,7 +1121,7 @@ fun WebClipBookmarksScreen(
                     EmptyBookmarksPlaceholder(title = "No highlights")
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -1095,7 +1132,7 @@ fun WebClipBookmarksScreen(
                                     val target = hl.clipFile?.let { f ->
                                         clips.firstOrNull { it.file.absolutePath == f.absolutePath }
                                     }
-                                    if (target != null) activeReaderClip = target
+                                    if (target != null) { activeReaderClip = target; activeReaderClipPath = target.file.absolutePath }
                                 }
                             )
                         }
@@ -1107,7 +1144,7 @@ fun WebClipBookmarksScreen(
                 )
             } else if (layoutMode == BookmarkLayoutMode.LIST) {
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxSize()
@@ -1125,7 +1162,7 @@ fun WebClipBookmarksScreen(
                                     selectedPaths = if (isSelected) selectedPaths - clip.file.absolutePath
                                     else selectedPaths + clip.file.absolutePath
                                 } else {
-                                    activeReaderClip = clip
+                                    activeReaderClip = clip; activeReaderClipPath = clip.file.absolutePath
                                 }
                             },
                             onLongClick = {
@@ -1140,7 +1177,7 @@ fun WebClipBookmarksScreen(
                 // match in total outline height regardless of title, snippet, or tag length.
                 val gridRows = remember(displayedResults) { displayedResults.chunked(2) }
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxSize()
@@ -1168,7 +1205,7 @@ fun WebClipBookmarksScreen(
                                             selectedPaths = if (isSelected) selectedPaths - clip.file.absolutePath
                                             else selectedPaths + clip.file.absolutePath
                                         } else {
-                                            activeReaderClip = clip
+                                            activeReaderClip = clip; activeReaderClipPath = clip.file.absolutePath
                                         }
                                     },
                                     onLongClick = {
@@ -1213,7 +1250,7 @@ fun WebClipBookmarksScreen(
 
                 LazyVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Fixed(2),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalItemSpacing = 10.dp,
                     modifier = Modifier
@@ -1241,7 +1278,7 @@ fun WebClipBookmarksScreen(
                                     selectedPaths = if (isSelected) selectedPaths - clip.file.absolutePath
                                     else selectedPaths + clip.file.absolutePath
                                 } else {
-                                    activeReaderClip = clip
+                                    activeReaderClip = clip; activeReaderClipPath = clip.file.absolutePath
                                 }
                             },
                             onLongClick = {
@@ -1254,22 +1291,341 @@ fun WebClipBookmarksScreen(
             }
         }
 
+        // Dedicated Tags Tab Screen
+        if (activeTab == BookmarkTab.TAGS && activeReaderClip == null) {
+            val allTagCounts = remember(clips, trashedClips) {
+                val counts = LinkedHashMap<String, Pair<String, Int>>()
+                for (clip in clips.filterNot { it.isArchived }) {
+                    for (rawTag in clip.tags) {
+                        val clean = rawTag.trim().trimStart('#').trim()
+                        if (clean.isEmpty()) continue
+                        val key = clean.lowercase(Locale.ROOT)
+                        val prev = counts[key]
+                        counts[key] = (prev?.first ?: clean) to ((prev?.second ?: 0) + 1)
+                    }
+                }
+                counts.values.sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first.lowercase(Locale.ROOT) })
+            }
+            val filteredTags = remember(allTagCounts, tagsTabSearchQuery) {
+                val q = tagsTabSearchQuery.trim().lowercase(Locale.ROOT)
+                if (q.isEmpty()) allTagCounts else allTagCounts.filter { it.first.lowercase(Locale.ROOT).contains(q) }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .height(52.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (tagsTabSearchQuery.isNotEmpty()) {
+                                    tagsTabSearchQuery = ""
+                                } else {
+                                    activeTab = BookmarkTab.HOME
+                                }
+                            },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (tagsTabSearchQuery.isEmpty()) {
+                                Text(
+                                    text = "Search tags (${allTagCounts.size})",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = tagsTabSearchQuery,
+                                onValueChange = { tagsTabSearchQuery = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (tagsTabSearchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { tagsTabSearchQuery = "" },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Clear tag search",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else {
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        val plan = WebClipperEngine.previewTidyUpTags(context)
+                                        if (plan.affectedClips == 0) {
+                                            Toast.makeText(context, "All tags are already tidy", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            pendingTidyPlan = plan
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = "Tidy",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+                if (filteredTags.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = 104.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (allTagCounts.isEmpty()) "No tags yet" else "No matching tags",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filteredTags, key = { it.first.lowercase(Locale.ROOT) }) { (tag, count) ->
+                            val isActive = activeTagFilter.equals(tag, ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        activeTagFilter = if (isActive) null else tag
+                                        if (activeFilter == "Highlights") activeFilter = "All"
+                                        activeTab = BookmarkTab.HOME
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.LocalOffer,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = tag,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Text(
+                                            text = "$count",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Dedicated Settings Tab Screen (inline host matching app chrome)
+        if (activeTab == BookmarkTab.SETTINGS && activeReaderClip == null) {
+            LaunchedEffect(Unit) {
+                // Reuse the full existing settings UI seamlessly by opening the sheet on Settings tab entry.
+                showSettingsSheet = true
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .height(52.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = { activeTab = BookmarkTab.HOME },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Text(
+                            text = "Bookmark Settings",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp)
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(bottom = 104.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LibraryToolCard(
+                        title = "Open Web Clipper Settings",
+                        onClick = { showSettingsSheet = true }
+                    )
+                    LibraryToolCard(
+                        title = "Tidy up tags",
+                        onClick = {
+                            scope.launch {
+                                val plan = WebClipperEngine.previewTidyUpTags(context)
+                                if (plan.affectedClips == 0) {
+                                    Toast.makeText(context, "All tags are already tidy", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    pendingTidyPlan = plan
+                                }
+                            }
+                        }
+                    )
+                    LibraryToolCard(
+                        title = "Export Bookmarks (.html)",
+                        onClick = {
+                            scope.launch {
+                                val file = WebClipperEngine.exportNetscapeBookmarksHtml(context)
+                                Toast.makeText(context, "Exported ${file.name}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    )
+                    LibraryToolCard(
+                        title = "Retry failed or stalled clips",
+                        onClick = {
+                            scope.launch {
+                                val queued = withContext(Dispatchers.IO) { WebClipperEngine.retryFailedClips(context) }
+                                Toast.makeText(context, "Retrying $queued clip(s)…", Toast.LENGTH_SHORT).show()
+                                refreshClips()
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        // Floating Bottom Navigation Bar (Home, Tags, Settings)
+        if (activeReaderClip == null && !isSelectionMode) {
+            BookmarksBottomNavigationBar(
+                activeTab = activeTab,
+                onSelectTab = { tab ->
+                    activeTab = tab
+                    if (tab != BookmarkTab.SETTINGS) {
+                        showSettingsSheet = false
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            )
+        }
+
         GalleryFloatingSnackbarHost(
             hostState = snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 84.dp)
         )
 
-        // Full-Screen Distraction-Free Reader Overlay
+        // Card-Stack Detail View + Swipe-Up Full-Screen Reader Overlay
         activeReaderClip?.let { clip ->
             val clipIsTrashed = trashedClips.any { it.file.absolutePath == clip.file.absolutePath }
-            WebClipReaderOverlay(
+            BookmarkStackDetailOverlay(
                 clip = clip,
                 isTrashed = clipIsTrashed,
                 onDismiss = {
                     activeReaderClip = null
+                    activeReaderClipPath = null
                     refreshClips()
                 },
                 onOpenBrowser = onOpenBrowser,
+                onOpenMedia = if (onOpenMediaWithList != null || onOpenMediaItem != null) {
+                    { uri, allUris ->
+                        if (onOpenMediaWithList != null) {
+                            onOpenMediaWithList(uri, allUris)
+                        } else {
+                            onOpenMediaItem?.invoke(uri)
+                        }
+                    }
+                } else {
+                    null
+                },
                 onTagClick = { tag ->
                     activeTagFilter = normalizeBookmarkTag(tag) ?: tag.trim().trimStart('#')
                     if (activeFilter == "Highlights") activeFilter = "All"
@@ -1277,10 +1633,12 @@ fun WebClipBookmarksScreen(
                 onUpdated = { refreshClips() },
                 onMoveToTrash = { target ->
                     activeReaderClip = null
+                    activeReaderClipPath = null
                     trashWithUndo(listOf(target))
                 },
                 onRestoreFromTrash = { target ->
                     activeReaderClip = null
+                    activeReaderClipPath = null
                     scope.launch {
                         withContext(Dispatchers.IO) { WebClipperEngine.restoreFromTrash(context, target.file) }
                         Toast.makeText(context, "Bookmark restored", Toast.LENGTH_SHORT).show()
@@ -1289,6 +1647,7 @@ fun WebClipBookmarksScreen(
                 },
                 onDeleteForever = { target ->
                     activeReaderClip = null
+                    activeReaderClipPath = null
                     scope.launch {
                         withContext(Dispatchers.IO) { WebClipperEngine.deleteClip(context, target) }
                         Toast.makeText(context, "Deleted permanently", Toast.LENGTH_SHORT).show()
@@ -2800,6 +3159,7 @@ private fun WebClipBookmarkListRow(
     val thumbModel: Any? = clip.thumbnailUrl?.let { if (it.startsWith("/")) File(it) else it }
     var imageLoadFailed by remember(thumbModel) { mutableStateOf(false) }
     val isFailed = clip.clipStatus.equals("failed", ignoreCase = true)
+    val isPending = clip.clipStatus.equals("pending", ignoreCase = true)
     val isPartial = clip.clipStatus.equals("partial", ignoreCase = true)
 
     Surface(
@@ -2843,7 +3203,8 @@ private fun WebClipBookmarkListRow(
                             append(" • ")
                             append("${clip.readingMinutes}m")
                             if (isFailed) append(" • Failed")
-                            else if (isPartial) append(" • Preview pending")
+                            else if (isPending) append(" • Fetching…")
+                            else if (isPartial) append(" • Partial preview")
                         }
                         Text(
                             text = meta,
@@ -2922,7 +3283,7 @@ private fun WebClipBookmarkListRow(
 
                 if (thumbModel != null && !imageLoadFailed) {
                     AsyncImage(
-                        model = ImageRequest.Builder(context).data(thumbModel).crossfade(true).build(),
+                        model = buildBookmarkThumbRequest(context, thumbModel, clip.url),
                         contentDescription = clip.title,
                         contentScale = ContentScale.Crop,
                         onError = { imageLoadFailed = true },
@@ -2965,6 +3326,8 @@ private fun WebClipBookmarkCard(
     val thumbModel: Any? = clip.thumbnailUrl?.let { if (it.startsWith("/")) File(it) else it }
     var imageLoadFailed by remember(thumbModel) { mutableStateOf(false) }
     val showThumbImage = thumbModel != null && !imageLoadFailed
+    val isFailed = clip.clipStatus.equals("failed", ignoreCase = true)
+    val isPending = clip.clipStatus.equals("pending", ignoreCase = true)
     val isPartial = clip.clipStatus.equals("partial", ignoreCase = true)
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -2997,7 +3360,7 @@ private fun WebClipBookmarkCard(
             ) {
                 if (showThumbImage) {
                     AsyncImage(
-                        model = ImageRequest.Builder(context).data(thumbModel).crossfade(true).build(),
+                        model = buildBookmarkThumbRequest(context, thumbModel, clip.url),
                         contentDescription = clip.title,
                         contentScale = if (preserveImageAspect) ContentScale.Fit else ContentScale.Crop,
                         onSuccess = { state ->
@@ -3071,7 +3434,9 @@ private fun WebClipBookmarkCard(
                     Text(
                         text = buildString {
                             append("${clip.domain} • ${clip.readingMinutes}m")
-                            if (isPartial) append(" • Preview pending")
+                            if (isFailed) append(" • Failed")
+                            else if (isPending) append(" • Fetching…")
+                            else if (isPartial) append(" • Partial preview")
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3115,6 +3480,110 @@ private fun WebClipBookmarkCard(
                                 modifier = Modifier.clickable { onTagClick(tag) }
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun buildBookmarkThumbRequest(
+    context: android.content.Context,
+    thumbModel: Any,
+    refererUrl: String?
+): ImageRequest {
+    val builder = ImageRequest.Builder(context)
+        .data(thumbModel)
+        .crossfade(true)
+    if (thumbModel is String && (thumbModel.startsWith("http://", ignoreCase = true) || thumbModel.startsWith("https://", ignoreCase = true))) {
+        builder.addHeader("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
+        refererUrl?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }?.let {
+            builder.addHeader("Referer", it)
+        }
+    }
+    return builder.build()
+}
+
+@Composable
+private fun BookmarksBottomNavigationBar(
+    activeTab: BookmarkTab,
+    onSelectTab: (BookmarkTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val items = listOf(
+        Triple(BookmarkTab.HOME, "Home", Icons.Outlined.Home to Icons.Filled.Home),
+        Triple(BookmarkTab.TAGS, "Tags", Icons.Outlined.LocalOffer to Icons.Filled.LocalOffer),
+        Triple(BookmarkTab.SETTINGS, "Settings", Icons.Outlined.Settings to Icons.Filled.Settings)
+    )
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 6.dp,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .testTag("bookmarks_bottom_navigation_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { (tab, label, icons) ->
+                val selected = activeTab == tab
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { onSelectTab(tab) }
+                        .padding(vertical = 4.dp)
+                        .testTag("bookmarks_bottom_nav_${label.lowercase(Locale.ROOT)}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                Color.Transparent
+                            },
+                            modifier = Modifier
+                                .height(30.dp)
+                                .width(if (selected) 56.dp else 36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (selected) icons.second else icons.first,
+                                    contentDescription = label,
+                                    tint = if (selected) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1
+                        )
                     }
                 }
             }

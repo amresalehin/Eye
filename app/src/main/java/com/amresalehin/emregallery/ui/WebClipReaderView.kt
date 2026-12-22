@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -78,6 +82,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -97,6 +102,7 @@ import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.amresalehin.emregallery.AskEmreIntent
+import com.amresalehin.emregallery.data.OkHttpDownloader
 import com.amresalehin.emregallery.pkm.ReadItLaterParsers
 import com.amresalehin.emregallery.pkm.ReaderFontOption
 import com.amresalehin.emregallery.pkm.ReaderThemeOption
@@ -116,7 +122,7 @@ private sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
     data class Paragraph(val text: String) : MdBlock
     data class Code(val language: String, val code: String) : MdBlock
-    data class Image(val alt: String, val source: String) : MdBlock
+    data class Image(val alt: String, val source: String, val linkUrl: String? = null) : MdBlock
     data class Quote(val text: String, val highlightColor: String? = null, val note: String? = null) : MdBlock
     data class Bullet(val indent: Int, val marker: String, val text: String) : MdBlock
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MdBlock
@@ -152,15 +158,23 @@ internal fun WebClipReaderOverlay(
     onUpdated: () -> Unit,
     onMoveToTrash: (WebClipRecord) -> Unit = {},
     onRestoreFromTrash: (WebClipRecord) -> Unit = {},
-    onDeleteForever: (WebClipRecord) -> Unit = {}
+    onDeleteForever: (WebClipRecord) -> Unit = {},
+    externalScrollState: ScrollState? = null,
+    onOpenMedia: ((String, List<String>) -> Unit)? = null,
+    isEmbeddedInSheet: Boolean = false,
+    onCollapseToStack: (() -> Unit)? = null,
+    onHeaderVerticalDrag: ((Float) -> Unit)? = null,
+    onHeaderVerticalDragEnd: ((Float) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    val scrollState = rememberScrollState()
+    val scrollState = externalScrollState ?: rememberScrollState()
 
     var bodyMarkdown by remember(clip.file.absolutePath) { mutableStateOf("") }
     var isRefreshing by remember { mutableStateOf(false) }
+    var isCapturingScreenshot by remember(clip.file.absolutePath) { mutableStateOf(false) }
+    var liveThumbnailUrl by remember(clip.file.absolutePath, clip.thumbnailUrl) { mutableStateOf(clip.thumbnailUrl) }
     var isEnrichingAi by remember { mutableStateOf(false) }
     var isCheckingWayback by remember { mutableStateOf(false) }
     var waybackResult by remember { mutableStateOf<WaybackLookupResult?>(null) }
@@ -322,6 +336,49 @@ internal fun WebClipReaderOverlay(
 
     val blocks = remember(bodyMarkdown) { parseMarkdownBlocks(bodyMarkdown) }
 
+    val readerVisualMedia = remember(clip.file.absolutePath, liveThumbnailUrl, bodyMarkdown) {
+        extractBookmarkVisualMedia(clip, bodyMarkdown, liveThumbnailUrl)
+    }
+    val readerViewerUris = remember(readerVisualMedia) {
+        readerVisualMedia.map { it.viewerUri }
+    }
+    fun openImageInViewer(source: String, fallbackLink: String?) {
+        if (onOpenMedia != null) {
+            val normalized = normalizeBookmarkMediaUri(source)
+            val list = if (readerViewerUris.contains(normalized)) {
+                readerViewerUris
+            } else {
+                listOf(normalized) + readerViewerUris
+            }
+            onOpenMedia(normalized, list)
+        } else if (!fallbackLink.isNullOrBlank()) {
+            openExternalUrl(fallbackLink)
+        }
+    }
+
+    val headerDragModifier = if (isEmbeddedInSheet && onHeaderVerticalDrag != null && onHeaderVerticalDragEnd != null) {
+        Modifier.pointerInput(clip.file.absolutePath, isEmbeddedInSheet) {
+            var lastDelta = 0f
+            detectVerticalDragGestures(
+                onVerticalDrag = { change, dragAmount ->
+                    change.consume()
+                    lastDelta = dragAmount
+                    onHeaderVerticalDrag(dragAmount)
+                },
+                onDragEnd = {
+                    onHeaderVerticalDragEnd(lastDelta)
+                    lastDelta = 0f
+                },
+                onDragCancel = {
+                    onHeaderVerticalDragEnd(0f)
+                    lastDelta = 0f
+                }
+            )
+        }
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -330,124 +387,154 @@ internal fun WebClipReaderOverlay(
             .navigationBarsPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Minimal Top Reader Bar
-            Row(
+            if (isEmbeddedInSheet && onCollapseToStack != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(headerDragModifier)
+                        .clickable { onCollapseToStack() }
+                        .padding(top = 8.dp, bottom = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(44.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(palette.secondaryText.copy(alpha = 0.45f))
+                    )
+                }
+            }
+            // Floating Pill Top Reader Bar (matches Bookmarks & app screens)
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = palette.surface,
+                border = BorderStroke(1.dp, palette.divider),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(headerDragModifier)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
                     .height(52.dp)
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back",
-                        tint = palette.onBackground,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column(
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 4.dp)
+                        .fillMaxSize()
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = clip.siteName ?: clip.domain,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${clip.readingMinutes} min • ${(liveProgress * 100).roundToInt()}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.secondaryText
-                    )
-                }
-                if (isSpeaking) {
-                    Surface(
-                        shape = CircleShape,
-                        color = palette.surface,
-                        border = BorderStroke(1.dp, palette.divider),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable {
-                                speechRate = when {
-                                    speechRate < 1.15f -> 1.25f
-                                    speechRate < 1.4f -> 1.5f
-                                    speechRate < 1.8f -> 2.0f
-                                    else -> 1.0f
-                                }
-                                ttsEngine?.setSpeechRate(speechRate)
-                                Toast.makeText(context, "Speed ${speechRate}x", Toast.LENGTH_SHORT).show()
-                            }
-                    ) {
-                        Text(
-                            text = "${speechRate}x",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.onBackground,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = { startOrStopTts() },
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isSpeaking) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = if (isSpeaking) "Stop listening" else "Listen (TTS)",
-                        tint = palette.onBackground,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                IconButton(
-                    onClick = { showTypographySheet = true },
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.TextFields,
-                        contentDescription = "Typography & theme",
-                        tint = palette.onBackground,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            WebClipperEngine.toggleRead(context, clip.file)
-                        }
-                        Toast.makeText(
-                            context,
-                            if (clip.isRead) "Marked unread" else "Marked read",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        onUpdated()
-                    },
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = if (clip.isRead) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
-                        contentDescription = if (clip.isRead) "Mark unread" else "Mark read",
-                        tint = if (clip.isRead) palette.onBackground else palette.secondaryText,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                if (!clip.url.isNullOrBlank()) {
                     IconButton(
-                        onClick = { openExternalUrl(clip.url) },
+                        onClick = { onCollapseToStack?.invoke() ?: onDismiss() },
                         modifier = Modifier.size(38.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = "Open original",
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                            tint = palette.onBackground,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp)
+                    ) {
+                        Text(
+                            text = clip.siteName ?: clip.domain,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${clip.readingMinutes} min • ${(liveProgress * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.secondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (isSpeaking) {
+                        Surface(
+                            shape = CircleShape,
+                            color = palette.background,
+                            border = BorderStroke(1.dp, palette.divider),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    speechRate = when {
+                                        speechRate < 1.15f -> 1.25f
+                                        speechRate < 1.4f -> 1.5f
+                                        speechRate < 1.8f -> 2.0f
+                                        else -> 1.0f
+                                    }
+                                    ttsEngine?.setSpeechRate(speechRate)
+                                    Toast.makeText(context, "Speed ${speechRate}x", Toast.LENGTH_SHORT).show()
+                                }
+                        ) {
+                            Text(
+                                text = "${speechRate}x",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.onBackground,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { startOrStopTts() },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isSpeaking) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = if (isSpeaking) "Stop listening" else "Listen (TTS)",
                             tint = palette.onBackground,
                             modifier = Modifier.size(19.dp)
                         )
+                    }
+                    IconButton(
+                        onClick = { showTypographySheet = true },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.TextFields,
+                            contentDescription = "Typography & theme",
+                            tint = palette.onBackground,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            scope.launch(Dispatchers.IO) {
+                                WebClipperEngine.toggleRead(context, clip.file)
+                            }
+                            Toast.makeText(
+                                context,
+                                if (clip.isRead) "Marked unread" else "Marked read",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            onUpdated()
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (clip.isRead) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
+                            contentDescription = if (clip.isRead) "Mark unread" else "Mark read",
+                            tint = if (clip.isRead) palette.onBackground else palette.secondaryText,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    if (!clip.url.isNullOrBlank()) {
+                        IconButton(
+                            onClick = { openExternalUrl(clip.url) },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = "Open original",
+                                tint = palette.onBackground,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -470,17 +557,33 @@ internal fun WebClipReaderOverlay(
                     .padding(horizontal = 22.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (!clip.thumbnailUrl.isNullOrBlank()) {
-                    val thumbModel: Any = if (clip.thumbnailUrl.startsWith("/")) File(clip.thumbnailUrl) else clip.thumbnailUrl
-                    AsyncImage(
-                        model = ImageRequest.Builder(context).data(thumbModel).crossfade(true).build(),
-                        contentDescription = clip.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(190.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                    )
+                val firstBodyImageSrc = (blocks.firstOrNull() as? MdBlock.Image)?.source
+                val activeThumb = liveThumbnailUrl
+                val showHeroThumb = !activeThumb.isNullOrBlank() &&
+                    activeThumb.trim() != firstBodyImageSrc?.trim()
+                if (showHeroThumb) {
+                    val heroSrc = activeThumb!!
+                    var heroFailed by remember(heroSrc) { mutableStateOf(false) }
+                    if (!heroFailed) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(palette.surface)
+                                .clickable { openImageInViewer(heroSrc, clip.url) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AsyncImage(
+                                model = buildReaderImageRequest(context, heroSrc, clip.url),
+                                contentDescription = clip.title,
+                                contentScale = ContentScale.Fit,
+                                onError = { heroFailed = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 120.dp, max = 320.dp)
+                            )
+                        }
+                    }
                 }
 
                 // Quiet metadata line
@@ -556,21 +659,30 @@ internal fun WebClipReaderOverlay(
                                 if (!isEnrichingAi) {
                                     isEnrichingAi = true
                                     scope.launch {
-                                        val ok = try {
-                                            WebClipperEngine.enrichClipWithAi(context, clip)
+                                        val outcome = try {
+                                            WebClipperEngine.enrichClipWithAiDetailed(context, clip)
                                         } catch (e: CancellationException) {
                                             throw e
-                                        } catch (_: Throwable) {
-                                            false
+                                        } catch (t: Throwable) {
+                                            WebClipperEngine.AiEnrichmentOutcome.Failure(
+                                                t.message?.take(120) ?: "AI enrichment failed"
+                                            )
                                         } finally {
                                             isEnrichingAi = false
                                         }
-                                        Toast.makeText(
-                                            context,
-                                            if (ok) "Enriched" else "AI enrichment unavailable",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        if (ok) onUpdated()
+                                        when (outcome) {
+                                            is WebClipperEngine.AiEnrichmentOutcome.Success -> {
+                                                Toast.makeText(context, "Enriched", Toast.LENGTH_SHORT).show()
+                                                onUpdated()
+                                            }
+                                            is WebClipperEngine.AiEnrichmentOutcome.Failure -> {
+                                                Toast.makeText(
+                                                    context,
+                                                    "AI enrichment: ${outcome.reason}",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -634,6 +746,7 @@ internal fun WebClipReaderOverlay(
                                         when (res) {
                                             is WebClipResult.Saved -> {
                                                 bodyMarkdown = withContext(Dispatchers.IO) { WebClipperEngine.readClipBody(clip.file) }
+                                                res.record.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { liveThumbnailUrl = it }
                                                 Toast.makeText(context, "Refreshed (highlights preserved)", Toast.LENGTH_SHORT).show()
                                                 onUpdated()
                                             }
@@ -642,6 +755,33 @@ internal fun WebClipReaderOverlay(
                                             }
                                             is WebClipResult.Failed -> {
                                                 Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                        ReaderPill(
+                            label = if (isCapturingScreenshot) "Capturing…" else "Screenshot",
+                            icon = Icons.Outlined.CameraAlt,
+                            palette = palette,
+                            onClick = {
+                                if (!isCapturingScreenshot) {
+                                    isCapturingScreenshot = true
+                                    scope.launch {
+                                        val res = WebClipperEngine.captureManualScreenshot(context, clip)
+                                        isCapturingScreenshot = false
+                                        when (res) {
+                                            is WebClipResult.Saved -> {
+                                                liveThumbnailUrl = res.record.thumbnailUrl
+                                                Toast.makeText(context, "Screenshot saved", Toast.LENGTH_SHORT).show()
+                                                onUpdated()
+                                            }
+                                            is WebClipResult.DuplicateSkipped -> {
+                                                Toast.makeText(context, "Screenshot unchanged", Toast.LENGTH_SHORT).show()
+                                            }
+                                            is WebClipResult.Failed -> {
+                                                Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
                                             }
                                         }
                                     }
@@ -987,23 +1127,100 @@ internal fun WebClipReaderOverlay(
                                     }
                                 }
                                 is MdBlock.Image -> {
-                                    val imgModel: Any = if (block.source.startsWith("/")) File(block.source) else block.source
+                                    var imgLoadFailed by remember(block.source) { mutableStateOf(false) }
+                                    val clickTarget = block.linkUrl
+                                        ?: block.source.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                                        ?: clip.url
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        AsyncImage(
-                                            model = ImageRequest.Builder(context).data(imgModel).crossfade(true).build(),
-                                            contentDescription = block.alt,
-                                            contentScale = ContentScale.FillWidth,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                        )
-                                        if (block.alt.isNotBlank() && !block.alt.equals("image", ignoreCase = true)) {
-                                            Text(
-                                                text = block.alt,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontStyle = FontStyle.Italic,
-                                                color = palette.secondaryText
-                                            )
+                                        if (!imgLoadFailed) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(palette.surface)
+                                                    .clickable { openImageInViewer(block.source, clickTarget) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                AsyncImage(
+                                                    model = buildReaderImageRequest(context, block.source, clip.url),
+                                                    contentDescription = block.alt,
+                                                    contentScale = ContentScale.Fit,
+                                                    onError = { imgLoadFailed = true },
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 64.dp, max = 520.dp)
+                                                )
+                                            }
+                                        } else {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = palette.surface,
+                                                border = BorderStroke(1.dp, palette.divider),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .then(
+                                                        if (!clickTarget.isNullOrBlank()) {
+                                                            Modifier.clickable { openExternalUrl(clickTarget) }
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Language,
+                                                        contentDescription = null,
+                                                        tint = palette.secondaryText,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Text(
+                                                        text = block.alt.takeIf { it.isNotBlank() && !it.equals("image", true) }
+                                                            ?.let { "Image unavailable: $it" }
+                                                            ?: "Image unavailable — tap to open",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = palette.secondaryText,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        val hasCaption = block.alt.isNotBlank() && !block.alt.equals("image", ignoreCase = true)
+                                        val hasLinkedTarget = !block.linkUrl.isNullOrBlank() && onOpenMedia != null
+                                        if (hasCaption || hasLinkedTarget) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                if (hasCaption) {
+                                                    Text(
+                                                        text = block.alt,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontStyle = FontStyle.Italic,
+                                                        color = palette.secondaryText,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                } else {
+                                                    Spacer(Modifier.weight(1f))
+                                                }
+                                                if (hasLinkedTarget) {
+                                                    Text(
+                                                        text = "Open link ↗",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = palette.onBackground,
+                                                        textDecoration = TextDecoration.Underline,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .clickable { openExternalUrl(block.linkUrl!!) }
+                                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1604,7 +1821,143 @@ private fun highlightFillAlpha(name: String?): Float = when (name?.lowercase(Loc
     else -> 0.05f
 }
 
-private val IMAGE_BLOCK_REGEX = Regex("""^!\[([^\]\n]*)]\(([^)\s]+)\)$""")
+private val LINKED_IMAGE_BLOCK_REGEX = Regex("""^\[!\[([^\]\n]*)]\(((?:[^)\s]|\([^)\s]*\))+)\)]\((https?://[^)\s]+)\)$""")
+private val IMAGE_BLOCK_REGEX = Regex("""^!\[([^\]\n]*)]\(((?:[^)\s]|\([^)\s]*\))+)\)$""")
+private val EMBEDDED_IMAGE_REGEX = Regex("""\[!\[([^\]\n]*)]\(((?:[^)\s]|\([^)\s]*\))+)\)]\((https?://[^)\s]+)\)|!\[([^\]\n]*)]\(((?:[^)\s]|\([^)\s]*\))+)\)""")
+
+internal data class BookmarkVisualMedia(
+    val source: String,
+    val viewerUri: String,
+    val label: String,
+    val isScreenshot: Boolean = false
+)
+
+internal fun normalizeBookmarkMediaUri(source: String): String {
+    val clean = source.trim()
+    return when {
+        clean.startsWith("http://", ignoreCase = true) ||
+            clean.startsWith("https://", ignoreCase = true) ||
+            clean.startsWith("file://", ignoreCase = true) ||
+            clean.startsWith("content://", ignoreCase = true) -> clean
+        clean.startsWith("/") -> Uri.fromFile(File(clean)).toString()
+        else -> clean
+    }
+}
+
+internal fun extractBookmarkVisualMedia(
+    clip: WebClipRecord,
+    bodyMarkdown: String,
+    liveThumbnailOverride: String? = null
+): List<BookmarkVisualMedia> {
+    val result = mutableListOf<BookmarkVisualMedia>()
+    val seen = LinkedHashSet<String>()
+
+    fun addSource(rawSource: String?, label: String, isScreenshot: Boolean = false) {
+        val clean = rawSource?.trim()?.takeIf { it.isNotBlank() } ?: return
+        if (clean.startsWith("data:", ignoreCase = true)) return
+        if (clean.startsWith("/")) {
+            val file = File(clean)
+            if (!file.exists() || file.length() <= 0L) return
+        }
+        val normalized = normalizeBookmarkMediaUri(clean)
+        val dedupKey = normalized.lowercase(Locale.ROOT)
+        if (!seen.add(dedupKey)) return
+        result += BookmarkVisualMedia(
+            source = clean,
+            viewerUri = normalized,
+            label = label,
+            isScreenshot = isScreenshot
+        )
+    }
+
+    val thumb = (liveThumbnailOverride ?: clip.thumbnailUrl)?.trim()
+    if (!thumb.isNullOrBlank()) {
+        val isShot = thumb.contains("thumb_screenshot_", ignoreCase = true)
+        addSource(
+            rawSource = thumb,
+            label = if (isShot) "Webpage screenshot" else "Cover preview",
+            isScreenshot = isShot
+        )
+    }
+
+    if (bodyMarkdown.isNotBlank()) {
+        val blocks = parseMarkdownBlocks(bodyMarkdown)
+        var imageIdx = 1
+        for (block in blocks) {
+            if (block is MdBlock.Image) {
+                val caption = block.alt.trim().takeIf { it.isNotBlank() && !it.equals("image", ignoreCase = true) }
+                    ?: "Image $imageIdx"
+                addSource(block.source, caption, isScreenshot = false)
+                imageIdx++
+            }
+        }
+    }
+
+    return result
+}
+
+internal fun buildReaderImageRequest(
+    context: android.content.Context,
+    source: String,
+    refererUrl: String?
+): ImageRequest {
+    val clean = source.trim()
+    val model: Any = if (clean.startsWith("/")) File(clean) else clean
+    val builder = ImageRequest.Builder(context)
+        .data(model)
+        .crossfade(true)
+    if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
+        builder.addHeader("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
+        refererUrl?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }?.let {
+            builder.addHeader("Referer", it)
+        }
+    }
+    return builder.build()
+}
+
+private fun matchStandaloneImageBlock(trimmed: String): MdBlock.Image? {
+    val linked = LINKED_IMAGE_BLOCK_REGEX.find(trimmed)
+    if (linked != null) {
+        return MdBlock.Image(
+            alt = linked.groupValues[1],
+            source = linked.groupValues[2],
+            linkUrl = linked.groupValues[3]
+        )
+    }
+    val plain = IMAGE_BLOCK_REGEX.find(trimmed)
+    if (plain != null) {
+        return MdBlock.Image(
+            alt = plain.groupValues[1],
+            source = plain.groupValues[2]
+        )
+    }
+    return null
+}
+
+private fun emitParagraphWithEmbeddedImages(text: String, blocks: MutableList<MdBlock>) {
+    val matches = EMBEDDED_IMAGE_REGEX.findAll(text).toList()
+    if (matches.isEmpty()) {
+        blocks.add(MdBlock.Paragraph(text))
+        return
+    }
+    var cursor = 0
+    for (m in matches) {
+        if (m.range.first > cursor) {
+            val before = text.substring(cursor, m.range.first).trim()
+            if (before.isNotEmpty()) blocks.add(MdBlock.Paragraph(before))
+        }
+        if (m.groupValues[2].isNotEmpty()) {
+            blocks.add(MdBlock.Image(m.groupValues[1], m.groupValues[2], m.groupValues[3]))
+        } else {
+            blocks.add(MdBlock.Image(m.groupValues[4], m.groupValues[5]))
+        }
+        cursor = m.range.last + 1
+    }
+    if (cursor < text.length) {
+        val after = text.substring(cursor).trim()
+        if (after.isNotEmpty()) blocks.add(MdBlock.Paragraph(after))
+    }
+}
 private val ORDERED_LIST_REGEX = Regex("""^(\s*)(\d+\.)\s+(.*)$""")
 private val UNORDERED_LIST_REGEX = Regex("""^(\s*)[-*+]\s+(.*)$""")
 private val INLINE_TOKEN_REGEX = Regex(
@@ -1650,10 +2003,10 @@ private fun parseMarkdownBlocks(markdown: String): List<MdBlock> {
             i++
             continue
         }
-        // Standalone image
-        val imgMatch = IMAGE_BLOCK_REGEX.find(trimmed)
-        if (imgMatch != null) {
-            blocks.add(MdBlock.Image(imgMatch.groupValues[1], imgMatch.groupValues[2]))
+        // Standalone or linked image
+        val imgBlock = matchStandaloneImageBlock(trimmed)
+        if (imgBlock != null) {
+            blocks.add(imgBlock)
             i++
             continue
         }
@@ -1716,7 +2069,7 @@ private fun parseMarkdownBlocks(markdown: String): List<MdBlock> {
             val next = lines[i].trim()
             if (next.isEmpty() || next.startsWith("#") || next.startsWith("> ") ||
                 next.startsWith("```") || next.startsWith("|") ||
-                IMAGE_BLOCK_REGEX.matches(next) ||
+                matchStandaloneImageBlock(next) != null ||
                 UNORDERED_LIST_REGEX.matches(lines[i]) ||
                 ORDERED_LIST_REGEX.matches(lines[i])
             ) {
@@ -1725,7 +2078,7 @@ private fun parseMarkdownBlocks(markdown: String): List<MdBlock> {
             para.append(' ').append(next)
             i++
         }
-        blocks.add(MdBlock.Paragraph(para.toString()))
+        emitParagraphWithEmbeddedImages(para.toString(), blocks)
     }
     return blocks
 }

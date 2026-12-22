@@ -52,11 +52,14 @@ data class HeadlessWebViewCaptureResult(
  */
 object HeadlessWebViewClipper {
 
-    private const val PAGE_LOAD_TIMEOUT_MS = 45_000L
-    private const val JS_HYDRATION_DELAY_MS = 3_000L
+    private const val PAGE_LOAD_TIMEOUT_MS = 25_000L
+    private const val JS_HYDRATION_DELAY_MS = 2_500L
     private const val EVAL_TIMEOUT_MS = 5_000L
     private const val ARCHIVE_TIMEOUT_MS = 12_000L
     private const val MAX_INTERCEPTED_RESPONSE_BYTES = 5 * 1024 * 1024
+    private const val SUBRESOURCE_CONNECT_TIMEOUT_SEC = 8L
+    private const val SUBRESOURCE_READ_TIMEOUT_SEC = 10L
+    private const val SUBRESOURCE_CALL_TIMEOUT_SEC = 12L
 
     private val webViewMutex = Mutex()
 
@@ -167,16 +170,37 @@ object HeadlessWebViewClipper {
                             if (!WebClipperEngine.isSafePublicHttpUrl(reqUrl)) {
                                 return blockedWebResourceResponse()
                             }
-                            // Proxy GET requests through the DNS-pinned safe HTTP client. It uses
-                            // the read-only browser cookie jar only when the bookmark setting allows it;
-                            // DNS rebinding / redirect SSRF is blocked for every subresource.
-                            if (!req.method.equals("GET", ignoreCase = true)) {
+                            // Allow safe CORS preflight OPTIONS without leaking internal network access.
+                            if (req.method.equals("OPTIONS", ignoreCase = true)) {
+                                val origin = req.requestHeaders?.entries
+                                    ?.firstOrNull { it.key.equals("Origin", ignoreCase = true) }
+                                    ?.value
+                                    ?.takeIf { it.isNotBlank() } ?: "*"
+                                val preflightHeaders = linkedMapOf(
+                                    "Access-Control-Allow-Origin" to origin,
+                                    "Access-Control-Allow-Methods" to "GET, HEAD, OPTIONS",
+                                    "Access-Control-Allow-Headers" to "*"
+                                )
+                                return WebResourceResponse(
+                                    "text/plain",
+                                    "utf-8",
+                                    204,
+                                    "No Content",
+                                    preflightHeaders,
+                                    ByteArrayInputStream(ByteArray(0))
+                                )
+                            }
+                            // Proxy GET/HEAD requests through the DNS-pinned safe HTTP client with
+                            // bounded subresource timeouts so a single hanging tracker/asset never
+                            // stalls webViewMutex for 45s.
+                            val isHead = req.method.equals("HEAD", ignoreCase = true)
+                            if (!req.method.equals("GET", ignoreCase = true) && !isHead) {
                                 return blockedWebResourceResponse()
                             }
                             val okReqBuilder = Request.Builder()
                                 .url(reqUrl)
                                 .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
-                                .get()
+                                .apply { if (isHead) head() else get() }
                             req.requestHeaders?.forEach { (k, v) ->
                                 if (k.equals("Accept", ignoreCase = true) ||
                                     k.equals("Accept-Language", ignoreCase = true) ||
@@ -186,10 +210,16 @@ object HeadlessWebViewClipper {
                                     okReqBuilder.header(k, v)
                                 }
                             }
+                            val subresourceClient = WebClipperEngine.activeHttpClient(useBrowserCookies)
+                                .newBuilder()
+                                .connectTimeout(SUBRESOURCE_CONNECT_TIMEOUT_SEC, java.util.concurrent.TimeUnit.SECONDS)
+                                .readTimeout(SUBRESOURCE_READ_TIMEOUT_SEC, java.util.concurrent.TimeUnit.SECONDS)
+                                .callTimeout(SUBRESOURCE_CALL_TIMEOUT_SEC, java.util.concurrent.TimeUnit.SECONDS)
+                                .build()
                             val resp = runCatching {
                                 WebClipperEngine.executeSafeRequest(
                                     initialRequest = okReqBuilder.build(),
-                                    client = WebClipperEngine.activeHttpClient(useBrowserCookies)
+                                    client = subresourceClient
                                 )
                             }.getOrNull() ?: return blockedWebResourceResponse()
 
@@ -311,14 +341,25 @@ object HeadlessWebViewClipper {
                     var savedScreenshotPath: String? = null
                     if (saveScreenshotFile != null) {
                         wv.invalidate()
-                        delay(250L)
+                        delay(350L)
                         savedScreenshotPath = runCatching {
                             val vw = wv.width.takeIf { it > 0 } ?: 1280
                             val vh = wv.height.takeIf { it > 0 } ?: 720
-                            val rawBitmap = Bitmap.createBitmap(vw, vh, Bitmap.Config.ARGB_8888)
-                            val canvas = Canvas(rawBitmap)
-                            canvas.drawColor(android.graphics.Color.WHITE)
-                            wv.draw(canvas)
+                            var rawBitmap = Bitmap.createBitmap(vw, vh, Bitmap.Config.ARGB_8888)
+                            Canvas(rawBitmap).apply {
+                                drawColor(android.graphics.Color.WHITE)
+                                wv.draw(this)
+                            }
+                            if (isMostlyBlankFrame(rawBitmap)) {
+                                // Detached software WebView often flushes tiles on a second draw cycle.
+                                wv.requestLayout()
+                                wv.invalidate()
+                                delay(500L)
+                                Canvas(rawBitmap).apply {
+                                    drawColor(android.graphics.Color.WHITE)
+                                    wv.draw(this)
+                                }
+                            }
                             if (isMostlyBlankFrame(rawBitmap)) {
                                 rawBitmap.recycle()
                                 return@runCatching null

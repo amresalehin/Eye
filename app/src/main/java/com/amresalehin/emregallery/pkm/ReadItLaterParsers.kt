@@ -68,7 +68,7 @@ object ReadItLaterParsers {
     private const val MAX_CLIP_MARKDOWN_CHARS = 100_000
     private const val MAX_PDF_DOWNLOAD_BYTES = 12 * 1024 * 1024
     private const val MAX_IMAGE_DOWNLOAD_BYTES = 8 * 1024 * 1024
-    private const val MAX_OFFLINE_INLINE_IMAGES = 8
+    private const val MAX_OFFLINE_INLINE_IMAGES = 24
 
     private val NEGATIVE_HINT_REGEX = Regex(
         """(comment|combx|disqus|foot|header|menu|meta|nav|rss|shoutbox|sidebar|sponsor|ad-break|agegate|pagination|pager|popup|promo|related|recommend|share|social|cookie|consent|newsletter|subscribe|modal|banner|breadcrumb|toolbar|widget)""",
@@ -586,12 +586,21 @@ object ReadItLaterParsers {
     }
 
     private fun extractHeroImageFromElement(root: Element, baseUrl: String?): String? {
-        for (img in root.select("img").take(12)) {
+        for (img in root.select("img").take(20)) {
+            val pictureSource = img.parent()
+                ?.takeIf { it.tagName().equals("picture", ignoreCase = true) }
+                ?.select("source")
+                ?.firstNotNullOfOrNull { s ->
+                    parseFirstSrcsetUrl(s.attr("srcset")) ?: parseFirstSrcsetUrl(s.attr("data-srcset"))
+                }
             val rawSrc = firstNonBlank(
                 img.attr("data-src"),
                 img.attr("data-original"),
-                img.attr("src"),
-                img.attr("srcset").substringBefore(',').substringBefore(' ')
+                img.attr("data-lazy-src"),
+                pictureSource,
+                parseFirstSrcsetUrl(img.attr("srcset")),
+                parseFirstSrcsetUrl(img.attr("data-srcset")),
+                img.attr("src")
             ) ?: continue
             val resolved = resolveUrl(baseUrl, rawSrc) ?: continue
             if (!resolved.startsWith("http://", true) && !resolved.startsWith("https://", true)) continue
@@ -806,13 +815,19 @@ object ReadItLaterParsers {
                 if (listDepth == 0) ensureBlankLine(sb)
             }
             "figure" -> {
-                val img = el.selectFirst("img")
+                val imgs = el.select("img")
                 val caption = el.selectFirst("figcaption")?.text()?.trim().orEmpty()
-                if (img != null) {
-                    val imgMd = renderImage(img, baseUrl, fallbackAlt = caption)
-                    if (imgMd.isNotBlank()) {
-                        ensureBlankLine(sb)
-                        sb.append(imgMd)
+                if (imgs.isNotEmpty()) {
+                    var emittedAny = false
+                    for (img in imgs) {
+                        val imgMd = renderImage(img, baseUrl, fallbackAlt = if (imgs.size == 1) caption else "")
+                        if (imgMd.isNotBlank()) {
+                            ensureBlankLine(sb)
+                            sb.append(imgMd)
+                            emittedAny = true
+                        }
+                    }
+                    if (emittedAny) {
                         if (caption.isNotBlank()) {
                             sb.append("\n*").append(caption).append('*')
                         }
@@ -820,6 +835,25 @@ object ReadItLaterParsers {
                     }
                 } else {
                     renderNodes(el.childNodes(), sb, baseUrl, listDepth)
+                }
+            }
+            "picture" -> {
+                val img = el.selectFirst("img")
+                val imgMd = if (img != null) {
+                    renderImage(img, baseUrl)
+                } else {
+                    val srcUrl = el.select("source").firstNotNullOfOrNull { s ->
+                        parseFirstSrcsetUrl(s.attr("srcset")) ?: parseFirstSrcsetUrl(s.attr("data-srcset"))
+                    }
+                    val abs = resolveUrl(baseUrl, srcUrl)
+                    if (abs != null && (abs.startsWith("http://", true) || abs.startsWith("https://", true))) {
+                        "![image]($abs)"
+                    } else ""
+                }
+                if (imgMd.isNotBlank()) {
+                    ensureBlankLine(sb)
+                    sb.append(imgMd)
+                    ensureBlankLine(sb)
                 }
             }
             "img" -> {
@@ -934,10 +968,17 @@ object ReadItLaterParsers {
         val h = img.attr("height").toIntOrNull()
         if ((w != null && w in 1..24) || (h != null && h in 1..24)) return ""
 
+        val pictureSource = img.parent()
+            ?.takeIf { it.tagName().equals("picture", ignoreCase = true) }
+            ?.select("source")
+            ?.firstNotNullOfOrNull { s ->
+                parseFirstSrcsetUrl(s.attr("srcset")) ?: parseFirstSrcsetUrl(s.attr("data-srcset"))
+            }
         val rawSrc = firstNonBlank(
             img.attr("data-src"),
             img.attr("data-original"),
             img.attr("data-lazy-src"),
+            pictureSource,
             parseFirstSrcsetUrl(img.attr("srcset")),
             parseFirstSrcsetUrl(img.attr("data-srcset")),
             img.attr("src")
@@ -1150,7 +1191,7 @@ object ReadItLaterParsers {
                 val reqBuilder = Request.Builder()
                     .url(remoteUrl)
                     .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
-                    .header("Accept", "image/avif,image/webp,image/apng,image/jpeg,image/png,image/*;q=0.8,*/*;q=0.5")
+                    .header("Accept", "image/webp,image/apng,image/jpeg,image/png,image/gif,image/*;q=0.8,*/*;q=0.5")
                     .get()
                 refererUrl?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }?.let {
                     reqBuilder.header("Referer", it)
@@ -1164,6 +1205,7 @@ object ReadItLaterParsers {
                         ct.contains("png") -> "png"
                         ct.contains("webp") -> "webp"
                         ct.contains("gif") -> "gif"
+                        ct.contains("avif") -> "avif"
                         ct.contains("svg") -> "svg"
                         else -> "jpg"
                     }
@@ -1218,6 +1260,7 @@ object ReadItLaterParsers {
         }
 
         var count = 0
+        var firstCachedInlineImage: String? = null
         val rewrittenMd = INLINE_IMAGE_MD_REGEX.replace(markdown) { match ->
             val alt = match.groupValues[1]
             val imgUrl = match.groupValues[2]
@@ -1227,18 +1270,26 @@ object ReadItLaterParsers {
                 val local = downloadOnce(imgUrl)
                 if (local != null) {
                     count++
+                    if (firstCachedInlineImage == null && !local.endsWith(".svg", ignoreCase = true)) {
+                        firstCachedInlineImage = local
+                    }
                     "![$alt]($local)"
                 } else {
                     match.value
                 }
             }
         }
-        val thumbnailCachedLocally = resolvedThumb
+        var finalThumb = resolvedThumb
+        var thumbnailCachedLocally = finalThumb
             ?.takeIf { it.startsWith("/") }
             ?.let { path -> File(path).let { it.isFile && it.length() > 0L } }
             ?: false
+        if (!thumbnailCachedLocally && !firstCachedInlineImage.isNullOrBlank()) {
+            finalThumb = firstCachedInlineImage
+            thumbnailCachedLocally = true
+        }
         return OfflineImageCacheResult(
-            thumbnailPathOrUrl = resolvedThumb,
+            thumbnailPathOrUrl = finalThumb,
             markdown = rewrittenMd,
             thumbnailCachedLocally = thumbnailCachedLocally
         )
@@ -1555,11 +1606,31 @@ object ReadItLaterParsers {
         }.getOrNull()
     }
 
-    private fun parseFirstSrcsetUrl(srcset: String): String? {
+    internal fun parseFirstSrcsetUrl(srcset: String): String? {
         if (srcset.isBlank()) return null
-        return srcset.split(',')
-            .map { it.trim().substringBefore(' ') }
-            .lastOrNull { it.isNotBlank() && !it.startsWith("data:") }
+        // Parse srcset candidates without splitting on commas embedded inside CDN transform
+        // paths (e.g. Cloudinary/Substack/Medium `w_800,f_auto,q_auto/photo.jpg 800w`).
+        val candidates = ArrayList<String>()
+        val trimmed = srcset.trim()
+        var i = 0
+        while (i < trimmed.length) {
+            while (i < trimmed.length && (trimmed[i].isWhitespace() || trimmed[i] == ',')) i++
+            if (i >= trimmed.length) break
+            val urlStart = i
+            while (i < trimmed.length && !trimmed[i].isWhitespace()) i++
+            var rawUrl = trimmed.substring(urlStart, i)
+            // Skip optional width/density descriptor (e.g., "800w", "2x") up to the next comma.
+            while (i < trimmed.length && trimmed[i].isWhitespace()) i++
+            if (i < trimmed.length && trimmed[i] != ',') {
+                while (i < trimmed.length && trimmed[i] != ',') i++
+            }
+            if (i < trimmed.length && trimmed[i] == ',') i++
+            rawUrl = rawUrl.trimEnd(',')
+            if (rawUrl.isNotBlank() && !rawUrl.startsWith("data:", ignoreCase = true)) {
+                candidates.add(rawUrl)
+            }
+        }
+        return candidates.lastOrNull()
     }
 
     private fun resolveUrl(baseUrl: String?, candidate: String?): String? {

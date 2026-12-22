@@ -165,7 +165,7 @@ internal fun normalizeBookmarkAiEnrichmentPrompt(prompt: String?): String {
 
 internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_TIMEOUT_MS = 120_000L
 internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE = 0.15f
-internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS = 512
+internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS = 1024
 internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS = 3500
 internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TAGS = 6
 
@@ -633,6 +633,43 @@ object WebClipperEngine {
                     if (!raw) return '';
                     try { return new URL(raw, location.href).href; } catch (e) { return raw; }
                 }
+                function bestSrcsetUrl(srcset) {
+                    if (!srcset) return '';
+                    var s = srcset.trim(), i = 0, last = '';
+                    while (i < s.length) {
+                        while (i < s.length && (s[i] === ' ' || s[i] === '\t' || s[i] === '\n' || s[i] === ',')) i++;
+                        if (i >= s.length) break;
+                        var start = i;
+                        while (i < s.length && !/\s/.test(s[i])) i++;
+                        var u = s.slice(start, i).replace(/,+$/, '');
+                        while (i < s.length && /\s/.test(s[i])) i++;
+                        if (i < s.length && s[i] !== ',') { while (i < s.length && s[i] !== ',') i++; }
+                        if (i < s.length && s[i] === ',') i++;
+                        if (u && u.indexOf('data:') !== 0) last = u;
+                    }
+                    return last;
+                }
+                function resolveImgSrc(im) {
+                    if (!im) return '';
+                    var picSrc = '';
+                    if (im.parentElement && im.parentElement.tagName && im.parentElement.tagName.toLowerCase() === 'picture') {
+                        var sources = im.parentElement.querySelectorAll('source');
+                        for (var si = 0; si < sources.length; si++) {
+                            picSrc = bestSrcsetUrl(sources[si].getAttribute('srcset') || sources[si].getAttribute('data-srcset') || '');
+                            if (picSrc) break;
+                        }
+                    }
+                    return absUrl(
+                        im.getAttribute('data-src') ||
+                        im.getAttribute('data-original') ||
+                        im.getAttribute('data-lazy-src') ||
+                        picSrc ||
+                        bestSrcsetUrl(im.getAttribute('srcset') || '') ||
+                        bestSrcsetUrl(im.getAttribute('data-srcset') || '') ||
+                        im.currentSrc ||
+                        im.getAttribute('src') || ''
+                    );
+                }
                 var title = meta(['meta[property="og:title"]', 'meta[name="twitter:title"]']) || (document.title || '').trim();
                 var description = meta(['meta[property="og:description"]', 'meta[name="twitter:description"]', 'meta[name="description"]']);
                 var linkImg = document.querySelector('link[rel="image_src"]');
@@ -661,7 +698,7 @@ object WebClipperEngine {
                     var imgs = root.querySelectorAll('img');
                     for (var ii = 0; ii < imgs.length && ii < 12; ii++) {
                         var im = imgs[ii];
-                        var cand = absUrl(im.getAttribute('data-src') || im.getAttribute('src') || '');
+                        var cand = resolveImgSrc(im);
                         if (!cand || cand.indexOf('data:') === 0 || /\.svg(\?|$)/i.test(cand)) continue;
                         if (/(favicon|sprite|pixel|1x1|avatar|badge|icon)/i.test(cand)) continue;
                         var nw = im.naturalWidth || parseInt(im.getAttribute('width') || '0', 10) || 0;
@@ -691,7 +728,7 @@ object WebClipperEngine {
                         if (tag === 'br') return '\n';
                         if (tag === 'code') return '`' + (node.textContent || '').trim() + '`';
                         if (tag === 'img') {
-                            var src = absUrl(node.getAttribute('data-src') || node.getAttribute('src') || '');
+                            var src = resolveImgSrc(node);
                             if (!src || src.indexOf('data:') === 0) return '';
                             var alt = (node.getAttribute('alt') || 'image').replace(/[\[\]\n]/g, ' ').trim();
                             return '![' + alt + '](' + src + ')';
@@ -1524,7 +1561,9 @@ object WebClipperEngine {
             resolveVideoFallbackThumbnail(url).isNullOrBlank()
 
         var screenshotFallbackPath: String? = null
+        var screenshotAlreadyAttempted = false
         if ((needsSpaFallback || needsBackgroundArchive || needsFallbackScreenshot) && isSafePublicHttpUrl(url)) {
+            if (needsFallbackScreenshot) screenshotAlreadyAttempted = true
             val archiveTargetFile = if (needsBackgroundArchive) {
                 val archiveDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "clips/archives").apply { mkdirs() }
                 val stem = existingFile?.nameWithoutExtension ?: "clip_$clipId"
@@ -1587,6 +1626,21 @@ object WebClipperEngine {
             }
         }
 
+        // On refresh, never wipe out an existing usable preview/body with a failed or placeholder fetch.
+        val existingRecordForRefresh = existingFile?.takeIf { it.exists() }?.let { parseClipFile(it) }
+        val existingHasUsablePreview = existingRecordForRefresh != null && (
+            !existingRecordForRefresh.thumbnailUrl.isNullOrBlank() ||
+                (!existingRecordForRefresh.summary.isNullOrBlank() &&
+                    existingRecordForRefresh.summary != "Fetching article in background…" &&
+                    !existingRecordForRefresh.summary.startsWith("Preview unavailable."))
+            )
+        if (forceRefresh && extracted == null && existingHasUsablePreview) {
+            if (!screenshotFallbackPath.isNullOrBlank()) {
+                runCatching { File(screenshotFallbackPath).delete() }
+            }
+            return@withContext WebClipResult.Failed("Refresh failed — kept existing preview")
+        }
+
         // A failed or authentication-gated fetch must not destroy the bookmark. Persist the
         // original URL and a useful explanation, while keeping the record retryable as partial.
         val extractionIncomplete = extracted == null ||
@@ -1605,7 +1659,8 @@ object WebClipperEngine {
             forceRefresh = forceRefresh,
             clipTypeOverride = resolvedClipType,
             clipStatusOverride = if (extractionIncomplete) "partial" else "ready",
-            screenshotFallbackPath = screenshotFallbackPath
+            screenshotFallbackPath = screenshotFallbackPath,
+            screenshotAlreadyAttempted = screenshotAlreadyAttempted
         )
         if (!screenshotFallbackPath.isNullOrBlank()) {
             val screenshotWasPersisted = when (saveResult) {
@@ -1618,6 +1673,63 @@ object WebClipperEngine {
             }
         }
         saveResult
+    }
+
+    /**
+     * Captures a fresh off-screen WebView screenshot for an existing bookmark and replaces its
+     * thumbnail only after the new screenshot file is successfully written and verified.
+     */
+    suspend fun captureManualScreenshot(
+        context: Context,
+        clip: WebClipRecord
+    ): WebClipResult = withContext(Dispatchers.IO) {
+        val url = clip.url?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return@withContext WebClipResult.Failed("Bookmark has no URL to screenshot")
+        if (!isSafePublicHttpUrl(url)) {
+            return@withContext WebClipResult.Failed("Blocked unsafe or unreachable URL")
+        }
+        if (!clip.file.exists()) {
+            return@withContext WebClipResult.Failed("Bookmark file not found")
+        }
+        val appCtx = context.applicationContext
+        val settings = getSettings(appCtx)
+        val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "clips/assets/${clip.id}")
+            .apply { mkdirs() }
+        val targetFile = File(assetsDir, "thumb_screenshot_${UUID.randomUUID().toString().take(8)}.jpg")
+
+        val captureResult = runCatching {
+            HeadlessWebViewClipper.capture(
+                context = appCtx,
+                url = url,
+                saveScreenshotFile = targetFile,
+                useBrowserCookies = settings.useBrowserCookies
+            )
+        }.getOrNull()
+
+        val savedPath = captureResult?.screenshotPath?.takeIf { path ->
+            File(path).let { it.isFile && it.length() > 1024L }
+        }
+        if (savedPath == null) {
+            runCatching { targetFile.delete() }
+            return@withContext WebClipResult.Failed("Could not capture screenshot (page may be blank or blocked)")
+        }
+
+        val previousThumb = clip.thumbnailUrl
+        val updated = updateClipMetadata(appCtx, clip.file) { meta ->
+            meta.copy(thumbnailUrl = savedPath)
+        }
+        if (updated == null) {
+            runCatching { File(savedPath).delete() }
+            return@withContext WebClipResult.Failed("Failed to save screenshot to bookmark")
+        }
+        // Only remove the old generated screenshot after the new one is safely persisted.
+        if (!previousThumb.isNullOrBlank() &&
+            previousThumb != savedPath &&
+            previousThumb.contains("thumb_screenshot_")
+        ) {
+            runCatching { File(previousThumb).delete() }
+        }
+        WebClipResult.Saved(record = updated, updatedExisting = true)
     }
 
     fun markClipFailed(context: Context, file: File, reason: String) {
@@ -1638,6 +1750,7 @@ object WebClipperEngine {
         val failed = listClips(context).filter {
             it.clipStatus.equals("failed", ignoreCase = true) ||
                 it.clipStatus.equals("partial", ignoreCase = true) ||
+                it.clipStatus.equals("pending", ignoreCase = true) ||
                 it.summary == "Fetching article in background…"
         }
         var queued = 0
@@ -1752,7 +1865,8 @@ object WebClipperEngine {
         forceRefresh: Boolean = false,
         clipTypeOverride: String? = null,
         clipStatusOverride: String? = null,
-        screenshotFallbackPath: String? = null
+        screenshotFallbackPath: String? = null,
+        screenshotAlreadyAttempted: Boolean = false
     ): WebClipResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val settings = getSettings(appCtx)
@@ -1770,8 +1884,15 @@ object WebClipperEngine {
         }
 
         val effectiveTitle = extracted.title?.trim()?.takeIf { it.isNotEmpty() }
+            ?: existingRecord?.title?.takeIf { it.isNotBlank() }
             ?: extractDomain(url)
+        val existingUsableSummary = existingRecord?.summary?.trim()?.takeIf {
+            it.isNotEmpty() &&
+                it != "Fetching article in background…" &&
+                !it.startsWith("Preview unavailable.")
+        }
         var summary = extracted.description?.trim()?.takeIf { it.isNotEmpty() }
+            ?: existingUsableSummary
         val mergedTags = LinkedHashSet<String>().apply {
             normalizeBookmarkTags(existingRecord?.tags.orEmpty()).forEach(::add)
             normalizeBookmarkTags(baseTags).forEach(::add)
@@ -1833,13 +1954,14 @@ object WebClipperEngine {
         }
         var generatedScreenshotFallback: String? = null
         val thumbnailNeedsVisualFallback = !thumbnailCachedLocally && (
-            (settings.downloadImagesOffline &&
-                (resolvedThumb?.startsWith("http://", ignoreCase = true) == true ||
-                    resolvedThumb?.startsWith("https://", ignoreCase = true) == true)) ||
-                resolvedThumb?.substringBefore('?')?.substringBefore('#')
-                    ?.endsWith(".svg", ignoreCase = true) == true
+            resolvedThumb.isNullOrBlank() ||
+                (settings.downloadImagesOffline &&
+                    (resolvedThumb.startsWith("http://", ignoreCase = true) ||
+                        resolvedThumb.startsWith("https://", ignoreCase = true))) ||
+                resolvedThumb.substringBefore('?').substringBefore('#')
+                    .endsWith(".svg", ignoreCase = true)
             )
-        if (usableScreenshotFallback == null && thumbnailNeedsVisualFallback && isSafePublicHttpUrl(url)) {
+        if (usableScreenshotFallback == null && !screenshotAlreadyAttempted && thumbnailNeedsVisualFallback && isSafePublicHttpUrl(url)) {
             val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "clips/assets/$clipIdForAssets")
                 .apply { mkdirs() }
             val screenshotFile = File(
@@ -1864,6 +1986,18 @@ object WebClipperEngine {
             thumbnailCachedLocally = thumbnailCachedLocally,
             downloadImagesOffline = settings.downloadImagesOffline
         )
+        // Preserve the existing bookmark preview if a refresh failed to yield a usable thumbnail.
+        if (resolvedThumb.isNullOrBlank() && existingRecord?.thumbnailUrl?.isNotBlank() == true) {
+            val prevThumb = existingRecord.thumbnailUrl.trim()
+            val prevUsable = if (prevThumb.startsWith("/")) {
+                File(prevThumb).let { it.isFile && it.length() > 0L }
+            } else {
+                true
+            }
+            if (prevUsable) {
+                resolvedThumb = prevThumb
+            }
+        }
 
         // Re-attach preserved user highlights & personal notes so Refresh never wipes them!
         bodyMarkdown = ReadItLaterParsers.mergeUserAnnotations(bodyMarkdown, preservedAnnotations)
@@ -3336,7 +3470,7 @@ object WebClipperEngine {
         }
         val result = GalleryDlEngine.extractMedia(
             url,
-            GalleryDlOptions(cookies = cookies, timeoutSeconds = 45)
+            GalleryDlOptions(cookies = cookies, timeoutSeconds = 20)
         )
         if (!result.success || result.items.isEmpty()) return null
         val first = result.items.first()
@@ -3428,6 +3562,11 @@ object WebClipperEngine {
         val tags: List<String>
     )
 
+    sealed class AiEnrichmentOutcome {
+        data object Success : AiEnrichmentOutcome()
+        data class Failure(val reason: String) : AiEnrichmentOutcome()
+    }
+
     fun collectExistingTagVocabulary(context: Context, limit: Int = 40): List<String> {
         val counts = HashMap<String, Int>()
         val excluded = setOf("web-clip", "quick-note", "image", "pdf", "ocr")
@@ -3500,8 +3639,18 @@ object WebClipperEngine {
         rawOutput: String,
         maxTags: Int = DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TAGS
     ): AiClipEnrichment? {
-        val stripped = rawOutput
+        val withoutClosedThink = rawOutput
             .replace(Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE), "")
+        val withoutThink = if (withoutClosedThink.contains("<think>", ignoreCase = true) &&
+            !withoutClosedThink.contains("</think>", ignoreCase = true)
+        ) {
+            val afterOpen = withoutClosedThink.substringAfter("<think>")
+            val braceIdx = afterOpen.indexOf('{')
+            if (braceIdx >= 0) afterOpen.substring(braceIdx) else ""
+        } else {
+            withoutClosedThink
+        }
+        val stripped = withoutThink
             .replace(Regex("""```(?:json)?""", RegexOption.IGNORE_CASE), "")
             .replace("```", "")
             .trim()
@@ -3587,8 +3736,19 @@ object WebClipperEngine {
             }
             if (end > start) {
                 val candidate = runCatching { JSONObject(text.substring(start, end + 1)) }.getOrNull()
-                if (candidate != null && (candidate.has("summary") || candidate.has("tags"))) {
-                    return candidate
+                if (candidate != null) {
+                    fun hasEnrichmentKeys(obj: JSONObject): Boolean =
+                        obj.keys().asSequence().any { key ->
+                            key.equals("summary", ignoreCase = true) ||
+                                key.equals("tags", ignoreCase = true) ||
+                                key.equals("keywords", ignoreCase = true) ||
+                                key.equals("labels", ignoreCase = true)
+                        }
+                    if (hasEnrichmentKeys(candidate)) return candidate
+                    for (wrapperKey in listOf("result", "data", "response", "output")) {
+                        val nested = candidate.optJSONObject(wrapperKey)
+                        if (nested != null && hasEnrichmentKeys(nested)) return nested
+                    }
                 }
                 idx = end + 1
             } else {
@@ -3602,15 +3762,35 @@ object WebClipperEngine {
      * On-demand AI enrichment for an already-saved bookmark without re-downloading the page.
      * Preserves all user highlights, personal notes, read state, and archive metadata.
      */
-    suspend fun enrichClipWithAi(context: Context, clip: WebClipRecord): Boolean = withContext(Dispatchers.IO) {
-        try {
-            if (!clip.file.exists()) return@withContext false
-            val appCtx = context.applicationContext
-            val raw = runCatching { clip.file.readText() }.getOrNull() ?: return@withContext false
-            val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = clip.title)
-            if (parsed.body.trim().length < 40) return@withContext false
+    suspend fun enrichClipWithAi(context: Context, clip: WebClipRecord): Boolean =
+        enrichClipWithAiDetailed(context, clip) is AiEnrichmentOutcome.Success
 
-            val enrichment = generateAiEnrichment(appCtx, parsed.metadata.title, parsed.body) ?: return@withContext false
+    suspend fun enrichClipWithAiDetailed(context: Context, clip: WebClipRecord): AiEnrichmentOutcome = withContext(Dispatchers.IO) {
+        try {
+            if (!clip.file.exists()) return@withContext AiEnrichmentOutcome.Failure("Bookmark file not found")
+            val appCtx = context.applicationContext
+            val raw = runCatching { clip.file.readText() }.getOrNull()
+                ?: return@withContext AiEnrichmentOutcome.Failure("Could not read bookmark file")
+            val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = clip.title)
+            val bodyWithFallback = buildString {
+                val cleanBody = parsed.body.trim()
+                if (cleanBody.isNotEmpty()) append(cleanBody)
+                if (length < 40) {
+                    val desc = parsed.metadata.summary?.trim().orEmpty()
+                    if (desc.isNotEmpty() && !cleanBody.contains(desc)) {
+                        if (isNotEmpty()) append("\n\n")
+                        append(desc)
+                    }
+                }
+            }
+            if (bodyWithFallback.length < 15 && parsed.metadata.title.trim().length < 10) {
+                return@withContext AiEnrichmentOutcome.Failure("Bookmark has too little text to enrich")
+            }
+
+            val (enrichment, failureReason) = generateAiEnrichmentDetailed(appCtx, parsed.metadata.title, bodyWithFallback)
+            if (enrichment == null) {
+                return@withContext AiEnrichmentOutcome.Failure(failureReason ?: "AI enrichment unavailable")
+            }
             val mergedTags = mergeBookmarkAiTags(
                 existingTags = parsed.metadata.tags,
                 existingAiTags = parsed.metadata.aiTags,
@@ -3626,12 +3806,12 @@ object WebClipperEngine {
             UnifiedKnowledgeIndexer.indexSingleFile(appCtx, clip.file, isVaultRoot = true)
             invalidateCacheFor(clip.file)
             notifyClipsChanged()
-            true
+            AiEnrichmentOutcome.Success
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
             Log.w("WebClipperEngine", "AI enrichment failed for clip ${clip.id}", t)
-            false
+            AiEnrichmentOutcome.Failure(t.message?.take(120) ?: "AI enrichment failed")
         }
     }
 
@@ -3639,13 +3819,22 @@ object WebClipperEngine {
         context: Context,
         title: String,
         bodyMarkdown: String
-    ): AiClipEnrichment? {
+    ): AiClipEnrichment? = generateAiEnrichmentDetailed(context, title, bodyMarkdown).first
+
+    private suspend fun generateAiEnrichmentDetailed(
+        context: Context,
+        title: String,
+        bodyMarkdown: String
+    ): Pair<AiClipEnrichment?, String?> {
         val bookmarkSettings = getSettings(context)
-        val excerpt = prepareAiExcerpt(
+        val rawExcerpt = prepareAiExcerpt(
             bodyMarkdown,
             maxChars = bookmarkSettings.aiEnrichmentMaxExcerptChars
         )
-        if (excerpt.length < 40) return null
+        val excerpt = if (rawExcerpt.length >= 20) rawExcerpt else title.trim()
+        if (excerpt.length < 10) {
+            return null to "Bookmark content is too short to enrich"
+        }
 
         val existingTags = runCatching { collectExistingTagVocabulary(context, limit = 40) }.getOrDefault(emptyList())
         val prompt = buildAiEnrichmentPrompt(
@@ -3661,10 +3850,18 @@ object WebClipperEngine {
             AiPreferencesManager(context.applicationContext).currentConfigFor(AiFeatureSlot.BOOKMARKS)
         }.getOrNull()
 
-        if (providerConfig?.isConfigured == true &&
-            !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(providerConfig.baseUrl) &&
-            !(providerConfig.strictLocalOnly && !providerConfig.isLocalEndpoint)
-        ) {
+        var cloudFailureReason: String? = null
+        if (providerConfig == null || !providerConfig.isConfigured) {
+            cloudFailureReason = if (providerConfig != null && !providerConfig.enabled) {
+                "AI is disabled in AI Settings"
+            } else {
+                "No configured AI provider for Bookmarks"
+            }
+        } else if (LocalVlmVisionAnalyzer.isOnDeviceEndpoint(providerConfig.baseUrl)) {
+            cloudFailureReason = "Bookmarks is assigned to an on-device vision endpoint"
+        } else if (providerConfig.strictLocalOnly && !providerConfig.isLocalEndpoint) {
+            cloudFailureReason = "Blocked by Strict Local Only mode"
+        } else {
             try {
                 val raw = withTimeoutOrNull(bookmarkSettings.aiEnrichmentTimeoutMs) {
                     CustomAiClient.shared.streamChat(
@@ -3677,15 +3874,18 @@ object WebClipperEngine {
                     ).getOrThrow()
                 }
                 if (raw == null) {
+                    cloudFailureReason = "AI timed out after ${bookmarkSettings.aiEnrichmentTimeoutMs / 1000L}s"
                     Log.w("WebClipperEngine", "Cloud bookmark AI enrichment timed out")
                 } else {
                     val parsed = parseAiEnrichmentJson(raw, maxTags = bookmarkSettings.aiEnrichmentMaxTags)
-                    if (parsed != null) return parsed
-                    Log.w("WebClipperEngine", "Bookmark AI provider returned no parseable summary or tags")
+                    if (parsed != null) return parsed to null
+                    cloudFailureReason = "AI returned unparseable JSON (try raising Max Tokens)"
+                    Log.w("WebClipperEngine", "Bookmark AI provider returned no parseable summary or tags: ${raw.take(200)}")
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
+                cloudFailureReason = t.message?.take(120)?.ifBlank { null } ?: "AI provider request failed"
                 Log.w("WebClipperEngine", "Cloud bookmark AI enrichment failed; trying local model", t)
             }
         }
@@ -3698,8 +3898,8 @@ object WebClipperEngine {
             featureSlot = AiFeatureSlot.BOOKMARKS
         )
         if (!localSummary.hasAnyLlm) {
-            Log.w("WebClipperEngine", "Bookmark AI enrichment unavailable: no configured Bookmarks provider or installed local model")
-            return null
+            Log.w("WebClipperEngine", "Bookmark AI enrichment unavailable: $cloudFailureReason (no local GGUF model installed)")
+            return null to (cloudFailureReason ?: "No configured Bookmarks provider or local model")
         }
 
         return try {
@@ -3724,20 +3924,24 @@ object WebClipperEngine {
                 )
             } ?: run {
                 Log.w("WebClipperEngine", "Local bookmark AI enrichment timed out")
-                return null
+                return null to (cloudFailureReason ?: "Local AI timed out")
             }
             if (answer.isExtractiveFallback) {
                 Log.w("WebClipperEngine", "Local bookmark AI enrichment unavailable: ${answer.answerText.take(180)}")
-                return null
+                return null to (cloudFailureReason ?: "Local model unavailable")
             }
-            parseAiEnrichmentJson(answer.answerText, maxTags = bookmarkSettings.aiEnrichmentMaxTags).also {
-                if (it == null) Log.w("WebClipperEngine", "Local bookmark model returned no parseable enrichment JSON")
+            val parsed = parseAiEnrichmentJson(answer.answerText, maxTags = bookmarkSettings.aiEnrichmentMaxTags)
+            if (parsed == null) {
+                Log.w("WebClipperEngine", "Local bookmark model returned no parseable enrichment JSON")
+                null to (cloudFailureReason ?: "Local AI returned unparseable JSON")
+            } else {
+                parsed to null
             }
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
             Log.w("WebClipperEngine", "Local bookmark AI enrichment failed", t)
-            null
+            null to (cloudFailureReason ?: t.message?.take(120) ?: "Local AI enrichment failed")
         }
     }
 

@@ -575,11 +575,17 @@ class CustomAiClient(
             }
         }
 
+        val normalizedModel = config.modelId.trim().lowercase(Locale.US).substringAfterLast('/')
+        val isOpenAiReasoningModel = Regex("^(o[1-9]|gpt-5)([-.]|$)").containsMatchIn(normalizedModel)
         val payload = JSONObject().apply {
             put("model", config.modelId)
             put("messages", msgArray)
-            put("temperature", temperature)
-            put("max_tokens", maxTokens)
+            if (isOpenAiReasoningModel) {
+                put("max_completion_tokens", maxTokens)
+            } else {
+                put("temperature", temperature)
+                put("max_tokens", maxTokens)
+            }
             put("stream", true)
         }
 

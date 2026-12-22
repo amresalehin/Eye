@@ -68,22 +68,39 @@ class WebClipWorker(
         }
 
         if (!batchUrls.isNullOrEmpty()) {
-            for (url in batchUrls) {
-                if (isStopped) break
-                val clean = url.trim()
+            for (index in batchUrls.indices) {
+                if (isStopped) {
+                    val remaining = batchUrls.drop(index).map { it.trim() }.filter { it.isNotEmpty() }
+                    if (remaining.isNotEmpty()) {
+                        enqueueBatchEnrichment(applicationContext, remaining)
+                    }
+                    return Result.success()
+                }
+                val clean = batchUrls[index].trim()
                 if (clean.isEmpty()) continue
-                val res = runCatching {
+                var failureReason: String? = null
+                val res = try {
                     WebClipperEngine.clipUrl(
                         context = applicationContext,
                         url = clean,
                         forceRefresh = true
                     )
-                }.getOrNull()
-                if (res is WebClipResult.Failed) {
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    val remaining = batchUrls.drop(index).map { it.trim() }.filter { it.isNotEmpty() }
+                    if (remaining.isNotEmpty()) {
+                        enqueueBatchEnrichment(applicationContext, remaining)
+                    }
+                    throw e
+                } catch (t: Throwable) {
+                    failureReason = t.message?.take(120) ?: "Unexpected error"
+                    null
+                }
+                val finalError = (res as? WebClipResult.Failed)?.message ?: failureReason
+                if (finalError != null) {
                     val canonical = WebClipperEngine.canonicalizeUrl(clean)
                     val file = canonical?.let { WebClipperEngine.findClipByCanonicalUrlCached(applicationContext, it) }
                     if (file != null) {
-                        WebClipperEngine.markClipFailed(applicationContext, file, res.message)
+                        WebClipperEngine.markClipFailed(applicationContext, file, finalError)
                     }
                 }
             }
@@ -106,7 +123,7 @@ class WebClipWorker(
         // WorkManager Data.MAX_DATA_BYTES is 10,240 bytes; reserve generous headroom for
         // ObjectOutputStream/Data framing and key overhead.
         internal const val MAX_BATCH_DATA_BYTES = 7_500
-        internal const val MAX_BATCH_URL_COUNT = 25
+        internal const val MAX_BATCH_URL_COUNT = 8
         private const val PER_URL_OVERHEAD_BYTES = 24
 
         /**

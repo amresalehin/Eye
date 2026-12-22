@@ -185,6 +185,18 @@ fun GalleryUtilityDestinationHost(
         Destination.BOOKMARKS -> WebClipBookmarksScreen(
             onBack = onBack,
             onOpenBrowser = { url -> viewModel.navigation.openBrowser(url) },
+            onOpenMediaItem = { uri ->
+                val targetItem = resolveInboxMediaItem(uri, media)
+                onOpenInViewer(targetItem, listOf(targetItem))
+            },
+            onOpenMediaWithList = { uri, allUris ->
+                val safeUris = if (allUris.contains(uri)) allUris else (listOf(uri) + allUris)
+                val viewerItems = safeUris.map { resolveInboxMediaItem(it, media) }
+                val target = viewerItems.firstOrNull { it.uri == uri }
+                    ?: viewerItems.firstOrNull { it.uri == resolveInboxMediaItem(uri, media).uri }
+                    ?: viewerItems.first()
+                onOpenInViewer(target, viewerItems)
+            },
             modifier = Modifier.fillMaxSize()
         )
 

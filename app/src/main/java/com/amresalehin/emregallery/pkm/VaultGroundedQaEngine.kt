@@ -420,11 +420,16 @@ object VaultGroundedQaEngine {
             AskLlmEngineMode.AUTO -> cloudLabel ?: installedLocal ?: "No LLM configured"
         }
 
+        val hasRequestedLlm = when (mode) {
+            AskLlmEngineMode.CLOUD -> cloudLabel != null
+            AskLlmEngineMode.LOCAL -> installedLocal != null
+            AskLlmEngineMode.AUTO -> cloudLabel != null || installedLocal != null
+        }
         return AskLlmEngineSummary(
             cloudModelLabel = cloudLabel,
             localModelLabel = installedLocal,
             activeLabel = activeLabel,
-            hasAnyLlm = cloudLabel != null || installedLocal != null
+            hasAnyLlm = hasRequestedLlm
         )
     }
 

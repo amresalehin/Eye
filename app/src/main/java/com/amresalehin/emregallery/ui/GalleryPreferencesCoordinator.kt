@@ -199,10 +199,39 @@ class GalleryPreferencesCoordinator(
 }
 
 fun resolveInboxMediaItem(uri: String, existingMedia: List<MediaItem>): MediaItem {
-    val file = File(uri.removePrefix("file://"))
-    val fallbackName = if (file.exists()) file.name else uri.substringAfterLast('/').ifBlank { "media_item" }
-    val classified = MediaClassifier.resolveLocalMediaMimeType(fallbackName.ifBlank { uri })
-    val match = existingMedia.firstOrNull { it.uri == uri || (it.name.isNotBlank() && uri.contains(it.name)) }
+    val trimmed = uri.trim()
+    val isRemote = trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+    val isContent = trimmed.startsWith("content://", ignoreCase = true)
+    val localPath = when {
+        trimmed.startsWith("file://", ignoreCase = true) -> Uri.parse(trimmed).path ?: trimmed.removePrefix("file://")
+        !isRemote && !isContent -> trimmed
+        else -> null
+    }
+    val file = localPath?.let { File(it) }
+    val normalizedUri = when {
+        file != null && !trimmed.startsWith("file://", ignoreCase = true) -> Uri.fromFile(file).toString()
+        else -> trimmed
+    }
+    val fallbackName = when {
+        file != null && file.exists() -> file.name
+        else -> trimmed.substringBefore('?').substringBefore('#').substringAfterLast('/').ifBlank { "media_item" }
+    }
+    val classified = MediaClassifier.resolveLocalMediaMimeType(fallbackName.ifBlank { normalizedUri })
+    val isBookmarkCacheAsset = localPath?.contains("/clips/assets/") == true ||
+        localPath?.contains("/clips/thumbs/") == true ||
+        fallbackName.startsWith("thumb_screenshot_")
+    val match = existingMedia.firstOrNull { candidate ->
+        candidate.uri == normalizedUri ||
+            candidate.uri == trimmed ||
+            (!isBookmarkCacheAsset &&
+                !isRemote &&
+                candidate.name.isNotBlank() &&
+                candidate.name.equals(fallbackName, ignoreCase = true) &&
+                file != null &&
+                file.exists() &&
+                (candidate.sizeBytes <= 0L || candidate.sizeBytes == file.length()))
+    }
     return if (match != null) {
         if (classified.isAudio && (match.mimeType.isNullOrBlank() || match.mimeType.startsWith("image/"))) {
             match.copy(mimeType = classified.mimeType)
@@ -210,14 +239,16 @@ fun resolveInboxMediaItem(uri: String, existingMedia: List<MediaItem>): MediaIte
             match
         }
     } else {
+        val modifiedMillis = file?.takeIf { it.exists() }?.lastModified()?.takeIf { it > 0L }
+            ?: System.currentTimeMillis()
         MediaItem(
-            id = uri.hashCode().toLong(),
-            uri = uri,
+            id = normalizedUri.hashCode().toLong(),
+            uri = normalizedUri,
             name = fallbackName,
             mimeType = classified.mimeType,
-            dateAddedSeconds = System.currentTimeMillis() / 1000,
-            dateTakenMillis = System.currentTimeMillis(),
-            sizeBytes = if (file.exists()) file.length() else 0L,
+            dateAddedSeconds = modifiedMillis / 1000L,
+            dateTakenMillis = modifiedMillis,
+            sizeBytes = if (file != null && file.exists()) file.length() else 0L,
             width = 0,
             height = 0,
             relativePath = "",

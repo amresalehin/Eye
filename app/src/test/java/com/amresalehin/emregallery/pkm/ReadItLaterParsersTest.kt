@@ -250,6 +250,19 @@ class ReadItLaterParsersTest {
         assertTrue(excerpt.length <= 1205)
     }
     @Test
+    fun authenticationWallTextIsClassifiedAsThinExtraction() {
+        val authWall = ExtractedWebPage(
+            title = "Sign in",
+            description = null,
+            imageUrl = "https://cdn.example.com/login.jpg",
+            author = null,
+            siteName = "Example",
+            markdown = "Sign in to continue. " + "Please authenticate to continue. ".repeat(20)
+        )
+        assertTrue(HeadlessWebViewClipper.isLikelyJsShellOrThinExtraction(authWall, "<html><body>Sign in</body></html>"))
+    }
+
+    @Test
     fun unavailablePageStillProducesAUsefulBookmarkPayload() {
         val url = "https://members.example.com/articles/private"
         val fallback = WebClipperEngine.createUnavailablePreview(url, "Private article")

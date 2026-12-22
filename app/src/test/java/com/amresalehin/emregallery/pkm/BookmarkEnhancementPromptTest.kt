@@ -15,8 +15,8 @@ class BookmarkEnhancementPromptTest {
 
         assertTrue(prompt.contains("A Research Article"))
         assertTrue(prompt.contains("Article body goes here."))
-        assertTrue(prompt.contains(WebClipperEngine.KNOWN_CATEGORIES.joinToString(", ")))
         assertTrue(prompt.contains("\"summary\":\"1-2 concise sentences\""))
+        assertTrue(prompt.contains("\"tags\":["))
         assertNoPlaceholdersRemain(prompt)
     }
 
@@ -25,11 +25,11 @@ class BookmarkEnhancementPromptTest {
         val prompt = WebClipperEngine.buildAiEnrichmentPrompt(
             title = "Example",
             excerpt = "Body",
-            template = "Return {format}: {{title}} | {{content}} | {{categories}}"
+            template = "Return {format}: {{title}} | {{content}} | {{existing_tags}}"
         )
 
         assertEquals(
-            "Return {format}: Example | Body | ${WebClipperEngine.KNOWN_CATEGORIES.joinToString(", ")}",
+            "Return {format}: Example | Body | ",
             prompt
         )
     }
@@ -50,6 +50,6 @@ class BookmarkEnhancementPromptTest {
     private fun assertNoPlaceholdersRemain(prompt: String) {
         assertTrue(!prompt.contains("{{title}}"))
         assertTrue(!prompt.contains("{{content}}"))
-        assertTrue(!prompt.contains("{{categories}}"))
+        assertTrue(!prompt.contains("{{existing_tags}}"))
     }
 }

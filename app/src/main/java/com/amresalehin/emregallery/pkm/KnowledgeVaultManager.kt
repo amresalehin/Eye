@@ -496,7 +496,7 @@ object KnowledgeVaultManager {
         title: String?,
         rawContent: String,
         isHtml: Boolean = false,
-        tags: List<String> = listOf("web-clip"),
+        tags: List<String> = emptyList(),
         vaultRootOverride: File? = null,
         canonicalUrl: String? = null,
         summary: String? = null,

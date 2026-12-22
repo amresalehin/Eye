@@ -298,10 +298,16 @@ class PhotoHeatmapOverlay(
             shouldCancel = ::isCancelled
         ) ?: return null
 
+        var maxDensity = 0f
+        for (value in smoothed) {
+            if (value > maxDensity) maxDensity = value
+        }
+        val lnReference = ln(1f + maxDensity.coerceIn(MIN_REFERENCE_DENSITY, MAX_REFERENCE_DENSITY))
+
         val pixels = IntArray(smoothed.size)
         for (index in smoothed.indices) {
             if (index % PIXEL_CANCEL_CHECK_INTERVAL == 0 && isCancelled()) return null
-            pixels[index] = densityColor(smoothed[index])
+            pixels[index] = densityColor(smoothed[index], lnReference)
         }
         val bitmap = Bitmap.createBitmap(gridWidth, gridHeight, Bitmap.Config.ARGB_8888)
         bitmap.setPixels(pixels, 0, gridWidth, 0, 0, gridWidth, gridHeight)
@@ -317,9 +323,9 @@ class PhotoHeatmapOverlay(
      * Nonlinear but fixed density transfer: the reference is a local sum of five
      * photo-kernel contributions, not the strongest sample in the visible viewport.
      */
-    private fun densityColor(density: Float): Int {
+    private fun densityColor(density: Float, lnReference: Float): Int {
         if (density <= MIN_VISIBLE_DENSITY) return Color.TRANSPARENT
-        val intensity = (ln(1f + density) / LN_REFERENCE_DENSITY).coerceIn(0f, 1f)
+        val intensity = (ln(1f + density) / lnReference).coerceIn(0f, 1f)
         val upperIndex = COLOR_STOPS.indexOfFirst { it.first >= intensity }
         val lowerIndex = when {
             upperIndex < 0 -> COLOR_STOPS.lastIndex - 1
@@ -435,20 +441,19 @@ class PhotoHeatmapOverlay(
         const val PIXEL_CANCEL_CHECK_INTERVAL = 1024
         const val BLUR_CANCEL_CHECK_ROWS = 8
         const val FLOAT_EPSILON = 0.00001f
-        const val REFERENCE_DENSITY = 5f
-        val LN_REFERENCE_DENSITY = ln(1f + REFERENCE_DENSITY)
+        const val MIN_REFERENCE_DENSITY = 12f
+        const val MAX_REFERENCE_DENSITY = 120f
         const val MIN_VISIBLE_DENSITY = 0.012f
-        const val ALPHA_START = 0.025f
-        const val ALPHA_FULL = 0.9f
-        const val MAX_HEAT_ALPHA = 154f
+        const val ALPHA_START = 0.02f
+        const val ALPHA_FULL = 0.55f
+        const val MAX_HEAT_ALPHA = 185f
         val COLOR_STOPS = listOf(
-            0.0f to Color.rgb(116, 87, 217), // violet
-            0.18f to Color.rgb(149, 96, 233), // purple
-            0.40f to Color.rgb(214, 107, 234), // magenta-pink
-            0.62f to Color.rgb(245, 141, 203), // pink
-            0.80f to Color.rgb(250, 155, 169), // warm pink
-            0.92f to Color.rgb(249, 199, 106), // warm yellow
-            1.0f to Color.rgb(255, 231, 123) // pale yellow core
+            0.00f to Color.rgb(33, 102, 243),  // deep blue (sparse)
+            0.22f to Color.rgb(0, 200, 215),   // cyan
+            0.45f to Color.rgb(46, 204, 113),  // emerald green
+            0.68f to Color.rgb(255, 214, 10),  // warm yellow
+            0.85f to Color.rgb(255, 122, 0),   // vibrant orange
+            1.00f to Color.rgb(235, 38, 38)    // crimson red (hotspot core)
         )
         val RENDER_EXECUTOR = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "Emre-PhotoHeatmap").apply { isDaemon = true }

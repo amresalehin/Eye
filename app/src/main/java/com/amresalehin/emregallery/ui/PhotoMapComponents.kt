@@ -3493,55 +3493,53 @@ fun PhotoMapTimelineTabContent(
                                 }
                             }
 
-                            Spacer(Modifier.height(4.dp))
-                        }
-                    }
-
-                    // Sticky bottom action bar inside Timeline tab
-                    if (applicableCount > 0 || isApplying) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (onCancelWork != null && !isApplying) {
-                                TextButton(onClick = onCancelWork) {
-                                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                            if (applicableCount > 0 || isApplying) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (onCancelWork != null && !isApplying) {
+                                        TextButton(onClick = onCancelWork) {
+                                            Text("Clear", color = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                    Button(
+                                        onClick = onApplyEstimates,
+                                        enabled = !isApplying && !isBlockedForTarget && applicableCount > 0,
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(42.dp)
+                                            .testTag("photo_map_timeline_apply_button")
+                                    ) {
+                                        if (isApplying) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.inverseOnSurface
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Applying…")
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(confirmLabel, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        }
+                                    }
                                 }
-                            }
-                            Button(
-                                onClick = onApplyEstimates,
-                                enabled = !isApplying && !isBlockedForTarget && applicableCount > 0,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(42.dp)
-                                    .testTag("photo_map_timeline_apply_button")
-                            ) {
-                                if (isApplying) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.inverseOnSurface
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Applying…")
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(confirmLabel, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                }
+                            } else {
+                                Spacer(Modifier.height(4.dp))
                             }
                         }
                     }

@@ -29,7 +29,7 @@ class WebClipWorker(
 
         if (!singleUrl.isNullOrEmpty()) {
             val fallbackTitle = inputData.getString(KEY_TITLE)
-            val tags = inputData.getStringArray(KEY_TAGS)?.toList().orEmpty().ifEmpty { listOf("web-clip") }
+            val tags = inputData.getStringArray(KEY_TAGS)?.toList().orEmpty()
             val createdIso = inputData.getString(KEY_CREATED_ISO)
             val existingPath = inputData.getString(KEY_EXISTING_PATH)
             val existingFile = existingPath?.let { File(it) }?.takeIf { it.exists() }
@@ -172,7 +172,7 @@ class WebClipWorker(
             context: Context,
             url: String,
             fallbackTitle: String? = null,
-            tags: List<String> = listOf("web-clip"),
+            tags: List<String> = emptyList(),
             createdIsoOverride: String? = null,
             existingFile: File? = null
         ) {

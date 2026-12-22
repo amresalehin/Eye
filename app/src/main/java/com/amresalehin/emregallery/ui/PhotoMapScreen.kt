@@ -531,6 +531,7 @@ fun PhotoMapScreen(
 
     LaunchedEffect(
         mapRef,
+        selectedTab,
         savedPlaceItems,
         focusedPlaceId,
         editingPlaceId,
@@ -541,6 +542,11 @@ fun PhotoMapScreen(
     ) {
         val map = mapRef ?: return@LaunchedEffect
         activePlaceOverlays.forEach { map.overlays.remove(it) }
+        if (selectedTab == PhotoMapTab.TIMELINE && !isEditorOverlay) {
+            activePlaceOverlays = emptyList()
+            map.invalidate()
+            return@LaunchedEffect
+        }
         val createdOverlays = ArrayList<Overlay>()
 
         fun addPlaceShapeOverlay(
@@ -613,6 +619,8 @@ fun PhotoMapScreen(
                             setPoints(verts.map { GeoPoint(it.latitude, it.longitude) })
                             outlinePaint.color = strokeColor
                             outlinePaint.strokeWidth = strokeWidth
+                            infoWindow = null
+                            setOnClickListener { _, _, _ -> false }
                         }
                         createdOverlays.add(line)
                     }
@@ -718,6 +726,8 @@ fun PhotoMapScreen(
                     setPoints(segment.points.map { it.toGeoPoint() })
                     outlinePaint.color = android.graphics.Color.argb(210, 0, 150, 136)
                     outlinePaint.strokeWidth = 6f
+                    infoWindow = null
+                    setOnClickListener { _, _, _ -> false }
                 }
                 createdPolylines.add(polyline)
             }
@@ -917,6 +927,18 @@ fun PhotoMapScreen(
     }
 
     val displayedLocatedMedia = uiState.filteredLocatedMedia
+    val timelineEstimatedLocatedMedia = remember(selectedTimelineEstimates, mediaByUri, mapOnlyEstimatedMedia) {
+        val activeEstimates = selectedTimelineEstimates.mapNotNull { est ->
+            val item = mediaByUri[est.id] ?: return@mapNotNull null
+            item to est.toGeoPoint()
+        }
+        if (activeEstimates.isNotEmpty()) activeEstimates else mapOnlyEstimatedMedia
+    }
+    val mapLocatedMedia = if (selectedTab == PhotoMapTab.TIMELINE && placeEditor == null) {
+        timelineEstimatedLocatedMedia
+    } else {
+        displayedLocatedMedia
+    }
 
     val onFitAllPhotos: () -> Unit = {
         viewModel.focusCustomPlace(null)
@@ -1084,11 +1106,9 @@ fun PhotoMapScreen(
                     hasTimelineBackgroundActivity = timelineLoading || timelineApplying || timelineReconstructingPolylines,
                     onFitTimelineOverlay = {
                         val pts = trajectorySegments.flatMap { seg -> seg.points.map { it.toGeoPoint() } } +
-                            mapOnlyEstimatedMedia.map { it.second }
+                            timelineEstimatedLocatedMedia.map { it.second }
                         if (pts.isNotEmpty()) {
                             mapRef?.let { map -> fitPointsToMap(map, pts, animated = true) }
-                        } else {
-                            onFitAllPhotos()
                         }
                     },
                     isEditingCustomPlace = placeEditor != null,
@@ -1114,7 +1134,7 @@ fun PhotoMapScreen(
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Column(Modifier.fillMaxSize()) {
                         PhotoMapViewContainer(
-                            locatedMedia = displayedLocatedMedia,
+                            locatedMedia = mapLocatedMedia,
                             mapLayer = uiState.mapLayer,
                             loading = uiState.loading,
                             scanProgress = uiState.scanProgress,

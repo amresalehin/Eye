@@ -1421,7 +1421,7 @@ object WebClipperEngine {
         context: Context,
         url: String,
         fallbackTitle: String? = null,
-        baseTags: List<String> = listOf("web-clip"),
+        baseTags: List<String> = emptyList(),
         initialHighlight: String? = null
     ): WebClipResult = withContext(Dispatchers.IO) {
         // Only hard-block invalid schemes or literal non-public IPs here so transient
@@ -1485,7 +1485,7 @@ object WebClipperEngine {
         context: Context,
         url: String,
         fallbackTitle: String? = null,
-        baseTags: List<String> = listOf("web-clip"),
+        baseTags: List<String> = emptyList(),
         archivePath: String? = null,
         createdIsoOverride: String? = null,
         existingFileOverride: File? = null,
@@ -1888,7 +1888,7 @@ object WebClipperEngine {
         context: Context,
         url: String,
         extracted: ExtractedWebPage,
-        baseTags: List<String> = listOf("web-clip"),
+        baseTags: List<String> = emptyList(),
         archivePath: String? = null,
         createdIsoOverride: String? = null,
         existingFileOverride: File? = null,
@@ -2230,7 +2230,6 @@ object WebClipperEngine {
             val leafListId = ensureFolderListId(entry.folderPath)
             val createdIso = entry.addDateSeconds?.let { formatEpochSecondsIso(it) }
             val tags = LinkedHashSet<String>().apply {
-                add("web-clip")
                 add("imported")
                 if (reuseFoldersAsTags && entry.folderPath.isNotEmpty()) {
                     TagSpacesSidecarCodec.sanitizeTagTitle(entry.folderPath.last())?.let(::add)

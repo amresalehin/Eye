@@ -536,7 +536,7 @@ private fun WebClipShareSheet(
                                     }
                                 }
                                 url != null -> {
-                                    val baseTags = (listOf("web-clip") + parsedTags).distinct()
+                                    val baseTags = parsedTags.distinct()
                                     when (
                                         val res = WebClipperEngine.enqueueDurableUrlClip(
                                             context = appCtx,

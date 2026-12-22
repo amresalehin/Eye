@@ -275,7 +275,8 @@ fun AiViewerInsightsCard(
                             }
                         }
                     }
-                } else if (onOpenAiSettings != null) {
+                }
+                if (onOpenAiSettings != null) {
                     IconButton(
                         onClick = onOpenAiSettings,
                         modifier = Modifier
@@ -284,7 +285,7 @@ fun AiViewerInsightsCard(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Tune,
-                            contentDescription = "AI Setup",
+                            contentDescription = "AI Settings",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
@@ -293,6 +294,26 @@ fun AiViewerInsightsCard(
             }
         }
 
+
+        if (aiConfig.hasCredentials) {
+            val sharedFields = buildList {
+                if (aiConfig.includeMetadataContext) {
+                    if (aiConfig.includeFileNameInPrompt) add("file")
+                    if (aiConfig.includeLocalPathInPrompt) add("path")
+                    if (aiConfig.includeDateTimeInPrompt) add("date")
+                    if (aiConfig.includeLocationInPrompt) add("GPS")
+                    if (aiConfig.includePeopleInPrompt) add("people")
+                }
+            }
+            val metadataSummary = if (sharedFields.isEmpty()) "photo only" else "photo + ${sharedFields.joinToString(", ")}"
+            val localBadge = if (aiConfig.strictLocalOnly) " · Local only" else ""
+            Text(
+                text = "Sends: $metadataSummary · ${aiConfig.analysisImageMaxDimension}px · max ${aiConfig.analysisMaxTokens} tok$localBadge",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("viewer_ai_privacy_summary")
+            )
+        }
 
         if (aiConfig.hasCredentials && currentAnalysis == null) {
             DetailCard {

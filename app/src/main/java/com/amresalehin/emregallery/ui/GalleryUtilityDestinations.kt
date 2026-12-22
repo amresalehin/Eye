@@ -86,7 +86,7 @@ fun GalleryUtilityDestinationHost(
                     when (label) {
                         "Folders" -> viewModel.navigation.navigateTo(Destination.DEVICE_FOLDERS)
                         "People" -> viewModel.navigation.navigateTo(Destination.PEOPLE)
-                        "AI & API Key" -> viewModel.navigation.navigateTo(Destination.AI_SETTINGS)
+                        "AI & API Key" -> viewModel.navigation.openAiSettings(AiSettingsDestination.HUB)
                         "Indexing Status" -> viewModel.navigation.navigateTo(Destination.INDEXING_STATUS)
                         "Backup & Restore" -> viewModel.navigation.navigateTo(Destination.BACKUP_RESTORE)
                         "Metadata & Sidecars" -> viewModel.navigation.navigateTo(Destination.METADATA_SETTINGS)
@@ -125,7 +125,7 @@ fun GalleryUtilityDestinationHost(
                 onToggleMlKitLanguage = { viewModel.toggleMlKitLanguage(it) },
                 onTogglePpOcrScriptPack = { viewModel.togglePpOcrScriptPack(it) },
                 onOpenMap = { viewModel.navigation.navigateTo(Destination.MAP) },
-                onOpenAiSettings = { viewModel.navigation.navigateTo(Destination.AI_SETTINGS) },
+                onOpenAiSettings = { viewModel.navigation.openAiSettings(AiSettingsDestination.MEDIA_ANALYSIS) },
                 isMediaRefreshing = mediaState.isRefreshing,
                 onRefreshMedia = { viewModel.refreshMedia(userInitiated = true) },
                 onBack = onBack
@@ -154,7 +154,8 @@ fun GalleryUtilityDestinationHost(
         Destination.AI_SETTINGS -> AiSettingsScreen(
             onBack = onBack,
             preloadedConfigFlow = viewModel.prefsSlices.aiConfig,
-            preloadedProvidersFlow = viewModel.prefsSlices.aiProviders
+            preloadedProvidersFlow = viewModel.prefsSlices.aiProviders,
+            initialDestination = navState.aiSettingsInitialDestination
         )
         Destination.BACKUP_RESTORE -> BackupRestoreScreen(
             media = media,
@@ -175,7 +176,7 @@ fun GalleryUtilityDestinationHost(
         Destination.ASK_EMRE -> AskEmreScreen(
             bottomContentPadding = bottomContentPadding,
             onOpenMenu = { viewModel.navigation.setSidePanelVisible(true) },
-            onOpenAiSettings = { viewModel.navigation.navigateTo(Destination.AI_SETTINGS) },
+            onOpenAiSettings = { viewModel.navigation.openAiSettings(AiSettingsDestination.ASK_EMRE) },
             onOpenLocalFile = ::openAskEmreLocalFile,
             onGlobalNavigationVisibilityChanged = { viewModel.navigation.setAskEmreGlobalNavigation(it) },
             externalAskEmreRequest = externalAskEmreRequest,

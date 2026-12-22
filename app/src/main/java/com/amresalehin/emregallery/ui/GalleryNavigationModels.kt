@@ -71,7 +71,8 @@ data class GalleryNavigationState(
     val homeSelectedUris: Set<String> = emptySet(),
     val showSidePanel: Boolean = false,
     val showHomeViewOptionsSheet: Boolean = false,
-    val albumCatalogListView: Boolean = true
+    val albumCatalogListView: Boolean = true,
+    val aiSettingsInitialDestination: AiSettingsDestination = AiSettingsDestination.HUB
 ) {
     val baseDestination: Destination
         get() = if (destination == Destination.VIEWER) previousDestination else destination

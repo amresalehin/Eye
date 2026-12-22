@@ -470,8 +470,20 @@ class GalleryNavigationController {
         navigateTo(Destination.SEARCH, rememberPrevious = true, newSelectedMedia = null)
     }
 
-    fun openAiSettingsFromViewer() {
-        _state.update { it.copy(showDetails = false) }
+    fun openAiSettings(initialDestination: AiSettingsDestination = AiSettingsDestination.HUB) {
+        _state.update { it.copy(aiSettingsInitialDestination = initialDestination) }
+        navigateTo(Destination.AI_SETTINGS)
+    }
+
+    fun openAiSettingsFromViewer(
+        initialDestination: AiSettingsDestination = AiSettingsDestination.MEDIA_ANALYSIS
+    ) {
+        _state.update {
+            it.copy(
+                showDetails = false,
+                aiSettingsInitialDestination = initialDestination
+            )
+        }
         navigateTo(Destination.AI_SETTINGS, rememberPrevious = true, newSelectedMedia = null)
     }
 

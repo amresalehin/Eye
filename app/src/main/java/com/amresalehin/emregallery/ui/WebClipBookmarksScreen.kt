@@ -240,6 +240,9 @@ fun WebClipBookmarksScreen(
     val isSelectionMode = selectedPaths.isNotEmpty()
     val isInTrashView = activeFilter == "Trash"
     val isInHighlightsView = activeFilter == "Highlights"
+    var bookmarkSystemPromptInput by remember(settings.aiEnrichmentSystemPrompt) {
+        mutableStateOf(settings.aiEnrichmentSystemPrompt)
+    }
     var bookmarkPromptInput by remember(settings.aiEnrichmentPrompt) {
         mutableStateOf(settings.aiEnrichmentPrompt)
     }
@@ -2166,6 +2169,19 @@ fun WebClipBookmarksScreen(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                             )
                             SettingsToggleRow(
+                                title = "Append existing library tags to prompt",
+                                checked = settings.aiEnrichmentIncludeExistingTags,
+                                onCheckedChange = { enabled ->
+                                    WebClipperEngine.updateSettings(context) {
+                                        it.copy(aiEnrichmentIncludeExistingTags = enabled)
+                                    }
+                                }
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                            )
+                            SettingsToggleRow(
                                 title = "Use in-app browser cookies",
                                 checked = settings.useBrowserCookies,
                                 onCheckedChange = { enabled ->
@@ -2188,12 +2204,26 @@ fun WebClipBookmarksScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsSectionHeader("AI Enhancement Prompt")
                     OutlinedTextField(
+                        value = bookmarkSystemPromptInput,
+                        onValueChange = {
+                            bookmarkSystemPromptInput = it
+                            bookmarkPromptSaveMessage = null
+                        },
+                        label = { Text("System prompt") },
+                        minLines = 2,
+                        maxLines = 6,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bookmark_ai_enrichment_system_prompt_input")
+                    )
+                    OutlinedTextField(
                         value = bookmarkPromptInput,
                         onValueChange = {
                             bookmarkPromptInput = it
                             bookmarkPromptSaveMessage = null
                         },
-                        label = { Text("Prompt") },
+                        label = { Text("User prompt template") },
                         minLines = 4,
                         maxLines = 10,
                         shape = RoundedCornerShape(14.dp),
@@ -2209,8 +2239,12 @@ fun WebClipBookmarksScreen(
                             onClick = {
                                 keyboardController?.hide()
                                 WebClipperEngine.updateSettings(context) {
-                                    it.copy(aiEnrichmentPrompt = com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT)
+                                    it.copy(
+                                        aiEnrichmentSystemPrompt = com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
+                                        aiEnrichmentPrompt = com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+                                    )
                                 }
+                                bookmarkSystemPromptInput = com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
                                 bookmarkPromptInput = com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
                                 bookmarkPromptSaveMessage = "Default restored"
                             },
@@ -2221,16 +2255,24 @@ fun WebClipBookmarksScreen(
                         Button(
                             onClick = {
                                 keyboardController?.hide()
+                                val savedSystem = bookmarkSystemPromptInput.trim().ifBlank {
+                                    com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
+                                }
                                 val saved = bookmarkPromptInput.trim().ifBlank {
                                     com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
                                 }
                                 WebClipperEngine.updateSettings(context) {
-                                    it.copy(aiEnrichmentPrompt = saved)
+                                    it.copy(
+                                        aiEnrichmentSystemPrompt = savedSystem,
+                                        aiEnrichmentPrompt = saved
+                                    )
                                 }
+                                bookmarkSystemPromptInput = savedSystem
                                 bookmarkPromptInput = saved
                                 bookmarkPromptSaveMessage = "Saved"
                             },
-                            enabled = bookmarkPromptInput.trim() != settings.aiEnrichmentPrompt.trim(),
+                            enabled = bookmarkPromptInput.trim() != settings.aiEnrichmentPrompt.trim() ||
+                                bookmarkSystemPromptInput.trim() != settings.aiEnrichmentSystemPrompt.trim(),
                             shape = RoundedCornerShape(20.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.inverseSurface,
@@ -2249,6 +2291,23 @@ fun WebClipBookmarksScreen(
                             modifier = Modifier.testTag("bookmark_ai_enrichment_prompt_feedback")
                         )
                     }
+                    val (previewSys, previewUser) = remember(settings, bookmarkSystemPromptInput, bookmarkPromptInput) {
+                        WebClipperEngine.previewAiEnrichmentRequest(
+                            settings = settings,
+                            systemPromptOverride = bookmarkSystemPromptInput,
+                            userPromptOverride = bookmarkPromptInput
+                        )
+                    }
+                    AiExactPromptPreviewCard(
+                        title = "Exact Request Sent to AI",
+                        subtitle = "Shows exact system message, user prompt, existing tags, and max-tag suffix",
+                        promptText = "[SYSTEM]
+$previewSys
+
+[USER]
+$previewUser",
+                        testTag = "bookmark_sheet_exact_prompt_preview"
+                    )
                 }
 
                 // 4a. Lists (including Nested Lists)

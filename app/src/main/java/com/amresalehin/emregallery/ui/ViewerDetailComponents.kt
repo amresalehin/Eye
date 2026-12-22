@@ -2317,11 +2317,26 @@ fun ActionsTabContent(
 
                 val sourceOcrText = detailsState.ocrText
                 if (sourceOcrText.isNotBlank()) {
+                    val ocrAiPrefs = remember(context) {
+                        com.amresalehin.emregallery.data.PreferencesRepository.getInstance(context.applicationContext)
+                    }
+                    val ocrAiConfig by ocrAiPrefs
+                        .aiConfigFor(com.amresalehin.emregallery.data.preferences.AiFeatureSlot.OCR_DEEP_READ)
+                        .collectAsState(initial = com.amresalehin.emregallery.data.preferences.AiConfig())
                     var installedAiOcrModel by remember(context) { mutableStateOf<DeepReadModel?>(null) }
                     LaunchedEffect(context, detailsState.ocrResults) {
                         installedAiOcrModel = withContext(Dispatchers.IO) {
                             AiOcrEnricher.installedModels(context).firstOrNull()
                         }
+                    }
+                    val cloudOrAssignedProviderReady = ocrAiConfig.hasCredentials &&
+                        ocrAiConfig.enabled &&
+                        (!ocrAiConfig.strictLocalOnly || ocrAiConfig.isLocalEndpoint)
+                    val aiOcrReady = cloudOrAssignedProviderReady || installedAiOcrModel != null
+                    val aiOcrTargetLabel = when {
+                        cloudOrAssignedProviderReady -> ocrAiConfig.providerName.ifBlank { ocrAiConfig.modelId }
+                        installedAiOcrModel != null -> installedAiOcrModel!!.shortName
+                        else -> null
                     }
                     FilledTonalButton(
                         onClick = {
@@ -2329,7 +2344,7 @@ fun ActionsTabContent(
                                 detailsState.runAiOcrEnrichment(sourceOcrText)
                             }
                         },
-                        enabled = !detailsState.aiOcrBusy && !detailsState.ocrBusy && !detailsState.deepReadBusy && installedAiOcrModel != null,
+                        enabled = !detailsState.aiOcrBusy && !detailsState.ocrBusy && !detailsState.deepReadBusy && aiOcrReady,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("viewer_ai_ocr_enrich_button")
@@ -2348,12 +2363,11 @@ fun ActionsTabContent(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(8.dp))
-                            val aiModel = installedAiOcrModel
                             Text(
-                                if (aiModel != null) {
-                                    "AI OCR · Enrich Text (${aiModel.shortName})"
+                                if (aiOcrTargetLabel != null) {
+                                    "AI OCR · Enrich Text ($aiOcrTargetLabel)"
                                 } else {
-                                    "AI OCR · Install LFM2.5-VL or Qwen3-VL in AI Settings"
+                                    "AI OCR · Configure provider or local model in AI Settings"
                                 }
                             )
                         }

@@ -32,7 +32,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -647,6 +649,33 @@ fun AiIndexingCard(
                         color = MaterialTheme.colorScheme.error,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                val indexingContext = LocalContext.current
+                val indexingPrefs = remember(indexingContext) {
+                    com.amresalehin.emregallery.data.PreferencesRepository.getInstance(indexingContext.applicationContext)
+                }
+                val visionAiConfig by indexingPrefs
+                    .aiConfigFor(com.amresalehin.emregallery.data.preferences.AiFeatureSlot.MEDIA_ANALYSIS)
+                    .collectAsStateWithLifecycle(initialValue = com.amresalehin.emregallery.data.preferences.AiConfig())
+                if (aiState.hasApiKey) {
+                    val sentFields = buildList {
+                        if (visionAiConfig.includeMetadataContext) {
+                            if (visionAiConfig.includeFileNameInPrompt) add("file")
+                            if (visionAiConfig.includeLocalPathInPrompt) add("path")
+                            if (visionAiConfig.includeDateTimeInPrompt) add("date")
+                            if (visionAiConfig.includeLocationInPrompt) add("GPS")
+                            if (visionAiConfig.includePeopleInPrompt) add("people")
+                        }
+                    }
+                    val payloadLabel = if (sentFields.isEmpty()) "Photo only (no metadata)" else "Photo + ${sentFields.joinToString(", ")}"
+                    val strictLabel = if (visionAiConfig.strictLocalOnly) " · Strict Local Only" else ""
+                    Text(
+                        text = "Sends: $payloadLabel · ${visionAiConfig.analysisImageMaxDimension}px · max ${visionAiConfig.analysisMaxTokens} tok$strictLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("ai_indexing_privacy_summary")
                     )
                 }
 

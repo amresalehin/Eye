@@ -1124,6 +1124,9 @@ private fun PersonalizeAiConfigCard(
     var baseUrl by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
     var modelId by remember { mutableStateOf("") }
+    var protocolOverride by remember { mutableStateOf("auto") }
+    var customHeadersJson by remember { mutableStateOf("") }
+    var showAdvancedOptions by remember { mutableStateOf(false) }
     var availableModels by remember { mutableStateOf(emptyList<String>()) }
     var isFetchingModels by remember { mutableStateOf(false) }
     var isModelMenuExpanded by remember { mutableStateOf(false) }
@@ -1138,8 +1141,8 @@ private fun PersonalizeAiConfigCard(
     var testedEndpointSignature by remember { mutableStateOf<String?>(null) }
     var savedProviderId by remember { mutableStateOf<String?>(null) }
 
-    val endpointSignature = baseUrl.trim().trimEnd('/') + "|" + apiKey.trim() + "|" + modelId.trim()
-    val isOllama = isOllamaEndpoint(baseUrl)
+    val endpointSignature = baseUrl.trim().trimEnd('/') + "|" + apiKey.trim() + "|" + modelId.trim() + "|" + protocolOverride.trim() + "|" + customHeadersJson.trim()
+    val isOllama = isOllamaEndpoint(baseUrl) || protocolOverride.equals("ollama", ignoreCase = true)
     val canTest = providerName.isNotBlank() &&
         baseUrl.isNotBlank() &&
         (apiKey.isNotBlank() || isOllama) &&
@@ -1147,7 +1150,7 @@ private fun PersonalizeAiConfigCard(
         !isTestingEndpoint &&
         !isSavingEndpoint
     val canSave = testedEndpointSignature == endpointSignature &&
-        capabilityReport?.fullyReady == true &&
+        (capabilityReport?.fullyReady == true || capabilityReport?.text?.supported == true) &&
         !isTestingEndpoint &&
         !isSavingEndpoint
 
@@ -1304,7 +1307,9 @@ private fun PersonalizeAiConfigCard(
                                                     aiClient.fetchAvailableModels(
                                                         AiConfig(
                                                             baseUrl = baseUrl.trim().trimEnd('/'),
-                                                            apiKey = apiKey.trim()
+                                                            apiKey = apiKey.trim(),
+                                                            protocolOverride = protocolOverride,
+                                                            customHeadersJson = customHeadersJson.trim()
                                                         )
                                                     ).onSuccess { models ->
                                                         availableModels = models
@@ -1372,6 +1377,75 @@ private fun PersonalizeAiConfigCard(
                         }
                     }
 
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showAdvancedOptions = !showAdvancedOptions }
+                            .padding(vertical = 2.dp)
+                            .testTag("welcome_ai_advanced_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Advanced (Protocol & Custom Headers)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF38404A)
+                        )
+                        Icon(
+                            imageVector = if (showAdvancedOptions) Icons.Outlined.KeyboardArrowUp else Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = Color(0xFF38404A)
+                        )
+                    }
+
+                    if (showAdvancedOptions) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("auto" to "Auto", "openai" to "OpenAI", "anthropic" to "Anthropic", "gemini" to "Gemini", "ollama" to "Ollama").forEach { (key, label) ->
+                                val selected = protocolOverride.equals(key, ignoreCase = true)
+                                Surface(
+                                    onClick = {
+                                        protocolOverride = key
+                                        clearEndpointValidation()
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) Color(0xFF14171A) else Color.White.copy(alpha = 0.7f),
+                                    border = BorderStroke(1.dp, Color(0x26000000)),
+                                    modifier = Modifier.testTag("welcome_ai_protocol_$key")
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) Color.White else Color(0xFF14171A),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = customHeadersJson,
+                            onValueChange = {
+                                customHeadersJson = it
+                                clearEndpointValidation()
+                            },
+                            label = { Text("Custom HTTP Headers (JSON, optional)") },
+                            placeholder = { Text("{\"HTTP-Referer\":\"https://app.local\"}") },
+                            singleLine = false,
+                            minLines = 2,
+                            maxLines = 4,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("welcome_ai_custom_headers_input")
+                        )
+                    }
+
                     fetchError?.let { message ->
                         Text(
                             text = message,
@@ -1420,14 +1494,19 @@ private fun PersonalizeAiConfigCard(
                                             AiConfig(
                                                 baseUrl = baseUrl.trim().trimEnd('/'),
                                                 apiKey = apiKey.trim(),
-                                                modelId = modelId.trim()
+                                                modelId = modelId.trim(),
+                                                protocolOverride = protocolOverride,
+                                                customHeadersJson = customHeadersJson.trim()
                                             )
                                         ).onSuccess { report ->
                                             capabilityReport = report
-                                            if (report.fullyReady) {
+                                            if (report.fullyReady || report.text.supported) {
                                                 testedEndpointSignature = endpointSignature
+                                                if (!report.vision.supported) {
+                                                    endpointFeedback = "Text supported (vision unsupported — ready for Ask Emre, Bookmarks & OCR)."
+                                                }
                                             } else {
-                                                endpointError = "The endpoint must support both text and vision requests."
+                                                endpointError = "The endpoint must support at least text requests."
                                             }
                                         }.onFailure { error ->
                                             endpointError = error.message ?: "Endpoint test failed."
@@ -1460,7 +1539,9 @@ private fun PersonalizeAiConfigCard(
                                             name = providerName.trim(),
                                             baseUrl = baseUrl.trim().trimEnd('/'),
                                             apiKey = apiKey.trim(),
-                                            modelId = modelId.trim()
+                                            modelId = modelId.trim(),
+                                            protocolOverride = protocolOverride,
+                                            customHeadersJson = customHeadersJson.trim()
                                         )
                                         preferences.selectAiProvider(savedId)
                                         preferences.setAiEnabled(true)

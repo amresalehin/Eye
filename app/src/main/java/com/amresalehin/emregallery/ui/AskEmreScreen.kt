@@ -1215,9 +1215,10 @@ fun AskEmreScreen(
                                     context.applicationContext,
                                     selectedPromptProfile
                                 )
-                                promptProfileInput = ""
-                                promptProfileSavedValue = ""
-                                promptProfileSaveMessage = "Reset to empty"
+                                val defaultText = KnowledgeIndexingSettings.defaultPromptFor(selectedPromptProfile)
+                                promptProfileInput = defaultText
+                                promptProfileSavedValue = defaultText
+                                promptProfileSaveMessage = if (defaultText.isBlank()) "Reset to empty" else "Reset to default"
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -1254,6 +1255,36 @@ fun AskEmreScreen(
                             modifier = Modifier.testTag("ask_emre_prompt_profile_feedback")
                         )
                     }
+                    val previewQaTuning = remember(promptProfileInput, selectedPromptProfile) {
+                        val current = KnowledgeIndexingSettings.load(context.applicationContext)
+                        if (selectedPromptProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
+                            current.copy(qaSystemPrompt = promptProfileInput)
+                        } else {
+                            current.copy(qaPromptProfiles = current.qaPromptProfiles + (selectedPromptProfile to promptProfileInput))
+                        }
+                    }
+                    AiExactPromptPreviewCard(
+                        title = "Exact System Prompt Sent to AI",
+                        subtitle = "Active ${selectedPromptProfile.title} + built-in fallback assembly",
+                        promptText = VaultGroundedQaEngine.buildAskEmreSystemPrompt(
+                            tuning = previewQaTuning,
+                            taskProfile = if (selectedPromptProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
+                                AskEmrePromptProfile.GENERAL_CHAT
+                            } else {
+                                selectedPromptProfile
+                            },
+                            includeWorkspaceInstructions = selectedPromptProfile == AskEmrePromptProfile.WORKSPACE_INSTRUCTIONS ||
+                                activeWorkspace.systemPrompt.isNotBlank(),
+                            includeSourceContextInstructions = effectiveVaultGrounding
+                        ),
+                        testTag = "ask_emre_sheet_exact_prompt_preview"
+                    )
+                    Text(
+                        text = "Response tuning: max ${previewQaTuning.qaMaxResponseTokens} tokens · context ${if (previewQaTuning.qaContextWindowTokens <= 0) "Auto" else previewQaTuning.qaContextWindowTokens} · temp ${String.format(java.util.Locale.US, "%.2f", activeWorkspace.temperature)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("ask_emre_sheet_tuning_summary")
+                    )
                 }
 
                 Row(

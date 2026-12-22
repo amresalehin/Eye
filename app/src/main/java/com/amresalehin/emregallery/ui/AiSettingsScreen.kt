@@ -80,7 +80,7 @@ import java.util.Locale
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-internal enum class AiSettingsDestination(val title: String) {
+enum class AiSettingsDestination(val title: String) {
     HUB("AI"),
     PROVIDERS("API Keys & Providers"),
     LOCAL_MODELS("Local Models"),
@@ -95,7 +95,8 @@ internal enum class AiSettingsDestination(val title: String) {
 fun AiSettingsScreen(
     onBack: () -> Unit,
     preloadedConfigFlow: StateFlow<AiConfig>? = null,
-    preloadedProvidersFlow: StateFlow<List<AiProviderProfile>?>? = null
+    preloadedProvidersFlow: StateFlow<List<AiProviderProfile>?>? = null,
+    initialDestination: AiSettingsDestination = AiSettingsDestination.HUB
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -113,7 +114,7 @@ fun AiSettingsScreen(
         initialValue = emptyMap()
     )
 
-    var destination by rememberSaveable { mutableStateOf(AiSettingsDestination.HUB) }
+    var destination by rememberSaveable(initialDestination) { mutableStateOf(initialDestination) }
 
     BackHandler(enabled = destination != AiSettingsDestination.HUB) {
         destination = AiSettingsDestination.HUB
@@ -218,7 +219,8 @@ fun AiSettingsScreen(
             configuredProviders = configuredProviders,
             prefs = prefs,
             onBack = navigateBack,
-            bottomBar = null
+            bottomBar = null,
+            onNavigateDestination = { destination = it }
         )
 
         AiSettingsDestination.MEDIA_ANALYSIS -> AiMediaAnalysisScreen(

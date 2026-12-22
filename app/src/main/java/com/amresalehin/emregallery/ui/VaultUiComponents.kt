@@ -643,6 +643,7 @@ internal fun VaultWorkspaceEditorDialog(
                     value = systemPrompt,
                     onValueChange = { systemPrompt = it },
                     label = { Text("Workspace instructions (optional)") },
+                    supportingText = { Text("Appended after your global Ask Emre instructions for this workspace.") },
                     minLines = 2,
                     maxLines = 4,
                     shape = RoundedCornerShape(14.dp),
@@ -684,6 +685,14 @@ internal fun VaultWorkspaceEditorDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    val globalQaTemp = remember(context) {
+                        com.amresalehin.emregallery.pkm.KnowledgeIndexingSettings.load(context).qaTemperature
+                    }
+                    Text(
+                        text = "Overrides global Ask Emre temperature (${String.format(Locale.US, "%.2f", globalQaTemp)}) for this workspace.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Slider(
                         value = temperature,
                         onValueChange = { raw ->

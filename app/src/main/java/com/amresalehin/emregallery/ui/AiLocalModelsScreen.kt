@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,7 +52,8 @@ internal fun AiLocalModelsScreen(
     configuredProviders: List<AiProviderProfile>,
     prefs: PreferencesRepository,
     onBack: () -> Unit,
-    bottomBar: (@Composable () -> Unit)? = null
+    bottomBar: (@Composable () -> Unit)? = null,
+    onNavigateDestination: ((AiSettingsDestination) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -242,6 +244,59 @@ internal fun AiLocalModelsScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+        }
+
+        val qaTuning = remember(context) {
+            com.amresalehin.emregallery.pkm.KnowledgeIndexingSettings.load(context)
+        }
+        AiSectionLabel("Active Local Inference Controls")
+        AiGroupedCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag("ai_local_models_inference_summary"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Local VLMs follow your Media Analysis and Ask Emre prompt, token, temperature, and image-size settings.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Media Analysis: max ${config.analysisMaxTokens} tokens · temp ${String.format(java.util.Locale.US, "%.2f", config.analysisTemperature)} · ${config.analysisImageMaxDimension}px · ${if (config.includeMetadataContext) "metadata on" else "photo only"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Ask Emre: max ${qaTuning.qaMaxResponseTokens} tokens · context ${if (qaTuning.qaContextWindowTokens <= 0) "Auto" else qaTuning.qaContextWindowTokens} · temp ${String.format(java.util.Locale.US, "%.2f", qaTuning.qaTemperature)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (onNavigateDestination != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onNavigateDestination(AiSettingsDestination.MEDIA_ANALYSIS) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_local_open_media_controls")
+                        ) {
+                            Text("Media Controls")
+                        }
+                        OutlinedButton(
+                            onClick = { onNavigateDestination(AiSettingsDestination.ASK_EMRE) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_local_open_ask_controls")
+                        ) {
+                            Text("Ask Emre")
+                        }
                     }
                 }
             }

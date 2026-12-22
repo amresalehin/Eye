@@ -198,16 +198,49 @@ fun readMediaMetadata(context: Context, item: MediaItem): Map<String, String> {
         values["capture_date_source"] = unified.captureDateSource.displayName
     }
 
-    if (unified.latitude != null && unified.longitude != null) {
-        values["latitude"] = unified.latitude.toString()
-        values["longitude"] = unified.longitude.toString()
+    val timelineEstimate = if (unified.latitude == null || unified.longitude == null) {
+        com.amresalehin.emregallery.data.TimelineImportManager.state.value.report?.estimates
+            ?.firstOrNull { it.id == item.uri }
+    } else {
+        null
+    }
+    val cachedFallback = if (unified.latitude == null || unified.longitude == null) {
+        if (timelineEstimate == null) {
+            runCatching {
+                com.amresalehin.emregallery.data.PhotoMapLocationCache.getInstance(context.applicationContext)
+                    .get(item.uri)
+            }.getOrNull()
+        } else {
+            null
+        }
+    } else {
+        null
+    }
+
+    val resolvedLat = unified.latitude ?: timelineEstimate?.latitude ?: cachedFallback?.point?.latitude
+    val resolvedLon = unified.longitude ?: timelineEstimate?.longitude ?: cachedFallback?.point?.longitude
+    val isEstimatedLocation = (unified.latitude == null || unified.longitude == null) && (
+        timelineEstimate != null ||
+            cachedFallback?.source == com.amresalehin.emregallery.data.PhotoMapLocationCache.SOURCE_ESTIMATED
+        )
+    val estimatedAccuracyMeters = timelineEstimate?.accuracyMeters ?: cachedFallback?.accuracyMeters
+
+    if (resolvedLat != null && resolvedLon != null) {
+        values["latitude"] = resolvedLat.toString()
+        values["longitude"] = resolvedLon.toString()
+        if (isEstimatedLocation) {
+            values["location_estimated"] = "true"
+            if (estimatedAccuracyMeters != null && estimatedAccuracyMeters.isFinite() && estimatedAccuracyMeters > 0.0) {
+                values["location_accuracy_m"] = estimatedAccuracyMeters.toInt().coerceAtLeast(1).toString()
+            }
+        }
         val placeFromMeta = listOf(unified.city, unified.state, unified.country)
             .filter { it.isNotBlank() }.distinct().joinToString(", ")
         val customPlaceName = com.amresalehin.emregallery.data.CustomPlaceStore.getInstance(context)
-            .findMatchingPlace(unified.latitude, unified.longitude)
+            .findMatchingPlace(resolvedLat, resolvedLon)
             ?.name
             ?.takeIf { it.isNotBlank() }
-        val geocoded = reverseGeocodeLocation(context, unified.latitude, unified.longitude)
+        val geocoded = reverseGeocodeLocation(context, resolvedLat, resolvedLon)
             ?: placeFromMeta.takeIf { it.isNotBlank() }
         values["location"] = when {
             customPlaceName != null && !geocoded.isNullOrBlank() &&

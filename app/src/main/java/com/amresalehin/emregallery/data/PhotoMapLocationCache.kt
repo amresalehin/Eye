@@ -202,6 +202,43 @@ class PhotoMapLocationCache(context: Context) :
         return result
     }
 
+    fun get(uri: String): CachedLocation? {
+        readableDatabase.query(
+            "photo_locations",
+            arrayOf("latitude", "longitude", "source", "accuracy_meters"),
+            "uri = ?",
+            arrayOf(uri),
+            null, null, null, "1"
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            val latitudeColumn = cursor.getColumnIndexOrThrow("latitude")
+            val longitudeColumn = cursor.getColumnIndexOrThrow("longitude")
+            val sourceColumn = cursor.getColumnIndex("source")
+            val accuracyColumn = cursor.getColumnIndex("accuracy_meters")
+            if (cursor.isNull(latitudeColumn) || cursor.isNull(longitudeColumn)) return null
+            val lat = cursor.getDouble(latitudeColumn)
+            val lon = cursor.getDouble(longitudeColumn)
+            if (
+                !lat.isFinite() || !lon.isFinite() ||
+                lat !in -90.0..90.0 || lon !in -180.0..180.0 ||
+                (lat == 0.0 && lon == 0.0)
+            ) {
+                return null
+            }
+            val source = if (sourceColumn >= 0 && !cursor.isNull(sourceColumn)) {
+                cursor.getString(sourceColumn).ifBlank { SOURCE_EXIF }
+            } else {
+                SOURCE_EXIF
+            }
+            val accuracy = if (accuracyColumn >= 0 && !cursor.isNull(accuracyColumn)) {
+                cursor.getDouble(accuracyColumn).takeIf { it.isFinite() && it > 0.0 }
+            } else {
+                null
+            }
+            return CachedLocation(point = GeoPoint(lat, lon), source = source, accuracyMeters = accuracy)
+        }
+    }
+
     @Synchronized
     fun save(
         uri: String,

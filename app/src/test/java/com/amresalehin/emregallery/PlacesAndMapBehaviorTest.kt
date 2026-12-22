@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emregallery.data.*
 import com.amresalehin.emregallery.ui.MapPlaceItem
+import com.amresalehin.emregallery.ui.CustomPlaceEditorState
 import com.amresalehin.emregallery.ui.PhotoMapUiState
 import com.amresalehin.emregallery.ui.computeCustomPlaceBoundingBox
 import com.amresalehin.emregallery.ui.computeRadiusBoundingBox
@@ -370,5 +371,178 @@ class PlacesAndMapBehaviorTest {
         assertTrue(polyBounds.latSouth < 22.5300)
         assertTrue(polyBounds.lonEast > 88.3800)
         assertTrue(polyBounds.lonWest < 88.3700)
+    }
+
+    @Test
+    fun boxThirdTapAdjustsNearestCornerAndShapeSwitchPreservesDrawing() {
+        val initial = CustomPlaceEditorState(
+            name = "Campus",
+            latitude = 22.53,
+            longitude = 88.37,
+            shape = CustomPlaceShape.BOX
+        )
+            .applyBoxTap(PlaceVertex(22.52, 88.36))
+            .applyBoxTap(PlaceVertex(22.54, 88.38))
+        assertEquals(2, initial.vertices.size)
+
+        // Third tap near the second corner adjusts that corner instead of wiping the box
+        val adjusted = initial.applyBoxTap(PlaceVertex(22.545, 88.385))
+        assertEquals(2, adjusted.vertices.size)
+        assertEquals(22.52, adjusted.vertices[0].latitude, 1e-6)
+        assertEquals(22.545, adjusted.vertices[1].latitude, 1e-6)
+
+        // Polygon -> Box preserves bounding corners and switching back restores original polygon
+        val poly = CustomPlaceEditorState(
+            name = "Park",
+            latitude = 22.535,
+            longitude = 88.375,
+            shape = CustomPlaceShape.POLYGON,
+            vertices = listOf(
+                PlaceVertex(22.530, 88.370),
+                PlaceVertex(22.540, 88.370),
+                PlaceVertex(22.540, 88.380),
+                PlaceVertex(22.530, 88.380)
+            )
+        )
+        val asBox = poly.switchShape(CustomPlaceShape.BOX)
+        assertEquals(CustomPlaceShape.BOX, asBox.shape)
+        assertEquals(2, asBox.vertices.size)
+        assertEquals(22.530, asBox.vertices[0].latitude, 1e-6)
+        assertEquals(22.540, asBox.vertices[1].latitude, 1e-6)
+        assertEquals(88.370, asBox.vertices[0].longitude, 1e-6)
+        assertEquals(88.380, asBox.vertices[1].longitude, 1e-6)
+
+        val asCircle = asBox.switchShape(CustomPlaceShape.CIRCLE)
+        assertTrue(asCircle.vertices.isEmpty())
+        val backToPoly = asCircle.switchShape(CustomPlaceShape.POLYGON)
+        assertEquals(4, backToPoly.vertices.size)
+    }
+
+    @Test
+    fun degenerateShapesNeverOutrankRealPlacesAndConcaveLabelPointIsInside() {
+        val realCircle = customPlaceStore.addPlace("Real Campus", 22.5300, 88.3700, 1_000.0)
+        // Double-tap zero-area box at exact same point
+        val tinyBox = customPlaceStore.addPlace(
+            name = "Tiny Sliver",
+            latitude = 22.5300,
+            longitude = 88.3700,
+            shape = CustomPlaceShape.BOX,
+            vertices = listOf(PlaceVertex(22.5300, 88.3700), PlaceVertex(22.5300, 88.3700))
+        )
+        assertFalse(tinyBox.hasValidGeometry())
+        assertEquals(Double.POSITIVE_INFINITY, tinyBox.estimatedAreaSquareMeters(), 0.0)
+        assertEquals(realCircle.id, customPlaceStore.findMatchingPlace(22.5300, 88.3700)?.id)
+
+        // Concave L-shape label point must lie strictly inside the polygon (not in the NE notch)
+        val lPoly = customPlaceStore.addPlace(
+            name = "L-Shaped Park",
+            latitude = 22.5350,
+            longitude = 88.3750,
+            shape = CustomPlaceShape.POLYGON,
+            vertices = listOf(
+                PlaceVertex(22.5300, 88.3700),
+                PlaceVertex(22.5400, 88.3700),
+                PlaceVertex(22.5400, 88.3740),
+                PlaceVertex(22.5340, 88.3740),
+                PlaceVertex(22.5340, 88.3800),
+                PlaceVertex(22.5300, 88.3800)
+            )
+        )
+        val lp = lPoly.labelPoint()
+        assertTrue("Label point ($lp) must be inside concave polygon", lPoly.contains(lp.latitude, lp.longitude))
+        // Boundary edge hit must deterministically be inside
+        assertTrue("Point on polygon edge should be inside", lPoly.contains(22.5350, 88.3700))
+    }
+
+    @Test
+    fun antimeridianBoxAndPolygonWorkAcross180Degrees() {
+        val fijiBox = customPlaceStore.addPlace(
+            name = "Fiji Crossing",
+            latitude = -17.0,
+            longitude = 180.0,
+            shape = CustomPlaceShape.BOX,
+            vertices = listOf(PlaceVertex(-18.0, 178.5), PlaceVertex(-16.0, -179.0))
+        )
+        assertTrue(fijiBox.hasValidGeometry())
+        assertTrue("Point east of 178.5 should match", fijiBox.contains(-17.0, 179.5))
+        assertTrue("Point west of -179.0 should match", fijiBox.contains(-17.0, -179.5))
+        assertFalse("Point in Europe must NOT match", fijiBox.contains(-17.0, 10.0))
+        val bounds = computeCustomPlaceBoundingBox(fijiBox)
+        assertTrue("Antimeridian bbox should have lonWest > lonEast", bounds.lonWest > bounds.lonEast)
+    }
+
+    @Test
+    fun customPlacesUseStableIdsInSearchAndProtectPersistence() = runBlocking {
+        val homePoint = GeoPoint(22.5280, 88.3650)
+        val parisPoint = GeoPoint(48.8566, 2.3522)
+        locationCache.save(homePhotoOld.uri, homePoint)
+        locationCache.save(homePhotoNew.uri, homePoint)
+        locationCache.save(parisPhoto.uri, parisPoint)
+
+        val parisBucket = PlaceLocationResolver.coordinateBucket(parisPoint.latitude, parisPoint.longitude)
+        locationCache.saveGeocodeBucket(parisBucket, "Paris", "Île-de-France, France")
+        PlaceLocationResolver.hydrateFromDisk(context)
+        PlaceLocationResolver.bindCachedUriToPlace(parisPhoto.uri, "Paris")
+
+        // Custom place named "Paris" around Kolkata must NOT hide geocoded "Paris"
+        val customParis = customPlaceStore.addPlace("Paris", homePoint.latitude, homePoint.longitude, 500.0)
+        val emptyPlace = customPlaceStore.addPlace("Empty Spot", 10.0, 10.0, 500.0)
+
+        val discovery = searchEngine.getDiscoveryContent(
+            media = allMedia,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+        assertTrue(discovery.places.any { it.id == "custom_place_${customParis.id}" })
+        assertTrue(discovery.places.any { it.id == "geo_place_Paris" })
+        assertTrue("Zero-photo custom place should appear in discovery", discovery.places.any { it.id == "custom_place_${emptyPlace.id}" })
+
+        // Filtering by customParis ID returns only Kolkata photos inside customParis, NOT geocoded Paris photo
+        val filtered = searchEngine.searchMedia(
+            query = "",
+            media = allMedia,
+            filter = SearchFilterState(selectedPlace = "Paris", selectedCustomPlaceId = customParis.id),
+            sortMode = null,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+        assertEquals(setOf(homePhotoOld.uri, homePhotoNew.uri), filtered.items.map { it.uri }.toSet())
+
+        // NaN radius sanitizes safely; unknown update returns false; backup JSON round-trips
+        val nanPlace = customPlaceStore.addPlace("NaN Safe", 22.5, 88.3, Double.NaN)
+        assertTrue(nanPlace.radiusMeters.isFinite())
+        assertFalse(customPlaceStore.updatePlace(nanPlace.copy(id = "non_existent_id")))
+
+        val exported = customPlaceStore.exportPlacesJson()
+        customPlaceStore.deletePlace(nanPlace.id)
+        val restoredCount = customPlaceStore.restoreFromBackupJson(exported, replaceExisting = true)
+        assertTrue(restoredCount >= 3)
+        assertNotNull(customPlaceStore.getPlaceById(nanPlace.id))
+    }
+
+    @Test
+    fun placeAlbumModeFiltersStrictlyToShapeAndHonorsFilters() {
+        val homePoint = GeoPoint(22.5280, 88.3650)
+        val nearbyOutside = GeoPoint(22.5400, 88.3650) // ~1.3 km away, inside padded bbox but outside 500m circle
+        val homePlace = CustomMapPlace(
+            id = "custom_home",
+            name = "Home",
+            latitude = homePoint.latitude,
+            longitude = homePoint.longitude,
+            radiusMeters = 500.0
+        )
+        val state = PhotoMapUiState(
+            locatedMedia = listOf(homePhotoOld to homePoint, parisPhoto to nearbyOutside),
+            loading = false,
+            customPlaces = listOf(homePlace),
+            focusedCustomPlaceId = homePlace.id,
+            activePlaceAlbumId = homePlace.id,
+            visibleBounds = computeCustomPlaceBoundingBox(homePlace)
+        )
+        assertEquals(listOf(homePhotoOld.uri), state.drawerMedia.map { it.first.uri })
     }
 }

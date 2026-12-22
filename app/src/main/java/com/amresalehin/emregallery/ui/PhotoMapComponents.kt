@@ -1754,16 +1754,20 @@ fun CustomPlaceEditorCard(
             } else {
                 // Box or Polygon interactive drawing controls
                 val vertexCount = editorState.vertices.size
+                val validationError = editorState.geometryValidationError
+                val previewArea = editorState.toPreviewPlace().rawAreaSquareMeters()
                 val statusText = when (editorState.shape) {
-                    CustomPlaceShape.BOX -> when (vertexCount) {
-                        0 -> "Tap 2 opposite corners on the map"
-                        1 -> "Tap the opposite corner on the map"
-                        else -> "Box ready · ${formatPlaceArea(editorState.toPreviewPlace().estimatedAreaSquareMeters())}"
+                    CustomPlaceShape.BOX -> when {
+                        vertexCount == 0 -> "Tap 2 opposite corners on the map"
+                        vertexCount == 1 -> "Tap the opposite corner on the map"
+                        validationError != null -> validationError
+                        else -> "Box ready · ${formatPlaceArea(previewArea)} · Drag or tap to adjust corner"
                     }
                     CustomPlaceShape.POLYGON -> when {
                         vertexCount == 0 -> "Tap 3 or more points on the map"
                         vertexCount < 3 -> "$vertexCount of 3+ points placed — tap to add"
-                        else -> "$vertexCount points · ${formatPlaceArea(editorState.toPreviewPlace().estimatedAreaSquareMeters())}"
+                        validationError != null -> validationError
+                        else -> "$vertexCount points · ${formatPlaceArea(previewArea)} · Drag points or tap midpoints"
                     }
                     CustomPlaceShape.CIRCLE -> ""
                 }
@@ -1792,7 +1796,7 @@ fun CustomPlaceEditorCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
-                        if (vertexCount > 0) {
+                        if (editorState.canUndo || vertexCount > 0) {
                             TextButton(
                                 onClick = onUndoVertex,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -1806,11 +1810,12 @@ fun CustomPlaceEditorCard(
                                 Spacer(Modifier.width(4.dp))
                                 Text("Undo", style = MaterialTheme.typography.labelMedium)
                             }
-                            TextButton(
-                                onClick = onClearVertices,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                modifier = Modifier.testTag("custom_place_clear_vertices")
-                            ) {
+                            if (vertexCount > 0) {
+                                TextButton(
+                                    onClick = onClearVertices,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("custom_place_clear_vertices")
+                                ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
                                     contentDescription = null,
@@ -1818,6 +1823,7 @@ fun CustomPlaceEditorCard(
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text("Clear", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }

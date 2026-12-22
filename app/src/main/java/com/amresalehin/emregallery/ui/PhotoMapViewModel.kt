@@ -180,7 +180,9 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
     private val placeNameCache = ConcurrentHashMap<String, String>()
     private var observeJob: Job? = null
     private var geocodePlacesJob: Job? = null
+    private var customPlaceMembershipJob: Job? = null
     private var currentMedia: List<MediaItem> = emptyList()
+    private val deletedPlacesUndoStack = ArrayDeque<CustomMapPlace>()
 
     private val customPlaceStore = CustomPlaceStore.getInstance(appContext)
     private val _uiState = MutableStateFlow(PhotoMapUiState(customPlaces = customPlaceStore.getPlaces()))
@@ -190,21 +192,44 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             customPlaceStore.places.collect { places ->
                 _uiState.update { state ->
-                    val stillValid = state.focusedCustomPlaceId?.takeIf { id -> places.any { it.id == id } }
-                    state.copy(customPlaces = places, focusedCustomPlaceId = stillValid)
+                    val stillValidFocus = state.focusedCustomPlaceId?.takeIf { id -> places.any { it.id == id } }
+                    val stillValidAlbum = state.activePlaceAlbumId?.takeIf { id -> places.any { it.id == id } }
+                    state.copy(
+                        customPlaces = places,
+                        focusedCustomPlaceId = stillValidFocus,
+                        activePlaceAlbumId = stillValidAlbum
+                    )
                 }
+                refreshCustomPlaceItems()
             }
         }
         viewModelScope.launch {
             com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreCompleted.collect {
                 placeNameCache.clear()
                 PlaceLocationResolver.clearInMemoryCache()
+                customPlaceStore.reloadFromDisk()
                 if (currentMedia.isNotEmpty()) {
                     loadAndScanMedia(currentMedia, forceRescan = false)
                 } else {
                     _uiState.update { it.copy(locatedMedia = emptyList(), geocodedPlaces = emptyList()) }
+                    refreshCustomPlaceItems()
                 }
             }
+        }
+    }
+
+    /**
+     * Recomputes custom place membership counts off the main thread whenever media, filters,
+     * or custom places change — never on map pan/zoom [visibleBounds] updates.
+     */
+    private fun refreshCustomPlaceItems() {
+        customPlaceMembershipJob?.cancel()
+        val snap = _uiState.value
+        val places = snap.customPlaces
+        val filtered = snap.filteredLocatedMedia
+        customPlaceMembershipJob = viewModelScope.launch(Dispatchers.Default) {
+            val computed = computeCustomPlaceItems(places, filtered)
+            _uiState.update { it.copy(precomputedCustomPlaceItems = computed) }
         }
     }
 
@@ -272,6 +297,7 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
                         loading = snap.isIndexing
                     )
                 }
+                refreshCustomPlaceItems()
                 refreshGeocodedPlaces(located)
             }
         }
@@ -414,17 +440,31 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
 
     fun setMediaTypeFilter(filter: String) {
         _uiState.update { it.copy(mediaTypeFilter = filter) }
+        refreshCustomPlaceItems()
     }
 
     fun setYearFilter(year: Int?) {
         _uiState.update { it.copy(selectedYear = if (it.selectedYear == year) null else year) }
+        refreshCustomPlaceItems()
     }
 
     /**
-     * Highlights a custom place's radius ring on the map without filtering out any other media.
+     * Highlights a custom place on the map without filtering out other map pins.
      */
     fun focusCustomPlace(placeId: String?) {
         _uiState.update { it.copy(focusedCustomPlaceId = placeId) }
+    }
+
+    /**
+     * Opens or closes the exact-match photo album for a custom place in the Explore drawer.
+     */
+    fun openPlaceAlbum(placeId: String?) {
+        _uiState.update {
+            it.copy(
+                activePlaceAlbumId = placeId,
+                focusedCustomPlaceId = placeId ?: it.focusedCustomPlaceId
+            )
+        }
     }
 
     fun addCustomPlace(
@@ -458,10 +498,28 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun deleteCustomPlace(placeId: String) {
-        customPlaceStore.deletePlace(placeId)
+        val existing = customPlaceStore.getPlaceById(placeId)
+        if (customPlaceStore.deletePlace(placeId) && existing != null) {
+            deletedPlacesUndoStack.addLast(existing)
+            while (deletedPlacesUndoStack.size > 20) deletedPlacesUndoStack.removeFirst()
+            _uiState.update { it.copy(deletedPlacesUndoCount = deletedPlacesUndoStack.size) }
+        }
+    }
+
+    fun undoLastDeletedCustomPlace(): CustomMapPlace? {
+        val place = deletedPlacesUndoStack.removeLastOrNull() ?: return null
+        customPlaceStore.restorePlace(place)
+        _uiState.update {
+            it.copy(
+                focusedCustomPlaceId = place.id,
+                deletedPlacesUndoCount = deletedPlacesUndoStack.size
+            )
+        }
+        return place
     }
 
     fun clearFilters() {
         _uiState.update { it.copy(mediaTypeFilter = "all", selectedYear = null) }
+        refreshCustomPlaceItems()
     }
 }

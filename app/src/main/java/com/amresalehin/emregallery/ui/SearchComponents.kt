@@ -613,7 +613,11 @@ fun SearchFilterChipsRow(
             val isChipSelected = when (chip.kind) {
                 ChipKind.ALBUM -> filterState.selectedAlbumId == chip.value
                 ChipKind.PERSON -> filterState.selectedPersonId == chip.value
-                ChipKind.PLACE -> filterState.selectedPlace == chip.value
+                ChipKind.PLACE -> if (chip.id.startsWith("custom_place_")) {
+                    filterState.selectedCustomPlaceId == chip.value
+                } else {
+                    filterState.selectedCustomPlaceId == null && filterState.selectedPlace == chip.value
+                }
                 ChipKind.TAG -> filterState.selectedTag == chip.value
             }
 

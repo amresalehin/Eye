@@ -45,6 +45,7 @@ object IntelligenceBackupManager {
     private const val MANIFEST_ENTRY = "manifest.json"
     private const val MEDIA_MANIFEST_ENTRY = "media_manifest.json"
     private const val COLLECTIONS_ENTRY = "collections.json"
+    private const val CUSTOM_PLACES_ENTRY = "custom_places.json"
     private const val DATABASES_PREFIX = "databases/"
     private const val BUFFER_BYTES = 64 * 1024
 
@@ -168,6 +169,15 @@ object IntelligenceBackupManager {
                     }
                 } else null
 
+                val includeCustomPlaces = BackupCategory.EXIF_AND_MAP in categories || BackupCategory.COLLECTIONS in categories
+                val customPlacesStore = if (includeCustomPlaces) {
+                    com.amresalehin.emregallery.data.CustomPlaceStore.getInstance(appCtx)
+                } else null
+                val customPlacesCount = customPlacesStore?.getPlaces()?.size ?: 0
+                val customPlacesJson = if (customPlacesStore != null && customPlacesCount > 0) {
+                    customPlacesStore.exportPlacesJson()
+                } else null
+
                 // Build portable media fingerprints for all referenced URIs found in currentMedia.
                 onProgress(BackupProgress("Building portable media fingerprints…", 0.6f))
                 val mediaByUri = currentMedia.associateBy { it.uri }
@@ -204,6 +214,9 @@ object IntelligenceBackupManager {
                     if (BackupCategory.SEMANTIC in categories) {
                         put("semantic", queryCountSafe(appCtx, "emre_semantic_embeddings.db", "SELECT COUNT(DISTINCT media_uri) FROM semantic_embeddings"))
                     }
+                    if (includeCustomPlaces && customPlacesCount > 0) {
+                        put("custom_places", customPlacesCount)
+                    }
                 }
 
                 val appVersion = runCatching {
@@ -230,6 +243,9 @@ object IntelligenceBackupManager {
                     writeTextZipEntry(zipOut, MEDIA_MANIFEST_ENTRY, BackupJsonCodec.encodeMediaFingerprints(fingerprints))
                     if (collectionsSnapshot != null) {
                         writeTextZipEntry(zipOut, COLLECTIONS_ENTRY, BackupJsonCodec.encodeCollections(collectionsSnapshot))
+                    }
+                    if (customPlacesJson != null) {
+                        writeTextZipEntry(zipOut, CUSTOM_PLACES_ENTRY, customPlacesJson)
                     }
                     for ((dbName, dbFile) in stagedDbFiles) {
                         writeFileZipEntry(zipOut, "$DATABASES_PREFIX$dbName", dbFile)
@@ -466,6 +482,18 @@ object IntelligenceBackupManager {
                         restoredCollections = true
                     }
 
+                    // Restore custom map places if present in backup.
+                    val customPlacesFile = File(extractedDir, CUSTOM_PLACES_ENTRY)
+                    if ((BackupCategory.EXIF_AND_MAP in effectiveCategories || BackupCategory.COLLECTIONS in effectiveCategories) &&
+                        customPlacesFile.isFile
+                    ) {
+                        com.amresalehin.emregallery.data.CustomPlaceStore.getInstance(appCtx)
+                            .restoreFromBackupJson(
+                                rawJson = customPlacesFile.readText(Charsets.UTF_8),
+                                replaceExisting = (restoreMode == RestoreMode.REPLACE)
+                            )
+                    }
+
                     // Invalidate all in-memory/persistent caches and notify every store event bus
                     // so all mounted ViewModels, SearchEngine, and UI screens resync immediately.
                     cachedLocalSummary = null
@@ -639,6 +667,7 @@ object IntelligenceBackupManager {
         runCatching { com.amresalehin.emregallery.semantic.EmbeddingGraphCacheStore.resetInstanceForRestore() }
         runCatching { ExifMetadataCache.resetInstanceForRestore() }
         runCatching { PhotoMapLocationCache.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emregallery.data.CustomPlaceStore.resetInstanceForRestore() }
         runCatching { com.amresalehin.emregallery.metadata.UnifiedMetadataStore.resetInstanceForRestore() }
         runCatching { com.amresalehin.emregallery.metadata.MetadataUndoStore.resetInstanceForRestore() }
     }

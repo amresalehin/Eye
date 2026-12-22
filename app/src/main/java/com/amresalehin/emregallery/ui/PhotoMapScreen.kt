@@ -7,7 +7,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -190,35 +193,52 @@ fun computeMediaBoundingBox(points: List<GeoPoint>): BoundingBox? {
  * Computes a geographic bounding box framing a center and radius with visual margin.
  */
 fun computeRadiusBoundingBox(latitude: Double, longitude: Double, radiusMeters: Double): BoundingBox {
-    val radiusWithMargin = (radiusMeters * 1.35).coerceAtLeast(250.0)
+    val safeRadius = if (radiusMeters.isFinite()) radiusMeters else 500.0
+    val radiusWithMargin = (safeRadius * 1.35).coerceAtLeast(250.0)
     val latDelta = radiusWithMargin / 111_320.0
     val cosLat = kotlin.math.cos(Math.toRadians(latitude)).coerceAtLeast(0.1)
-    val lonDelta = radiusWithMargin / (111_320.0 * cosLat)
+    val lonDelta = (radiusWithMargin / (111_320.0 * cosLat)).coerceAtMost(179.0)
+    val normLon = CustomMapPlace.normalizeLongitude(longitude)
+    val east = CustomMapPlace.normalizeLongitude(normLon + lonDelta)
+    val west = CustomMapPlace.normalizeLongitude(normLon - lonDelta)
     return BoundingBox(
         (latitude + latDelta).coerceAtMost(WORLD_VIEW_LAT_NORTH),
-        (longitude + lonDelta).coerceAtMost(WORLD_VIEW_LON_EAST),
+        east,
         (latitude - latDelta).coerceAtLeast(WORLD_VIEW_LAT_SOUTH),
-        (longitude - lonDelta).coerceAtLeast(WORLD_VIEW_LON_WEST)
+        west
     )
 }
 
 /**
- * Computes a geographic bounding box framing a custom place's center and radius with visual margin.
+ * Computes a geographic bounding box framing a custom place's center and geometry with visual margin,
+ * preserving antimeridian crossings (west > east) instead of clamping at ±180°.
  */
 fun computeCustomPlaceBoundingBox(place: CustomMapPlace): BoundingBox {
-    val boundary = place.resolvedBoundaryVertices()
-    if (boundary.size >= 2) {
-        val minLat = boundary.minOf { it.latitude }
-        val maxLat = boundary.maxOf { it.latitude }
-        val minLon = boundary.minOf { it.longitude }
-        val maxLon = boundary.maxOf { it.longitude }
-        val latPad = ((maxLat - minLat) * 0.25).coerceAtLeast(0.0015)
-        val lonPad = ((maxLon - minLon) * 0.25).coerceAtLeast(0.0015)
+    val bounds = place.computeBounds()
+    if (bounds != null) {
+        val latSpan = (bounds.maxLat - bounds.minLat).coerceAtLeast(0.0)
+        val lonSpan = if (!bounds.crossesAntimeridian) {
+            (bounds.eastLon - bounds.westLon).coerceAtLeast(0.0)
+        } else {
+            ((180.0 - bounds.westLon) + (bounds.eastLon + 180.0)).coerceAtLeast(0.0)
+        }
+        val latPad = (latSpan * 0.25).coerceAtLeast(0.0015)
+        val lonPad = (lonSpan * 0.25).coerceAtLeast(0.0015).coerceAtMost(60.0)
+        val east = if (lonSpan + 2.0 * lonPad >= 359.0) {
+            WORLD_VIEW_LON_EAST
+        } else {
+            CustomMapPlace.normalizeLongitude(bounds.eastLon + lonPad)
+        }
+        val west = if (lonSpan + 2.0 * lonPad >= 359.0) {
+            WORLD_VIEW_LON_WEST
+        } else {
+            CustomMapPlace.normalizeLongitude(bounds.westLon - lonPad)
+        }
         return BoundingBox(
-            (maxLat + latPad).coerceAtMost(WORLD_VIEW_LAT_NORTH),
-            (maxLon + lonPad).coerceAtMost(WORLD_VIEW_LON_EAST),
-            (minLat - latPad).coerceAtLeast(WORLD_VIEW_LAT_SOUTH),
-            (minLon - lonPad).coerceAtLeast(WORLD_VIEW_LON_WEST)
+            (bounds.maxLat + latPad).coerceAtMost(WORLD_VIEW_LAT_NORTH),
+            east,
+            (bounds.minLat - latPad).coerceAtLeast(WORLD_VIEW_LAT_SOUTH),
+            west
         )
     }
     return computeRadiusBoundingBox(place.latitude, place.longitude, place.radiusMeters)
@@ -494,85 +514,125 @@ fun PhotoMapScreen(
         }
     }
 
+    val screenDensity = LocalDensity.current.density
     var mapRef by remember { mutableStateOf<MapView?>(null) }
-    var placeEditor by remember { mutableStateOf<CustomPlaceEditorState?>(null) }
+    var placeEditor by rememberSaveable(stateSaver = CustomPlaceEditorStateSaver) {
+        mutableStateOf<CustomPlaceEditorState?>(null)
+    }
+    var showDiscardEditorDialog by remember { mutableStateOf(false) }
     var editorAreaLabel by remember { mutableStateOf<String?>(null) }
     var activePlaceOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
-    // Prevents programmatic map animations from overwriting the editor's pin coordinates
-    // while keeping manual pan/drag immediately responsive.
+    // Prevents programmatic map animations from overwriting the editor's pin coordinates;
+    // stays latched until the user physically touches the map or animation completes.
     val suppressCameraSyncUntilMs = remember { longArrayOf(0L) }
+    val programmaticCameraMove = remember { booleanArrayOf(false) }
 
-    fun suppressCameraSyncFor(durationMs: Long = 600L) {
+    fun suppressCameraSyncFor(durationMs: Long = 1_500L) {
+        programmaticCameraMove[0] = true
         suppressCameraSyncUntilMs[0] = SystemClock.uptimeMillis() + durationMs
     }
 
-    // Draw the live shape overlay (Circle, Box, or Polygon + vertex handles) either for the
-    // active custom place editor or for the currently focused saved custom place.
-    val overlayPlace = placeEditor?.toPreviewPlace() ?: uiState.focusedCustomPlace
-    val overlayShape = placeEditor?.shape ?: uiState.focusedCustomPlace?.effectiveShape
-    val overlayVertices = placeEditor?.vertices ?: uiState.focusedCustomPlace?.vertices.orEmpty()
-    val isEditorOverlay = placeEditor != null
+    fun requestCloseEditor() {
+        val current = placeEditor
+        if (current != null && current.hasUnsavedChanges) {
+            showDiscardEditorDialog = true
+        } else {
+            placeEditor = null
+        }
+    }
 
-    LaunchedEffect(mapRef, overlayPlace, overlayShape, overlayVertices, isEditorOverlay) {
+    // Draw ALL saved custom places (with focused place emphasized), name+count labels,
+    // plus the active editor preview and interactive screen-pixel vertex handles.
+    val editingPlaceId = placeEditor?.editingPlaceId
+    val overlayPlace = placeEditor?.toPreviewPlace()
+    val overlayShape = placeEditor?.shape
+    val overlayVertices = placeEditor?.vertices.orEmpty()
+    val isEditorOverlay = placeEditor != null
+    val savedPlaceItems = uiState.customPlaceItems
+    val focusedPlaceId = uiState.focusedCustomPlaceId
+
+    LaunchedEffect(
+        mapRef,
+        savedPlaceItems,
+        focusedPlaceId,
+        editingPlaceId,
+        overlayPlace,
+        overlayShape,
+        overlayVertices,
+        isEditorOverlay
+    ) {
         val map = mapRef ?: return@LaunchedEffect
         activePlaceOverlays.forEach { map.overlays.remove(it) }
         val createdOverlays = ArrayList<Overlay>()
 
-        if (overlayPlace != null && overlayShape != null) {
-            val fillColor = if (isEditorOverlay) {
-                android.graphics.Color.argb(46, 33, 150, 243)
-            } else {
-                android.graphics.Color.argb(38, 33, 150, 243)
+        fun addPlaceShapeOverlay(
+            place: CustomMapPlace,
+            shape: CustomPlaceShape,
+            verts: List<PlaceVertex>,
+            fillColor: Int,
+            strokeColor: Int,
+            strokeWidth: Float,
+            clickable: Boolean
+        ) {
+            val clickHandler: Polygon.OnClickListener = Polygon.OnClickListener { _, _, _ ->
+                if (clickable) {
+                    viewModel.openPlaceAlbum(place.id)
+                    suppressCameraSyncFor(1_500L)
+                    fitBounds(
+                        map = map,
+                        bounds = computeCustomPlaceBoundingBox(place),
+                        animated = true,
+                        maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
+                    )
+                    true
+                } else {
+                    false
+                }
             }
-            val strokeColor = if (isEditorOverlay) {
-                android.graphics.Color.argb(235, 33, 150, 243)
-            } else {
-                android.graphics.Color.argb(200, 33, 150, 243)
-            }
-            val strokeWidth = if (isEditorOverlay) 4.5f else 3.5f
-
-            when (overlayShape) {
+            when (shape) {
                 CustomPlaceShape.CIRCLE -> {
-                    val center = GeoPoint(overlayPlace.latitude, overlayPlace.longitude)
+                    val center = GeoPoint(place.latitude, place.longitude)
                     val polygon = Polygon(map).apply {
-                        points = Polygon.pointsAsCircle(center, overlayPlace.radiusMeters)
+                        points = Polygon.pointsAsCircle(center, place.radiusMeters)
                         fillPaint.color = fillColor
                         outlinePaint.color = strokeColor
                         outlinePaint.strokeWidth = strokeWidth
-                        title = overlayPlace.name
-                        setOnClickListener { _, _, _ -> false }
+                        title = place.name
+                        setOnClickListener(clickHandler)
                     }
                     createdOverlays.add(polygon)
                 }
                 CustomPlaceShape.BOX -> {
-                    if (overlayVertices.size >= 2) {
-                        val boundary = overlayPlace.resolvedBoundaryVertices()
+                    if (verts.size >= 2) {
+                        val boundary = place.resolvedBoundaryVertices()
                             .map { GeoPoint(it.latitude, it.longitude) }
-                        val polygon = Polygon(map).apply {
-                            points = boundary
-                            fillPaint.color = fillColor
-                            outlinePaint.color = strokeColor
-                            outlinePaint.strokeWidth = strokeWidth
-                            title = overlayPlace.name
-                            setOnClickListener { _, _, _ -> false }
+                        if (boundary.size >= 3) {
+                            val polygon = Polygon(map).apply {
+                                points = boundary
+                                fillPaint.color = fillColor
+                                outlinePaint.color = strokeColor
+                                outlinePaint.strokeWidth = strokeWidth
+                                title = place.name
+                                setOnClickListener(clickHandler)
+                            }
+                            createdOverlays.add(polygon)
                         }
-                        createdOverlays.add(polygon)
                     }
                 }
                 CustomPlaceShape.POLYGON -> {
-                    if (overlayVertices.size >= 3) {
+                    if (verts.size >= 3) {
                         val polygon = Polygon(map).apply {
-                            points = overlayVertices.map { GeoPoint(it.latitude, it.longitude) }
+                            points = verts.map { GeoPoint(it.latitude, it.longitude) }
                             fillPaint.color = fillColor
                             outlinePaint.color = strokeColor
                             outlinePaint.strokeWidth = strokeWidth
-                            title = overlayPlace.name
-                            setOnClickListener { _, _, _ -> false }
+                            title = place.name
+                            setOnClickListener(clickHandler)
                         }
                         createdOverlays.add(polygon)
-                    } else if (overlayVertices.size == 2) {
+                    } else if (verts.size == 2) {
                         val line = Polyline(map).apply {
-                            setPoints(overlayVertices.map { GeoPoint(it.latitude, it.longitude) })
+                            setPoints(verts.map { GeoPoint(it.latitude, it.longitude) })
                             outlinePaint.color = strokeColor
                             outlinePaint.strokeWidth = strokeWidth
                         }
@@ -580,20 +640,88 @@ fun PhotoMapScreen(
                     }
                 }
             }
+        }
 
-            // Draw subtle vertex dot handles while editing Box or Polygon so each tap is visible
-            if (isEditorOverlay && overlayShape != CustomPlaceShape.CIRCLE && overlayVertices.isNotEmpty()) {
-                val dotRadiusMeters = (12.0 * (1 shl (18 - map.zoomLevelDouble.toInt().coerceIn(4, 18)))).coerceIn(8.0, 2500.0)
-                overlayVertices.forEach { v ->
-                    val dot = Polygon(map).apply {
-                        points = Polygon.pointsAsCircle(GeoPoint(v.latitude, v.longitude), dotRadiusMeters)
-                        fillPaint.color = android.graphics.Color.argb(245, 33, 150, 243)
-                        outlinePaint.color = android.graphics.Color.WHITE
-                        outlinePaint.strokeWidth = 3f
-                        setOnClickListener { _, _, _ -> false }
+        // 1. Render all saved custom places (unfocused subtle, focused emphasized)
+        for (item in savedPlaceItems) {
+            val saved = item.customPlace ?: continue
+            if (isEditorOverlay && saved.id == editingPlaceId) continue
+            val isFocused = saved.id == focusedPlaceId && !isEditorOverlay
+            addPlaceShapeOverlay(
+                place = saved,
+                shape = saved.effectiveShape,
+                verts = saved.vertices,
+                fillColor = if (isFocused) android.graphics.Color.argb(44, 33, 150, 243) else android.graphics.Color.argb(20, 33, 150, 243),
+                strokeColor = if (isFocused) android.graphics.Color.argb(220, 25, 118, 210) else android.graphics.Color.argb(135, 33, 150, 243),
+                strokeWidth = if (isFocused) 4.0f else 2.2f,
+                clickable = !isEditorOverlay
+            )
+        }
+
+        // 2. Name + count pill labels for saved places
+        val visibleLabelItems = if (isEditorOverlay && editingPlaceId != null) {
+            savedPlaceItems.filterNot { it.customPlace?.id == editingPlaceId }
+        } else {
+            savedPlaceItems
+        }
+        if (visibleLabelItems.isNotEmpty()) {
+            createdOverlays.add(
+                CustomPlaceLabelsOverlay(
+                    density = screenDensity,
+                    items = visibleLabelItems,
+                    focusedPlaceId = if (isEditorOverlay) null else focusedPlaceId,
+                    interactive = !isEditorOverlay,
+                    onTapPlace = { tapped ->
+                        viewModel.openPlaceAlbum(tapped.id)
+                        suppressCameraSyncFor(1_500L)
+                        fitBounds(
+                            map = map,
+                            bounds = computeCustomPlaceBoundingBox(tapped),
+                            animated = true,
+                            maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
+                        )
                     }
-                    createdOverlays.add(dot)
-                }
+                )
+            )
+        }
+
+        // 3. Active editor preview + interactive screen-pixel vertex handles
+        if (isEditorOverlay && overlayPlace != null && overlayShape != null) {
+            addPlaceShapeOverlay(
+                place = overlayPlace,
+                shape = overlayShape,
+                verts = overlayVertices,
+                fillColor = android.graphics.Color.argb(50, 33, 150, 243),
+                strokeColor = android.graphics.Color.argb(240, 25, 118, 210),
+                strokeWidth = 4.5f,
+                clickable = false
+            )
+
+            if (overlayShape != CustomPlaceShape.CIRCLE && overlayVertices.isNotEmpty()) {
+                createdOverlays.add(
+                    InteractiveVertexHandlesOverlay(
+                        density = screenDensity,
+                        shape = overlayShape,
+                        vertices = overlayVertices,
+                        onDragStart = {
+                            placeEditor = placeEditor?.let { cur ->
+                                cur.copy(undoHistory = cur.pushUndoSnapshot())
+                            }
+                        },
+                        onDragMove = { index, newPt ->
+                            placeEditor = placeEditor?.moveVertex(index, newPt, recordUndo = false)
+                        },
+                        onDragEnd = {},
+                        onInsertMidpoint = { afterIndex, newPt ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            placeEditor = placeEditor?.insertPolygonVertex(afterIndex, newPt)
+                        },
+                        onDeleteVertex = { index ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            placeEditor = placeEditor?.deleteVertex(index)
+                        }
+                    )
+                )
             }
         }
 
@@ -655,7 +783,8 @@ fun PhotoMapScreen(
     }
 
     val editorMatchingItemCount = remember(
-        uiState.locatedMedia,
+        uiState.filteredLocatedMedia,
+        mapOnlyEstimatedMedia,
         placeEditor?.latitude,
         placeEditor?.longitude,
         placeEditor?.radiusMeters,
@@ -664,10 +793,9 @@ fun PhotoMapScreen(
     ) {
         val editor = placeEditor ?: return@remember 0
         if (!editor.hasValidGeometry) return@remember 0
-        countMediaInCustomPlace(
-            locatedMedia = uiState.locatedMedia,
-            place = editor.toPreviewPlace()
-        )
+        val preview = editor.toPreviewPlace()
+        countMediaInCustomPlace(uiState.filteredLocatedMedia, preview) +
+            countMediaInCustomPlace(mapOnlyEstimatedMedia, preview)
     }
 
     var lastFocusedUri by remember { mutableStateOf<String?>(null) }
@@ -781,9 +909,10 @@ fun PhotoMapScreen(
     var selectedTab by rememberSaveable { mutableStateOf(PhotoMapTab.EXPLORE) }
     var isDrawerExpanded by rememberSaveable { mutableStateOf(false) }
 
-    BackHandler(enabled = placeEditor != null || selectedTab == PhotoMapTab.PLACES || isDrawerExpanded) {
+    BackHandler(enabled = placeEditor != null || uiState.activePlaceAlbumId != null || selectedTab == PhotoMapTab.PLACES || isDrawerExpanded) {
         when {
-            placeEditor != null -> placeEditor = null
+            placeEditor != null -> requestCloseEditor()
+            uiState.activePlaceAlbumId != null -> viewModel.openPlaceAlbum(null)
             isDrawerExpanded -> isDrawerExpanded = false
             else -> selectedTab = PhotoMapTab.EXPLORE
         }
@@ -792,9 +921,16 @@ fun PhotoMapScreen(
     val startCreatingPlace: (GeoPoint?) -> Unit = { explicitPoint ->
         isDrawerExpanded = false
         val map = mapRef
-        val center = explicitPoint ?: map?.mapCenter?.takeIf {
-            it.latitude.isFinite() && it.longitude.isFinite()
-        }?.let { GeoPoint(it.latitude, it.longitude) }
+        val mapCenter = map?.mapCenter
+        val isUnsetNullIsland = mapCenter != null &&
+            kotlin.math.abs(mapCenter.latitude) < 1e-4 &&
+            kotlin.math.abs(mapCenter.longitude) < 1e-4 &&
+            (map.zoomLevelDouble <= DEFAULT_WORLD_ZOOM + 0.5)
+        val center = explicitPoint
+            ?: mapCenter?.takeIf {
+                CustomMapPlace.isValidCoordinate(it.latitude, it.longitude) && !isUnsetNullIsland
+            }?.let { GeoPoint(it.latitude, it.longitude) }
+            ?: displayedLocatedMedia.firstOrNull()?.second
             ?: uiState.locatedMedia.firstOrNull()?.second
             ?: GeoPoint(22.5726, 88.3639)
 
@@ -807,8 +943,8 @@ fun PhotoMapScreen(
             radiusMeters = defaultRadius
         )
         if (map != null) {
-            suppressCameraSyncFor(650L)
-            if (explicitPoint != null || map.zoomLevelDouble < 11.0) {
+            suppressCameraSyncFor(1_500L)
+            if (explicitPoint != null || isUnsetNullIsland || map.zoomLevelDouble < 11.0) {
                 fitBounds(
                     map = map,
                     bounds = computeRadiusBoundingBox(center.latitude, center.longitude, defaultRadius),
@@ -821,17 +957,18 @@ fun PhotoMapScreen(
 
     val startEditingPlace: (CustomMapPlace) -> Unit = { place ->
         isDrawerExpanded = false
+        val labelPt = place.labelPoint()
         placeEditor = CustomPlaceEditorState(
             editingPlaceId = place.id,
             name = place.name,
-            latitude = place.latitude,
-            longitude = place.longitude,
+            latitude = labelPt.latitude,
+            longitude = labelPt.longitude,
             radiusMeters = place.radiusMeters,
             shape = place.effectiveShape,
             vertices = place.vertices
         )
         mapRef?.let { map ->
-            suppressCameraSyncFor(650L)
+            suppressCameraSyncFor(1_500L)
             fitBounds(
                 map = map,
                 bounds = computeCustomPlaceBoundingBox(place),
@@ -846,22 +983,27 @@ fun PhotoMapScreen(
         if (placeEditor?.editingPlaceId == place.id) {
             placeEditor = null
         }
+        val stackDepth = viewModel.uiState.value.deletedPlacesUndoCount
         coroutineScope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
+            val suffix = if (stackDepth > 1) " ($stackDepth in undo)" else ""
             val result = snackbarHostState.showSnackbar(
-                message = "Deleted \"${place.name}\"",
+                message = "Deleted \"${place.name}\"$suffix",
                 actionLabel = "Undo",
-                duration = SnackbarDuration.Short
+                duration = SnackbarDuration.Long
             )
             if (result == SnackbarResult.ActionPerformed) {
-                viewModel.restoreCustomPlace(place)
-                mapRef?.let { map ->
-                    fitBounds(
-                        map = map,
-                        bounds = computeCustomPlaceBoundingBox(place),
-                        animated = true,
-                        maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
-                    )
+                val restored = viewModel.undoLastDeletedCustomPlace()
+                if (restored != null) {
+                    mapRef?.let { map ->
+                        suppressCameraSyncFor(1_500L)
+                        fitBounds(
+                            map = map,
+                            bounds = computeCustomPlaceBoundingBox(restored),
+                            animated = true,
+                            maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
+                        )
+                    }
                 }
             }
         }
@@ -929,12 +1071,12 @@ fun PhotoMapScreen(
                     },
                     isEditingCustomPlace = placeEditor != null,
                     editingPlaceTitle = if (placeEditor?.isEditing == true) "Edit place" else "New place",
-                    onCancelEditPlace = { placeEditor = null },
+                    onCancelEditPlace = { requestCloseEditor() },
                     onFitEditingPlace = {
                         val editor = placeEditor
                         val map = mapRef
                         if (editor != null && map != null) {
-                            suppressCameraSyncFor(650L)
+                            suppressCameraSyncFor(1_500L)
                             fitBounds(
                                 map = map,
                                 bounds = computeCustomPlaceBoundingBox(editor.toPreviewPlace()),
@@ -959,12 +1101,16 @@ fun PhotoMapScreen(
                             onBoundsChanged = { bounds -> viewModel.updateVisibleMapBounds(bounds) },
                             isPickingPlaceLocation = placeEditor?.shape == CustomPlaceShape.CIRCLE,
                             onMapUserTouch = {
+                                programmaticCameraMove[0] = false
                                 suppressCameraSyncUntilMs[0] = 0L
                             },
                             onMapCenterChanged = { center ->
                                 val current = placeEditor
+                                val animating = mapRef?.isAnimating == true
                                 if (current != null &&
                                     current.shape == CustomPlaceShape.CIRCLE &&
+                                    !programmaticCameraMove[0] &&
+                                    !animating &&
                                     SystemClock.uptimeMillis() >= suppressCameraSyncUntilMs[0]
                                 ) {
                                     placeEditor = current.copy(
@@ -976,34 +1122,22 @@ fun PhotoMapScreen(
                             onMapSingleTap = { tappedPoint ->
                                 val current = placeEditor
                                 if (current != null) {
+                                    val pt = PlaceVertex(tappedPoint.latitude, CustomMapPlace.normalizeLongitude(tappedPoint.longitude))
                                     when (current.shape) {
                                         CustomPlaceShape.CIRCLE -> {
                                             placeEditor = current.copy(
-                                                latitude = tappedPoint.latitude,
-                                                longitude = tappedPoint.longitude
+                                                latitude = pt.latitude,
+                                                longitude = pt.longitude,
+                                                undoHistory = current.pushUndoSnapshot()
                                             )
-                                            suppressCameraSyncFor(550L)
+                                            suppressCameraSyncFor(1_500L)
                                             mapRef?.controller?.animateTo(tappedPoint)
                                         }
                                         CustomPlaceShape.BOX -> {
-                                            val pt = PlaceVertex(tappedPoint.latitude, tappedPoint.longitude)
-                                            val nextVertices = if (current.vertices.size >= 2) listOf(pt) else current.vertices + pt
-                                            val nextCenter = CustomMapPlace.computeCentroid(nextVertices)
-                                            placeEditor = current.copy(
-                                                vertices = nextVertices,
-                                                latitude = nextCenter?.latitude ?: current.latitude,
-                                                longitude = nextCenter?.longitude ?: current.longitude
-                                            )
+                                            placeEditor = current.applyBoxTap(pt)
                                         }
                                         CustomPlaceShape.POLYGON -> {
-                                            val pt = PlaceVertex(tappedPoint.latitude, tappedPoint.longitude)
-                                            val nextVertices = current.vertices + pt
-                                            val nextCenter = CustomMapPlace.computeCentroid(nextVertices)
-                                            placeEditor = current.copy(
-                                                vertices = nextVertices,
-                                                latitude = nextCenter?.latitude ?: current.latitude,
-                                                longitude = nextCenter?.longitude ?: current.longitude
-                                            )
+                                            placeEditor = current.addPolygonVertex(pt)
                                         }
                                     }
                                     true
@@ -1015,26 +1149,23 @@ fun PhotoMapScreen(
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 val current = placeEditor
                                 if (current != null) {
-                                    if (current.shape == CustomPlaceShape.CIRCLE) {
-                                        placeEditor = current.copy(
-                                            latitude = pressedPoint.latitude,
-                                            longitude = pressedPoint.longitude
-                                        )
-                                        suppressCameraSyncFor(550L)
-                                        mapRef?.controller?.animateTo(pressedPoint)
-                                    } else {
-                                        val pt = PlaceVertex(pressedPoint.latitude, pressedPoint.longitude)
-                                        val nextVertices = if (current.shape == CustomPlaceShape.BOX && current.vertices.size >= 2) {
-                                            listOf(pt)
-                                        } else {
-                                            current.vertices + pt
+                                    val pt = PlaceVertex(pressedPoint.latitude, CustomMapPlace.normalizeLongitude(pressedPoint.longitude))
+                                    when (current.shape) {
+                                        CustomPlaceShape.CIRCLE -> {
+                                            placeEditor = current.copy(
+                                                latitude = pt.latitude,
+                                                longitude = pt.longitude,
+                                                undoHistory = current.pushUndoSnapshot()
+                                            )
+                                            suppressCameraSyncFor(1_500L)
+                                            mapRef?.controller?.animateTo(pressedPoint)
                                         }
-                                        val nextCenter = CustomMapPlace.computeCentroid(nextVertices)
-                                        placeEditor = current.copy(
-                                            vertices = nextVertices,
-                                            latitude = nextCenter?.latitude ?: current.latitude,
-                                            longitude = nextCenter?.longitude ?: current.longitude
-                                        )
+                                        CustomPlaceShape.BOX -> {
+                                            placeEditor = current.applyBoxTap(pt)
+                                        }
+                                        CustomPlaceShape.POLYGON -> {
+                                            placeEditor = current.addPolygonVertex(pt)
+                                        }
                                     }
                                 } else {
                                     startCreatingPlace(pressedPoint)
@@ -1087,14 +1218,7 @@ fun PhotoMapScreen(
                         },
                         onShapeChange = { nextShape ->
                             val current = placeEditor ?: return@CustomPlaceEditorCard
-                            if (current.shape != nextShape) {
-                                val preserved = when (nextShape) {
-                                    CustomPlaceShape.CIRCLE -> emptyList()
-                                    CustomPlaceShape.BOX -> current.vertices.take(2)
-                                    CustomPlaceShape.POLYGON -> current.vertices
-                                }
-                                placeEditor = current.copy(shape = nextShape, vertices = preserved)
-                            }
+                            placeEditor = current.switchShape(nextShape)
                         },
                         onRadiusChange = { newRadius ->
                             placeEditor = placeEditor?.copy(radiusMeters = newRadius)
@@ -1103,7 +1227,7 @@ fun PhotoMapScreen(
                             val updated = placeEditor?.copy(radiusMeters = presetRadius) ?: return@CustomPlaceEditorCard
                             placeEditor = updated
                             mapRef?.let { map ->
-                                suppressCameraSyncFor(550L)
+                                suppressCameraSyncFor(1_500L)
                                 fitBounds(
                                     map = map,
                                     bounds = computeRadiusBoundingBox(
@@ -1118,18 +1242,10 @@ fun PhotoMapScreen(
                         },
                         onUndoVertex = {
                             val current = placeEditor ?: return@CustomPlaceEditorCard
-                            if (current.vertices.isNotEmpty()) {
-                                val nextVertices = current.vertices.dropLast(1)
-                                val nextCenter = CustomMapPlace.computeCentroid(nextVertices)
-                                placeEditor = current.copy(
-                                    vertices = nextVertices,
-                                    latitude = nextCenter?.latitude ?: current.latitude,
-                                    longitude = nextCenter?.longitude ?: current.longitude
-                                )
-                            }
+                            placeEditor = current.undo()
                         },
                         onClearVertices = {
-                            placeEditor = placeEditor?.copy(vertices = emptyList())
+                            placeEditor = placeEditor?.clearVertices()
                         },
                         onSave = {
                             val current = placeEditor ?: return@CustomPlaceEditorCard
@@ -1189,7 +1305,7 @@ fun PhotoMapScreen(
                                 }
                             }
                         },
-                        onCancel = { placeEditor = null },
+                        onCancel = { requestCloseEditor() },
                         onDelete = editingExistingPlace?.let { existing ->
                             { deleteCustomPlaceWithUndo(existing) }
                         },
@@ -1201,7 +1317,7 @@ fun PhotoMapScreen(
 
                 selectedTab == PhotoMapTab.EXPLORE -> {
                     PhotoMapDetailsCard(
-                        viewportCount = uiState.viewportMedia.size,
+                        viewportCount = uiState.drawerMedia.size,
                         locatedTotal = uiState.filteredLocatedMedia.size,
                         totalLocatedBeforeFilter = uiState.locatedMedia.size,
                         loading = uiState.loading,
@@ -1214,6 +1330,8 @@ fun PhotoMapScreen(
                         onSelectMediaType = { viewModel.setMediaTypeFilter(it) },
                         onSelectYear = { viewModel.setYearFilter(it) },
                         onClearFilters = { viewModel.clearFilters() },
+                        selectedPlaceName = uiState.activePlaceAlbum?.name,
+                        onClearSelectedPlace = { viewModel.openPlaceAlbum(null) },
                         onPhotoClick = { photo, _ -> onOpen(photo) },
                         isExpanded = isDrawerExpanded,
                         onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
@@ -1236,10 +1354,11 @@ fun PhotoMapScreen(
                             selectedTab = PhotoMapTab.EXPLORE
                             val custom = place.customPlace
                             if (place.isCustom && custom != null) {
-                                viewModel.focusCustomPlace(custom.id)
+                                viewModel.openPlaceAlbum(custom.id)
                                 val targetBounds = computeCustomPlaceBoundingBox(custom)
                                 viewModel.updateVisibleMapBounds(targetBounds)
                                 mapRef?.let { map ->
+                                    suppressCameraSyncFor(1_500L)
                                     fitBounds(
                                         map = map,
                                         bounds = targetBounds,
@@ -1248,6 +1367,7 @@ fun PhotoMapScreen(
                                     )
                                 }
                             } else {
+                                viewModel.openPlaceAlbum(null)
                                 viewModel.focusCustomPlace(null)
                                 val points = place.mediaItems.map { it.second }
                                 computeMediaBoundingBox(points)?.let { targetBounds ->
@@ -1480,6 +1600,29 @@ fun PhotoMapScreen(
                         if (trajectorySegments.isEmpty()) {
                             deleteTimelineCacheFile()
                         }
+                    }
+                }
+            )
+        }
+
+        if (showDiscardEditorDialog) {
+            AlertDialog(
+                onDismissRequest = { showDiscardEditorDialog = false },
+                title = { Text("Discard changes?") },
+                text = { Text("You have unsaved changes to this place. Discard them?") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showDiscardEditorDialog = false
+                            placeEditor = null
+                        }
+                    ) {
+                        Text("Discard")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDiscardEditorDialog = false }) {
+                        Text("Keep editing")
                     }
                 }
             )

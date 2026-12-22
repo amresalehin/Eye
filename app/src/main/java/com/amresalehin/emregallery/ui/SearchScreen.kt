@@ -513,12 +513,16 @@ fun SearchScreen(
         }
     }
 
-    val activeFilterTitle = remember(filterState, selectedDiscoveryLabel) {
+    val activeFilterTitle = remember(filterState, selectedDiscoveryLabel, customPlaces) {
         when {
             filterState.selectedColor != null ->
                 MediaColorPaletteStore.NAMED_COLORS.firstOrNull {
                     it.key.equals(filterState.selectedColor, ignoreCase = true)
                 }?.label ?: filterState.selectedColor
+            filterState.selectedCustomPlaceId != null ->
+                customPlaces.firstOrNull { it.id == filterState.selectedCustomPlaceId }?.name
+                    ?: filterState.selectedPlace
+                    ?: "Place"
             filterState.selectedPlace != null -> filterState.selectedPlace
             filterState.selectedTag != null -> "#${filterState.selectedTag}"
             filterState.selectedAiCollection != null -> filterState.selectedAiCollection
@@ -660,10 +664,18 @@ fun SearchScreen(
                                     }
                                 }
                                 ChipKind.PLACE -> {
-                                    if (filterState.selectedPlace == chip.value) {
-                                        filterState.copy(selectedPlace = null)
+                                    if (chip.id.startsWith("custom_place_")) {
+                                        if (filterState.selectedCustomPlaceId == chip.value) {
+                                            filterState.copy(selectedCustomPlaceId = null, selectedPlace = null)
+                                        } else {
+                                            filterState.copy(selectedCustomPlaceId = chip.value, selectedPlace = chip.label)
+                                        }
                                     } else {
-                                        filterState.copy(selectedPlace = chip.value)
+                                        if (filterState.selectedCustomPlaceId == null && filterState.selectedPlace == chip.value) {
+                                            filterState.copy(selectedPlace = null, selectedCustomPlaceId = null)
+                                        } else {
+                                            filterState.copy(selectedPlace = chip.value, selectedCustomPlaceId = null)
+                                        }
                                     }
                                 }
                                 ChipKind.TAG -> {

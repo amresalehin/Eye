@@ -314,18 +314,20 @@ object WebClipperEngine {
     @Volatile
     private var readerPrefsInitialized = false
 
-    private val safePublicDns = Dns { hostname ->
-        val cleanHost = hostname.trim().lowercase(Locale.ROOT).removePrefix("[").removeSuffix("]")
-        if (cleanHost.isBlank() || cleanHost == "localhost" || cleanHost.endsWith(".localhost") ||
-            cleanHost.endsWith(".local") || cleanHost.endsWith(".internal")
-        ) {
-            throw UnknownHostException("Blocked non-public host: $hostname")
+    private val safePublicDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val cleanHost = hostname.trim().lowercase(Locale.ROOT).removePrefix("[").removeSuffix("]")
+            if (cleanHost.isBlank() || cleanHost == "localhost" || cleanHost.endsWith(".localhost") ||
+                cleanHost.endsWith(".local") || cleanHost.endsWith(".internal")
+            ) {
+                throw UnknownHostException("Blocked non-public host: $hostname")
+            }
+            val resolved = Dns.SYSTEM.lookup(hostname)
+            if (resolved.isEmpty() || resolved.any { !isPublicInetAddress(it) }) {
+                throw UnknownHostException("Blocked non-public IP for host: $hostname")
+            }
+            return resolved
         }
-        val resolved = Dns.SYSTEM.lookup(hostname)
-        if (resolved.isEmpty() || resolved.any { !isPublicInetAddress(it) }) {
-            throw UnknownHostException("Blocked non-public IP for host: $hostname")
-        }
-        resolved
     }
 
     private val httpClient: OkHttpClient by lazy {
@@ -1433,7 +1435,8 @@ object WebClipperEngine {
         createdIsoOverride: String? = null,
         existingFileOverride: File? = null,
         forceRefresh: Boolean = false,
-        categoryOverride: String? = null
+        categoryOverride: String? = null,
+        clipTypeOverride: String? = null
     ): WebClipResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val settings = getSettings(appCtx)

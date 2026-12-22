@@ -981,14 +981,13 @@ private fun PhotoMapFilterChip(
 ) {
     val contentColor = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
     Surface(
-        modifier = modifier,
         shape = CircleShape,
         color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(
             1.dp,
             if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         ),
-        modifier = Modifier
+        modifier = modifier
             .height(34.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick)
@@ -3287,27 +3286,12 @@ fun PhotoMapTimelineTabContent(
                                         icon = Icons.Filled.Layers,
                                         title = "Target"
                                     )
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        TimelineApplyTarget.entries.forEach { target ->
-                                            val targetIcon = when (target) {
-                                                TimelineApplyTarget.MAP_ONLY -> Icons.Filled.Map
-                                                TimelineApplyTarget.SIDECAR_ONLY -> Icons.Filled.InsertDriveFile
-                                                TimelineApplyTarget.SMART_AUTO -> Icons.Outlined.AutoAwesome
-                                                TimelineApplyTarget.EMBEDDED_ONLY -> Icons.Outlined.Photo
-                                            }
-                                            PhotoMapFilterChip(
-                                                label = target.chipLabel,
-                                                selected = applyTarget == target,
-                                                onClick = { onSelectApplyTarget(target) },
-                                                leadingIcon = targetIcon
-                                            )
-                                        }
-                                    }
+                                    FileToolScrollableChoicePillRow(
+                                        options = TimelineApplyTarget.entries,
+                                        selectedOption = applyTarget,
+                                        labelFor = { it.chipLabel },
+                                        onSelect = onSelectApplyTarget
+                                    )
                                     if (isBlockedForTarget && !embeddedBlockedReason.isNullOrBlank()) {
                                         Text(
                                             text = embeddedBlockedReason,
@@ -3322,48 +3306,27 @@ fun PhotoMapTimelineTabContent(
                                         icon = Icons.Filled.FilterCenterFocus,
                                         title = "Confidence"
                                     )
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        listOf(
-                                            50.0 to "±50m",
-                                            250.0 to "±250m",
-                                            500.0 to "±500m",
-                                            1000.0 to "±1 km"
-                                        ).forEach { (meters, label) ->
-                                            val isSelected = abs(maxAccuracyMeters - meters) < 1.0
-                                            PhotoMapFilterChip(
-                                                label = label,
-                                                selected = isSelected,
-                                                onClick = { onSelectMaxAccuracy(meters) },
-                                                leadingIcon = if (isSelected) Icons.Outlined.Check else null
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        listOf(
-                                            15 to "≤15m gap",
-                                            30 to "≤30m gap",
-                                            60 to "≤1h gap",
-                                            120 to "≤2h gap"
-                                        ).forEach { (mins, label) ->
-                                            val isSelected = maxGapMinutes == mins
-                                            PhotoMapFilterChip(
-                                                label = label,
-                                                selected = isSelected,
-                                                onClick = { onSelectMaxGapMinutes(mins) },
-                                                leadingIcon = if (isSelected) Icons.Outlined.Check else null
-                                            )
-                                        }
-                                    }
+                                    val accuracyOptions = listOf(50.0, 250.0, 500.0, 1000.0)
+                                    FileToolScrollableChoicePillRow(
+                                        options = accuracyOptions,
+                                        selectedOption = accuracyOptions.firstOrNull { abs(maxAccuracyMeters - it) < 1.0 },
+                                        labelFor = { meters ->
+                                            when {
+                                                meters >= 1000.0 -> "±${(meters / 1000.0).toInt()} km"
+                                                else -> "±${meters.toInt()}m"
+                                            }
+                                        },
+                                        onSelect = onSelectMaxAccuracy
+                                    )
+                                    val gapOptions = listOf(15, 30, 60, 120)
+                                    FileToolScrollableChoicePillRow(
+                                        options = gapOptions,
+                                        selectedOption = maxGapMinutes,
+                                        labelFor = { mins ->
+                                            if (mins >= 60 && mins % 60 == 0) "≤${mins / 60}h gap" else "≤${mins}m gap"
+                                        },
+                                        onSelect = onSelectMaxGapMinutes
+                                    )
                                 }
 
                                 if (folderOptions.isNotEmpty()) {
@@ -3387,20 +3350,45 @@ fun PhotoMapTimelineTabContent(
                                                 )
                                             }
                                         )
-                                        Row(
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                .height(40.dp)
                                         ) {
-                                            folderOptions.forEach { folder ->
-                                                val isSelected = folder.folderPath in selectedFolders
-                                                PhotoMapFilterChip(
-                                                    label = "${folder.displayName} (${folder.matchedCount})",
-                                                    selected = isSelected,
-                                                    onClick = { onToggleFolder(folder.folderPath) },
-                                                    leadingIcon = if (isSelected) Icons.Outlined.Check else Icons.Outlined.Folder
-                                                )
+                                            CenteredScrollablePillRow(
+                                                modifier = Modifier.fillMaxSize(),
+                                                rowModifier = Modifier.fillMaxHeight(),
+                                                spacing = 4.dp,
+                                                contentPadding = PaddingValues(3.dp),
+                                                outlinedRow = false
+                                            ) {
+                                                folderOptions.forEach { folder ->
+                                                    val isSelected = folder.folderPath in selectedFolders
+                                                    Surface(
+                                                        onClick = { onToggleFolder(folder.folderPath) },
+                                                        shape = CircleShape,
+                                                        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                                                        modifier = Modifier.fillMaxHeight()
+                                                    ) {
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "${folder.displayName} (${folder.matchedCount})",
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                                color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -3412,25 +3400,12 @@ fun PhotoMapTimelineTabContent(
                                             icon = Icons.Filled.PermMedia,
                                             title = "Scope"
                                         )
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            TimelineMediaScope.entries.forEach { scope ->
-                                                val scopeIcon = when (scope) {
-                                                    TimelineMediaScope.ALL -> Icons.Filled.PermMedia
-                                                    TimelineMediaScope.PHOTOS_ONLY -> Icons.Outlined.Photo
-                                                }
-                                                PhotoMapFilterChip(
-                                                    label = scope.chipLabel,
-                                                    selected = mediaScope == scope,
-                                                    onClick = { onSelectMediaScope(scope) },
-                                                    leadingIcon = scopeIcon
-                                                )
-                                            }
-                                        }
+                                        FileToolScrollableChoicePillRow(
+                                            options = TimelineMediaScope.entries,
+                                            selectedOption = mediaScope,
+                                            labelFor = { it.chipLabel },
+                                            onSelect = onSelectMediaScope
+                                        )
                                     }
                                 }
                             }
@@ -3440,45 +3415,65 @@ fun PhotoMapTimelineTabContent(
                                     icon = Icons.Filled.Schedule,
                                     title = "Clock"
                                 )
-                                Row(
+                                val offsetOptions: List<Int?> = listOf(null, 0, -60, 60, -330, 330)
+                                FileToolScrollableChoicePillRow(
+                                    options = offsetOptions,
+                                    selectedOption = manualClockOffsetMinutes,
+                                    labelFor = { mins ->
+                                        when (mins) {
+                                            null -> "Auto"
+                                            0 -> "0m"
+                                            -60 -> "−1h"
+                                            60 -> "+1h"
+                                            -330 -> "−5.5h"
+                                            330 -> "+5.5h"
+                                            else -> "${mins}m"
+                                        }
+                                    },
+                                    onSelect = onSelectManualClockOffsetMinutes
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        .height(40.dp)
                                 ) {
-                                    listOf(
-                                        null to "Auto",
-                                        0 to "0m",
-                                        -60 to "−1h",
-                                        60 to "+1h",
-                                        -330 to "−5.5h",
-                                        330 to "+5.5h"
-                                    ).forEach { (mins, label) ->
-                                        PhotoMapFilterChip(
-                                            label = label,
-                                            selected = manualClockOffsetMinutes == mins,
-                                            onClick = { onSelectManualClockOffsetMinutes(mins) }
-                                        )
+                                    CenteredScrollablePillRow(
+                                        modifier = Modifier.fillMaxSize(),
+                                        rowModifier = Modifier.fillMaxHeight(),
+                                        spacing = 4.dp,
+                                        contentPadding = PaddingValues(3.dp),
+                                        outlinedRow = false
+                                    ) {
+                                        listOf(
+                                            Triple("File time", useFileTimeFallback) { onToggleUseFileTimeFallback(!useFileTimeFallback) },
+                                            Triple("Boundary", allowBoundaryExtrapolation) { onToggleAllowBoundaryExtrapolation(!allowBoundaryExtrapolation) }
+                                        ).forEach { (label, isSelected, onClick) ->
+                                            Surface(
+                                                onClick = onClick,
+                                                shape = CircleShape,
+                                                color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                                                modifier = Modifier.fillMaxHeight()
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                                ) {
+                                                    Text(
+                                                        text = label,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                        color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    PhotoMapFilterChip(
-                                        label = "File time",
-                                        selected = useFileTimeFallback,
-                                        onClick = { onToggleUseFileTimeFallback(!useFileTimeFallback) },
-                                        leadingIcon = if (useFileTimeFallback) Icons.Outlined.Check else null
-                                    )
-                                    PhotoMapFilterChip(
-                                        label = "Boundary",
-                                        selected = allowBoundaryExtrapolation,
-                                        onClick = { onToggleAllowBoundaryExtrapolation(!allowBoundaryExtrapolation) },
-                                        leadingIcon = if (allowBoundaryExtrapolation) Icons.Outlined.Check else null
-                                    )
                                 }
                             }
 
@@ -3488,25 +3483,13 @@ fun PhotoMapTimelineTabContent(
                                         icon = Icons.Filled.FilterList,
                                         title = "Device"
                                     )
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        PhotoMapFilterChip(
-                                            label = "All",
-                                            selected = selectedDeviceTag == null,
-                                            onClick = { onSelectDeviceTag(null) }
-                                        )
-                                        summary.deviceTags.forEach { tag ->
-                                            PhotoMapFilterChip(
-                                                label = tag,
-                                                selected = selectedDeviceTag == tag,
-                                                onClick = { onSelectDeviceTag(tag) }
-                                            )
-                                        }
-                                    }
+                                    val deviceOptions: List<String?> = listOf(null) + summary.deviceTags
+                                    FileToolScrollableChoicePillRow(
+                                        options = deviceOptions,
+                                        selectedOption = selectedDeviceTag,
+                                        labelFor = { it ?: "All" },
+                                        onSelect = onSelectDeviceTag
+                                    )
                                 }
                             }
 

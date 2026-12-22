@@ -89,6 +89,16 @@ enum class BraveFingerprintingMode(val id: String, val label: String, val descri
     }
 }
 
+internal fun resolveBrowserJavaScriptEnabled(
+    migrationComplete: Boolean,
+    dataStoreValue: Boolean?,
+    legacyPreferenceValue: Boolean?
+): Boolean = if (migrationComplete) {
+    dataStoreValue ?: legacyPreferenceValue ?: true
+} else {
+    true
+}
+
 data class BrowserSettingsSnapshot(
     val searchEngine: BrowserSearchEngine = BrowserSearchEngine.BRAVE,
     val javaScriptEnabled: Boolean = true,
@@ -220,7 +230,11 @@ class DownloaderPreferencesManager(private val context: Context) {
 
     // Persistent full-browser preferences. Defaults preserve the current browser behavior.
     val browserJavaScriptEnabled: Flow<Boolean> = appContext.galleryDataStore.data.map { prefs ->
-        prefs[KEY_BROWSER_JAVASCRIPT] ?: syncPrefs.getBoolean(PREF_BROWSER_JAVASCRIPT, true)
+        resolveBrowserJavaScriptEnabled(
+            migrationComplete = prefs[KEY_BROWSER_JAVASCRIPT_DEFAULT_MIGRATED] == true,
+            dataStoreValue = prefs[KEY_BROWSER_JAVASCRIPT],
+            legacyPreferenceValue = syncPrefs.getBoolean(PREF_BROWSER_JAVASCRIPT, true)
+        )
     }.distinctUntilChanged()
 
     val browserAdBlockingEnabled: Flow<Boolean> = appContext.galleryDataStore.data.map { prefs ->
@@ -303,7 +317,11 @@ class DownloaderPreferencesManager(private val context: Context) {
 
         BrowserSettingsSnapshot(
             searchEngine = engine,
-            javaScriptEnabled = prefs[KEY_BROWSER_JAVASCRIPT] ?: syncPrefs.getBoolean(PREF_BROWSER_JAVASCRIPT, true),
+            javaScriptEnabled = resolveBrowserJavaScriptEnabled(
+                migrationComplete = prefs[KEY_BROWSER_JAVASCRIPT_DEFAULT_MIGRATED] == true,
+                dataStoreValue = prefs[KEY_BROWSER_JAVASCRIPT],
+                legacyPreferenceValue = syncPrefs.getBoolean(PREF_BROWSER_JAVASCRIPT, true)
+            ),
             adBlockingEnabled = shieldsMode != BraveShieldsBlockingMode.DISABLED,
             loadImages = prefs[KEY_BROWSER_LOAD_IMAGES] ?: syncPrefs.getBoolean(PREF_BROWSER_LOAD_IMAGES, true),
             thirdPartyCookies = cookieMode == BraveCookieBlockingMode.DISABLED,
@@ -460,6 +478,24 @@ class DownloaderPreferencesManager(private val context: Context) {
     suspend fun setBrowserJavaScriptEnabled(enabled: Boolean) {
         syncPrefs.edit().putBoolean(PREF_BROWSER_JAVASCRIPT, enabled).apply()
         appContext.galleryDataStore.edit { it[KEY_BROWSER_JAVASCRIPT] = enabled }
+    }
+
+    /**
+     * Old builds could persist JavaScript as disabled. Restore the functional browser default
+     * once on upgrade; after this migration the user's explicit JavaScript setting is honored.
+     */
+    suspend fun migrateBrowserJavaScriptDefaultOnce() {
+        var migratedNow = false
+        appContext.galleryDataStore.edit { prefs ->
+            if (prefs[KEY_BROWSER_JAVASCRIPT_DEFAULT_MIGRATED] != true) {
+                prefs[KEY_BROWSER_JAVASCRIPT] = true
+                prefs[KEY_BROWSER_JAVASCRIPT_DEFAULT_MIGRATED] = true
+                migratedNow = true
+            }
+        }
+        if (migratedNow) {
+            syncPrefs.edit().putBoolean(PREF_BROWSER_JAVASCRIPT, true).apply()
+        }
     }
 
     suspend fun setBrowserAdBlockingEnabled(enabled: Boolean) {
@@ -990,6 +1026,8 @@ class DownloaderPreferencesManager(private val context: Context) {
         private val KEY_ENABLED_PROVIDERS = stringSetPreferencesKey("enabled_providers")
         private val KEY_SEARCH_ENGINE = stringPreferencesKey(PREF_SEARCH_ENGINE)
         private val KEY_BROWSER_JAVASCRIPT = booleanPreferencesKey(PREF_BROWSER_JAVASCRIPT)
+        private val KEY_BROWSER_JAVASCRIPT_DEFAULT_MIGRATED =
+            booleanPreferencesKey("browser_javascript_default_migrated_v1")
         private val KEY_BROWSER_AD_BLOCKING = booleanPreferencesKey(PREF_BROWSER_AD_BLOCKING)
         private val KEY_BROWSER_LOAD_IMAGES = booleanPreferencesKey(PREF_BROWSER_LOAD_IMAGES)
         private val KEY_BROWSER_THIRD_PARTY_COOKIES = booleanPreferencesKey(PREF_BROWSER_THIRD_PARTY_COOKIES)

@@ -227,9 +227,18 @@ class MediaDownloaderTest {
     }
 
     @Test
+    fun browserJavaScriptDefaultMigrationRestoresScriptsAndPreservesLaterOptOut() {
+        val resolve = ::com.amresalehin.emregallery.data.preferences.resolveBrowserJavaScriptEnabled
+        assertTrue(resolve(false, false, false))
+        assertFalse(resolve(true, false, true))
+        assertTrue(resolve(true, null, null))
+    }
+
+    @Test
     fun browserPreferencesPersistAndClampTextZoom() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = com.amresalehin.emregallery.data.preferences.DownloaderPreferencesManager(context)
+        prefs.migrateBrowserJavaScriptDefaultOnce()
 
         prefs.setBrowserJavaScriptEnabled(false)
         prefs.setBrowserAdBlockingEnabled(false)

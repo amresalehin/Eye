@@ -109,6 +109,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.amresalehin.emregallery.data.PreferencesRepository
+import com.amresalehin.emregallery.data.preferences.AiConfig
+import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.pkm.BookmarkList
 import com.amresalehin.emregallery.pkm.BookmarkSearchMode
 import com.amresalehin.emregallery.pkm.ClipHighlight
@@ -129,7 +132,7 @@ import java.util.Locale
 
 /**
  * Minimal, strictly monochrome Bookmarks & Read-It-Later hub matching Emre Gallery's design language:
- * - Unread / All / Highlights / Pinned / Videos / Failed / Category / Archived / Trash triage
+ * - Unread / All / Highlights / Pinned / Videos / Failed / Archived / Trash triage
  * - Full-text article body search + clickable #tag filtering + List/Grid layout
  * - Full-screen distraction-free Reader View with rich Markdown, TTS, typography & progress
  * - Offline image caching, rule engine, browser HTML import/export, highlights digest export, and bulk actions
@@ -181,6 +184,14 @@ fun WebClipBookmarksScreen(
     var searchQuery by remember { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
     val settings by WebClipperEngine.settingsFlow.collectAsState()
+    val aiPreferences = remember(context) { PreferencesRepository.getInstance(context.applicationContext) }
+    val aiProviders by aiPreferences.aiProviders.collectAsState(initial = emptyList())
+    val aiFeatureAssignments by aiPreferences.aiFeatureAssignments.collectAsState(initial = emptyMap())
+    val aiConfig by aiPreferences.aiConfig.collectAsState(initial = AiConfig())
+    val configuredAiProviders = remember(aiProviders) { aiProviders.filter { it.isConfigured } }
+    val defaultAiProvider = remember(configuredAiProviders, aiConfig.providerId) {
+        configuredAiProviders.firstOrNull { it.id == aiConfig.providerId } ?: configuredAiProviders.firstOrNull()
+    }
     val searchMode = settings.searchMode
     val omnibarUrl = remember(searchQuery) { extractSavableUrlOrNull(searchQuery) }
     var clipboardUrlCandidate by remember { mutableStateOf<String?>(null) }
@@ -367,11 +378,6 @@ fun WebClipBookmarksScreen(
         val pdfCount = activeClips.count { it.clipType.equals("pdf", ignoreCase = true) }
         val failedCount = activeClips.count { it.clipStatus.equals("failed", ignoreCase = true) }
         val archivedCount = clips.count { it.isArchived }
-        val categoryCounts = activeClips
-            .mapNotNull { it.category.trim().takeIf { c -> c.isNotEmpty() } }
-            .groupingBy { it }.eachCount()
-            .entries.sortedByDescending { it.value }
-
         buildList {
             add("All" to activeClips.size)
             if (unreadCount > 0) add("Unread" to unreadCount)
@@ -397,9 +403,6 @@ fun WebClipBookmarksScreen(
                 "notes", "images", "pdfs", "videos",
                 "failed", "archived", "trash"
             )
-            categoryCounts.forEach { (cat, count) ->
-                if (cat.trim().lowercase(Locale.ROOT) !in reservedLabels) add(cat to count)
-            }
             if (archivedCount > 0) add("Archived" to archivedCount)
             if (trashedClips.isNotEmpty()) add("Trash" to trashedClips.size)
         }
@@ -432,7 +435,7 @@ fun WebClipBookmarksScreen(
                 val smart = settings.smartLists.firstOrNull { it.id == smartId }
                 if (smart != null) clips.filter { WebClipperEngine.matchesSmartList(it, smart) } else emptyList()
             }
-            else -> clips.filter { it.category.equals(activeFilter, ignoreCase = true) && !it.isArchived }
+            else -> emptyList()
         }
         val tagScoped = activeTagFilter?.let { tag ->
             baseScoped.filter { clip -> clip.tags.any { it.equals(tag, ignoreCase = true) } }
@@ -857,7 +860,7 @@ fun WebClipBookmarksScreen(
                 }
             }
 
-            // Single Triage, Category & Active #tag Filter Row
+            // Single Triage & Active #tag Filter Row
             if (clips.isNotEmpty() || trashedClips.isNotEmpty() || activeTagFilter != null) {
                 Row(
                     modifier = Modifier
@@ -1686,6 +1689,15 @@ fun WebClipBookmarksScreen(
                     }
                 }
 
+                // Bookmark-specific AI provider and enrichment controls.
+                AiFeatureProviderSelector(
+                    slot = AiFeatureSlot.BOOKMARKS,
+                    configuredProviders = configuredAiProviders,
+                    assignedProviderId = aiFeatureAssignments[AiFeatureSlot.BOOKMARKS],
+                    defaultProvider = defaultAiProvider,
+                    prefs = aiPreferences
+                )
+
                 // 2. Offline & Reading Workflow Toggles (grouped card)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsSectionHeader("Capture & Reading")
@@ -1903,7 +1915,7 @@ fun WebClipBookmarksScreen(
                     settings.smartLists.forEach { smart ->
                         val criteria = buildList {
                             if (smart.query.isNotBlank()) add("\"${smart.query}\"")
-                            smart.category?.let { add(it) }
+                            
                             smart.tag?.let { add("#$it") }
                             smart.clipType?.let { add(it.uppercase(Locale.ROOT)) }
                             if (smart.unreadOnly) add("Unread")
@@ -1992,7 +2004,7 @@ fun WebClipBookmarksScreen(
                             WebClipperEngine.formatListDisplayPath(settings.lists, id).takeIf { it.isNotBlank() }
                         }
                         val actions = buildList {
-                            rule.setCategory?.let { add(it) }
+                            
                             if (rule.addTags.isNotEmpty()) add(rule.addTags.joinToString(" ") { "#$it" })
                             listName?.let { add("List: $it") }
                             if (rule.autoPin) add("Pin")
@@ -2173,7 +2185,6 @@ fun WebClipBookmarksScreen(
         var smartName by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.name.orEmpty()) }
         var smartQuery by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.query.orEmpty()) }
         var smartTag by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.tag.orEmpty()) }
-        var smartCategory by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.category.orEmpty()) }
         var smartMaxMin by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.maxReadingMinutes?.toString().orEmpty()) }
         var smartUnread by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.unreadOnly ?: false) }
         var smartPinned by remember(currentEditSmart) { mutableStateOf(currentEditSmart?.pinnedOnly ?: false) }
@@ -2212,14 +2223,6 @@ fun WebClipBookmarksScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
-                        value = smartCategory,
-                        onValueChange = { smartCategory = it },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        label = { Text("Category") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
                         value = smartMaxMin,
                         onValueChange = { smartMaxMin = it.filter(Char::isDigit) },
                         singleLine = true,
@@ -2246,7 +2249,7 @@ fun WebClipBookmarksScreen(
                                 smartListId = currentEditSmart.id,
                                 name = smartName,
                                 query = smartQuery,
-                                category = smartCategory.trim().ifEmpty { null },
+                                
                                 tag = smartTag.trim().ifEmpty { null },
                                 clipType = currentEditSmart.clipType,
                                 unreadOnly = smartUnread,
@@ -2258,7 +2261,7 @@ fun WebClipBookmarksScreen(
                                 context = context,
                                 name = smartName,
                                 query = smartQuery,
-                                category = smartCategory.trim().ifEmpty { null },
+                                
                                 tag = smartTag.trim().ifEmpty { null },
                                 unreadOnly = smartUnread,
                                 pinnedOnly = smartPinned,
@@ -2284,7 +2287,6 @@ fun WebClipBookmarksScreen(
         var hasTagPattern by remember(currentEditRule) { mutableStateOf(currentEditRule?.hasTag.orEmpty()) }
         var clipTypeFilter by remember(currentEditRule) { mutableStateOf(currentEditRule?.clipTypeFilter) }
         var tagsText by remember(currentEditRule) { mutableStateOf(currentEditRule?.addTags?.joinToString(", ").orEmpty()) }
-        var categoryText by remember(currentEditRule) { mutableStateOf(currentEditRule?.setCategory.orEmpty()) }
         var selectedListId by remember(currentEditRule) { mutableStateOf(currentEditRule?.addToListId) }
         var autoPin by remember(currentEditRule) { mutableStateOf(currentEditRule?.autoPin ?: false) }
         var autoArchive by remember(currentEditRule) { mutableStateOf(currentEditRule?.autoArchive ?: false) }
@@ -2379,14 +2381,6 @@ fun WebClipBookmarksScreen(
                         label = { Text("Add tags") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = categoryText,
-                        onValueChange = { categoryText = it },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        label = { Text("Set category") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
                     if (settings.lists.isNotEmpty()) {
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -2434,7 +2428,7 @@ fun WebClipBookmarksScreen(
                                 ruleId = currentEditRule.id,
                                 urlContains = urlPattern,
                                 tags = tags,
-                                category = categoryText.trim().ifEmpty { null },
+                                
                                 autoPin = autoPin,
                                 trigger = selectedTrigger,
                                 titleContains = titlePattern,
@@ -2449,7 +2443,7 @@ fun WebClipBookmarksScreen(
                                 context = context,
                                 urlContains = urlPattern,
                                 tags = tags,
-                                category = categoryText.trim().ifEmpty { null },
+                                
                                 autoPin = autoPin,
                                 trigger = selectedTrigger,
                                 titleContains = titlePattern,
@@ -2962,25 +2956,6 @@ private fun WebClipBookmarkCard(
                         modifier = Modifier.size(28.dp)
                     )
                 }
-
-                // Quiet monochrome category pill
-                if (clip.category.isNotBlank()) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.86f),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp)
-                    ) {
-                        Text(
-                            text = clip.category,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-
                 if (clip.isPinned) {
                     Surface(
                         shape = CircleShape,

@@ -528,8 +528,8 @@ internal fun AiProvidersScreen(
                     OutlinedTextField(
                         value = customHeadersInput,
                         onValueChange = { customHeadersInput = it; errorMessage = null },
-                        label = { Text("Custom HTTP headers (optional)") },
-                        placeholder = { Text("Header-Name: value (one per line or JSON)") },
+                        label = { Text("Custom headers") },
+                        placeholder = { Text("Key: value or JSON") },
                         minLines = 2,
                         maxLines = 4,
                         shape = RoundedCornerShape(14.dp),
@@ -569,7 +569,7 @@ internal fun AiProvidersScreen(
                             .fillMaxWidth()
                             .testTag("ai_test_connection_button")
                     ) {
-                        Text(if (isTestingConnection) "Testing endpoint…" else "Test Connection & Capabilities")
+                        Text(if (isTestingConnection) "Testing…" else "Test Connection")
                     }
 
                     capabilityReport?.let { report ->

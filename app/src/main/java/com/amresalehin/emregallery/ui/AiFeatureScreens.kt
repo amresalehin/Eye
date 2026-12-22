@@ -454,7 +454,7 @@ internal fun AiMediaAnalysisScreen(
         AiSectionLabel("Metadata Privacy (Sent With Prompt)")
         AiGroupedCard(modifier = Modifier.testTag("ai_media_metadata_privacy_card")) {
             AiSwitchRow(
-                title = "Include media metadata context",
+                title = "Include metadata",
                 checked = config.includeMetadataContext,
                 onCheckedChange = { enabled ->
                     scope.launch {
@@ -489,7 +489,7 @@ internal fun AiMediaAnalysisScreen(
                 )
                 AiCardDivider()
                 AiSwitchRow(
-                    title = "Local folder path",
+                    title = "Folder path",
                     checked = config.includeLocalPathInPrompt,
                     onCheckedChange = { enabled ->
                         scope.launch {
@@ -523,7 +523,7 @@ internal fun AiMediaAnalysisScreen(
                 )
                 AiCardDivider()
                 AiSwitchRow(
-                    title = "GPS location coordinates",
+                    title = "GPS location",
                     checked = config.includeLocationInPrompt,
                     onCheckedChange = { enabled ->
                         scope.launch {
@@ -540,7 +540,7 @@ internal fun AiMediaAnalysisScreen(
                 )
                 AiCardDivider()
                 AiSwitchRow(
-                    title = "Recognized people names",
+                    title = "People",
                     checked = config.includePeopleInPrompt,
                     onCheckedChange = { enabled ->
                         scope.launch {
@@ -626,7 +626,7 @@ internal fun AiMediaAnalysisScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 AiSwitchRow(
-                    title = "Force JSON response mode",
+                    title = "JSON mode",
                     checked = forceJsonMode,
                     onCheckedChange = { forceJsonMode = it; paramsMessage = null }
                 )
@@ -690,8 +690,7 @@ internal fun AiMediaAnalysisScreen(
         }
 
         AiExactPromptPreviewCard(
-            title = "Exact Prompt Sent to AI",
-            subtitle = "Includes template, output requirements, and enabled metadata fields",
+            title = "Prompt Preview",
             promptText = CustomAiClient.shared.previewAnalysisPrompt(
                 config = config,
                 templateOverride = promptInput,
@@ -805,7 +804,7 @@ internal fun AiAskEmreScreen(
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Load built-in default into editor")
+                        Text("Load default")
                     }
                 }
 
@@ -863,8 +862,7 @@ internal fun AiAskEmreScreen(
             }
         }
         AiExactPromptPreviewCard(
-            title = "Exact System Prompt Sent to AI",
-            subtitle = "Shows built-in fallback + active profile assembly for ${selectedProfile.title}",
+            title = "Prompt Preview",
             promptText = VaultGroundedQaEngine.buildAskEmreSystemPrompt(
                 tuning = previewTuning,
                 taskProfile = if (selectedProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
@@ -1069,7 +1067,7 @@ internal fun AiBookmarksScreen(
             )
             AiCardDivider()
             AiSwitchRow(
-                title = "Append existing library tags to prompt",
+                title = "Include existing tags",
                 checked = settings.aiEnrichmentIncludeExistingTags,
                 onCheckedChange = { enabled ->
                     WebClipperEngine.updateSettings(context) { it.copy(aiEnrichmentIncludeExistingTags = enabled) }
@@ -1186,8 +1184,7 @@ internal fun AiBookmarksScreen(
             )
         }
         AiExactPromptPreviewCard(
-            title = "Exact Request Sent to AI",
-            subtitle = "Shows exact system message, expanded user prompt, existing tags, and max-tag suffix",
+            title = "Prompt Preview",
             promptText = "[SYSTEM]\n$previewSys\n\n[USER]\n$previewUser",
             testTag = "ai_bookmark_exact_prompt_preview"
         )
@@ -1282,8 +1279,7 @@ internal fun AiOcrScreen(
         }
 
         AiExactPromptPreviewCard(
-            title = "Exact Prompt Sent to AI",
-            subtitle = "Includes appended JSON schema (local GGUF models also enforce GBNF JSON grammar)",
+            title = "Prompt Preview",
             promptText = AiOcrEnricher.previewEnrichmentPrompt(ocrPrompt),
             testTag = "ai_ocr_exact_prompt_preview"
         )

@@ -249,55 +249,29 @@ internal fun AiLocalModelsScreen(
             }
         }
 
-        val qaTuning = remember(context) {
-            com.amresalehin.emregallery.pkm.KnowledgeIndexingSettings.load(context)
-        }
-        AiSectionLabel("Active Local Inference Controls")
-        AiGroupedCard {
-            Column(
+        if (onNavigateDestination != null) {
+            AiSectionLabel("Parameters")
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
                     .testTag("ai_local_models_inference_summary"),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "Local VLMs follow your Media Analysis and Ask Emre prompt, token, temperature, and image-size settings.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "Media Analysis: max ${config.analysisMaxTokens} tokens · temp ${String.format(java.util.Locale.US, "%.2f", config.analysisTemperature)} · ${config.analysisImageMaxDimension}px · ${if (config.includeMetadataContext) "metadata on" else "photo only"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Ask Emre: max ${qaTuning.qaMaxResponseTokens} tokens · context ${if (qaTuning.qaContextWindowTokens <= 0) "Auto" else qaTuning.qaContextWindowTokens} · temp ${String.format(java.util.Locale.US, "%.2f", qaTuning.qaTemperature)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                if (onNavigateDestination != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { onNavigateDestination(AiSettingsDestination.MEDIA_ANALYSIS) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("ai_local_open_media_controls")
-                        ) {
-                            Text("Media Controls")
-                        }
-                        OutlinedButton(
-                            onClick = { onNavigateDestination(AiSettingsDestination.ASK_EMRE) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("ai_local_open_ask_controls")
-                        ) {
-                            Text("Ask Emre")
-                        }
-                    }
+                OutlinedButton(
+                    onClick = { onNavigateDestination(AiSettingsDestination.MEDIA_ANALYSIS) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ai_local_open_media_controls")
+                ) {
+                    Text("Media Analysis")
+                }
+                OutlinedButton(
+                    onClick = { onNavigateDestination(AiSettingsDestination.ASK_EMRE) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ai_local_open_ask_controls")
+                ) {
+                    Text("Ask Emre")
                 }
             }
         }

@@ -2169,7 +2169,7 @@ fun WebClipBookmarksScreen(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                             )
                             SettingsToggleRow(
-                                title = "Append existing library tags to prompt",
+                                title = "Include existing tags",
                                 checked = settings.aiEnrichmentIncludeExistingTags,
                                 onCheckedChange = { enabled ->
                                     WebClipperEngine.updateSettings(context) {
@@ -2299,8 +2299,7 @@ fun WebClipBookmarksScreen(
                         )
                     }
                     AiExactPromptPreviewCard(
-                        title = "Exact Request Sent to AI",
-                        subtitle = "Shows exact system message, user prompt, existing tags, and max-tag suffix",
+                        title = "Prompt Preview",
                         promptText = "[SYSTEM]
 $previewSys
 

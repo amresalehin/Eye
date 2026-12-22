@@ -1264,8 +1264,7 @@ fun AskEmreScreen(
                         }
                     }
                     AiExactPromptPreviewCard(
-                        title = "Exact System Prompt Sent to AI",
-                        subtitle = "Active ${selectedPromptProfile.title} + built-in fallback assembly",
+                        title = "Prompt Preview",
                         promptText = VaultGroundedQaEngine.buildAskEmreSystemPrompt(
                             tuning = previewQaTuning,
                             taskProfile = if (selectedPromptProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
@@ -1278,12 +1277,6 @@ fun AskEmreScreen(
                             includeSourceContextInstructions = effectiveVaultGrounding
                         ),
                         testTag = "ask_emre_sheet_exact_prompt_preview"
-                    )
-                    Text(
-                        text = "Response tuning: max ${previewQaTuning.qaMaxResponseTokens} tokens · context ${if (previewQaTuning.qaContextWindowTokens <= 0) "Auto" else previewQaTuning.qaContextWindowTokens} · temp ${String.format(java.util.Locale.US, "%.2f", activeWorkspace.temperature)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("ask_emre_sheet_tuning_summary")
                     )
                 }
 

@@ -1387,7 +1387,7 @@ private fun PersonalizeAiConfigCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Advanced (Protocol & Custom Headers)",
+                            text = "Advanced",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Medium,
                             color = Color(0xFF38404A)
@@ -1434,7 +1434,7 @@ private fun PersonalizeAiConfigCard(
                                 customHeadersJson = it
                                 clearEndpointValidation()
                             },
-                            label = { Text("Custom HTTP Headers (JSON, optional)") },
+                            label = { Text("Custom headers") },
                             placeholder = { Text("{\"HTTP-Referer\":\"https://app.local\"}") },
                             singleLine = false,
                             minLines = 2,
@@ -1503,7 +1503,7 @@ private fun PersonalizeAiConfigCard(
                                             if (report.fullyReady || report.text.supported) {
                                                 testedEndpointSignature = endpointSignature
                                                 if (!report.vision.supported) {
-                                                    endpointFeedback = "Text supported (vision unsupported — ready for Ask Emre, Bookmarks & OCR)."
+                                                    endpointFeedback = "Text supported (no vision)"
                                                 }
                                             } else {
                                                 endpointError = "The endpoint must support at least text requests."

@@ -46,10 +46,18 @@ class WebClipWorker(
                 categoryOverride = categoryOverride
             )
             return when (res) {
-                is WebClipResult.Saved,
+                is WebClipResult.Saved -> {
+                    if (res.record.clipStatus.equals("partial", ignoreCase = true) &&
+                        runAttemptCount < MAX_RETRY_ATTEMPTS
+                    ) {
+                        Result.retry()
+                    } else {
+                        Result.success()
+                    }
+                }
                 is WebClipResult.DuplicateSkipped -> Result.success()
                 is WebClipResult.Failed -> {
-                    if (runAttemptCount < 2) {
+                    if (runAttemptCount < MAX_RETRY_ATTEMPTS) {
                         Result.retry()
                     } else {
                         if (existingFile != null) {
@@ -96,6 +104,7 @@ class WebClipWorker(
         private const val KEY_EXISTING_PATH = "clip_existing_path"
         private const val KEY_BATCH_URLS = "clip_batch_urls"
         private const val WORK_TAG = "emre_web_clip_worker"
+        private const val MAX_RETRY_ATTEMPTS = 4
 
         // WorkManager Data.MAX_DATA_BYTES is 10,240 bytes; reserve generous headroom for
         // ObjectOutputStream/Data framing and key overhead.
@@ -172,7 +181,7 @@ class WebClipWorker(
             val request = OneTimeWorkRequestBuilder<WebClipWorker>()
                 .setInputData(data)
                 .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .addTag(WORK_TAG)
                 .build()
 
@@ -198,7 +207,7 @@ class WebClipWorker(
                 val req = OneTimeWorkRequestBuilder<WebClipWorker>()
                     .setInputData(data)
                     .setConstraints(constraints)
-                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                     .addTag(WORK_TAG)
                     .build()
                 wm.enqueueUniqueWork("webclip_import_batch_${stamp}_$idx", ExistingWorkPolicy.APPEND_OR_REPLACE, req)

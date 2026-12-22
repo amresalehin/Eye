@@ -52,10 +52,10 @@ data class HeadlessWebViewCaptureResult(
  */
 object HeadlessWebViewClipper {
 
-    private const val PAGE_LOAD_TIMEOUT_MS = 20_000L
-    private const val JS_HYDRATION_DELAY_MS = 2_000L
+    private const val PAGE_LOAD_TIMEOUT_MS = 45_000L
+    private const val JS_HYDRATION_DELAY_MS = 3_000L
     private const val EVAL_TIMEOUT_MS = 5_000L
-    private const val ARCHIVE_TIMEOUT_MS = 8_000L
+    private const val ARCHIVE_TIMEOUT_MS = 12_000L
     private const val MAX_INTERCEPTED_RESPONSE_BYTES = 5 * 1024 * 1024
 
     private val webViewMutex = Mutex()
@@ -68,7 +68,13 @@ object HeadlessWebViewClipper {
         "you need to enable javascript",
         "checking your browser",
         "just a moment...",
-        "requires javascript"
+        "requires javascript",
+        "sign in to continue",
+        "log in to continue",
+        "authentication required",
+        "access denied",
+        "verify you are human",
+        "checking your connection"
     )
 
     private fun blockedWebResourceResponse(): WebResourceResponse =
@@ -264,7 +270,10 @@ object HeadlessWebViewClipper {
                     }
                     wv.loadUrl(url)
                     val loaded = withTimeoutOrNull(PAGE_LOAD_TIMEOUT_MS) { pageFinished.await() } ?: false
-                    if (!loaded && (saveScreenshotFile == null || mainFrameLoadFailed)) {
+                    // A failed main-frame navigation can still leave a useful login, consent,
+                    // challenge, or partially rendered page on screen. Keep it when a screenshot
+                    // was requested; isMostlyBlankFrame() rejects genuinely empty captures below.
+                    if (!loaded && saveScreenshotFile == null) {
                         return@withContext null
                     }
 
@@ -299,7 +308,8 @@ object HeadlessWebViewClipper {
                     } else {
                         // A navigation timeout may still leave a partially rendered page.
                         // Capture that visual state rather than discarding the preview entirely.
-                        delay(250L)
+                        // Give a partially rendered/error page a little more time to paint.
+                        delay(1_250L)
                     }
 
                     var savedScreenshotPath: String? = null

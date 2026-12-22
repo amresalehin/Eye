@@ -302,6 +302,30 @@ class ReadItLaterParsersTest {
     }
 
     @Test
+    fun screenshotFallbackCanReplaceRemoteImageForThinExtraction() {
+        val partial = ExtractedWebPage(
+            title = "Sign in",
+            description = null,
+            imageUrl = "https://cdn.example.com/unavailable-og-image.jpg",
+            author = null,
+            siteName = "Example",
+            markdown = "Sign in to continue"
+        )
+        val screenshot = "/vault/thumb_login.jpg"
+
+        val result = WebClipperEngine.attachScreenshotFallback(
+            extracted = partial,
+            screenshotPath = screenshot,
+            url = "https://example.com/private",
+            fallbackTitle = null,
+            force = true
+        )
+
+        assertEquals(screenshot, result?.imageUrl)
+        assertEquals("Sign in to continue", result?.markdown)
+    }
+
+    @Test
     fun screenshotFallbackAttachesScreenshotToPartialExtraction() {
         val partial = ExtractedWebPage(
             title = "Partial title",

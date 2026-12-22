@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Durable background WorkManager worker for scraping, Jsoup Readability / site-specific parsing,
- * offline image caching, rule evaluation, AI summary/tag/category enrichment, and Knowledge Vault
+ * offline image caching, rule evaluation, AI summary/tag enrichment, and Knowledge Vault
  * indexing. Survives dismissing the share sheet, Doze mode, and process death.
  */
 class WebClipWorker(
@@ -30,7 +30,6 @@ class WebClipWorker(
         if (!singleUrl.isNullOrEmpty()) {
             val fallbackTitle = inputData.getString(KEY_TITLE)
             val tags = inputData.getStringArray(KEY_TAGS)?.toList().orEmpty().ifEmpty { listOf("web-clip") }
-            val categoryOverride = inputData.getString(KEY_CATEGORY)?.trim()?.takeIf { it.isNotEmpty() }
             val createdIso = inputData.getString(KEY_CREATED_ISO)
             val existingPath = inputData.getString(KEY_EXISTING_PATH)
             val existingFile = existingPath?.let { File(it) }?.takeIf { it.exists() }
@@ -43,7 +42,6 @@ class WebClipWorker(
                 createdIsoOverride = createdIso,
                 existingFileOverride = existingFile,
                 forceRefresh = existingFile != null,
-                categoryOverride = categoryOverride
             )
             return when (res) {
                 is WebClipResult.Saved -> {
@@ -99,7 +97,6 @@ class WebClipWorker(
         private const val KEY_URL = "clip_url"
         private const val KEY_TITLE = "clip_title"
         private const val KEY_TAGS = "clip_tags"
-        private const val KEY_CATEGORY = "clip_category"
         private const val KEY_CREATED_ISO = "clip_created_iso"
         private const val KEY_EXISTING_PATH = "clip_existing_path"
         private const val KEY_BATCH_URLS = "clip_batch_urls"
@@ -159,7 +156,6 @@ class WebClipWorker(
             url: String,
             fallbackTitle: String? = null,
             tags: List<String> = listOf("web-clip"),
-            categoryOverride: String? = null,
             createdIsoOverride: String? = null,
             existingFile: File? = null
         ) {
@@ -168,7 +164,7 @@ class WebClipWorker(
                 .apply {
                     if (!fallbackTitle.isNullOrBlank()) putString(KEY_TITLE, fallbackTitle)
                     if (tags.isNotEmpty()) putStringArray(KEY_TAGS, tags.toTypedArray())
-                    if (!categoryOverride.isNullOrBlank()) putString(KEY_CATEGORY, categoryOverride)
+                    
                     if (!createdIsoOverride.isNullOrBlank()) putString(KEY_CREATED_ISO, createdIsoOverride)
                     if (existingFile != null) putString(KEY_EXISTING_PATH, existingFile.absolutePath)
                 }

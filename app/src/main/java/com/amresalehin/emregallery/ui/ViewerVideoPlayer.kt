@@ -676,7 +676,7 @@ class ViewerVideoState(
         }
     }
 
-    fun setPlaybackSpeed(speed: Float) {
+    fun updatePlaybackSpeed(speed: Float) {
         val safeSpeed = speed.coerceIn(0.25f, 3f)
         playbackSpeed = safeSpeed
         if (!isUsingLibVlc) {

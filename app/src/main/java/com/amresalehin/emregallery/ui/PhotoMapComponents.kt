@@ -2000,6 +2000,8 @@ fun TimelineImportDialog(
     onToggleTrajectoryPath: () -> Unit,
     activeMapOnlyPinCount: Int,
     onClearMapOnlyPins: () -> Unit,
+    statusMessage: String? = null,
+    onCancelWork: (() -> Unit)? = null,
     onPickAnotherFile: () -> Unit,
     onApplyEstimates: () -> Unit,
     onDismiss: () -> Unit
@@ -2025,7 +2027,7 @@ fun TimelineImportDialog(
     }
 
     AlertDialog(
-        onDismissRequest = { if (!isApplying) onDismiss() },
+        onDismissRequest = { onDismiss() },
         shape = RoundedCornerShape(24.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         title = {
@@ -2121,11 +2123,18 @@ fun TimelineImportDialog(
                                 modifier = Modifier.size(22.dp),
                                 strokeWidth = 2.5.dp
                             )
-                            Text(
-                                text = "Reconstructing trajectories and matching unlocated media…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = statusMessage ?: "Reconstructing trajectories and matching unlocated media…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "You can tap Run in background and keep using the app.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                )
+                            }
                         }
                     }
 
@@ -2603,6 +2612,10 @@ fun TimelineImportDialog(
                         Text(confirmLabel, fontWeight = FontWeight.SemiBold)
                     }
                 }
+            } else if (isLoading && onCancelWork != null) {
+                TextButton(onClick = onCancelWork) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.error)
+                }
             } else if (!isLoading) {
                 TextButton(onClick = onPickAnotherFile) {
                     Text("Pick file")
@@ -2610,11 +2623,8 @@ fun TimelineImportDialog(
             }
         },
         dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isApplying
-            ) {
-                Text(if (isLoading) "Cancel" else "Close")
+            TextButton(onClick = onDismiss) {
+                Text(if (isLoading || isApplying) "Run in background" else "Close")
             }
         }
     )

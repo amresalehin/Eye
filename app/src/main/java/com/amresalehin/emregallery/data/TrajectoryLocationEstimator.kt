@@ -192,6 +192,12 @@ object TrajectoryLocationEstimator {
         item: MediaItem,
         allowFileTimeFallback: Boolean = false
     ): Long? {
+        // Fast path: prefer already-indexed MediaStore/EXIF capture timestamp in memory so
+        // large libraries don't trigger thousands of sequential disk header reads before Python runs.
+        val fastCapture = resolveCaptureTimestampMs(item, allowFileTimeFallback = false)
+        if (fastCapture != null) {
+            return fastCapture
+        }
         val extracted = runCatching {
             UnifiedMetadataExtractor.extract(context, item, includeAllTags = false).captureDateMillis
         }.getOrNull()

@@ -1125,7 +1125,20 @@ def build_smoothed_segments(
     accel_var: float = 0.05,
     max_segment_span_m: float = 50_000.0,
     thin_bucket_seconds: float = 15.0,
+    query_timestamps_ms: Optional[Sequence[int]] = None,
+    query_margin_ms: int = 0,
 ) -> List[SmoothedSegment]:
+    q_ts_sorted: Optional[List[int]] = None
+    if query_timestamps_ms is not None:
+        q_ts_sorted = sorted(query_timestamps_ms)
+        if not q_ts_sorted:
+            return []
+        min_q = q_ts_sorted[0] - query_margin_ms
+        max_q = q_ts_sorted[-1] + query_margin_ms
+        observations = [o for o in observations if min_q <= o.timestamp_ms <= max_q]
+        if not observations:
+            return []
+
     thinned = _thin_and_deduplicate_sensors(observations, thin_bucket_seconds=thin_bucket_seconds)
     cleaned = deduplicate_and_filter_outliers(thinned)
     if not cleaned:
@@ -1146,6 +1159,15 @@ def build_smoothed_segments(
             group_origin = prev_knot
         else:
             groups[-1].append(obs)
+    if q_ts_sorted is not None:
+        filtered_groups: List[List[Observation]] = []
+        for g in groups:
+            lo = g[0].timestamp_ms - query_margin_ms
+            hi = g[-1].timestamp_ms + query_margin_ms
+            idx = bisect.bisect_left(q_ts_sorted, lo)
+            if idx < len(q_ts_sorted) and q_ts_sorted[idx] <= hi:
+                filtered_groups.append(g)
+        groups = filtered_groups
     return [_smooth_segment(g, accel_var=accel_var) for g in groups]
 
 
@@ -1485,11 +1507,30 @@ def estimate_locations_for_timestamps(
         # Hard-lock visits & calibrate visit accuracy against observed indoor scatter
         calibrated_tl, visit_index = _calibrate_visits_and_filter_observations(timeline_obs, visits)
         all_obs = calibrated_tl + aligned_anchors
+
+        # Pre-parse query timestamps so we only RTS-smooth timeline segments near non-visit queries
+        parsed_queries: List[Tuple[str, int]] = []
+        non_visit_query_ts: List[int] = []
+        for q in raw_queries:
+            if not isinstance(q, dict):
+                continue
+            q_id = str(q.get("id") or q.get("uri") or "")
+            raw_ts = parse_timestamp_ms(q.get("timestampMs") if "timestampMs" in q else q.get("timestamp_ms"))
+            if not q_id or raw_ts is None:
+                continue
+            ts = raw_ts + applied_offset_s * 1000
+            parsed_queries.append((q_id, ts))
+            if visit_index.find(ts) is None:
+                non_visit_query_ts.append(ts)
+
+        query_margin_ms = int(max(max_gap_s, max_extrap_s) * 1000.0) + 60_000
         segments = build_smoothed_segments(
             all_obs,
             max_gap_seconds=max_gap_s,
             accel_var=accel_var,
             thin_bucket_seconds=thin_bucket_s,
+            query_timestamps_ms=non_visit_query_ts,
+            query_margin_ms=query_margin_ms,
         )
 
         # Index aligned EXIF anchors for fast lookup inside visit windows
@@ -1500,14 +1541,7 @@ def estimate_locations_for_timestamps(
         results: List[Dict[str, Any]] = []
         matched_count = 0
 
-        for q in raw_queries:
-            if not isinstance(q, dict):
-                continue
-            q_id = str(q.get("id") or q.get("uri") or "")
-            raw_ts = parse_timestamp_ms(q.get("timestampMs") if "timestampMs" in q else q.get("timestamp_ms"))
-            if not q_id or raw_ts is None:
-                continue
-            ts = raw_ts + applied_offset_s * 1000
+        for q_id, ts in parsed_queries:
 
             # 1. Hard-lock visit check (O(log N))
             visit = visit_index.find(ts)

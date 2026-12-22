@@ -7,9 +7,14 @@ import java.util.Locale
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,6 +42,7 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.ReconstructedTrajectorySegment
 import com.amresalehin.emregallery.data.PhotoMapLocationCache
 import com.amresalehin.emregallery.data.TimelineBackupSummary
+import com.amresalehin.emregallery.data.TimelineImportManager
 import com.amresalehin.emregallery.data.TrajectoryEstimationOptions
 import com.amresalehin.emregallery.data.TrajectoryEstimationReport
 import com.amresalehin.emregallery.data.TrajectoryLocationEstimator
@@ -327,25 +333,26 @@ fun PhotoMapScreen(
     }
 
     var timelineDialogVisible by remember { mutableStateOf(false) }
-    var timelineFileName by remember { mutableStateOf("") }
-    var timelineCachePath by remember { mutableStateOf<String?>(null) }
-    var timelineLoading by remember { mutableStateOf(false) }
-    var timelineApplying by remember { mutableStateOf(false) }
-    var timelineError by remember { mutableStateOf<String?>(null) }
-    var timelineSizeWarning by remember { mutableStateOf<String?>(null) }
-    var timelineSummary by remember { mutableStateOf<TimelineBackupSummary?>(null) }
-    var timelineReport by remember { mutableStateOf<TrajectoryEstimationReport?>(null) }
+    val timelineSession by TimelineImportManager.state.collectAsStateWithLifecycle()
+    val timelineFileName = timelineSession.fileName
+    val timelineCachePath = timelineSession.cachePath
+    val timelineLoading = timelineSession.isLoading
+    val timelineApplying = timelineSession.isApplying
+    val timelineError = timelineSession.error
+    val timelineSizeWarning = timelineSession.sizeWarning
+    val timelineSummary = timelineSession.summary
+    val timelineReport = timelineSession.report
+    val timelineUseFileTime = timelineSession.useFileTime
+    val timelineAllowBoundary = timelineSession.allowBoundary
+    val timelineClockOffsetMinutes = timelineSession.clockOffsetMinutes
+    val timelineSelectedDeviceTag = timelineSession.selectedDeviceTag
+
     var timelineMaxAccuracyMeters by remember { mutableDoubleStateOf(250.0) }
     var timelineApplyTarget by remember { mutableStateOf(TimelineApplyTarget.MAP_ONLY) }
     var timelineMediaScope by remember { mutableStateOf(TimelineMediaScope.ALL) }
     var timelineSelectedFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var timelineUseFileTime by remember { mutableStateOf(false) }
-    var timelineAllowBoundary by remember { mutableStateOf(false) }
-    var timelineClockOffsetMinutes by remember { mutableStateOf<Int?>(null) }
-    var timelineSelectedDeviceTag by remember { mutableStateOf<String?>(null) }
     var timelineExcludedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var timelinePlaceNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var timelineImportJob by remember { mutableStateOf<Job?>(null) }
     var mapOnlyEstimatedMedia by remember { mutableStateOf<List<Pair<MediaItem, GeoPoint>>>(emptyList()) }
     var trajectorySegments by remember { mutableStateOf<List<ReconstructedTrajectorySegment>>(emptyList()) }
     var activeTrajectoryOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
@@ -353,169 +360,99 @@ fun PhotoMapScreen(
 
     val mediaByUri = remember(media) { media.associateBy { it.uri } }
 
-    fun deleteTimelineCacheFile(path: String? = timelineCachePath) {
-        if (!path.isNullOrBlank()) {
-            runCatching { File(path).delete() }
-        }
-        if (path == timelineCachePath) {
-            timelineCachePath = null
-        }
-        coroutineScope.launch(Dispatchers.IO) {
-            runCatching { TrajectoryLocationEstimator.clearPythonParseCache(context) }
-        }
-    }
-
-    // Sweep orphaned timeline_import_* temp files from prior crashed sessions on startup
+    // Sweep orphaned timeline_import_* temp files from prior crashed sessions on startup (keeping any active session)
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             TrajectoryLocationEstimator.cleanupOrphanedCacheFiles(context, keepPath = timelineCachePath)
         }
     }
 
+    // Sync matched folder filters whenever a background estimation report arrives
+    LaunchedEffect(timelineReport) {
+        val report = timelineReport
+        if (report != null && report.success) {
+            timelineExcludedIds = emptySet()
+            timelinePlaceNames = emptyMap()
+            val matchedFolders = report.estimates.mapNotNullTo(LinkedHashSet()) { est ->
+                mediaByUri[est.id]?.let { normalizeTimelineFolder(it.relativePath) }
+            }
+            timelineSelectedFolders = matchedFolders
+        }
+    }
+
+    // Handle background batch GPS apply completion (even if user left the Map screen and came back)
+    LaunchedEffect(timelineSession.completedApplyEvent) {
+        val completed = timelineSession.completedApplyEvent ?: return@LaunchedEffect
+        val applySummary = completed.summary
+        TimelineImportManager.consumeCompletedApplyEvent()
+        val appliedSet = applySummary.appliedUris.toHashSet()
+        val unresolvedCount = applySummary.needsC2paUris.size +
+            applySummary.needsPermissionUris.size +
+            applySummary.failedReasons.size
+        if (appliedSet.isNotEmpty()) {
+            mapOnlyEstimatedMedia = mapOnlyEstimatedMedia.filter { it.first.uri !in appliedSet }
+            viewModel.rescanMedia(media)
+        }
+        if (unresolvedCount == 0) {
+            timelineDialogVisible = false
+        }
+        val msg = buildString {
+            append("Applied GPS (${completed.targetLabel}) to ${applySummary.appliedCount} item(s)")
+            if (applySummary.needsC2paUris.isNotEmpty()) {
+                append(" · ${applySummary.needsC2paUris.size} C2PA skipped")
+            }
+            if (applySummary.needsPermissionUris.isNotEmpty()) {
+                append(" · ${applySummary.needsPermissionUris.size} need write permission")
+            }
+            if (applySummary.failedReasons.isNotEmpty()) {
+                append(" · ${applySummary.failedReasons.size} skipped/failed")
+            }
+        }
+        val res = snackbarHostState.showSnackbar(
+            message = msg,
+            actionLabel = if (applySummary.appliedCount > 0) "Undo" else null,
+            duration = SnackbarDuration.Long
+        )
+        if (res == SnackbarResult.ActionPerformed && applySummary.appliedCount > 0) {
+            val reverted = withContext(Dispatchers.IO) {
+                MetadataWriteEngine.revertBatch(context, applySummary.batchId, mediaByUri)
+            }
+            if (reverted > 0) {
+                viewModel.rescanMedia(media)
+                snackbarHostState.showSnackbar(
+                    message = "Reverted GPS on $reverted item(s)",
+                    duration = SnackbarDuration.Short
+                )
+            }
+        }
+    }
+
     fun runTimelineEstimation(
-        path: String,
         useFileTime: Boolean = timelineUseFileTime,
         allowBoundary: Boolean = timelineAllowBoundary,
         manualOffsetMinutes: Int? = timelineClockOffsetMinutes,
         deviceTag: String? = timelineSelectedDeviceTag
     ) {
-        timelineImportJob?.cancel()
-        timelineLoading = true
-        timelineError = null
-        timelineImportJob = coroutineScope.launch {
-            try {
-                val summary = TrajectoryLocationEstimator.inspectBackup(
-                    context = context,
-                    timelineFilePath = path,
-                    deviceTag = deviceTag
-                )
-                timelineSummary = summary
-                if (!summary.success) {
-                    timelineError = summary.error ?: "Could not parse Google Maps Timeline backup."
-                } else {
-                    val options = TrajectoryEstimationOptions(
-                        allowBoundaryExtrapolation = allowBoundary,
-                        clockOffsetSeconds = manualOffsetMinutes?.let { it * 60L },
-                        autoSolveClockOffset = manualOffsetMinutes == null,
-                        deviceTag = deviceTag,
-                        allowFileTimeFallback = useFileTime
-                    )
-                    // Pass ALL media so existing real geotagged photos become EXIF anchors
-                    val report = TrajectoryLocationEstimator.estimateMissingMediaLocations(
-                        context = context,
-                        timelineFilePath = path,
-                        mediaItems = media,
-                        options = options
-                    )
-                    timelineReport = report
-                    timelineExcludedIds = emptySet()
-                    timelinePlaceNames = emptyMap()
-                    if (report.success) {
-                        val matchedFolders = report.estimates.mapNotNullTo(LinkedHashSet()) { est ->
-                            mediaByUri[est.id]?.let { normalizeTimelineFolder(it.relativePath) }
-                        }
-                        timelineSelectedFolders = matchedFolders
-                    } else {
-                        timelineError = report.error ?: "Failed to match photos against Timeline history."
-                    }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                timelineError = t.message ?: "Failed to read Timeline backup file."
-            } finally {
-                timelineLoading = false
-            }
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            timelineImportJob?.cancel()
-            deleteTimelineCacheFile()
-        }
+        TimelineImportManager.rerunEstimation(
+            context = context,
+            media = media,
+            useFileTime = useFileTime,
+            allowBoundary = allowBoundary,
+            manualOffsetMinutes = manualOffsetMinutes,
+            deviceTag = deviceTag
+        )
     }
 
     val timelinePickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        var displayName = "Timeline.json"
-        var fileSizeBytes = -1L
-        runCatching {
-            context.contentResolver.query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                null, null, null
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-                        displayName = cursor.getString(nameIdx).ifBlank { displayName }
-                    }
-                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                        fileSizeBytes = cursor.getLong(sizeIdx)
-                    }
-                }
-            }
-        }
-
-        val maxImportBytes = 250L * 1024L * 1024L
-        val warnImportBytes = 50L * 1024L * 1024L
-
-        timelineImportJob?.cancel()
-        deleteTimelineCacheFile()
-        timelineFileName = displayName
         timelineDialogVisible = true
-        timelineLoading = true
-        timelineError = null
-        timelineSizeWarning = if (fileSizeBytes > warnImportBytes) {
-            "Large backup (${fileSizeBytes / (1024 * 1024)} MB): parsing may take a moment."
-        } else null
-        timelineSummary = null
-        timelineReport = null
-        timelineSelectedDeviceTag = null
-        timelineClockOffsetMinutes = null
-
-        if (fileSizeBytes > maxImportBytes) {
-            timelineLoading = false
-            timelineError = "File is too large (${fileSizeBytes / (1024 * 1024)} MB). Maximum supported size is 250 MB."
-            return@rememberLauncherForActivityResult
-        }
-
-        timelineImportJob = coroutineScope.launch {
-            try {
-                val ext = if (displayName.endsWith(".zip", ignoreCase = true)) "zip" else "json"
-                val cachedFile = withContext(Dispatchers.IO) {
-                    val outFile = File(context.cacheDir, "timeline_import_${System.currentTimeMillis()}.$ext")
-                    var copied = 0L
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        outFile.outputStream().use { output ->
-                            val buf = ByteArray(32 * 1024)
-                            while (true) {
-                                val read = input.read(buf)
-                                if (read < 0) break
-                                copied += read
-                                if (copied > maxImportBytes) {
-                                    outFile.delete()
-                                    error("File exceeds 250 MB limit.")
-                                }
-                                output.write(buf, 0, read)
-                            }
-                        }
-                    } ?: error("Unable to open the selected file.")
-                    outFile
-                }
-                timelineCachePath = cachedFile.absolutePath
-                runTimelineEstimation(cachedFile.absolutePath)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                timelineLoading = false
-                timelineError = t.message ?: "Failed to read Timeline backup file."
-            }
-        }
+        TimelineImportManager.startImportFromUri(
+            context = context,
+            uri = uri,
+            media = media
+        )
     }
 
     val launchTimelinePicker: () -> Unit = {
@@ -1118,7 +1055,7 @@ fun PhotoMapScreen(
                     },
                     onAddPlace = { startCreatingPlace(null) },
                     onImportTimeline = {
-                        if (timelineCachePath != null && (timelineSummary != null || timelineReport != null)) {
+                        if (timelineSession.hasActiveSession) {
                             timelineDialogVisible = true
                         } else {
                             launchTimelinePicker()
@@ -1514,23 +1451,19 @@ fun PhotoMapScreen(
                 onSelectMaxAccuracy = { timelineMaxAccuracyMeters = it },
                 useFileTimeFallback = timelineUseFileTime,
                 onToggleUseFileTimeFallback = { enabled ->
-                    timelineUseFileTime = enabled
-                    timelineCachePath?.let { runTimelineEstimation(it, useFileTime = enabled) }
+                    runTimelineEstimation(useFileTime = enabled)
                 },
                 allowBoundaryExtrapolation = timelineAllowBoundary,
                 onToggleAllowBoundaryExtrapolation = { enabled ->
-                    timelineAllowBoundary = enabled
-                    timelineCachePath?.let { runTimelineEstimation(it, allowBoundary = enabled) }
+                    runTimelineEstimation(allowBoundary = enabled)
                 },
                 manualClockOffsetMinutes = timelineClockOffsetMinutes,
                 onSelectManualClockOffsetMinutes = { mins ->
-                    timelineClockOffsetMinutes = mins
-                    timelineCachePath?.let { runTimelineEstimation(it, manualOffsetMinutes = mins) }
+                    runTimelineEstimation(manualOffsetMinutes = mins)
                 },
                 selectedDeviceTag = timelineSelectedDeviceTag,
                 onSelectDeviceTag = { tag ->
-                    timelineSelectedDeviceTag = tag
-                    timelineCachePath?.let { runTimelineEstimation(it, deviceTag = tag) }
+                    runTimelineEstimation(deviceTag = tag)
                 },
                 hasActiveTrajectoryOverlay = trajectorySegments.isNotEmpty(),
                 onToggleTrajectoryPath = {
@@ -1563,7 +1496,7 @@ fun PhotoMapScreen(
                                     duration = SnackbarDuration.Short
                                 )
                             } else {
-                                timelineError = polyReport.error ?: "No trajectory path segments found in this backup."
+                                TimelineImportManager.setError(polyReport.error ?: "No trajectory path segments found in this backup.")
                             }
                         }
                     }
@@ -1578,12 +1511,17 @@ fun PhotoMapScreen(
                         )
                     }
                 },
+                statusMessage = timelineSession.statusMessage,
+                onCancelWork = {
+                    TimelineImportManager.cancelAndClear(context)
+                    timelineDialogVisible = false
+                },
                 onPickAnotherFile = { launchTimelinePicker() },
                 onApplyEstimates = {
                     if (timelineApplying || selectedTimelineEstimates.isEmpty()) return@TimelineImportDialog
                     val writeMode = timelineApplyTarget.writeMode
                     if (writeMode != null && writeMode != com.amresalehin.emregallery.metadata.MetadataWriteMode.SIDECAR_ONLY && embeddedBlockedReason != null) {
-                        timelineError = embeddedBlockedReason
+                        TimelineImportManager.setError(embeddedBlockedReason)
                         return@TimelineImportDialog
                     }
                     if (writeMode == null) {
@@ -1603,78 +1541,53 @@ fun PhotoMapScreen(
                             )
                         }
                     } else {
-                        timelineApplying = true
-                        coroutineScope.launch {
-                            try {
-                                val applySummary = TrajectoryLocationEstimator.applyEstimatesToMedia(
-                                    context = context,
-                                    mediaByUri = mediaByUri,
-                                    estimates = selectedTimelineEstimates,
-                                    maxAccuracyMeters = timelineMaxAccuracyMeters,
-                                    writeMode = writeMode
-                                )
-                                val appliedSet = applySummary.appliedUris.toHashSet()
-                                val unresolvedCount = applySummary.needsC2paUris.size +
-                                    applySummary.needsPermissionUris.size +
-                                    applySummary.failedReasons.size
-                                if (appliedSet.isNotEmpty()) {
-                                    // Remove only genuinely written URIs from map-only pins; retain unresolved items
-                                    mapOnlyEstimatedMedia = mapOnlyEstimatedMedia.filter { it.first.uri !in appliedSet }
-                                    viewModel.rescanMedia(media)
-                                }
-                                if (unresolvedCount == 0) {
-                                    timelineDialogVisible = false
-                                } else {
-                                    timelineError = "$unresolvedCount item(s) could not be written (${applySummary.needsPermissionUris.size} permission, ${applySummary.needsC2paUris.size} C2PA, ${applySummary.failedReasons.size} failed). Adjust target or retry."
-                                }
-                                val msg = buildString {
-                                    append("Applied GPS (${timelineApplyTarget.chipLabel}) to ${applySummary.appliedCount} item(s)")
-                                    if (applySummary.needsC2paUris.isNotEmpty()) {
-                                        append(" · ${applySummary.needsC2paUris.size} C2PA skipped")
-                                    }
-                                    if (applySummary.needsPermissionUris.isNotEmpty()) {
-                                        append(" · ${applySummary.needsPermissionUris.size} need write permission")
-                                    }
-                                    if (applySummary.failedReasons.isNotEmpty()) {
-                                        append(" · ${applySummary.failedReasons.size} skipped/failed")
-                                    }
-                                }
-                                val res = snackbarHostState.showSnackbar(
-                                    message = msg,
-                                    actionLabel = if (applySummary.appliedCount > 0) "Undo" else null,
-                                    duration = SnackbarDuration.Long
-                                )
-                                if (res == SnackbarResult.ActionPerformed && applySummary.appliedCount > 0) {
-                                    val reverted = withContext(Dispatchers.IO) {
-                                        MetadataWriteEngine.revertBatch(context, applySummary.batchId, mediaByUri)
-                                    }
-                                    if (reverted > 0) {
-                                        viewModel.rescanMedia(media)
-                                        snackbarHostState.showSnackbar(
-                                            message = "Reverted GPS on $reverted item(s)",
-                                            duration = SnackbarDuration.Short
-                                        )
-                                    }
-                                }
-                            } catch (t: Throwable) {
-                                timelineError = t.message ?: "Failed to write estimated GPS metadata."
-                            } finally {
-                                timelineApplying = false
-                            }
-                        }
+                        TimelineImportManager.applyEstimates(
+                            context = context,
+                            mediaByUri = mediaByUri,
+                            estimates = selectedTimelineEstimates,
+                            maxAccuracyMeters = timelineMaxAccuracyMeters,
+                            writeMode = writeMode,
+                            targetLabel = timelineApplyTarget.chipLabel
+                        )
                     }
                 },
                 onDismiss = {
-                    if (!timelineApplying) {
-                        timelineImportJob?.cancel()
-                        timelineLoading = false
-                        timelineDialogVisible = false
-                        if (trajectorySegments.isEmpty()) {
-                            deleteTimelineCacheFile()
-                        }
-                    }
+                    // Minimize dialog without cancelling background work or deleting the cached backup
+                    timelineDialogVisible = false
                 }
             )
+        }
+
+        // Non-blocking floating status pill when Timeline import/estimation/apply runs in background
+        if (!timelineDialogVisible && (timelineLoading || timelineApplying)) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                tonalElevation = 6.dp,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 74.dp)
+                    .clickable { timelineDialogVisible = true }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Text(
+                        text = timelineSession.statusMessage ?: if (timelineApplying) "Applying GPS…" else "Processing Timeline…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
         }
 
         if (showDiscardEditorDialog) {

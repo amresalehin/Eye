@@ -151,6 +151,7 @@ Article content:
 
 data class WebClipperSettings(
     val duplicatePolicy: DuplicateClipPolicy = DuplicateClipPolicy.OVERWRITE,
+    val searchMode: BookmarkSearchMode = BookmarkSearchMode.HYBRID,
     val autoAiEnrichment: Boolean = true,
     val aiEnrichmentPrompt: String = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT,
     val saveOfflineArchive: Boolean = false,
@@ -264,6 +265,7 @@ object WebClipperEngine {
 
     private const val PREFS_NAME = "emre_web_clipper_prefs"
     private const val KEY_DUPLICATE_POLICY = "duplicate_policy"
+    private const val KEY_SEARCH_MODE = "search_mode"
     private const val KEY_AUTO_AI = "auto_ai_enrichment"
     private const val KEY_AI_ENRICHMENT_PROMPT = "ai_enrichment_prompt"
     private const val KEY_SAVE_ARCHIVE = "save_offline_archive"
@@ -512,7 +514,19 @@ object WebClipperEngine {
                 }
                 var title = meta(['meta[property="og:title"]', 'meta[name="twitter:title"]']) || (document.title || '').trim();
                 var description = meta(['meta[property="og:description"]', 'meta[name="twitter:description"]', 'meta[name="description"]']);
-                var image = absUrl(meta(['meta[property="og:image"]', 'meta[name="twitter:image"]']));
+                var linkImg = document.querySelector('link[rel="image_src"]');
+                var image = absUrl(
+                    meta([
+                        'meta[property="og:image:secure_url"]',
+                        'meta[property="og:image"]',
+                        'meta[property="og:image:url"]',
+                        'meta[name="og:image"]',
+                        'meta[name="twitter:image"]',
+                        'meta[name="twitter:image:src"]',
+                        'meta[property="twitter:image"]',
+                        'meta[itemprop="image"]'
+                    ]) || (linkImg ? (linkImg.getAttribute('href') || '').trim() : '')
+                );
                 var author = meta(['meta[name="author"]', 'meta[property="article:author"]']);
                 var siteName = meta(['meta[property="og:site_name"]']);
                 var publishedIso = meta(['meta[property="article:published_time"]', 'meta[name="pubdate"]', 'time[datetime]']);
@@ -522,6 +536,20 @@ object WebClipperEngine {
                     document.querySelector('main') ||
                     document.querySelector('.post-content, .article-content, .entry-content, #content') ||
                     document.body;
+                if (!image && root) {
+                    var imgs = root.querySelectorAll('img');
+                    for (var ii = 0; ii < imgs.length && ii < 12; ii++) {
+                        var im = imgs[ii];
+                        var cand = absUrl(im.getAttribute('data-src') || im.getAttribute('src') || '');
+                        if (!cand || cand.indexOf('data:') === 0 || /\.svg(\?|$)/i.test(cand)) continue;
+                        if (/(favicon|sprite|pixel|1x1|avatar|badge|icon)/i.test(cand)) continue;
+                        var nw = im.naturalWidth || parseInt(im.getAttribute('width') || '0', 10) || 0;
+                        var nh = im.naturalHeight || parseInt(im.getAttribute('height') || '0', 10) || 0;
+                        if ((nw > 0 && nw < 120) || (nh > 0 && nh < 80)) continue;
+                        image = cand;
+                        break;
+                    }
+                }
 
                 var clone = root ? root.cloneNode(true) : null;
                 var markdown = '';
@@ -668,6 +696,7 @@ object WebClipperEngine {
             val root = JSONObject().apply {
                 put("version", 1)
                 put(KEY_DUPLICATE_POLICY, settings.duplicatePolicy.key)
+                put(KEY_SEARCH_MODE, settings.searchMode.key)
                 put(KEY_AUTO_AI, settings.autoAiEnrichment)
                 put(KEY_AI_ENRICHMENT_PROMPT, settings.aiEnrichmentPrompt)
                 put(KEY_SAVE_ARCHIVE, settings.saveOfflineArchive)
@@ -714,6 +743,10 @@ object WebClipperEngine {
                             prefs.getString(KEY_DUPLICATE_POLICY, null)
                                 ?: vaultCfg?.optString(KEY_DUPLICATE_POLICY)?.takeIf { it.isNotBlank() }
                         ),
+                        searchMode = BookmarkSearchMode.fromKey(
+                            prefs.getString(KEY_SEARCH_MODE, null)
+                                ?: vaultCfg?.optString(KEY_SEARCH_MODE)?.takeIf { it.isNotBlank() }
+                        ),
                         autoAiEnrichment = if (prefs.contains(KEY_AUTO_AI)) prefs.getBoolean(KEY_AUTO_AI, true) else vaultCfg?.optBoolean(KEY_AUTO_AI, true) ?: true,
                         aiEnrichmentPrompt = prefs.getString(KEY_AI_ENRICHMENT_PROMPT, null)
                             ?: vaultCfg?.optString(KEY_AI_ENRICHMENT_PROMPT)?.takeIf { it.isNotBlank() }
@@ -730,6 +763,7 @@ object WebClipperEngine {
                         // Hydrate local prefs from restored vault config
                         prefs.edit()
                             .putString(KEY_DUPLICATE_POLICY, loaded.duplicatePolicy.key)
+                            .putString(KEY_SEARCH_MODE, loaded.searchMode.key)
                             .putBoolean(KEY_AUTO_AI, loaded.autoAiEnrichment)
                             .putString(KEY_AI_ENRICHMENT_PROMPT, loaded.aiEnrichmentPrompt)
                             .putBoolean(KEY_SAVE_ARCHIVE, loaded.saveOfflineArchive)
@@ -754,6 +788,7 @@ object WebClipperEngine {
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
             .putString(KEY_DUPLICATE_POLICY, next.duplicatePolicy.key)
+            .putString(KEY_SEARCH_MODE, next.searchMode.key)
             .putBoolean(KEY_AUTO_AI, next.autoAiEnrichment)
             .putString(KEY_AI_ENRICHMENT_PROMPT, next.aiEnrichmentPrompt)
             .putBoolean(KEY_SAVE_ARCHIVE, next.saveOfflineArchive)
@@ -1276,7 +1311,7 @@ object WebClipperEngine {
                 }
                 is FetchedUrlPayload.Html -> {
                     rawHtmlForHeuristic = fetched.html
-                    extractFromHtml(fetched.html, baseUrl = url)
+                    extractFromHtml(fetched.html, baseUrl = fetched.finalUrl)
                 }
                 else -> null
             }
@@ -1343,6 +1378,10 @@ object WebClipperEngine {
                             publishedIso = wvPage.publishedIso?.takeIf { it.isNotBlank() } ?: extracted?.publishedIso
                         )
                     }
+                }
+                val wvDiscoveredImage = wvPage?.imageUrl?.takeIf { it.isNotBlank() }
+                if (wvDiscoveredImage != null && extracted?.imageUrl.isNullOrBlank()) {
+                    extracted = extracted?.copy(imageUrl = wvDiscoveredImage)
                 }
                 if (!wvCapture.screenshotPath.isNullOrBlank() && extracted?.imageUrl.isNullOrBlank()) {
                     extracted = extracted?.copy(imageUrl = wvCapture.screenshotPath)
@@ -1513,7 +1552,8 @@ object WebClipperEngine {
                     httpClient = httpClient,
                     clipId = clipIdForAssets,
                     thumbnailUrl = resolvedThumb,
-                    markdown = bodyMarkdown
+                    markdown = bodyMarkdown,
+                    refererUrl = url
                 )
             }.getOrNull()
             if (cachedImages != null) {
@@ -2278,6 +2318,7 @@ object WebClipperEngine {
                 tags = mergedTags.toList(),
                 summary = summary,
                 siteName = "PDF",
+                thumbnailUrl = extracted.imageUrl,
                 category = resolvedCategory,
                 isPinned = autoPin,
                 isArchived = autoArchive,
@@ -2922,11 +2963,11 @@ object WebClipperEngine {
     private fun resolveVideoFallbackThumbnail(url: String?): String? {
         if (url.isNullOrBlank()) return null
         val ytId = MediaClassifier.extractYouTubeVideoId(url) ?: return null
-        return "https://i.ytimg.com/vi/$ytId/hqdefault.jpg"
+        return "https://i.ytimg.com/vi/$ytId/mqdefault.jpg"
     }
 
     private sealed interface FetchedUrlPayload {
-        data class Html(val html: String) : FetchedUrlPayload
+        data class Html(val html: String, val finalUrl: String) : FetchedUrlPayload
         data class Pdf(val bytes: ByteArray, val suggestedFileName: String?) : FetchedUrlPayload
     }
 
@@ -2970,7 +3011,8 @@ object WebClipperEngine {
                 return FetchedUrlPayload.Pdf(bytes, dispName)
             }
             if (!isTextOrHtml) return null
-            return FetchedUrlPayload.Html(String(bytes, Charsets.UTF_8))
+            val finalUrl = response.request.url.toString().ifBlank { url }
+            return FetchedUrlPayload.Html(String(bytes, Charsets.UTF_8), finalUrl)
         }
     }
 

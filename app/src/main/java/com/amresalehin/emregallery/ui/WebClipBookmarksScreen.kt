@@ -93,6 +93,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
@@ -179,7 +180,7 @@ fun WebClipBookmarksScreen(
     var allHighlights by remember { mutableStateOf<List<ClipHighlight>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
-    var searchMode by remember { mutableStateOf(BookmarkSearchMode.HYBRID) }
+    val searchMode = settings.searchMode
     val omnibarUrl = remember(searchQuery) { extractSavableUrlOrNull(searchQuery) }
     var clipboardUrlCandidate by remember { mutableStateOf<String?>(null) }
     var sortOrder by remember { mutableStateOf("Newest") }
@@ -846,45 +847,6 @@ fun WebClipBookmarksScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        }
-                    }
-                }
-            }
-
-            // Search Mode Toggle (Keyword / Hybrid / Semantic) when searching
-            if (isSearchFocused || searchQuery.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    BookmarkSearchMode.entries.forEach { mode ->
-                        val selected = searchMode == mode
-                        Surface(
-                            shape = CircleShape,
-                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier
-                                .height(28.dp)
-                                .clip(CircleShape)
-                                .clickable { searchMode = mode }
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            ) {
-                                Text(
-                                    text = mode.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
                         }
                     }
                 }
@@ -1640,6 +1602,53 @@ fun WebClipBookmarksScreen(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+
+                // 0. Search Mode (full-width outlined pill)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsSectionHeader("Search Mode")
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("bookmarks_settings_search_mode_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            BookmarkSearchMode.entries.forEach { mode ->
+                                val selected = settings.searchMode == mode
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                                    onClick = {
+                                        WebClipperEngine.updateSettings(context) { it.copy(searchMode = mode) }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .testTag("bookmarks_settings_search_mode_${mode.key}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = mode.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // 1. Duplicate URL Policy
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2723,6 +2732,7 @@ private fun WebClipBookmarkListRow(
 ) {
     val context = LocalContext.current
     val thumbModel: Any? = clip.thumbnailUrl?.let { if (it.startsWith("/")) File(it) else it }
+    var imageLoadFailed by remember(thumbModel) { mutableStateOf(false) }
     val isFailed = clip.clipStatus.equals("failed", ignoreCase = true)
 
     Surface(
@@ -2842,11 +2852,12 @@ private fun WebClipBookmarkListRow(
                     }
                 }
 
-                if (thumbModel != null) {
+                if (thumbModel != null && !imageLoadFailed) {
                     AsyncImage(
                         model = ImageRequest.Builder(context).data(thumbModel).crossfade(true).build(),
                         contentDescription = clip.title,
                         contentScale = ContentScale.Crop,
+                        onError = { imageLoadFailed = true },
                         modifier = Modifier
                             .size(72.dp)
                             .clip(RoundedCornerShape(12.dp))
@@ -2884,6 +2895,8 @@ private fun WebClipBookmarkCard(
 ) {
     val context = LocalContext.current
     val thumbModel: Any? = clip.thumbnailUrl?.let { if (it.startsWith("/")) File(it) else it }
+    var imageLoadFailed by remember(thumbModel) { mutableStateOf(false) }
+    val showThumbImage = thumbModel != null && !imageLoadFailed
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -2898,10 +2911,10 @@ private fun WebClipBookmarkCard(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             val previewModifier = when {
-                preserveImageAspect && thumbModel != null -> Modifier
+                preserveImageAspect && showThumbImage -> Modifier
                     .fillMaxWidth()
                     .aspectRatio(imageAspectRatio.coerceIn(0.55f, 2.2f))
-                preserveImageAspect && thumbModel == null -> Modifier
+                preserveImageAspect && !showThumbImage -> Modifier
                     .fillMaxWidth()
                     .height(72.dp)
                 else -> Modifier
@@ -2913,7 +2926,7 @@ private fun WebClipBookmarkCard(
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center
             ) {
-                if (thumbModel != null) {
+                if (showThumbImage) {
                     AsyncImage(
                         model = ImageRequest.Builder(context).data(thumbModel).crossfade(true).build(),
                         contentDescription = clip.title,
@@ -2926,6 +2939,7 @@ private fun WebClipBookmarkCard(
                                 }
                             }
                         },
+                        onError = { imageLoadFailed = true },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {

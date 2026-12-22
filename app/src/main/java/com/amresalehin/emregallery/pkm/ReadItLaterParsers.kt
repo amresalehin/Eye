@@ -1,6 +1,13 @@
 package com.amresalehin.emregallery.pkm
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import java.io.FileOutputStream
 import com.amresalehin.emregallery.data.MediaClassifier
 import com.amresalehin.emregallery.data.OkHttpDownloader
 import com.amresalehin.emregallery.files.FileContentSearchEngine
@@ -60,7 +67,7 @@ object ReadItLaterParsers {
 
     private const val MAX_CLIP_MARKDOWN_CHARS = 100_000
     private const val MAX_PDF_DOWNLOAD_BYTES = 12 * 1024 * 1024
-    private const val MAX_IMAGE_DOWNLOAD_BYTES = 3 * 1024 * 1024
+    private const val MAX_IMAGE_DOWNLOAD_BYTES = 8 * 1024 * 1024
     private const val MAX_OFFLINE_INLINE_IMAGES = 8
 
     private val NEGATIVE_HINT_REGEX = Regex(
@@ -117,8 +124,18 @@ object ReadItLaterParsers {
         val title = json?.optString("title")?.trim()?.takeIf { it.isNotBlank() }
         val author = json?.optString("author_name")?.trim()?.takeIf { it.isNotBlank() }
         val authorUrl = json?.optString("author_url")?.trim()?.takeIf { it.isNotBlank() }
-        val thumb = json?.optString("thumbnail_url")?.trim()?.takeIf { it.isNotBlank() }
-            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        val maxResUrl = "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg"
+        val hasMaxRes = runCatching {
+            val req = Request.Builder()
+                .url(maxResUrl)
+                .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
+                .head()
+                .build()
+            (WebClipperEngine.executeSafeRequest(req, client = httpClient) ?: return@runCatching false).use { it.isSuccessful }
+        }.getOrDefault(false)
+        val oembedThumb = json?.optString("thumbnail_url")?.trim()?.takeIf { it.isNotBlank() }
+            ?.replace("/hqdefault.jpg", "/mqdefault.jpg")
+        val thumb = if (hasMaxRes) maxResUrl else (oembedThumb ?: "https://i.ytimg.com/vi/$videoId/mqdefault.jpg")
 
         val md = buildString {
             appendLine("![${title ?: "YouTube Video"}]($thumb)")
@@ -177,13 +194,13 @@ object ReadItLaterParsers {
                 .takeIf { it.isNotBlank() && !it.contains("reddit.com/r/") }
             val createdUtc = postData.optDouble("created_utc", 0.0).toLong()
             val publishedIso = if (createdUtc > 0L) formatEpochSecondsIso(createdUtc) else null
-            val previewImg = postData.optJSONObject("preview")
-                ?.optJSONArray("images")
-                ?.optJSONObject(0)
-                ?.optJSONObject("source")
-                ?.optString("url")
-                ?.replace("&amp;", "&")
-                ?.takeIf { it.startsWith("http") }
+            val previewImg = extractRedditPreviewImage(postData)
+                ?: postData.optJSONArray("crosspost_parent_list")
+                    ?.optJSONObject(0)
+                    ?.let { extractRedditPreviewImage(it) }
+                ?: linkedUrl?.takeIf {
+                    it.matches(Regex(".*\.(png|jpe?g|gif|webp)(\?.*)?$", RegexOption.IGNORE_CASE))
+                }
                 ?: postData.optString("thumbnail").takeIf { it.startsWith("http") }
 
             val md = buildString {
@@ -248,6 +265,39 @@ object ReadItLaterParsers {
         }.getOrNull()
     }
 
+    private fun extractRedditPreviewImage(postData: JSONObject): String? {
+        postData.optJSONObject("preview")
+            ?.optJSONArray("images")
+            ?.optJSONObject(0)
+            ?.optJSONObject("source")
+            ?.optString("url")
+            ?.replace("&amp;", "&")
+            ?.takeIf { it.startsWith("http") }
+            ?.let { return it }
+
+        // Reddit image galleries store full-res images in media_metadata.<id>.s.u
+        val mediaMeta = postData.optJSONObject("media_metadata")
+        if (mediaMeta != null) {
+            val keys = mediaMeta.keys()
+            while (keys.hasNext()) {
+                val item = mediaMeta.optJSONObject(keys.next()) ?: continue
+                val sourceUrl = item.optJSONObject("s")?.optString("u")
+                    ?.replace("&amp;", "&")
+                    ?.takeIf { it.startsWith("http") }
+                if (sourceUrl != null) return sourceUrl
+                val previews = item.optJSONArray("p")
+                if (previews != null && previews.length() > 0) {
+                    val best = previews.optJSONObject(previews.length() - 1)
+                        ?.optString("u")
+                        ?.replace("&amp;", "&")
+                        ?.takeIf { it.startsWith("http") }
+                    if (best != null) return best
+                }
+            }
+        }
+        return null
+    }
+
     /**
      * GitHub repository parser: pulls repo metadata + raw README.md cleanly.
      */
@@ -267,6 +317,7 @@ object ReadItLaterParsers {
         val defaultBranch = apiJson.optString("default_branch", "main").ifBlank { "main" }
         val homepage = apiJson.optString("homepage").trim().takeIf { it.startsWith("http") }
         val avatar = apiJson.optJSONObject("owner")?.optString("avatar_url")?.takeIf { it.startsWith("http") }
+        val previewCard = "https://opengraph.githubassets.com/1/$owner/$repo".takeIf { owner.isNotBlank() && repo.isNotBlank() } ?: avatar
         val createdAt = apiJson.optString("created_at").trim().takeIf { it.isNotBlank() }
 
         val readmeText = listOf("README.md", "readme.md", "README.MD", "Readme.md")
@@ -303,7 +354,7 @@ object ReadItLaterParsers {
         return ExtractedWebPage(
             title = fullName,
             description = summary.take(260),
-            imageUrl = avatar,
+            imageUrl = previewCard,
             author = owner,
             siteName = "GitHub",
             publishedIso = createdAt,
@@ -392,15 +443,44 @@ object ReadItLaterParsers {
                 }
             }.trim().take(MAX_CLIP_MARKDOWN_CHARS)
 
+            val pdfThumbPath = renderPdfFirstPageThumbnail(pdfFile, File(assetsDir, "thumb_pdf.jpg"))
             ExtractedWebPage(
                 title = title.ifBlank { "PDF Document" },
                 description = extractedText.replace(Regex("\\s+"), " ").take(220).ifBlank { "Saved PDF document" },
-                imageUrl = null,
+                imageUrl = pdfThumbPath,
                 author = null,
                 siteName = WebClipperEngine.extractDomain(url),
                 publishedIso = null,
                 markdown = md
             )
+        }.getOrNull()
+    }
+
+    private fun renderPdfFirstPageThumbnail(pdfFile: File, outFile: File): String? {
+        return runCatching {
+            ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    if (renderer.pageCount <= 0) return@runCatching null
+                    renderer.openPage(0).use { page ->
+                        val targetWidth = 640
+                        val scale = targetWidth.toFloat() / max(1, page.width)
+                        val targetHeight = max(1, (page.height * scale).toInt()).coerceAtMost(1280)
+                        val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(bmp)
+                        canvas.drawColor(Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        outFile.parentFile?.mkdirs()
+                        FileOutputStream(outFile).use { out ->
+                            bmp.compress(Bitmap.CompressFormat.JPEG, 84, out)
+                        }
+                        bmp.recycle()
+                        if (outFile.exists() && outFile.length() > 512L) outFile.absolutePath else {
+                            outFile.delete()
+                            null
+                        }
+                    }
+                }
+            }
         }.getOrNull()
     }
 
@@ -432,11 +512,18 @@ object ReadItLaterParsers {
             jsonLd.description
         )
         val rawImage = firstNonBlank(
+            metaContent(doc, "property", "og:image:secure_url"),
             metaContent(doc, "property", "og:image"),
+            metaContent(doc, "property", "og:image:url"),
+            metaContent(doc, "name", "og:image"),
             metaContent(doc, "name", "twitter:image"),
+            metaContent(doc, "name", "twitter:image:src"),
+            metaContent(doc, "property", "twitter:image"),
+            metaContent(doc, "itemprop", "image"),
+            doc.selectFirst("link[rel=image_src]")?.attr("href")?.trim()?.takeIf { it.isNotBlank() },
             jsonLd.imageUrl
         )
-        val imageUrl = resolveUrl(baseUrl, rawImage)
+        var imageUrl = resolveUrl(baseUrl, rawImage)
         val author = firstNonBlank(
             metaContent(doc, "name", "author"),
             metaContent(doc, "property", "article:author"),
@@ -474,6 +561,9 @@ object ReadItLaterParsers {
         } else {
             pruneNoise(workDoc)
             val contentRoot = selectBestContentRoot(workDoc)
+            if (imageUrl.isNullOrBlank()) {
+                imageUrl = extractHeroImageFromElement(contentRoot, baseUrl)
+            }
             val rawMd = renderElementToMarkdown(contentRoot, baseUrl)
             normalizeMarkdownSpacing(rawMd)
         }.take(MAX_CLIP_MARKDOWN_CHARS)
@@ -493,6 +583,29 @@ object ReadItLaterParsers {
             publishedIso = publishedIso,
             markdown = markdown
         )
+    }
+
+    private fun extractHeroImageFromElement(root: Element, baseUrl: String?): String? {
+        for (img in root.select("img").take(12)) {
+            val rawSrc = firstNonBlank(
+                img.attr("data-src"),
+                img.attr("data-original"),
+                img.attr("src"),
+                img.attr("srcset").substringBefore(',').substringBefore(' ')
+            ) ?: continue
+            val resolved = resolveUrl(baseUrl, rawSrc) ?: continue
+            if (!resolved.startsWith("http://", true) && !resolved.startsWith("https://", true)) continue
+            val lower = resolved.lowercase(Locale.ROOT)
+            if (lower.substringBefore('?').endsWith(".svg")) continue
+            if (listOf("favicon", "sprite", "pixel", "1x1", "avatar", "badge", "emoji", "/icons/").any { lower.contains(it) }) {
+                continue
+            }
+            val w = img.attr("width").filter { it.isDigit() }.toIntOrNull()
+            val h = img.attr("height").filter { it.isDigit() }.toIntOrNull()
+            if ((w != null && w < 120) || (h != null && h < 80)) continue
+            return resolved
+        }
+        return null
     }
 
     private fun isStackExchangeDomain(domain: String): Boolean {
@@ -1022,24 +1135,30 @@ object ReadItLaterParsers {
         httpClient: OkHttpClient,
         clipId: String,
         thumbnailUrl: String?,
-        markdown: String
+        markdown: String,
+        refererUrl: String? = null
     ): OfflineImageCacheResult {
         val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/assets/$clipId")
         val downloadedMap = HashMap<String, String>()
 
-        fun downloadOnce(remoteUrl: String): String? {
+        fun downloadOnce(remoteUrl: String, allowSvg: Boolean = true): String? {
             downloadedMap[remoteUrl]?.let { return it }
             if (!remoteUrl.startsWith("http://", true) && !remoteUrl.startsWith("https://", true)) return null
+            if (!allowSvg && remoteUrl.substringBefore('?').lowercase(Locale.ROOT).endsWith(".svg")) return null
             return runCatching {
-                val req = Request.Builder()
+                val reqBuilder = Request.Builder()
                     .url(remoteUrl)
                     .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
+                    .header("Accept", "image/avif,image/webp,image/apng,image/jpeg,image/png,image/*;q=0.8,*/*;q=0.5")
                     .get()
-                    .build()
-                (WebClipperEngine.executeSafeRequest(req, client = httpClient) ?: return null).use { resp ->
+                refererUrl?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }?.let {
+                    reqBuilder.header("Referer", it)
+                }
+                (WebClipperEngine.executeSafeRequest(reqBuilder.build(), client = httpClient) ?: return null).use { resp ->
                     if (!resp.isSuccessful) return null
                     val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
                     if (ct.isNotEmpty() && !ct.contains("image")) return null
+                    if (!allowSvg && ct.contains("svg")) return null
                     val ext = when {
                         ct.contains("png") -> "png"
                         ct.contains("webp") -> "webp"
@@ -1052,6 +1171,7 @@ object ReadItLaterParsers {
                     val outFile = File(assetsDir, "img_$hash.$ext")
                     val body = resp.body ?: return null
                     var total = 0
+                    var truncated = false
                     body.byteStream().use { input ->
                         outFile.outputStream().use { output ->
                             val buf = ByteArray(8192)
@@ -1061,11 +1181,22 @@ object ReadItLaterParsers {
                                 output.write(buf, 0, r)
                                 total += r
                             }
+                            if (total >= MAX_IMAGE_DOWNLOAD_BYTES && input.read() != -1) {
+                                truncated = true
+                            }
                         }
                     }
-                    if (total < 128) {
+                    if (total < 128 || truncated) {
                         outFile.delete()
                         return null
+                    }
+                    if (ext != "svg") {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(outFile.absolutePath, bounds)
+                        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                            outFile.delete()
+                            return null
+                        }
                     }
                     val localPath = outFile.absolutePath
                     downloadedMap[remoteUrl] = localPath
@@ -1075,7 +1206,12 @@ object ReadItLaterParsers {
         }
 
         val resolvedThumb = if (!thumbnailUrl.isNullOrBlank()) {
-            downloadOnce(thumbnailUrl) ?: thumbnailUrl
+            if (thumbnailUrl.startsWith("/")) {
+                thumbnailUrl
+            } else {
+                downloadOnce(thumbnailUrl, allowSvg = false)
+                    ?: thumbnailUrl.takeUnless { it.substringBefore('?').lowercase(Locale.ROOT).endsWith(".svg") }
+            }
         } else {
             null
         }

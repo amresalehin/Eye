@@ -245,6 +245,9 @@ object HeadlessWebViewClipper {
                     }
 
                     if (saveScreenshotFile != null) {
+                        // Force software layer so a detached off-screen WebView renders into Canvas
+                        // instead of returning a blank hardware-composited frame.
+                        wv.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                         val widthSpec = View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY)
                         val heightSpec = View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY)
                         wv.measure(widthSpec, heightSpec)
@@ -285,12 +288,19 @@ object HeadlessWebViewClipper {
 
                     var savedScreenshotPath: String? = null
                     if (saveScreenshotFile != null) {
+                        wv.invalidate()
+                        delay(250L)
                         savedScreenshotPath = runCatching {
                             val vw = wv.width.takeIf { it > 0 } ?: 1280
                             val vh = wv.height.takeIf { it > 0 } ?: 720
                             val rawBitmap = Bitmap.createBitmap(vw, vh, Bitmap.Config.ARGB_8888)
                             val canvas = Canvas(rawBitmap)
+                            canvas.drawColor(android.graphics.Color.WHITE)
                             wv.draw(canvas)
+                            if (isMostlyBlankFrame(rawBitmap)) {
+                                rawBitmap.recycle()
+                                return@runCatching null
+                            }
                             val scaled = Bitmap.createScaledBitmap(rawBitmap, 640, 360, true)
                             if (scaled !== rawBitmap) rawBitmap.recycle()
                             withContext(Dispatchers.IO) {
@@ -328,5 +338,36 @@ object HeadlessWebViewClipper {
                 }
             }
         }.getOrNull()
+    }
+
+    /**
+     * Rejects detached WebView captures that rendered as a solid/blank white or single-color frame.
+     */
+    private fun isMostlyBlankFrame(bitmap: Bitmap): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return true
+        val cols = 16
+        val rows = 9
+        val firstPixel = bitmap.getPixel(w / 2, h / 2)
+        val r0 = android.graphics.Color.red(firstPixel)
+        val g0 = android.graphics.Color.green(firstPixel)
+        val b0 = android.graphics.Color.blue(firstPixel)
+        var distinctSamples = 0
+        val totalSamples = cols * rows
+        for (ry in 0 until rows) {
+            val y = ((ry + 0.5f) * h / rows).toInt().coerceIn(0, h - 1)
+            for (cx in 0 until cols) {
+                val x = ((cx + 0.5f) * w / cols).toInt().coerceIn(0, w - 1)
+                val p = bitmap.getPixel(x, y)
+                val dr = kotlin.math.abs(android.graphics.Color.red(p) - r0)
+                val dg = kotlin.math.abs(android.graphics.Color.green(p) - g0)
+                val db = kotlin.math.abs(android.graphics.Color.blue(p) - b0)
+                if (dr + dg + db > 24) {
+                    distinctSamples++
+                }
+            }
+        }
+        return distinctSamples < (totalSamples * 0.04f)
     }
 }

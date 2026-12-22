@@ -32,6 +32,9 @@ internal fun isHighResolutionVideo(width: Int, height: Int): Boolean {
 internal class LocalVideoCompatibilityProbe {
     companion object {
         fun inspect(context: Context, uriString: String): LocalVideoCompatibilityResult {
+            if (!PlaybackSourceResolver.isLocalMediaUri(uriString)) {
+                return LocalVideoCompatibilityResult(false, null)
+            }
             val extractor = MediaExtractor()
             return try {
                 val uri = Uri.parse(uriString)

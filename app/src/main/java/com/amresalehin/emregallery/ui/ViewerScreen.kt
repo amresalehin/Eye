@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
@@ -107,6 +108,7 @@ import com.amresalehin.emregallery.face.RawFaceDetection
 import com.amresalehin.emregallery.face.StoredFace
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
@@ -191,6 +193,7 @@ fun ViewerScreen(
     onAddTo: () -> Unit,
     onEdit: (() -> Unit)? = null,
     onOpenNeighbor: (MediaItem) -> Unit,
+    onOpenRelatedMedia: ((String) -> Unit)? = null,
     onOpenMap: () -> Unit,
     onOpenPerson: ((personId: String, engineId: String) -> Unit)? = null,
     onAddTags: (Collection<String>) -> Unit = { tags -> tags.forEach(onAddTag) },
@@ -351,9 +354,16 @@ fun ViewerScreen(
         }
     }
 
+    val viewerBoundsOwner = remember { Any() }
+    DisposableEffect(viewerBoundsOwner) {
+        onDispose {
+            ThumbnailBoundsTracker.clearActiveViewer(viewerBoundsOwner)
+        }
+    }
+
     var isClosing by remember { mutableStateOf(false) }
     LaunchedEffect(item.uri) {
-        ThumbnailBoundsTracker.activeViewerUri = item.uri
+        ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, item.uri)
         transitionProgress.animateTo(
             targetValue = 1f,
             animationSpec = spring(
@@ -673,7 +683,7 @@ fun ViewerScreen(
             val targetItem = currentStoryItems.getOrNull(targetPage)
             if (targetItem != null && targetItem.uri != item.uri) {
                 onOpenNeighbor(targetItem)
-                ThumbnailBoundsTracker.activeViewerUri = targetItem.uri
+                ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, targetItem.uri)
             }
         }
     }
@@ -686,15 +696,32 @@ fun ViewerScreen(
     val currentItems by rememberUpdatedState(items)
     val currentIsStoryMode by rememberUpdatedState(isStoryMode)
 
+    // Sync pager position when parent changes selected media externally (e.g., Similar Media jump or back-stack pop).
+    var isProgrammaticPageSync by remember { mutableStateOf(false) }
+    LaunchedEffect(item.uri, items, isStoryMode, currentStoryItems) {
+        val activeList = if (isStoryMode) currentStoryItems else items
+        val targetIdx = activeList.indexOfFirst { it.uri == item.uri }
+        if (targetIdx >= 0 && pagerState.currentPage != targetIdx) {
+            isProgrammaticPageSync = true
+            try {
+                pagerState.scrollToPage(targetIdx)
+                ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, item.uri)
+            } finally {
+                isProgrammaticPageSync = false
+            }
+        }
+    }
+
     // Synchronize pager page settlement with parent selected media only when the page has settled.
     LaunchedEffect(pagerState, currentStoryItems) {
         snapshotFlow { pagerState.settledPage }.collect { settledPage ->
+            if (isProgrammaticPageSync) return@collect
             storyProgress = 0f
             val activeList = if (currentIsStoryMode) currentStoryItems else currentItems
             val current = activeList.getOrNull(settledPage)
             if (current != null && current.uri != selectedItemUri) {
                 currentOnOpenNeighbor(current)
-                ThumbnailBoundsTracker.activeViewerUri = current.uri
+                ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, current.uri)
             }
         }
     }
@@ -773,7 +800,8 @@ fun ViewerScreen(
                         if (showEndOfStory || isClosing || pagerState.isScrollInProgress) return@collect
                         if (durationMs > 0L) {
                             storyProgress = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                            if (positionMs >= durationMs - 150L && durationMs > 500L) {
+                            val threshold = if (durationMs > 500L) durationMs - 150L else (durationMs * 0.9f).toLong()
+                            if (positionMs >= threshold) {
                                 stepNext()
                             }
                         }
@@ -782,9 +810,9 @@ fun ViewerScreen(
                 if (!isPaused) {
                     val totalDurationMs = 4500f
                     val startProgress = storyProgress
-                    val startTime = System.currentTimeMillis()
+                    val startTime = android.os.SystemClock.elapsedRealtime()
                     while (!isPaused && storyProgress < 1f) {
-                        val elapsed = System.currentTimeMillis() - startTime
+                        val elapsed = android.os.SystemClock.elapsedRealtime() - startTime
                         val newProgress = (startProgress + elapsed / totalDurationMs).coerceIn(0f, 1f)
                         storyProgress = newProgress
                         if (newProgress >= 1f) {
@@ -837,12 +865,12 @@ fun ViewerScreen(
                     if (showDetails) {
                         onToggleDetails()
                     }
-                    ThumbnailBoundsTracker.activeViewerUri = item.uri
+                    ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, item.uri)
                     transitionProgress.animateTo(
                         targetValue = 0f,
                         animationSpec = ReturnSpringSpec
                     )
-                    ThumbnailBoundsTracker.activeViewerUri = null
+                    ThumbnailBoundsTracker.clearActiveViewer(viewerBoundsOwner)
                     onBack()
                 }
             }
@@ -873,7 +901,7 @@ fun ViewerScreen(
                     }.getOrDefault(false)
                     if (launched) {
                         isClosing = true
-                        ThumbnailBoundsTracker.activeViewerUri = null
+                        ThumbnailBoundsTracker.clearActiveViewer(viewerBoundsOwner)
                         onBack()
                     } else {
                         PipPlaybackSession.cancel(sessionId)
@@ -914,7 +942,7 @@ fun ViewerScreen(
             }
             var gestureCommitted = false
             try {
-                ThumbnailBoundsTracker.activeViewerUri = item.uri
+                ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, item.uri)
                 progressFlow.collect { backEvent ->
                     transitionProgress.snapTo((1f - backEvent.progress).coerceIn(0f, 1f))
                 }
@@ -937,7 +965,7 @@ fun ViewerScreen(
                 }
             } finally {
                 if (gestureCommitted) {
-                    ThumbnailBoundsTracker.activeViewerUri = null
+                    ThumbnailBoundsTracker.clearActiveViewer(viewerBoundsOwner)
                     onBack()
                 }
             }
@@ -1064,7 +1092,7 @@ fun ViewerScreen(
                             } else if (shouldDismiss) {
                                 coroutineScope.launch {
                                     isClosing = true
-                                    ThumbnailBoundsTracker.activeViewerUri = item.uri
+                                    ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, item.uri)
                                     // Keep the release velocity moving the viewer toward its source thumbnail.
                                     val progressVelocity = if (screenHeightPx > 0f) {
                                         -(velocityDown / (screenHeightPx * 0.45f)).coerceIn(0f, 15f)
@@ -1074,7 +1102,7 @@ fun ViewerScreen(
                                         initialVelocity = progressVelocity,
                                         animationSpec = ReturnSpringSpec
                                     )
-                                    ThumbnailBoundsTracker.activeViewerUri = null
+                                    ThumbnailBoundsTracker.clearActiveViewer(viewerBoundsOwner)
                                     onBack()
                                 }
                             } else {
@@ -1104,31 +1132,31 @@ fun ViewerScreen(
                     transitionProgressProvider = { transitionProgress.value },
                     targetBounds = currentBounds,
                     dismissOffsetYProvider = { dismissOffsetY.value },
-                    isVideoSurfaceReady = hasCompletedEnterTransition && !isClosing
-                )
-            }
-
-            if (
-                isFaceOverlayActive &&
-                !isPlayableMedia &&
-                !isCurrentZoomed &&
-                !videoState.isFullscreen &&
-                !isStoryMode &&
-                !showDetails &&
-                !isClosing
-            ) {
-                ViewerFaceBoxesOverlay(
-                    faces = viewerOverlayFaces,
-                    imageWidth = viewerOverlayImageDims.first,
-                    imageHeight = viewerOverlayImageDims.second,
+                    isVideoSurfaceReady = hasCompletedEnterTransition && !isClosing,
+                    faceOverlayFaces = if (
+                        isCurrent &&
+                        isFaceOverlayActive &&
+                        !isPlayableMedia &&
+                        !videoState.isFullscreen &&
+                        !isStoryMode &&
+                        !showDetails &&
+                        !isClosing
+                    ) viewerOverlayFaces else emptyList(),
+                    faceOverlayImageDims = viewerOverlayImageDims,
+                    isFaceOverlayActive = isCurrent &&
+                        isFaceOverlayActive &&
+                        !isPlayableMedia &&
+                        !videoState.isFullscreen &&
+                        !isStoryMode &&
+                        !showDetails &&
+                        !isClosing,
                     onTapFace = { entry ->
                         if (entry.isNamed && !entry.personId.isNullOrBlank() && onOpenPerson != null) {
                             onOpenPerson(entry.personId, viewerFaceEngineId)
                         } else {
                             viewerOverlayFaceToAssign = entry.face
                         }
-                    },
-                    modifier = Modifier.fillMaxSize()
+                    }
                 )
             }
 
@@ -1146,7 +1174,7 @@ fun ViewerScreen(
                             storyTitle = currentStoryTitle,
                             currentIndex = pagerState.currentPage,
                             itemCount = currentStoryItems.size,
-                            currentProgress = storyProgress,
+                            currentProgressProvider = { storyProgress },
                             isFavourite = favourite,
                             onBack = { initiateClose() },
                             onShare = shareMedia,
@@ -1187,6 +1215,7 @@ fun ViewerScreen(
                     onClick = { videoState.isFullscreen = false },
                     modifier = Modifier
                         .align(Alignment.TopStart)
+                        .displayCutoutPadding()
                         .padding(12.dp)
                 )
 
@@ -1200,6 +1229,7 @@ fun ViewerScreen(
                     onClick = toggleFullscreenOrientation,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
+                        .displayCutoutPadding()
                         .padding(12.dp)
                 )
             }
@@ -1237,11 +1267,14 @@ fun ViewerScreen(
 
                     if (!isPlayableMedia && !isRemoteStream && !videoState.isFullscreen && !isStoryMode) {
                         Row(
-                            modifier = Modifier.padding(bottom = 8.dp),
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp)
+                                .padding(bottom = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             ViewerTextSelectionPillBar(
+                                modifier = Modifier.weight(1f, fill = false),
                                 isSelectionActive = isTextSelectionActive,
                                 isScanning = isScanningTextForOverlay,
                                 boxCount = viewerTextBoxes.size,
@@ -1315,29 +1348,31 @@ fun ViewerScreen(
                                     selectedTextBoxIndices = emptySet()
                                 }
                             )
-                            PeopleMinimalPill(
-                                label = if (isFaceOverlayActive && viewerOverlayFaces.isNotEmpty()) {
-                                    "Faces · ${viewerOverlayFaces.size}"
-                                } else {
-                                    "Faces"
-                                },
-                                selected = isFaceOverlayActive,
-                                leadingIcon = Icons.Outlined.Face,
-                                onClick = {
-                                    val next = !isFaceOverlayActive
-                                    isFaceOverlayActive = next
-                                    if (next) {
-                                        isTextSelectionActive = false
-                                        selectedTextBoxIndices = emptySet()
-                                    }
-                                }
-                            )
-                            if (isFaceOverlayActive) {
+                            if (!isTextSelectionActive) {
                                 PeopleMinimalPill(
-                                    label = "Tag",
-                                    leadingIcon = Icons.Default.PersonAdd,
-                                    onClick = { viewerOverlayTagBoxOpen = true }
+                                    label = if (isFaceOverlayActive && viewerOverlayFaces.isNotEmpty()) {
+                                        "Faces · ${viewerOverlayFaces.size}"
+                                    } else {
+                                        "Faces"
+                                    },
+                                    selected = isFaceOverlayActive,
+                                    leadingIcon = Icons.Outlined.Face,
+                                    onClick = {
+                                        val next = !isFaceOverlayActive
+                                        isFaceOverlayActive = next
+                                        if (next) {
+                                            isTextSelectionActive = false
+                                            selectedTextBoxIndices = emptySet()
+                                        }
+                                    }
                                 )
+                                if (isFaceOverlayActive) {
+                                    PeopleMinimalPill(
+                                        label = "Tag",
+                                        leadingIcon = Icons.Default.PersonAdd,
+                                        onClick = { viewerOverlayTagBoxOpen = true }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1431,11 +1466,19 @@ fun ViewerScreen(
                     onOpenTag = onOpenTag,
                     onOpenAlbum = onOpenAlbum,
                     onOpenRelatedMedia = { targetUri ->
-                        val activeList = if (isStoryMode) currentStoryItems else items
-                        val targetIdx = activeList.indexOfFirst { it.uri == targetUri }
-                        if (targetIdx >= 0) {
-                            if (showDetails) onToggleDetails()
-                            coroutineScope.launch { pagerState.scrollToPage(targetIdx) }
+                        val normalizedTarget = targetUri.trim()
+                        if (onOpenRelatedMedia != null) {
+                            onOpenRelatedMedia(normalizedTarget)
+                        } else {
+                            val activeList = if (isStoryMode) currentStoryItems else items
+                            val targetIdx = activeList.indexOfFirst { it.uri == normalizedTarget }
+                            if (targetIdx >= 0) {
+                                val targetItem = activeList[targetIdx]
+                                if (showDetails) onToggleDetails()
+                                onOpenNeighbor(targetItem)
+                                ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, targetItem.uri)
+                                coroutineScope.launch { pagerState.scrollToPage(targetIdx) }
+                            }
                         }
                     }
                 )
@@ -1617,32 +1660,44 @@ fun ViewerScreen(
     }
 
     val handleOpenWith: () -> Unit = {
-        runCatching {
-            val uri = Uri.parse(item.uri)
-            val mime = item.mimeType?.takeIf { it.isNotBlank() }
-                ?: if (item.isVideo) "video/*" else if (isAudioItem) "audio/*" else "image/*"
-            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mime)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        coroutineScope.launch {
+            val shareUri = withContext(Dispatchers.IO) { resolveSafeExternalViewerUri(context, item) }
+            if (shareUri == null) {
+                notifyViewerMessage("Unlock or export this file before opening externally")
+                return@launch
             }
-            context.startActivity(Intent.createChooser(viewIntent, "Open With"))
-        }.onFailure {
-            notifyViewerMessage("No compatible app found")
+            runCatching {
+                val mime = item.mimeType?.takeIf { it.isNotBlank() }
+                    ?: if (item.isVideo) "video/*" else if (isAudioItem) "audio/*" else "image/*"
+                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(shareUri, mime)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(viewIntent, "Open With"))
+            }.onFailure {
+                notifyViewerMessage("No compatible app found")
+            }
         }
     }
 
     val handleSetAsWallpaper: () -> Unit = {
-        runCatching {
-            val uri = Uri.parse(item.uri)
-            val mime = item.mimeType?.takeIf { it.isNotBlank() } ?: "image/*"
-            val attachIntent = Intent(Intent.ACTION_ATTACH_DATA).apply {
-                setDataAndType(uri, mime)
-                putExtra("mimeType", mime)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        coroutineScope.launch {
+            val shareUri = withContext(Dispatchers.IO) { resolveSafeExternalViewerUri(context, item) }
+            if (shareUri == null) {
+                notifyViewerMessage("Unlock this item before setting as wallpaper")
+                return@launch
             }
-            context.startActivity(Intent.createChooser(attachIntent, "Set As"))
-        }.onFailure {
-            notifyViewerMessage("Unable to open wallpaper chooser")
+            runCatching {
+                val mime = item.mimeType?.takeIf { it.isNotBlank() } ?: "image/*"
+                val attachIntent = Intent(Intent.ACTION_ATTACH_DATA).apply {
+                    setDataAndType(shareUri, mime)
+                    putExtra("mimeType", mime)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(attachIntent, "Set As"))
+            }.onFailure {
+                notifyViewerMessage("Unable to open wallpaper chooser")
+            }
         }
     }
 
@@ -1655,20 +1710,30 @@ fun ViewerScreen(
     }
 
     val handleCopyMediaToClipboard: () -> Unit = {
-        runCatching {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, item.name, Uri.parse(item.uri)))
-            notifyViewerMessage("Copied to clipboard")
-        }.onFailure {
-            notifyViewerMessage("Could not copy media")
+        coroutineScope.launch {
+            val shareUri = withContext(Dispatchers.IO) { resolveSafeExternalViewerUri(context, item) }
+            if (shareUri == null) {
+                notifyViewerMessage("Could not copy encrypted or unavailable media")
+                return@launch
+            }
+            runCatching {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, item.name, shareUri))
+                notifyViewerMessage("Copied to clipboard")
+            }.onFailure {
+                notifyViewerMessage("Could not copy media")
+            }
         }
     }
 
     val handleCopyFilePath: () -> Unit = {
-        val path = resolveItemFilePath() ?: "${item.relativePath.trimEnd('/')}/${item.name}"
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("File Path", path))
-        notifyViewerMessage("Path copied")
+        coroutineScope.launch {
+            val path = withContext(Dispatchers.IO) { resolveItemFilePath() }
+                ?: "${item.relativePath.trimEnd('/')}/${item.name}"
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("File Path", path))
+            notifyViewerMessage("Path copied")
+        }
     }
 
     val handleAddHomeShortcut: () -> Unit = {
@@ -1725,11 +1790,13 @@ fun ViewerScreen(
             onCopyToFolder = if (!isBin && !isRemoteStream) { { folderTransferIsMove = false } } else null,
             onRevealInFiles = if (onRevealInFiles != null && !isRemoteStream) {
                 {
-                    val path = resolveItemFilePath()
-                    if (!path.isNullOrBlank()) {
-                        onRevealInFiles(path)
-                    } else {
-                        notifyViewerMessage("File path unavailable")
+                    coroutineScope.launch {
+                        val path = withContext(Dispatchers.IO) { resolveItemFilePath() }
+                        if (!path.isNullOrBlank()) {
+                            onRevealInFiles(path)
+                        } else {
+                            notifyViewerMessage("File path unavailable")
+                        }
                     }
                 }
             } else null,
@@ -1795,6 +1862,8 @@ fun ViewerScreen(
                     }
                     val op = if (pendingIsMove) ClipboardOperation.MOVE else ClipboardOperation.COPY
                     val result = withContext(Dispatchers.IO) {
+                        val destDir = File(targetDirPath)
+                        if (!destDir.exists()) destDir.mkdirs()
                         FileExplorerEngine.pasteClipboardSuspend(
                             clipboard = FileClipboard(op, listOf(srcPath)),
                             destinationDirPath = targetDirPath,
@@ -1905,6 +1974,10 @@ private fun ZoomableMediaItem(
     isTextSelectionActive: Boolean = false,
     onToggleTextBox: (Int) -> Unit = {},
     onSelectTextBox: (Int) -> Unit = {},
+    faceOverlayFaces: List<ViewerOverlayFace> = emptyList(),
+    faceOverlayImageDims: Pair<Int, Int> = Pair(0, 0),
+    isFaceOverlayActive: Boolean = false,
+    onTapFace: (ViewerOverlayFace) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -1913,8 +1986,11 @@ private fun ZoomableMediaItem(
     var offsetX by remember(item.uri) { mutableFloatStateOf(0f) }
     var offsetY by remember(item.uri) { mutableFloatStateOf(0f) }
 
-    var intrinsicWidth by remember(item.uri) { mutableIntStateOf(item.width) }
-    var intrinsicHeight by remember(item.uri) { mutableIntStateOf(item.height) }
+    val orientedInitialDims = remember(item.uri, item.width, item.height, item.orientationDegrees) {
+        displayOrientedVideoDimensions(item.width, item.height, item.orientationDegrees)
+    }
+    var intrinsicWidth by remember(item.uri) { mutableIntStateOf(orientedInitialDims.first) }
+    var intrinsicHeight by remember(item.uri) { mutableIntStateOf(orientedInitialDims.second) }
 
     // Keep video posters on the same cached MediaStore thumbnail used by the grid.
     // Decoding an independent video frame here can make the poster change before LibVLC's first frame.
@@ -1953,9 +2029,31 @@ private fun ZoomableMediaItem(
     ) {
         val containerWidth = constraints.maxWidth.toFloat()
         val containerHeight = constraints.maxHeight.toFloat()
+        val imgWForBounds = intrinsicWidth.toFloat()
+        val imgHForBounds = intrinsicHeight.toFloat()
+        val imageAspectForBounds = if (imgWForBounds > 0f && imgHForBounds > 0f) {
+            imgWForBounds / imgHForBounds
+        } else if (targetBounds != null && targetBounds.width > 0f && targetBounds.height > 0f) {
+            targetBounds.width / targetBounds.height
+        } else if (containerHeight > 0f) {
+            containerWidth / containerHeight
+        } else {
+            1f
+        }
+        val containerAspectForBounds = if (containerHeight > 0f) containerWidth / containerHeight else 1f
+        val fittedWForBounds = if (containerWidth > 0f && containerHeight > 0f) {
+            if (imageAspectForBounds >= containerAspectForBounds) containerWidth else containerHeight * imageAspectForBounds
+        } else containerWidth
+        val fittedHForBounds = if (containerWidth > 0f && containerHeight > 0f) {
+            if (imageAspectForBounds >= containerAspectForBounds) {
+                if (imageAspectForBounds > 0f) containerWidth / imageAspectForBounds else containerHeight
+            } else containerHeight
+        } else containerHeight
         val latestVideoState = rememberUpdatedState(videoState)
         val latestContainerWidth = rememberUpdatedState(containerWidth)
         val latestContainerHeight = rememberUpdatedState(containerHeight)
+        val latestFittedW = rememberUpdatedState(fittedWForBounds)
+        val latestFittedH = rememberUpdatedState(fittedHForBounds)
         val latestIsStoryMode = rememberUpdatedState(isStoryMode)
         val latestTouchSlop = rememberUpdatedState(touchSlop)
         val latestMinFlingVelocity = rememberUpdatedState(minFlingVelocity)
@@ -1975,16 +2073,18 @@ private fun ZoomableMediaItem(
                     var lastTapTime = 0L
                     var lastTapPos = Offset.Zero
                     var lastTapSeekDirection = 0
+                    var activeZoomAnimJob: Job? = null
                     val seekTapSequence = VideoSeekTapSequence()
 
                     coroutineScope {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = true)
+                            activeZoomAnimJob?.cancel()
+                            activeZoomAnimJob = null
                             val velocityTracker = VelocityTracker()
                             velocityTracker.addPosition(down.uptimeMillis, down.position)
 
                             var isPinching = false
-                            var isDragging = false
                             var isVerticalSwipe = false
                             var isHorizontalBrowse = false
                             var consumedByChild = false
@@ -1996,7 +2096,7 @@ private fun ZoomableMediaItem(
 
                             val longPressJob = launch {
                                 delay(if (latestIsStoryMode.value) 180L else 500L)
-                                if (!isDragging && !isPinching && !consumedByChild && scale <= 1.02f) {
+                                if (!isPinching && !consumedByChild && scale <= 1.02f) {
                                     val activeVideoState = latestVideoState.value
                                     if (latestIsStoryMode.value) {
                                         latestOnStoryHoldingChanged.value(true)
@@ -2039,8 +2139,8 @@ private fun ZoomableMediaItem(
                                         val newOffsetX = (offsetX - focalX) * scaleRatio + focalX + panChange.x
                                         val newOffsetY = (offsetY - focalY) * scaleRatio + focalY + panChange.y
 
-                                        val maxX = (width * (newScale - 1f)) / 2f
-                                        val maxY = (height * (newScale - 1f)) / 2f
+                                        val maxX = ((latestFittedW.value * newScale - width) / 2f).coerceAtLeast(0f)
+                                        val maxY = ((latestFittedH.value * newScale - height) / 2f).coerceAtLeast(0f)
 
                                         scale = newScale
                                         offsetX = newOffsetX.coerceIn(-maxX, maxX)
@@ -2071,8 +2171,8 @@ private fun ZoomableMediaItem(
                                         // Zero-Tolerance Zoom Lock:
                                         // If underlying media is zoomed in beyond 1.0x scale, disable all sheet gestures.
                                         // All drag touches must strictly belong to media panning.
-                                        val maxX = (width * (scale - 1f)) / 2f
-                                        val maxY = (height * (scale - 1f)) / 2f
+                                        val maxX = ((latestFittedW.value * scale - width) / 2f).coerceAtLeast(0f)
+                                        val maxY = ((latestFittedH.value * scale - height) / 2f).coerceAtLeast(0f)
 
                                         offsetX = (offsetX + posChange.x).coerceIn(-maxX, maxX)
                                         offsetY = (offsetY + posChange.y).coerceIn(-maxY, maxY)
@@ -2118,7 +2218,7 @@ private fun ZoomableMediaItem(
                             val activeTouchSlop = latestTouchSlop.value
                             val activeMinFlingVelocity = latestMinFlingVelocity.value
                             val velocityY = velocityTracker.calculateVelocity().y
-                            if (isVerticalSwipe) {
+                            if (isVerticalSwipe && !consumedByChild) {
                                 if (swipeDirection < 0) {
                                     if (velocityY < -activeMinFlingVelocity || totalMovementY > activeTouchSlop * 2f) {
                                         latestOnSwipeUp.value()
@@ -2126,6 +2226,8 @@ private fun ZoomableMediaItem(
                                 } else {
                                     latestOnSwipeDownRelease.value(velocityY)
                                 }
+                            } else if (isVerticalSwipe && consumedByChild && swipeDirection > 0) {
+                                latestOnSwipeDownRelease.value(0f)
                             } else if (!isPinching && !consumedByChild && !longPressTriggered && totalMovementX < activeTouchSlop && totalMovementY < activeTouchSlop) {
                                 if (latestIsStoryMode.value) {
                                     if (down.position.x < width * 0.30f) {
@@ -2191,7 +2293,8 @@ private fun ZoomableMediaItem(
                                             lastTapTime = 0L
                                             lastTapSeekDirection = 0
                                             if (scale > 1.2f) {
-                                                launch {
+                                                activeZoomAnimJob?.cancel()
+                                                activeZoomAnimJob = launch {
                                                     val startScale = scale
                                                     val startX = offsetX
                                                     val startY = offsetY
@@ -2202,12 +2305,13 @@ private fun ZoomableMediaItem(
                                                     }
                                                 }
                                             } else {
-                                                launch {
+                                                activeZoomAnimJob?.cancel()
+                                                activeZoomAnimJob = launch {
                                                     val targetScale = 2.5f
                                                     val focalX = down.position.x - width / 2f
                                                     val focalY = down.position.y - height / 2f
-                                                    val maxX = (width * (targetScale - 1f)) / 2f
-                                                    val maxY = (height * (targetScale - 1f)) / 2f
+                                                    val maxX = ((latestFittedW.value * targetScale - width) / 2f).coerceAtLeast(0f)
+                                                    val maxY = ((latestFittedH.value * targetScale - height) / 2f).coerceAtLeast(0f)
                                                     val targetOffsetX = (-focalX * (targetScale - 1f)).coerceIn(-maxX, maxX)
                                                     val targetOffsetY = (-focalY * (targetScale - 1f)).coerceIn(-maxY, maxY)
 
@@ -2453,6 +2557,16 @@ private fun ZoomableMediaItem(
                                 )
                             }
 
+                            if (isFaceOverlayActive && !isVideo && faceOverlayFaces.isNotEmpty()) {
+                                ViewerFaceBoxesOverlay(
+                                    faces = faceOverlayFaces,
+                                    imageWidth = faceOverlayImageDims.first,
+                                    imageHeight = faceOverlayImageDims.second,
+                                    onTapFace = onTapFace,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
                             if (isGif && !isVideo) {
                                 ViewerGifPlayer(
                                     uri = item.uri,
@@ -2611,18 +2725,39 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
+private fun resolveSafeExternalViewerUri(context: Context, item: MediaItem): Uri? {
+    val parsed = runCatching { Uri.parse(item.uri) }.getOrNull() ?: return null
+    if (com.amresalehin.emregallery.data.VaultCrypto.isVaultUri(context, parsed)) {
+        return null
+    }
+    return if (parsed.scheme.equals("file", ignoreCase = true) || parsed.scheme.isNullOrBlank()) {
+        val path = if (parsed.scheme.isNullOrBlank()) item.uri else parsed.path
+        val file = path?.let(::File)?.takeIf { it.exists() } ?: return null
+        com.amresalehin.emregallery.files.FileExplorerHardening.safeGetShareableUri(context, file)
+    } else {
+        parsed
+    }
+}
+
 private fun shareMediaItem(context: Context, item: MediaItem) {
+    val shareUri = resolveSafeExternalViewerUri(context, item)
+    if (shareUri == null) {
+        Toast.makeText(context, "Unlock or export this file before sharing", Toast.LENGTH_SHORT).show()
+        return
+    }
     runCatching {
         context.startActivity(
             Intent.createChooser(
                 Intent(Intent.ACTION_SEND).apply {
                     type = item.mimeType ?: com.amresalehin.emregallery.data.MediaClassifier.resolveLocalMediaMimeType(item.name.ifBlank { item.uri }).mimeType
-                    putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uri))
+                    putExtra(Intent.EXTRA_STREAM, shareUri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 },
                 "Share media"
             )
         )
+    }.onFailure {
+        Toast.makeText(context, "Unable to share this item", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -2631,6 +2766,11 @@ private suspend fun shareRemoteStreamMediaItem(context: Context, item: MediaItem
         runCatching {
             val appContext = context.applicationContext ?: context
             val shareDir = java.io.File(appContext.cacheDir, "rclone/open_cache/share").apply { mkdirs() }
+            // Prune stale cached share files older than 24h to keep cache bounded.
+            val cutoffMs = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            shareDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.lastModified() < cutoffMs) runCatching { f.delete() }
+            }
             val safeName = item.name.replace(Regex("""[/\\:*?"<>|]"""), "_").ifBlank { "shared_media" }
             val outFile = java.io.File(shareDir, safeName)
             val tmpFile = java.io.File(shareDir, "$safeName.part")
@@ -2654,10 +2794,17 @@ private suspend fun shareRemoteStreamMediaItem(context: Context, item: MediaItem
             }
             outFile
         }.getOrNull()
-    } ?: return
+    }
+    if (cachedFile == null) {
+        Toast.makeText(context, "Could not download remote media for sharing", Toast.LENGTH_SHORT).show()
+        return
+    }
 
     val shareUri = com.amresalehin.emregallery.files.FileExplorerHardening.safeGetShareableUri(context, cachedFile)
-        ?: return
+    if (shareUri == null) {
+        Toast.makeText(context, "Could not prepare shareable link", Toast.LENGTH_SHORT).show()
+        return
+    }
     runCatching {
         context.startActivity(
             Intent.createChooser(
@@ -2669,6 +2816,8 @@ private suspend fun shareRemoteStreamMediaItem(context: Context, item: MediaItem
                 "Share media"
             )
         )
+    }.onFailure {
+        Toast.makeText(context, "Unable to share this item", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -2707,6 +2856,7 @@ private fun resolveViewerAbsolutePath(context: Context, item: MediaItem): String
 
 private fun printViewerImage(context: Context, item: MediaItem) {
     val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
+    val appContext = context.applicationContext ?: context
     val uri = Uri.parse(item.uri)
     val jobName = item.name.ifBlank { "Image" }
     val adapter = object : PrintDocumentAdapter() {
@@ -2719,11 +2869,13 @@ private fun printViewerImage(context: Context, item: MediaItem) {
             callback: LayoutResultCallback,
             extras: android.os.Bundle?
         ) {
-            pdfDoc = PrintedPdfDocument(context, newAttributes)
+            pdfDoc?.close()
+            pdfDoc = null
             if (cancellationSignal?.isCanceled == true) {
                 callback.onLayoutCancelled()
                 return
             }
+            pdfDoc = PrintedPdfDocument(context, newAttributes)
             val info = PrintDocumentInfo.Builder("$jobName.pdf")
                 .setContentType(PrintDocumentInfo.CONTENT_TYPE_PHOTO)
                 .setPageCount(1)
@@ -2741,38 +2893,57 @@ private fun printViewerImage(context: Context, item: MediaItem) {
                 callback.onWriteFailed("Print document unavailable")
                 return
             }
-            val bitmap = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            }.getOrNull()
-            if (bitmap == null) {
-                callback.onWriteFailed("Could not decode image")
-                return
-            }
-            try {
-                val page = doc.startPage(0)
-                val canvas = page.canvas
-                val scale = minOf(
-                    canvas.width.toFloat() / bitmap.width.coerceAtLeast(1),
-                    canvas.height.toFloat() / bitmap.height.coerceAtLeast(1)
-                )
-                val drawW = bitmap.width * scale
-                val drawH = bitmap.height * scale
-                val left = (canvas.width - drawW) / 2f
-                val top = (canvas.height - drawH) / 2f
-                val dst = android.graphics.RectF(left, top, left + drawW, top + drawH)
-                canvas.drawBitmap(bitmap, null, dst, null)
-                doc.finishPage(page)
-                FileOutputStream(destination.fileDescriptor).use { out ->
-                    doc.writeTo(out)
+            pdfDoc = null
+            val worker = Thread {
+                var bitmap: android.graphics.Bitmap? = null
+                try {
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback.onWriteCancelled()
+                        return@Thread
+                    }
+                    bitmap = runCatching {
+                        FaceImageDecoder.decodeOrientedImage(appContext, uri, maxDimension = 2400)?.bitmap
+                    }.getOrNull()
+                    val decoded = bitmap
+                    if (decoded == null) {
+                        callback.onWriteFailed("Could not decode image")
+                        return@Thread
+                    }
+                    val page = doc.startPage(0)
+                    val canvas = page.canvas
+                    val scale = minOf(
+                        canvas.width.toFloat() / decoded.width.coerceAtLeast(1),
+                        canvas.height.toFloat() / decoded.height.coerceAtLeast(1)
+                    )
+                    val drawW = decoded.width * scale
+                    val drawH = decoded.height * scale
+                    val left = (canvas.width - drawW) / 2f
+                    val top = (canvas.height - drawH) / 2f
+                    val dst = android.graphics.RectF(left, top, left + drawW, top + drawH)
+                    canvas.drawBitmap(decoded, null, dst, null)
+                    doc.finishPage(page)
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback.onWriteCancelled()
+                        return@Thread
+                    }
+                    FileOutputStream(destination.fileDescriptor).use { out ->
+                        doc.writeTo(out)
+                    }
+                    callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                } catch (e: Exception) {
+                    callback.onWriteFailed(e.message ?: "Print failed")
+                } finally {
+                    bitmap?.recycle()
+                    runCatching { doc.close() }
                 }
-                callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
-            } catch (e: Exception) {
-                callback.onWriteFailed(e.message ?: "Print failed")
-            } finally {
-                bitmap.recycle()
-                doc.close()
-                pdfDoc = null
             }
+            worker.isDaemon = true
+            worker.start()
+        }
+
+        override fun onFinish() {
+            pdfDoc?.close()
+            pdfDoc = null
         }
     }
     printManager.print(jobName, adapter, PrintAttributes.Builder().build())

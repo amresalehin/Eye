@@ -546,6 +546,42 @@ class GalleryNavigationController {
         _state.update { it.copy(selectedMedia = item, showDetails = false) }
     }
 
+    fun openRelatedViewerMedia(item: MediaItem, mediaList: List<MediaItem>) {
+        _state.update { s ->
+            val updatedBackStack = if (s.destination == Destination.VIEWER && s.selectedMedia?.uri != item.uri) {
+                s.backStack + NavBackStackEntry(
+                    destination = s.destination,
+                    selectedMedia = s.selectedMedia,
+                    viewerMediaList = s.viewerMediaList,
+                    viewerStoryTitle = s.viewerStoryTitle,
+                    viewerStories = s.viewerStories,
+                    currentStoryIndex = s.currentStoryIndex,
+                    mapFocusItem = s.mapFocusItem,
+                    albumFilter = s.albumFilter,
+                    albumFilterReturnDestination = s.albumFilterReturnDestination,
+                    inboxInitialViewMode = s.inboxInitialViewMode,
+                    inboxInitialStack = s.inboxInitialStack,
+                    isDeviceFolderCollection = s.isDeviceFolderCollection,
+                    fileViewerRequest = s.fileViewerRequest,
+                    imageToolboxRequest = s.imageToolboxRequest,
+                    videoEditorRequest = s.videoEditorRequest
+                )
+            } else {
+                s.backStack
+            }
+            s.copy(
+                backStack = updatedBackStack,
+                destination = Destination.VIEWER,
+                selectedMedia = item,
+                viewerMediaList = mediaList.ifEmpty { listOf(item) },
+                viewerStoryTitle = null,
+                viewerStories = emptyList(),
+                currentStoryIndex = 0,
+                showDetails = false
+            )
+        }
+    }
+
     fun setSidePanelVisible(visible: Boolean) {
         _state.update { it.copy(showSidePanel = visible) }
     }

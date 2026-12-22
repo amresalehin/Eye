@@ -37,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 @Composable
 fun AiViewerInsightsCard(
@@ -67,11 +68,15 @@ fun AiViewerInsightsCard(
         }
     }
     var providerMenuExpanded by remember { mutableStateOf(false) }
-
+    val loadGeneration = remember(item.uri, restoreVersion) { AtomicInteger(0) }
 
     LaunchedEffect(item.uri, restoreVersion) {
         suspend fun loadCached() {
-            analysis = withContext(Dispatchers.IO) { aiStore.getAnalysis(item.uri) }
+            val request = loadGeneration.incrementAndGet()
+            val loaded = withContext(Dispatchers.IO) { aiStore.getAnalysis(item.uri) }
+            if (loadGeneration.get() == request) {
+                analysis = loaded
+            }
         }
         loadCached()
         AiStoreEvents.updates.collect { updatedUri ->
@@ -80,7 +85,6 @@ fun AiViewerInsightsCard(
             }
         }
     }
-
 
     fun triggerAnalysis() {
         if (item.isVideo || isAnalyzing) return
@@ -93,50 +97,36 @@ fun AiViewerInsightsCard(
             return
         }
         val targetUri = item.uri
+        val appContext = context.applicationContext
         isAnalyzing = true
         analysisError = null
         analysisJob?.cancel()
         analysisJob = scope.launch {
             try {
                 val result = aiClient.analyzeImage(
-                    context = context,
+                    context = appContext,
                     mediaUri = targetUri,
                     config = aiConfig
                 )
                 result.onSuccess { parsed ->
                     withContext(Dispatchers.IO) { aiStore.saveAnalysis(parsed) }
                     if (aiConfig.autoApplyTags && parsed.tags.isNotEmpty()) {
-                        if (item.uri == targetUri) {
-                            onAddTags(parsed.tags)
-                        } else {
-                            withContext(Dispatchers.IO) { prefs.addTagsForMedia(targetUri, parsed.tags) }
-                        }
+                        onAddTags(parsed.tags)
                     }
                     if (aiConfig.autoOrganizeCollections && parsed.suggestedCollections.isNotEmpty()) {
-                        if (item.uri == targetUri) {
-                            onAddToNamedAlbum(parsed.suggestedCollections)
-                        } else {
-                            withContext(Dispatchers.IO) { prefs.ensureAlbumsAndAddMedia(parsed.suggestedCollections, targetUri) }
-                        }
+                        onAddToNamedAlbum(parsed.suggestedCollections)
                     }
-                    if (item.uri == targetUri) {
-                        analysis = parsed
-                    }
+                    loadGeneration.incrementAndGet()
+                    analysis = parsed
                 }.onFailure { err ->
-                    if (item.uri == targetUri) {
-                        analysisError = err.message ?: "Analysis failed"
-                    }
+                    analysisError = err.message ?: "Analysis failed"
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Exception) {
-                if (item.uri == targetUri) {
-                    analysisError = err.message ?: "Analysis failed"
-                }
+                analysisError = err.message ?: "Analysis failed"
             } finally {
-                if (item.uri == targetUri) {
-                    isAnalyzing = false
-                }
+                isAnalyzing = false
             }
         }
     }

@@ -66,30 +66,38 @@ class MediaNoteStore private constructor(context: Context) :
         return loaded
     }
 
-    fun saveNote(mediaUri: String, rawNote: String) {
-        if (mediaUri.isBlank()) return
+    fun saveNote(mediaUri: String, rawNote: String): Boolean {
+        if (mediaUri.isBlank()) return false
         val trimmed = rawNote.trim()
-        runCatching {
+        val saved = runCatching {
             val db = writableDatabase
             if (trimmed.isEmpty()) {
                 db.delete("media_notes", "media_uri = ?", arrayOf(mediaUri))
                 cache.put(mediaUri, "")
+                true
             } else {
                 val values = ContentValues().apply {
                     put("media_uri", mediaUri)
                     put("note", trimmed)
                     put("updated_at", System.currentTimeMillis())
                 }
-                db.insertWithOnConflict("media_notes", null, values, SQLiteDatabase.CONFLICT_REPLACE)
-                cache.put(mediaUri, trimmed)
+                val rowId = db.insertWithOnConflict("media_notes", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                if (rowId != -1L) {
+                    cache.put(mediaUri, trimmed)
+                    true
+                } else {
+                    false
+                }
             }
-        }
+        }.getOrDefault(false)
+        if (!saved) return false
         runCatching {
             com.amresalehin.emregallery.pkm.KnowledgeLinkStore
                 .getInstance(appContext)
                 .syncLinksFromText(mediaUri, trimmed)
         }
         MediaNoteEvents.notifyChanged()
+        return true
     }
 
     fun getAllNotes(): Map<String, String> = runCatching {

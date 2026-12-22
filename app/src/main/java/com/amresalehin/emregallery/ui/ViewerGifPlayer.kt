@@ -210,9 +210,20 @@ private suspend fun decodeAnimatedDrawable(context: Context, uri: String): Drawa
                 else -> ImageDecoder.createSource(appContext.contentResolver, parsedUri)
             }
             source?.let {
-                ImageDecoder.decodeDrawable(it) { decoder, _, _ ->
+                ImageDecoder.decodeDrawable(it) { decoder, info, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_DEFAULT
+                    val metrics = appContext.resources.displayMetrics
+                    val maxDim = maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(1080)
+                    val srcW = info.size.width
+                    val srcH = info.size.height
+                    if (srcW > maxDim || srcH > maxDim) {
+                        val scale = maxDim.toFloat() / maxOf(srcW, srcH).toFloat()
+                        decoder.setTargetSize(
+                            (srcW * scale).toInt().coerceAtLeast(1),
+                            (srcH * scale).toInt().coerceAtLeast(1)
+                        )
+                    }
                 }
             }
         } catch (ce: CancellationException) {

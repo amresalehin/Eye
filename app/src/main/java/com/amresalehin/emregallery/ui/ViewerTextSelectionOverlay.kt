@@ -252,6 +252,7 @@ fun ViewerTextSelectionOverlay(
     val currentOnToggleBox by rememberUpdatedState(onToggleBox)
     val currentOnSelectBox by rememberUpdatedState(onSelectBox)
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    val reusablePath = remember { Path() }
 
     Canvas(
         modifier = modifier
@@ -289,6 +290,8 @@ fun ViewerTextSelectionOverlay(
                             if (!dragged && !multiTouch && downHit >= 0) {
                                 change.consume()
                                 currentOnToggleBox(downHit)
+                            } else if (dragged) {
+                                change.consume()
                             }
                             break
                         }
@@ -301,6 +304,7 @@ fun ViewerTextSelectionOverlay(
                             if (downHit >= 0) currentOnSelectBox(downHit)
                         }
                         if (dragged) {
+                            change.consume()
                             val moveHit = ViewerTextSelectionGeometry.hitTestBoxIndex(
                                 change.position.x,
                                 change.position.y,
@@ -308,10 +312,7 @@ fun ViewerTextSelectionOverlay(
                                 rect
                             )
                             if (moveHit >= 0) {
-                                change.consume()
                                 currentOnSelectBox(moveHit)
-                            } else if (downHit >= 0) {
-                                change.consume()
                             }
                         }
                     }
@@ -329,24 +330,34 @@ fun ViewerTextSelectionOverlay(
         boxes.forEachIndexed { index, box ->
             if (box.points.size < 3) return@forEachIndexed
             val isSelected = index in selectedIndices
-            val path = Path().apply {
-                val (startX, startY) = ViewerTextSelectionGeometry.mapNormalizedPoint(box.points[0], rect)
-                moveTo(startX, startY)
-                for (p in 1 until box.points.size) {
-                    val (px, py) = ViewerTextSelectionGeometry.mapNormalizedPoint(box.points[p], rect)
-                    lineTo(px, py)
-                }
-                close()
+            reusablePath.reset()
+            val (startX, startY) = ViewerTextSelectionGeometry.mapNormalizedPoint(box.points[0], rect)
+            reusablePath.moveTo(startX, startY)
+            for (p in 1 until box.points.size) {
+                val (px, py) = ViewerTextSelectionGeometry.mapNormalizedPoint(box.points[p], rect)
+                reusablePath.lineTo(px, py)
             }
-            drawPath(
-                path = path,
-                color = if (isSelected) primaryColor.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.16f)
-            )
-            drawPath(
-                path = path,
-                color = if (isSelected) primaryColor else Color.White.copy(alpha = 0.65f),
-                style = Stroke(width = if (isSelected) 2.dp.toPx() else 1.dp.toPx())
-            )
+            reusablePath.close()
+            if (isSelected) {
+                drawPath(path = reusablePath, color = primaryColor.copy(alpha = 0.36f))
+                drawPath(
+                    path = reusablePath,
+                    color = primaryColor,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+            } else {
+                drawPath(path = reusablePath, color = Color.Black.copy(alpha = 0.12f))
+                drawPath(
+                    path = reusablePath,
+                    color = Color.Black.copy(alpha = 0.55f),
+                    style = Stroke(width = 2.dp.toPx())
+                )
+                drawPath(
+                    path = reusablePath,
+                    color = Color.White.copy(alpha = 0.85f),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
         }
     }
 }
@@ -379,7 +390,7 @@ fun ViewerTextSelectionPillBar(
         if (!isSelectionActive) {
             Row(
                 modifier = Modifier
-                    .height(38.dp)
+                    .heightIn(min = 44.dp)
                     .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -416,7 +427,7 @@ fun ViewerTextSelectionPillBar(
         } else {
             Row(
                 modifier = Modifier
-                    .height(40.dp)
+                    .heightIn(min = 48.dp)
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -464,7 +475,7 @@ fun ViewerTextSelectionPillBar(
                 if (onClearSelection != null && selectedCount > 0) {
                     IconButton(
                         onClick = onClearSelection,
-                        modifier = Modifier.size(32.dp).testTag("viewer_clear_text_selection")
+                        modifier = Modifier.size(44.dp).testTag("viewer_clear_text_selection")
                     ) {
                         Icon(
                             Icons.Default.Deselect,
@@ -495,7 +506,7 @@ fun ViewerTextSelectionPillBar(
                 if (onShare != null && boxCount > 0) {
                     IconButton(
                         onClick = onShare,
-                        modifier = Modifier.size(32.dp).testTag("viewer_share_selected_text")
+                        modifier = Modifier.size(44.dp).testTag("viewer_share_selected_text")
                     ) {
                         Icon(
                             Icons.Outlined.Share,
@@ -508,7 +519,7 @@ fun ViewerTextSelectionPillBar(
                 if (onTranslate != null && boxCount > 0) {
                     IconButton(
                         onClick = onTranslate,
-                        modifier = Modifier.size(32.dp).testTag("viewer_translate_selected_text")
+                        modifier = Modifier.size(44.dp).testTag("viewer_translate_selected_text")
                     ) {
                         Icon(
                             Icons.Default.Language,
@@ -520,7 +531,7 @@ fun ViewerTextSelectionPillBar(
                 }
                 IconButton(
                     onClick = onExitSelectionMode,
-                    modifier = Modifier.size(32.dp).testTag("viewer_exit_text_selection")
+                    modifier = Modifier.size(44.dp).testTag("viewer_exit_text_selection")
                 ) {
                     Icon(
                         Icons.Outlined.Close,

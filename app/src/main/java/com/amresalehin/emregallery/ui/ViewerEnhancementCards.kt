@@ -8,8 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -17,27 +15,21 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
 
 @Composable
 fun ViewerNoteCard(
@@ -47,14 +39,17 @@ fun ViewerNoteCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val noteStore = remember(context) { MediaNoteStore.getInstance(context.applicationContext) }
+    val noteDataVersion by MediaNoteEvents.dataVersion.collectAsStateWithLifecycle()
     var savedNote by remember(item.uri) { mutableStateOf("") }
     var draftNote by remember(item.uri) { mutableStateOf("") }
     var isEditing by remember(item.uri) { mutableStateOf(false) }
 
-    LaunchedEffect(item.uri) {
+    LaunchedEffect(item.uri, noteDataVersion) {
         val loaded = withContext(Dispatchers.IO) { noteStore.getNote(item.uri) }
         savedNote = loaded
-        draftNote = loaded
+        if (!isEditing) {
+            draftNote = loaded
+        }
     }
 
     Column(
@@ -72,79 +67,20 @@ fun ViewerNoteCard(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (!isEditing) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                        ),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable {
-                                scope.launch {
-                                    val created = withContext(Dispatchers.IO) {
-                                        val ocr = runCatching {
-                                            com.amresalehin.emregallery.ocr.TesseractOcr.readCachedResult(
-                                                context.applicationContext,
-                                                android.net.Uri.parse(item.uri)
-                                            )
-                                        }.getOrNull()
-                                        com.amresalehin.emregallery.pkm.KnowledgeVaultManager.promoteMediaToNote(
-                                            context = context.applicationContext,
-                                            item = item,
-                                            ocrText = ocr,
-                                            userNote = savedNote.takeIf { it.isNotBlank() }
-                                        )
-                                    }
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "Saved: ${created.name}",
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.FolderCopy,
-                                contentDescription = "Save Note",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "Notes",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-                if (!isEditing && savedNote.isNotBlank()) {
-                    IconButton(
-                        onClick = {
-                            draftNote = savedNote
-                            isEditing = true
-                        },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Edit,
-                            contentDescription = "Edit note",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+            if (!isEditing && savedNote.isNotBlank()) {
+                IconButton(
+                    onClick = {
+                        draftNote = savedNote
+                        isEditing = true
+                    },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "Edit note",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -172,12 +108,23 @@ fun ViewerNoteCard(
                         if (savedNote.isNotBlank()) {
                             TextButton(
                                 onClick = {
-                                    scope.launch(Dispatchers.IO) {
-                                        noteStore.saveNote(item.uri, "")
+                                    val targetUri = item.uri
+                                    scope.launch {
+                                        val cleared = withContext(Dispatchers.IO) {
+                                            noteStore.saveNote(targetUri, "")
+                                        }
+                                        if (cleared) {
+                                            savedNote = ""
+                                            draftNote = ""
+                                            isEditing = false
+                                        } else {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "Failed to clear note",
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
                                     }
-                                    savedNote = ""
-                                    draftNote = ""
-                                    isEditing = false
                                 }
                             ) {
                                 Text("Clear", color = MaterialTheme.colorScheme.error)
@@ -192,13 +139,24 @@ fun ViewerNoteCard(
                         Spacer(Modifier.width(6.dp))
                         Button(
                             onClick = {
+                                val targetUri = item.uri
                                 val trimmed = draftNote.trim()
-                                scope.launch(Dispatchers.IO) {
-                                    noteStore.saveNote(item.uri, trimmed)
+                                scope.launch {
+                                    val saved = withContext(Dispatchers.IO) {
+                                        noteStore.saveNote(targetUri, trimmed)
+                                    }
+                                    if (saved) {
+                                        savedNote = trimmed
+                                        draftNote = trimmed
+                                        isEditing = false
+                                    } else {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Failed to save note",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
-                                savedNote = trimmed
-                                draftNote = trimmed
-                                isEditing = false
                             },
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
@@ -278,6 +236,13 @@ fun ViewerMajorColorsCard(
         }
     }
 
+    LaunchedEffect(copiedHex) {
+        if (copiedHex != null) {
+            delay(2000L)
+            copiedHex = null
+        }
+    }
+
     val swatches = palette?.swatches.orEmpty()
     if (swatches.isEmpty()) return
 
@@ -298,7 +263,7 @@ fun ViewerMajorColorsCard(
             )
             if (copiedHex != null) {
                 Text(
-                    text = "Copied $copiedHex",
+                    text = "Copied",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Medium
@@ -312,9 +277,8 @@ fun ViewerMajorColorsCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 swatches.forEach { swatch ->
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
@@ -323,11 +287,11 @@ fun ViewerMajorColorsCard(
                                 clipboard?.setPrimaryClip(ClipData.newPlainText("Color hex", swatch.hex))
                                 copiedHex = swatch.hex
                             }
-                            .padding(vertical = 4.dp)
+                            .padding(vertical = 6.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
                                 .background(Color(swatch.argb))
                                 .border(
@@ -336,20 +300,6 @@ fun ViewerMajorColorsCard(
                                     CircleShape
                                 )
                         )
-                        Text(
-                            text = swatch.name.replaceFirstChar { it.titlecase(Locale.getDefault()) },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = swatch.hex,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            maxLines = 1,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
@@ -357,179 +307,3 @@ fun ViewerMajorColorsCard(
     }
 }
 
-@Composable
-fun ViewerSimilarImagesCard(
-    item: MediaItem,
-    onOpenRelatedMedia: ((String) -> Unit)?,
-    modifier: Modifier = Modifier
-) {
-    if (item.isVideo) return
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var isSearching by remember(item.uri) { mutableStateOf(false) }
-    var hasSearched by remember(item.uri) { mutableStateOf(false) }
-    var matches by remember(item.uri) { mutableStateOf<List<SimilarMediaMatch>>(emptyList()) }
-
-    val runSearch: () -> Unit = {
-        if (!isSearching) {
-            isSearching = true
-            scope.launch {
-                val allMedia = withContext(Dispatchers.IO) {
-                    runCatching { MediaRepository(context.contentResolver).loadMedia() }
-                        .getOrDefault(emptyList())
-                }
-                matches = SimilarMediaFinder.findSimilar(
-                    context = context.applicationContext,
-                    target = item,
-                    candidates = allMedia
-                )
-                hasSearched = true
-                isSearching = false
-            }
-        }
-    }
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Similar Images",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            if (hasSearched && !isSearching) {
-                IconButton(
-                    onClick = runSearch,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = "Refresh similar images",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-
-        when {
-            isSearching -> {
-                DetailCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Searching similar images…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            !hasSearched -> {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-                    modifier = Modifier.clickable(onClick = runSearch)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Find similar",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-
-            matches.isEmpty() -> {
-                DetailCard {
-                    Text(
-                        text = "No visually similar photos found in your library.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            else -> {
-                DetailCard {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        val methodLabel = matches.firstOrNull()?.method ?: "Visual"
-                        Text(
-                            text = "${matches.size} matches · $methodLabel",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        LazyRow(
-                            flingBehavior = rememberGalleryFlingBehavior(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            items(matches, key = { it.item.uri }) { match ->
-                                Box(
-                                    modifier = Modifier
-                                        .size(82.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onOpenRelatedMedia?.invoke(match.item.uri) }
-                                ) {
-                                    AsyncImage(
-                                        model = ThumbnailUtils.buildThumbnailRequest(context, match.item.uri, 180, 180),
-                                        contentDescription = match.item.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(4.dp)
-                                    ) {
-                                        Text(
-                                            text = "${(match.similarity * 100).toInt()}%",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            color = MaterialTheme.colorScheme.inverseOnSurface,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}

@@ -102,7 +102,7 @@ class PlayerPipActivity : FragmentActivity() {
         }
 
         val sessionId = intent?.getLongExtra(EXTRA_SESSION_ID, 0L) ?: 0L
-        val payload = PipPlaybackSession.consume(sessionId)
+        val payload = PipPlaybackSession.consume(sessionId, allowReclaim = savedInstanceState != null)
         if (payload == null) {
             finishAndRemoveTask()
             return
@@ -123,8 +123,10 @@ class PlayerPipActivity : FragmentActivity() {
                         payload = currentPayload,
                         isInPipMode = isInPipMode,
                         onContainerBoundsChanged = { bounds ->
-                            pipContainerBounds = bounds
-                            updatePictureInPictureParams()
+                            if (pipContainerBounds != bounds) {
+                                pipContainerBounds = bounds
+                                updatePictureInPictureParams()
+                            }
                         },
                         onPlaybackStateChanged = {
                             updateMediaSessionPlaybackState(currentPayload.state)
@@ -157,7 +159,7 @@ class PlayerPipActivity : FragmentActivity() {
         activePayload = payload
         pipContainerBounds = payload.containerBounds?.let(::Rect)
         if (previous != null && previous.state !== payload.state) {
-            previous.state.releasePlayback()
+            PipPlaybackSession.release(previous.sessionId)
         }
         ensureMediaSession(payload.state)
         updateMediaSessionPlaybackState(payload.state)
@@ -343,7 +345,7 @@ class PlayerPipActivity : FragmentActivity() {
                 .setState(
                     if (state.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
                     state.currentPositionMs(),
-                    if (state.isPlaying) 1f else 0f
+                    if (state.isPlaying) state.playbackSpeed else 0f
                 )
                 .build()
             session.setPlaybackState(playback)
@@ -418,8 +420,11 @@ class PlayerPipActivity : FragmentActivity() {
         unregisterPipControlReceiver()
         releaseMediaSession()
         if (!isChangingConfigurations) {
-            activePayload?.state?.releasePlayback()
+            val payloadToRelease = activePayload
             activePayload = null
+            if (payloadToRelease != null) {
+                PipPlaybackSession.release(payloadToRelease.sessionId)
+            }
         }
         super.onDestroy()
     }
@@ -480,6 +485,7 @@ class PlayerPipActivity : FragmentActivity() {
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 insetsController.show(WindowInsetsCompat.Type.systemBars())
             } else {
+                isPortraitOrientation = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
                 insetsController.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 insetsController.hide(WindowInsetsCompat.Type.systemBars())

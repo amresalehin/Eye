@@ -21,64 +21,101 @@ import androidx.compose.ui.unit.dp
  * rather than retaining one coordinate reference per URI indefinitely.
  */
 object ThumbnailBoundsTracker {
+    private const val MAX_CACHED_BOUNDS = 256
+    private val lock = Any()
     private val coordinatesMap = mutableMapOf<String, LinkedHashMap<Any, LayoutCoordinates>>()
-    private val cachedBounds = mutableMapOf<String, Rect>()
+    private val cachedBounds = object : LinkedHashMap<String, Rect>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Rect>?): Boolean {
+            return size > MAX_CACHED_BOUNDS
+        }
+    }
+    private var activeViewerOwner: Any? = null
 
     /** URI whose source thumbnail is hidden behind the fullscreen viewer. */
     var activeViewerUri by mutableStateOf<String?>(null)
 
-    fun registerCoordinates(uri: String, owner: Any, coordinates: LayoutCoordinates) {
-        if (!coordinates.isAttached) return
-        coordinatesMap.getOrPut(uri) { LinkedHashMap() }[owner] = coordinates
+    fun setActiveViewer(owner: Any, uri: String?) {
+        synchronized(lock) {
+            activeViewerOwner = if (uri != null) owner else null
+        }
+        activeViewerUri = uri
     }
 
-    fun unregisterCoordinates(uri: String, owner: Any) {
-        val owners = coordinatesMap[uri] ?: return
-        owners.remove(owner)
-        if (owners.isEmpty()) {
-            coordinatesMap.remove(uri)
-            cachedBounds.remove(uri)
+    fun clearActiveViewer(owner: Any) {
+        val shouldClear = synchronized(lock) {
+            if (activeViewerOwner === owner) {
+                activeViewerOwner = null
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldClear) {
+            activeViewerUri = null
         }
     }
 
-    fun updateBounds(uri: String, bounds: Rect) {
-        if (bounds.width > 5f && bounds.height > 5f) cachedBounds[uri] = bounds
+    fun registerCoordinates(uri: String, owner: Any, coordinates: LayoutCoordinates) {
+        if (!coordinates.isAttached) return
+        val rootBounds = runCatching { coordinates.boundsInRoot() }.getOrNull()
+        synchronized(lock) {
+            coordinatesMap.getOrPut(uri) { LinkedHashMap() }[owner] = coordinates
+            if (rootBounds != null && rootBounds.width > 5f && rootBounds.height > 5f) {
+                cachedBounds[uri] = rootBounds
+            }
+        }
     }
 
-    fun getBounds(uri: String): Rect? {
-        val owners = coordinatesMap[uri]
-        if (owners != null) {
-            val entries = owners.entries.toList()
-            for (index in entries.indices.reversed()) {
-                val entry = entries[index]
-                val coordinates = entry.value
-                if (!coordinates.isAttached) {
-                    owners.remove(entry.key)
-                    continue
-                }
-                val rootBounds = runCatching { coordinates.boundsInRoot() }.getOrNull()
-                if (rootBounds != null && rootBounds.width > 5f && rootBounds.height > 5f) {
-                    cachedBounds[uri] = rootBounds
-                    return rootBounds
-                }
-            }
+    fun unregisterCoordinates(uri: String, owner: Any) {
+        synchronized(lock) {
+            val owners = coordinatesMap[uri] ?: return
+            owners.remove(owner)
             if (owners.isEmpty()) {
                 coordinatesMap.remove(uri)
                 cachedBounds.remove(uri)
             }
         }
-        return cachedBounds[uri]
+    }
+
+    fun updateBounds(uri: String, bounds: Rect) {
+        if (bounds.width > 5f && bounds.height > 5f) {
+            synchronized(lock) {
+                cachedBounds[uri] = bounds
+            }
+        }
+    }
+
+    fun getBounds(uri: String): Rect? {
+        val snapshotCoords = synchronized(lock) {
+            coordinatesMap[uri]?.values?.toList()
+        }
+        if (snapshotCoords != null) {
+            for (index in snapshotCoords.indices.reversed()) {
+                val coordinates = snapshotCoords[index]
+                if (!coordinates.isAttached) continue
+                val rootBounds = runCatching { coordinates.boundsInRoot() }.getOrNull()
+                if (rootBounds != null && rootBounds.width > 5f && rootBounds.height > 5f) {
+                    return rootBounds
+                }
+            }
+        }
+        return synchronized(lock) { cachedBounds[uri] }
     }
 
     /** Remove all registrations for a URI after explicit media deletion. */
     fun removeBounds(uri: String) {
-        coordinatesMap.remove(uri)
-        cachedBounds.remove(uri)
+        synchronized(lock) {
+            coordinatesMap.remove(uri)
+            cachedBounds.remove(uri)
+        }
     }
 
     fun clear() {
-        coordinatesMap.clear()
-        cachedBounds.clear()
+        synchronized(lock) {
+            coordinatesMap.clear()
+            cachedBounds.clear()
+            activeViewerOwner = null
+        }
         activeViewerUri = null
     }
 }

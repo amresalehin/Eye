@@ -878,7 +878,7 @@ fun OverviewTabContent(
         } else if (metadata.containsKey("latitude") && metadata.containsKey("longitude")) {
             val lat = metadata["latitude"]?.toDoubleOrNull() ?: 0.0
             val lon = metadata["longitude"]?.toDoubleOrNull() ?: 0.0
-            "%.4f°, %.4f°".format(lat, lon) to "GPS coordinates"
+            String.format(java.util.Locale.US, "%.4f°, %.4f°", lat, lon) to "GPS coordinates"
         } else {
             "" to ""
         }
@@ -896,7 +896,15 @@ fun OverviewTabContent(
         buildMetadataRows(item, metadata, localPath)
     }
 
-    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsState()
+    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
+    val noteStore = remember(context) { com.amresalehin.emregallery.data.MediaNoteStore.getInstance(context.applicationContext) }
+    val noteDataVersion by com.amresalehin.emregallery.data.MediaNoteEvents.dataVersion.collectAsStateWithLifecycle()
+    var hasSavedNote by remember(item.uri) { mutableStateOf(false) }
+    LaunchedEffect(item.uri, noteDataVersion) {
+        hasSavedNote = withContext(Dispatchers.IO) {
+            noteStore.getNote(item.uri).isNotBlank()
+        }
+    }
     val aiStore = remember(context, restoreVersion) { AiMetadataStore.getInstance(context.applicationContext) }
     var aiTitle by remember(item.uri, restoreVersion) { mutableStateOf<String?>(null) }
 
@@ -1355,22 +1363,17 @@ fun OverviewTabContent(
             }
         }
 
-        item(key = "overview_note") {
-            ViewerNoteCard(item = item)
+        if (hasSavedNote) {
+            item(key = "overview_note") {
+                ViewerNoteCard(item = item)
+            }
         }
 
         item(key = "overview_colors") {
             ViewerMajorColorsCard(item = item)
         }
 
-        item(key = "overview_similar") {
-            ViewerSimilarImagesCard(
-                item = item,
-                onOpenRelatedMedia = onOpenRelatedMedia
-            )
-        }
-
-        // 3b. Similar Media Section (directly above Metadata)
+        // 3b. Similar Media & Connected Knowledge Section (directly above Metadata)
         item(key = "overview_connected_knowledge") {
             ConnectedKnowledgeSection(
                 mediaUri = item.uri,
@@ -1743,8 +1746,8 @@ fun ActionsTabContent(
         mutableStateOf<String?>(null)
     }
 
-    val ocrModelInventoryVersion by com.amresalehin.emregallery.ocr.OcrSyncEvents.modelInventoryVersion.collectAsState()
-    val syncedDeepReadModelId by com.amresalehin.emregallery.ocr.OcrSyncEvents.selectedDeepReadModelId.collectAsState()
+    val ocrModelInventoryVersion by com.amresalehin.emregallery.ocr.OcrSyncEvents.modelInventoryVersion.collectAsStateWithLifecycle()
+    val syncedDeepReadModelId by com.amresalehin.emregallery.ocr.OcrSyncEvents.selectedDeepReadModelId.collectAsStateWithLifecycle()
 
     LaunchedEffect(context, viewerTesseractModel, ocrModelInventoryVersion) {
         readyViewerTesseractLanguages = withContext(Dispatchers.IO) {
@@ -1778,6 +1781,14 @@ fun ActionsTabContent(
     }
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
     val isBusy = isProcessingActive || FaceProcessingCoordinator.isBusy(context)
+    val noteStore = remember(context) { com.amresalehin.emregallery.data.MediaNoteStore.getInstance(context.applicationContext) }
+    val noteDataVersion by com.amresalehin.emregallery.data.MediaNoteEvents.dataVersion.collectAsStateWithLifecycle()
+    var hasSavedNote by remember(item.uri) { mutableStateOf(false) }
+    LaunchedEffect(item.uri, noteDataVersion) {
+        hasSavedNote = withContext(Dispatchers.IO) {
+            noteStore.getNote(item.uri).isNotBlank()
+        }
+    }
 
     LazyColumn(
         flingBehavior = rememberGalleryFlingBehavior(),
@@ -1786,6 +1797,12 @@ fun ActionsTabContent(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
+        if (!hasSavedNote) {
+            item(key = "actions_note") {
+                ViewerNoteCard(item = item)
+            }
+        }
+
         // 0. Unified Metadata Management, Explorer, Editor, Sidecar Sync & Undo
         if (onOpenMetadataExplorer != null && onOpenMetadataEditor != null) {
             item(key = "actions_metadata_management") {
@@ -1874,7 +1891,7 @@ fun ActionsTabContent(
                 var readyPpOcrPacks by remember(context) { mutableStateOf<Set<String>?>(null) }
                 var preparingPpOcrPack by remember(context) { mutableStateOf<String?>(null) }
                 var selectedDeepReadModel by remember(context) {
-                    mutableStateOf(DeepReadModelManager.getSelectedModel(context))
+                    mutableStateOf(DeepReadModel.fromId(detailsState.deepReadModelId))
                 }
                 var readyDeepReadModels by remember(context) { mutableStateOf<Set<String>?>(null) }
                 var preparingDeepReadModel by remember(context) { mutableStateOf<String?>(null) }
@@ -2322,9 +2339,9 @@ fun ActionsTabContent(
                     }
                     val ocrAiConfig by ocrAiPrefs
                         .aiConfigFor(com.amresalehin.emregallery.data.preferences.AiFeatureSlot.OCR_DEEP_READ)
-                        .collectAsState(initial = com.amresalehin.emregallery.data.preferences.AiConfig())
+                        .collectAsStateWithLifecycle(initialValue = com.amresalehin.emregallery.data.preferences.AiConfig())
                     var installedAiOcrModel by remember(context) { mutableStateOf<DeepReadModel?>(null) }
-                    LaunchedEffect(context, detailsState.ocrResults) {
+                    LaunchedEffect(context, ocrModelInventoryVersion) {
                         installedAiOcrModel = withContext(Dispatchers.IO) {
                             AiOcrEnricher.installedModels(context).firstOrNull()
                         }
@@ -2535,13 +2552,13 @@ private fun buildMetadataRows(
 
     val bitrate = metadata["video_bitrate_bps"]?.toLongOrNull()?.takeIf { it > 0L }?.let {
         when {
-            it >= 1_000_000L -> "%.2f Mbps".format(it / 1_000_000.0)
-            it >= 1_000L -> "%.0f kbps".format(it / 1_000.0)
+            it >= 1_000_000L -> String.format(java.util.Locale.US, "%.2f Mbps", it / 1_000_000.0)
+            it >= 1_000L -> String.format(java.util.Locale.US, "%.0f kbps", it / 1_000.0)
             else -> "$it bps"
         }
     }
     val captureFrameRate = metadata["video_capture_framerate"]?.toDoubleOrNull()
-        ?.takeIf { it > 0.0 }?.let { "%.2f fps".format(it) }
+        ?.takeIf { it > 0.0 }?.let { String.format(java.util.Locale.US, "%.2f fps", it) }
     val rotation = metadata["video_rotation_degrees"]?.toIntOrNull()?.let { "$it°" }
     val audioTrack = metadata["video_has_audio"]?.let {
         when {
@@ -2571,7 +2588,9 @@ private fun buildMetadataRows(
         val lat = metadata["latitude"]?.toDoubleOrNull()
         val lon = metadata["longitude"]?.toDoubleOrNull()
         if (lat != null && lon != null) {
-            "%.4f° %s, %.4f° %s".format(
+            String.format(
+                java.util.Locale.US,
+                "%.4f° %s, %.4f° %s",
                 abs(lat), if (lat >= 0) "N" else "S",
                 abs(lon), if (lon >= 0) "E" else "W"
             )

@@ -62,7 +62,7 @@ class ViewerDetailsState(
     var ocrResults by mutableStateOf<List<OcrLanguageResult>>(emptyList())
     var ocrEngine by mutableStateOf(defaultOcrEngine)
     var deepReadModelId by mutableStateOf(
-        com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
+        com.amresalehin.emregallery.ocr.vlm.DeepReadModel.DEFAULT.id
     )
     val selectedOcrResults: List<OcrLanguageResult>
         get() {
@@ -133,7 +133,9 @@ class ViewerDetailsState(
         ocrResults = withContext(Dispatchers.IO) {
             TesseractOcr.readCachedResults(context, Uri.parse(item.uri))
         }
-        deepReadModelId = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
+        deepReadModelId = withContext(Dispatchers.IO) {
+            com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
+        }
         ocrError = null
         deepReadError = null
         aiOcrError = null
@@ -252,7 +254,7 @@ class ViewerDetailsState(
         aiOcrBusy = true
         aiOcrError = null
         try {
-            val (_, cached) = withContext(Dispatchers.IO) {
+            val (result, cached) = withContext(Dispatchers.IO) {
                 val mediaUri = Uri.parse(item.uri)
                 val enrichment = com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher.enrichTextWithConfiguredProvider(
                     context = context,
@@ -265,6 +267,9 @@ class ViewerDetailsState(
                 result to TesseractOcr.readCachedResults(context, mediaUri)
             }
             ocrResults = cached
+            if (result.status == OcrResultStatus.FAILED) {
+                aiOcrError = result.errorMessage ?: "AI OCR enrichment failed."
+            }
         } catch (err: Exception) {
             if (err is kotlinx.coroutines.CancellationException) throw err
             aiOcrError = err.message ?: "AI OCR enrichment failed."
@@ -323,10 +328,12 @@ fun rememberViewerDetailsState(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(state) {
         com.amresalehin.emregallery.ocr.OcrSyncEvents.selectedDeepReadModelId.collect { modelId ->
             if (modelId != null) {
-                state.deepReadModelId = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
+                state.deepReadModelId = withContext(Dispatchers.IO) {
+                    com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
+                }
             }
         }
     }
@@ -401,7 +408,7 @@ fun ViewerDetailsDrawer(
     var editorMetadata by remember(item.uri) { mutableStateOf<com.amresalehin.emregallery.metadata.UnifiedMediaMetadata?>(null) }
     var showMetadataUndoHistory by remember { mutableStateOf(false) }
     val mediaByUri = remember(items) { items.associateBy { it.uri } }
-    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsState()
+    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val faceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
     var faceReloadKey by remember { mutableIntStateOf(0) }
     val rawActiveEngineId by remember(context) {
@@ -511,8 +518,11 @@ fun ViewerDetailsDrawer(
         }
     }
 
-    val isModelInstalled = remember(selectedDrawerEngineId, faceReloadKey) {
-        factory.isInstalled(context)
+    var isModelInstalled by remember(selectedDrawerEngineId) { mutableStateOf(false) }
+    LaunchedEffect(selectedDrawerEngineId, faceReloadKey, factory) {
+        isModelInstalled = withContext(Dispatchers.IO) {
+            runCatching { factory.isInstalled(context) }.getOrDefault(false)
+        }
     }
 
     val startScan: (Boolean) -> Unit = { lowThreshold ->
@@ -576,11 +586,20 @@ fun ViewerDetailsDrawer(
         scanPhase = null
     }
 
+    var installModelJob by remember(selectedDrawerEngineId) { mutableStateOf<Job?>(null) }
+    DisposableEffect(selectedDrawerEngineId) {
+        onDispose {
+            installModelJob?.cancel()
+            installModelJob = null
+        }
+    }
+
     val installModel: () -> Unit = {
         if (!isInstallingModel && !FaceProcessingCoordinator.isBusy(context)) {
             isInstallingModel = true
             modelInstallProgress = "Starting download..."
-            coroutineScope.launch {
+            installModelJob?.cancel()
+            installModelJob = coroutineScope.launch {
                 val installHandle = FaceProcessingCoordinator.beginOperation(
                     operationId = "viewer_model_install",
                     type = FaceProcessingOperation.MODEL_DOWNLOAD,
@@ -596,6 +615,8 @@ fun ViewerDetailsDrawer(
                         }
                     )
                     faceReloadKey++
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     lastScanError = "Failed to download model: ${e.localizedMessage ?: e.message}"
                 } finally {
@@ -732,6 +753,8 @@ fun ViewerDetailsDrawer(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.88f)
+                .navigationBarsPadding()
+                .imePadding()
         ) {
             DetailDrawerHeader(
                 item = item,
@@ -867,12 +890,19 @@ fun ViewerDetailsDrawer(
                             onOpenMetadataUndoHistory = { showMetadataUndoHistory = true },
                             onPrivacyShare = {
                                 coroutineScope.launch {
-                                    val scrubbed = withContext(Dispatchers.IO) {
-                                        val scrubbedUri = com.amresalehin.emregallery.metadata.MetadataPrivacyScrubber
+                                    val scrubbedUri = withContext(Dispatchers.IO) {
+                                        com.amresalehin.emregallery.metadata.MetadataPrivacyScrubber
                                             .createScrubbedShareUri(context, item)
-                                        if (scrubbedUri != null) item.copy(uri = scrubbedUri.toString()) else item
                                     }
-                                    shareMultipleMediaItems(context, listOf(scrubbed))
+                                    if (scrubbedUri != null) {
+                                        shareMultipleMediaItems(context, listOf(item.copy(uri = scrubbedUri.toString())))
+                                    } else {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Could not strip metadata for privacy share.",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
                             },
                             listState = actionsListState
@@ -885,10 +915,22 @@ fun ViewerDetailsDrawer(
 
     // Add Location Dialog
     if (showAddLocationDialog) {
-        var locationInput by remember { mutableStateOf("") }
-        var isGeocoding by remember { mutableStateOf(false) }
+        var locationInput by remember(item.uri) { mutableStateOf("") }
+        var isGeocoding by remember(item.uri) { mutableStateOf(false) }
+        var geocodeError by remember(item.uri) { mutableStateOf<String?>(null) }
+        var geocodeJob by remember(item.uri) { mutableStateOf<Job?>(null) }
+        DisposableEffect(item.uri) {
+            onDispose {
+                geocodeJob?.cancel()
+                geocodeJob = null
+            }
+        }
         AlertDialog(
-            onDismissRequest = { showAddLocationDialog = false },
+            onDismissRequest = {
+                geocodeJob?.cancel()
+                geocodeJob = null
+                showAddLocationDialog = false
+            },
             title = { Text("Add location") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -899,13 +941,20 @@ fun ViewerDetailsDrawer(
                     )
                     OutlinedTextField(
                         value = locationInput,
-                        onValueChange = { locationInput = it },
+                        onValueChange = {
+                            locationInput = it
+                            geocodeError = null
+                        },
                         label = { Text("Location name") },
                         singleLine = true,
+                        isError = geocodeError != null,
+                        supportingText = geocodeError?.let { err -> { Text(err) } },
                         modifier = Modifier.fillMaxWidth()
                     )
                     TextButton(
                         onClick = {
+                            geocodeJob?.cancel()
+                            geocodeJob = null
                             showAddLocationDialog = false
                             onOpenMap()
                         },
@@ -922,33 +971,45 @@ fun ViewerDetailsDrawer(
                     onClick = {
                         val input = locationInput.trim()
                         if (input.isNotEmpty()) {
+                            val targetUri = item.uri
                             isGeocoding = true
-                            coroutineScope.launch {
-                                val point = withContext(Dispatchers.IO) {
-                                    val geocoder = runCatching {
-                                        @Suppress("DEPRECATION")
-                                        Geocoder(context, Locale.getDefault()).getFromLocationName(input, 1)
-                                    }.getOrNull()?.firstOrNull()
+                            geocodeError = null
+                            geocodeJob?.cancel()
+                            geocodeJob = coroutineScope.launch {
+                                try {
+                                    val point = withContext(Dispatchers.IO) {
+                                        val geocoder = runCatching {
+                                            @Suppress("DEPRECATION")
+                                            Geocoder(context.applicationContext, Locale.getDefault()).getFromLocationName(input, 1)
+                                        }.getOrNull()?.firstOrNull()
 
-                                    val resolved = if (geocoder != null) {
-                                        GeoPoint(geocoder.latitude, geocoder.longitude)
-                                    } else {
-                                        val parts = input.split(",").mapNotNull { it.trim().toDoubleOrNull() }
-                                        if (parts.size >= 2) GeoPoint(parts[0], parts[1]) else null
+                                        val resolved = if (geocoder != null) {
+                                            GeoPoint(geocoder.latitude, geocoder.longitude)
+                                        } else {
+                                            val parts = input.split(",").mapNotNull { it.trim().toDoubleOrNull() }
+                                            if (parts.size >= 2) GeoPoint(parts[0], parts[1]) else null
+                                        }
+                                        if (resolved != null) {
+                                            PhotoMapLocationCache.getInstance(context.applicationContext).save(targetUri, resolved)
+                                        }
+                                        resolved
                                     }
-                                    PhotoMapLocationCache.getInstance(context).save(item.uri, resolved)
-                                    resolved
-                                }
 
-                                val updated = detailsState.metadata.toMutableMap()
-                                updated["location"] = input
-                                if (point != null) {
-                                    updated["latitude"] = point.latitude.toString()
-                                    updated["longitude"] = point.longitude.toString()
+                                    if (point != null) {
+                                        val updated = detailsState.metadata.toMutableMap()
+                                        updated["location"] = input
+                                        updated["latitude"] = point.latitude.toString()
+                                        updated["longitude"] = point.longitude.toString()
+                                        detailsState.metadata = updated
+                                        showAddLocationDialog = false
+                                    } else {
+                                        geocodeError = "Could not find coordinates. Enter a more specific place or latitude, longitude."
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } finally {
+                                    isGeocoding = false
                                 }
-                                detailsState.metadata = updated
-                                isGeocoding = false
-                                showAddLocationDialog = false
                             }
                         }
                     },
@@ -962,7 +1023,11 @@ fun ViewerDetailsDrawer(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAddLocationDialog = false }) {
+                TextButton(onClick = {
+                    geocodeJob?.cancel()
+                    geocodeJob = null
+                    showAddLocationDialog = false
+                }) {
                     Text("Cancel")
                 }
             }
@@ -1031,14 +1096,26 @@ fun ViewerDetailsDrawer(
                     )
                     TextButton(
                         onClick = {
-                            coroutineScope.launch(Dispatchers.IO) {
-                                faceStore.removeFaceFromPerson(face.mediaUri, face.faceIndex, engineId = face.engineId)
-                                withContext(Dispatchers.Main) {
+                            if (FaceProcessingCoordinator.isBusy(context)) return@TextButton
+                            coroutineScope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        faceStore.removeFaceFromPerson(face.mediaUri, face.faceIndex, engineId = face.engineId)
+                                    }
                                     faceReloadKey++
                                     renamingFace = null
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Could not remove face: ${e.localizedMessage ?: "unknown error"}",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             }
                         },
+                        enabled = !isProcessingActive,
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
                     ) {
                         Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1050,18 +1127,29 @@ fun ViewerDetailsDrawer(
             confirmButton = {
                 Button(
                     onClick = {
+                        if (FaceProcessingCoordinator.isBusy(context)) return@Button
                         val cleanName = nameInput.trim()
-                        if (cleanName.isNotEmpty()) {
-                            coroutineScope.launch(Dispatchers.IO) {
-                                if (personId.isNotBlank()) faceStore.renamePerson(personId, cleanName)
-                                withContext(Dispatchers.Main) {
+                        if (cleanName.isNotEmpty() && personId.isNotBlank()) {
+                            coroutineScope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        faceStore.renamePerson(personId, cleanName)
+                                    }
                                     faceReloadKey++
                                     renamingFace = null
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Could not rename person: ${e.localizedMessage ?: "unknown error"}",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             }
                         }
                     },
-                    enabled = nameInput.isNotBlank() && personId.isNotBlank()
+                    enabled = !isProcessingActive && nameInput.isNotBlank() && personId.isNotBlank()
                 ) {
                     Text("Save")
                 }
@@ -1202,64 +1290,86 @@ fun ViewerDetailsDrawer(
             onAssignToExisting = { targetPerson ->
                 val bounds = manualBounds
                 val engId = selectedDrawerEngineId
+                val targetUri = item.uri
                 pendingManualFaceBounds = null
-                coroutineScope.launch(Dispatchers.IO) {
-                    val embedded = runCatching {
-                        val engFactory = FaceEngineRegistry.getFactory(engId)
-                        if (engFactory != null && engFactory.isInstalled(context)) {
-                            val threshold = FaceRecognitionSettings.detectionConfidence(context, engId)
-                            engFactory.create(context, threshold).use { engine ->
-                                engine.embedFaces(
-                                    android.net.Uri.parse(item.uri),
-                                    listOf(RawFaceDetection(faceIndex = 0, bounds = bounds))
-                                ).firstOrNull()?.embedding
-                            }
-                        } else null
-                    }.getOrNull()
-                    faceStore.addManualFaceTag(
-                        mediaUri = item.uri,
-                        left = bounds.left,
-                        top = bounds.top,
-                        right = bounds.right,
-                        bottom = bounds.bottom,
-                        targetPersonId = targetPerson.id,
-                        rawEmbedding = embedded,
-                        engineId = engId
-                    )
-                    withContext(Dispatchers.Main) {
+                coroutineScope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            val embedded = runCatching {
+                                val engFactory = FaceEngineRegistry.getFactory(engId)
+                                if (engFactory != null && engFactory.isInstalled(context)) {
+                                    val threshold = FaceRecognitionSettings.detectionConfidence(context, engId)
+                                    engFactory.create(context, threshold).use { engine ->
+                                        engine.embedFaces(
+                                            android.net.Uri.parse(targetUri),
+                                            listOf(RawFaceDetection(faceIndex = 0, bounds = bounds))
+                                        ).firstOrNull()?.embedding
+                                    }
+                                } else null
+                            }.getOrNull()
+                            faceStore.addManualFaceTag(
+                                mediaUri = targetUri,
+                                left = bounds.left,
+                                top = bounds.top,
+                                right = bounds.right,
+                                bottom = bounds.bottom,
+                                targetPersonId = targetPerson.id,
+                                rawEmbedding = embedded,
+                                engineId = engId
+                            )
+                        }
                         faceReloadKey++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.widget.Toast.makeText(
+                            context,
+                            "Could not tag face: ${e.localizedMessage ?: "unknown error"}",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }
             },
             onCreateNewPerson = { newName ->
                 val bounds = manualBounds
                 val engId = selectedDrawerEngineId
+                val targetUri = item.uri
                 pendingManualFaceBounds = null
-                coroutineScope.launch(Dispatchers.IO) {
-                    val embedded = runCatching {
-                        val engFactory = FaceEngineRegistry.getFactory(engId)
-                        if (engFactory != null && engFactory.isInstalled(context)) {
-                            val threshold = FaceRecognitionSettings.detectionConfidence(context, engId)
-                            engFactory.create(context, threshold).use { engine ->
-                                engine.embedFaces(
-                                    android.net.Uri.parse(item.uri),
-                                    listOf(RawFaceDetection(faceIndex = 0, bounds = bounds))
-                                ).firstOrNull()?.embedding
-                            }
-                        } else null
-                    }.getOrNull()
-                    faceStore.addManualFaceTag(
-                        mediaUri = item.uri,
-                        left = bounds.left,
-                        top = bounds.top,
-                        right = bounds.right,
-                        bottom = bounds.bottom,
-                        newPersonName = newName,
-                        rawEmbedding = embedded,
-                        engineId = engId
-                    )
-                    withContext(Dispatchers.Main) {
+                coroutineScope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            val embedded = runCatching {
+                                val engFactory = FaceEngineRegistry.getFactory(engId)
+                                if (engFactory != null && engFactory.isInstalled(context)) {
+                                    val threshold = FaceRecognitionSettings.detectionConfidence(context, engId)
+                                    engFactory.create(context, threshold).use { engine ->
+                                        engine.embedFaces(
+                                            android.net.Uri.parse(targetUri),
+                                            listOf(RawFaceDetection(faceIndex = 0, bounds = bounds))
+                                        ).firstOrNull()?.embedding
+                                    }
+                                } else null
+                            }.getOrNull()
+                            faceStore.addManualFaceTag(
+                                mediaUri = targetUri,
+                                left = bounds.left,
+                                top = bounds.top,
+                                right = bounds.right,
+                                bottom = bounds.bottom,
+                                newPersonName = newName,
+                                rawEmbedding = embedded,
+                                engineId = engId
+                            )
+                        }
                         faceReloadKey++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.widget.Toast.makeText(
+                            context,
+                            "Could not tag face: ${e.localizedMessage ?: "unknown error"}",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }
             }

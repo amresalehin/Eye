@@ -40,6 +40,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,6 +96,7 @@ fun ViewerTopAppBar(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
+            .displayCutoutPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -121,7 +124,7 @@ fun ViewerStoryTopBar(
     storyTitle: String,
     currentIndex: Int,
     itemCount: Int,
-    currentProgress: Float,
+    currentProgressProvider: () -> Float,
     isFavourite: Boolean,
     onBack: () -> Unit,
     onShare: () -> Unit,
@@ -133,16 +136,20 @@ fun ViewerStoryTopBar(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
+            .displayCutoutPadding()
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         val storyContentColor = MaterialTheme.colorScheme.onSurface
-        // Segmented progress indicator drawn in a single Canvas pass
+        // Segmented progress indicator drawn in a single Canvas pass without recomposing the bar at 60fps
         val count = itemCount.coerceAtLeast(1)
         androidx.compose.foundation.Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 4.dp, vertical = 4.dp)
                 .height(3.dp)
+                .semantics {
+                    contentDescription = "Story item ${currentIndex + 1} of $count"
+                }
         ) {
             val gapPx = 4.dp.toPx()
             val totalGap = gapPx * (count - 1).coerceAtLeast(0)
@@ -150,8 +157,11 @@ fun ViewerStoryTopBar(
             val radiusPx = 2.dp.toPx()
             val corner = androidx.compose.ui.geometry.CornerRadius(radiusPx, radiusPx)
             val bgColor = storyContentColor.copy(alpha = 0.30f)
+            val isRtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+            val activeProgress = currentProgressProvider().coerceIn(0f, 1f)
             for (i in 0 until count) {
-                val left = i * (segWidth + gapPx)
+                val visualIndex = if (isRtl) (count - 1 - i) else i
+                val left = visualIndex * (segWidth + gapPx)
                 drawRoundRect(
                     color = bgColor,
                     topLeft = androidx.compose.ui.geometry.Offset(left, 0f),
@@ -160,14 +170,16 @@ fun ViewerStoryTopBar(
                 )
                 val segProgress = when {
                     i < currentIndex -> 1f
-                    i == currentIndex -> currentProgress.coerceIn(0f, 1f)
+                    i == currentIndex -> activeProgress
                     else -> 0f
                 }
                 if (segProgress > 0f) {
+                    val fillW = segWidth * segProgress
+                    val fillLeft = if (isRtl) left + (segWidth - fillW) else left
                     drawRoundRect(
                         color = storyContentColor,
-                        topLeft = androidx.compose.ui.geometry.Offset(left, 0f),
-                        size = androidx.compose.ui.geometry.Size(segWidth * segProgress, size.height),
+                        topLeft = androidx.compose.ui.geometry.Offset(fillLeft, 0f),
+                        size = androidx.compose.ui.geometry.Size(fillW, size.height),
                         cornerRadius = corner
                     )
                 }
@@ -637,7 +649,7 @@ fun ViewerMoreBottomSheet(
     onOpenMap: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    val storyActions = remember(isStoryMode, isBin, isHidden, isArchived, onMove, onDeletePermanently) {
+    val storyActions = remember(isStoryMode, isBin, isHidden, isArchived, onMove, onDeletePermanently, onDismiss, onToggleBin, onToggleHide, onToggleArchive) {
         if (!isStoryMode) {
             emptyList()
         } else if (isBin) {
@@ -721,15 +733,16 @@ fun ViewerMoreBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 620.dp)
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (storyActions.isNotEmpty()) {
@@ -792,6 +805,7 @@ internal fun ViewerRenameDialog(
 ) {
     var nameInput by remember(currentName) { mutableStateOf(currentName) }
     val trimmed = nameInput.trim()
+    val hasInvalidChars = trimmed.any { it in "/\\:*?\"<>|" }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
@@ -801,13 +815,17 @@ internal fun ViewerRenameDialog(
                 value = nameInput,
                 onValueChange = { nameInput = it },
                 singleLine = true,
+                isError = hasInvalidChars,
+                supportingText = if (hasInvalidChars) {
+                    { Text("File name cannot contain / \\ : * ? \" < > |") }
+                } else null,
                 label = { Text("File Name") },
                 modifier = Modifier.fillMaxWidth()
             )
         },
         confirmButton = {
             TextButton(
-                enabled = trimmed.isNotEmpty() && trimmed != currentName,
+                enabled = trimmed.isNotEmpty() && trimmed != currentName && !hasInvalidChars,
                 onClick = { onConfirm(trimmed) }
             ) {
                 Text("Rename")
@@ -839,12 +857,13 @@ internal fun ViewerDeviceFolderPickerSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 560.dp)
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -869,7 +888,6 @@ internal fun ViewerDeviceFolderPickerSheet(
                     Surface(
                         onClick = {
                             val dir = File(rootDirPath, relPath.trim('/'))
-                            if (!dir.exists()) dir.mkdirs()
                             onSelectFolder(dir.absolutePath)
                         },
                         shape = RoundedCornerShape(14.dp),

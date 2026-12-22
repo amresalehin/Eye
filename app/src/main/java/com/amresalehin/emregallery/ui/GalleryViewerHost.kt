@@ -128,6 +128,24 @@ fun GalleryViewerHost(
                 }
             } else null,
             onOpenNeighbor = { neighbor -> viewModel.navigation.updateSelectedViewerNeighbor(neighbor) },
+            onOpenRelatedMedia = { targetUri ->
+                val normalizedTarget = targetUri.trim()
+                val libraryMedia = viewModel.mediaState.value.media
+                val matchedItem = itemsForViewer.firstOrNull { it.uri == normalizedTarget }
+                    ?: libraryMedia.firstOrNull { it.uri == normalizedTarget }
+                    ?: lockedVaultItems.firstOrNull { it.uri == normalizedTarget }
+                if (matchedItem != null) {
+                    val targetList = when {
+                        itemsForViewer.any { it.uri == matchedItem.uri } -> itemsForViewer
+                        libraryMedia.any { it.uri == matchedItem.uri } -> libraryMedia
+                        lockedVaultItems.any { it.uri == matchedItem.uri } -> lockedVaultItems
+                        else -> listOf(matchedItem)
+                    }
+                    viewModel.navigation.openRelatedViewerMedia(matchedItem, targetList)
+                } else {
+                    actions.showMessage("Media item is no longer available")
+                }
+            },
             onOpenMap = { viewModel.navigation.openMapFromViewer(activeViewerMedia) },
             onOpenPerson = { personId, engineId ->
                 if (engineId.isNotBlank()) {

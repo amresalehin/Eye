@@ -27,11 +27,14 @@ data class TimelineImportSessionState(
     val cachePath: String? = null,
     val isLoading: Boolean = false,
     val isApplying: Boolean = false,
+    val isReconstructingPolylines: Boolean = false,
     val statusMessage: String? = null,
     val error: String? = null,
     val sizeWarning: String? = null,
     val summary: TimelineBackupSummary? = null,
     val report: TrajectoryEstimationReport? = null,
+    val trajectorySegments: List<ReconstructedTrajectorySegment> = emptyList(),
+    val completedPolylineCount: Int? = null,
     val useFileTime: Boolean = false,
     val allowBoundary: Boolean = false,
     val clockOffsetMinutes: Int? = null,
@@ -39,7 +42,9 @@ data class TimelineImportSessionState(
     val completedApplyEvent: TimelineApplyCompletedEvent? = null
 ) {
     val hasActiveSession: Boolean
-        get() = isLoading || isApplying || cachePath != null || report != null || summary != null || error != null
+        get() = isLoading || isApplying || isReconstructingPolylines ||
+            cachePath != null || report != null || summary != null ||
+            trajectorySegments.isNotEmpty() || error != null
 }
 
 /**
@@ -61,6 +66,7 @@ object TimelineImportManager {
 
     private var activeJob: Job? = null
     private var applyJob: Job? = null
+    private var polylineJob: Job? = null
 
     fun setError(message: String?) {
         _state.update { it.copy(error = message) }
@@ -70,19 +76,99 @@ object TimelineImportManager {
         _state.update { it.copy(completedApplyEvent = null) }
     }
 
+    fun consumeCompletedPolylineEvent() {
+        _state.update { it.copy(completedPolylineCount = null) }
+    }
+
+    fun clearTrajectorySegments() {
+        polylineJob?.cancel()
+        polylineJob = null
+        _state.update {
+            it.copy(
+                isReconstructingPolylines = false,
+                trajectorySegments = emptyList(),
+                completedPolylineCount = null
+            )
+        }
+    }
+
+    fun reconstructPolylines(
+        context: Context,
+        media: List<MediaItem>
+    ) {
+        val snapshot = _state.value
+        val path = snapshot.cachePath ?: return
+        val deviceTag = snapshot.selectedDeviceTag
+        val appCtx = context.applicationContext
+        polylineJob?.cancel()
+        _state.update {
+            it.copy(
+                isReconstructingPolylines = true,
+                error = null,
+                statusMessage = "Building trajectory path…"
+            )
+        }
+        polylineJob = scope.launch {
+            try {
+                val cached = PhotoMapLocationCache.getInstance(appCtx).loadAll()
+                val anchors = TrajectoryLocationEstimator.buildAnchorsFromMediaAndCache(media, cached)
+                val polyReport = TrajectoryLocationEstimator.reconstructPolylines(
+                    context = appCtx,
+                    timelineFilePath = path,
+                    anchors = anchors,
+                    deviceTag = deviceTag
+                )
+                if (polyReport.success && polyReport.segments.isNotEmpty()) {
+                    _state.update {
+                        it.copy(
+                            isReconstructingPolylines = false,
+                            statusMessage = null,
+                            trajectorySegments = polyReport.segments,
+                            completedPolylineCount = polyReport.segmentCount
+                        )
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            isReconstructingPolylines = false,
+                            statusMessage = null,
+                            error = polyReport.error ?: "No trajectory path segments found in this backup."
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                _state.update { it.copy(isReconstructingPolylines = false, statusMessage = null) }
+                throw ce
+            } catch (t: Throwable) {
+                _state.update {
+                    it.copy(
+                        isReconstructingPolylines = false,
+                        statusMessage = null,
+                        error = t.message ?: "Failed to build trajectory path."
+                    )
+                }
+            }
+        }
+    }
+
     fun startImportFromUri(
         context: Context,
         uri: Uri,
         media: List<MediaItem>
     ) {
         val appCtx = context.applicationContext
+        val defaults = TimelineGeotagSettings.ensureLoaded(appCtx)
         val previousCachePath = _state.value.cachePath
         activeJob?.cancel()
+        polylineJob?.cancel()
+        polylineJob = null
 
         _state.value = TimelineImportSessionState(
             fileName = "Timeline.json",
             isLoading = true,
-            statusMessage = "Reading backup file…"
+            statusMessage = "Reading backup file…",
+            useFileTime = defaults.useFileTimeFallback,
+            allowBoundary = defaults.allowBoundaryExtrapolation
         )
 
         activeJob = scope.launch {
@@ -164,8 +250,8 @@ object TimelineImportManager {
                     appCtx = appCtx,
                     path = path,
                     media = media,
-                    useFileTime = false,
-                    allowBoundary = false,
+                    useFileTime = defaults.useFileTimeFallback,
+                    allowBoundary = defaults.allowBoundaryExtrapolation,
                     manualOffsetMinutes = null,
                     deviceTag = null
                 )
@@ -344,6 +430,8 @@ object TimelineImportManager {
         val pathToDelete = _state.value.cachePath
         activeJob?.cancel()
         activeJob = null
+        polylineJob?.cancel()
+        polylineJob = null
         if (!_state.value.isApplying) {
             _state.value = TimelineImportSessionState()
             scope.launch {

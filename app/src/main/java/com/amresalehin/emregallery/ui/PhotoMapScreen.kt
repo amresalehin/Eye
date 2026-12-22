@@ -42,6 +42,7 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.ReconstructedTrajectorySegment
 import com.amresalehin.emregallery.data.PhotoMapLocationCache
 import com.amresalehin.emregallery.data.TimelineBackupSummary
+import com.amresalehin.emregallery.data.TimelineGeotagSettings
 import com.amresalehin.emregallery.data.TimelineImportManager
 import com.amresalehin.emregallery.data.TrajectoryEstimationOptions
 import com.amresalehin.emregallery.data.TrajectoryEstimationReport
@@ -338,6 +339,7 @@ fun PhotoMapScreen(
     val timelineCachePath = timelineSession.cachePath
     val timelineLoading = timelineSession.isLoading
     val timelineApplying = timelineSession.isApplying
+    val timelineReconstructingPolylines = timelineSession.isReconstructingPolylines
     val timelineError = timelineSession.error
     val timelineSizeWarning = timelineSession.sizeWarning
     val timelineSummary = timelineSession.summary
@@ -346,15 +348,22 @@ fun PhotoMapScreen(
     val timelineAllowBoundary = timelineSession.allowBoundary
     val timelineClockOffsetMinutes = timelineSession.clockOffsetMinutes
     val timelineSelectedDeviceTag = timelineSession.selectedDeviceTag
+    val trajectorySegments = timelineSession.trajectorySegments
 
-    var timelineMaxAccuracyMeters by remember { mutableDoubleStateOf(250.0) }
-    var timelineApplyTarget by remember { mutableStateOf(TimelineApplyTarget.MAP_ONLY) }
+    LaunchedEffect(context) {
+        TimelineGeotagSettings.ensureLoaded(context)
+    }
+    val timelinePrefs by TimelineGeotagSettings.state.collectAsStateWithLifecycle()
+    val timelineMaxAccuracyMeters = timelinePrefs.maxAccuracyMeters
+    val timelineApplyTarget = remember(timelinePrefs.applyTargetKey) {
+        TimelineApplyTarget.entries.firstOrNull { it.name == timelinePrefs.applyTargetKey }
+            ?: TimelineApplyTarget.MAP_ONLY
+    }
     var timelineMediaScope by remember { mutableStateOf(TimelineMediaScope.ALL) }
     var timelineSelectedFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
     var timelineExcludedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var timelinePlaceNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var mapOnlyEstimatedMedia by remember { mutableStateOf<List<Pair<MediaItem, GeoPoint>>>(emptyList()) }
-    var trajectorySegments by remember { mutableStateOf<List<ReconstructedTrajectorySegment>>(emptyList()) }
     var activeTrajectoryOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
     var activeEstimatedOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
 
@@ -378,6 +387,20 @@ fun PhotoMapScreen(
             }
             timelineSelectedFolders = matchedFolders
         }
+    }
+
+    // Fit map & notify when background trajectory polyline reconstruction completes
+    LaunchedEffect(timelineSession.completedPolylineCount) {
+        val segCount = timelineSession.completedPolylineCount ?: return@LaunchedEffect
+        TimelineImportManager.consumeCompletedPolylineEvent()
+        val allPoints = trajectorySegments.flatMap { seg -> seg.points.map { it.toGeoPoint() } }
+        if (allPoints.isNotEmpty()) {
+            mapRef?.let { map -> fitPointsToMap(map, allPoints, animated = true) }
+        }
+        snackbarHostState.showSnackbar(
+            message = "Showing $segCount trajectory segment(s) on map",
+            duration = SnackbarDuration.Short
+        )
     }
 
     // Handle background batch GPS apply completion (even if user left the Map screen and came back)
@@ -1427,7 +1450,7 @@ fun PhotoMapScreen(
                     }
                 },
                 applyTarget = timelineApplyTarget,
-                onSelectApplyTarget = { timelineApplyTarget = it },
+                onSelectApplyTarget = { TimelineGeotagSettings.setApplyTargetKey(context, it.name) },
                 embeddedBlockedReason = embeddedBlockedReason,
                 folderOptions = timelineFolderOptions,
                 selectedFolders = timelineSelectedFolders,
@@ -1448,13 +1471,15 @@ fun PhotoMapScreen(
                 hasMatchedVideos = timelineHasMatchedVideos,
                 onSelectMediaScope = { timelineMediaScope = it },
                 maxAccuracyMeters = timelineMaxAccuracyMeters,
-                onSelectMaxAccuracy = { timelineMaxAccuracyMeters = it },
+                onSelectMaxAccuracy = { TimelineGeotagSettings.setMaxAccuracyMeters(context, it) },
                 useFileTimeFallback = timelineUseFileTime,
                 onToggleUseFileTimeFallback = { enabled ->
+                    TimelineGeotagSettings.setUseFileTimeFallback(context, enabled)
                     runTimelineEstimation(useFileTime = enabled)
                 },
                 allowBoundaryExtrapolation = timelineAllowBoundary,
                 onToggleAllowBoundaryExtrapolation = { enabled ->
+                    TimelineGeotagSettings.setAllowBoundaryExtrapolation(context, enabled)
                     runTimelineEstimation(allowBoundary = enabled)
                 },
                 manualClockOffsetMinutes = timelineClockOffsetMinutes,
@@ -1468,37 +1493,13 @@ fun PhotoMapScreen(
                 hasActiveTrajectoryOverlay = trajectorySegments.isNotEmpty(),
                 onToggleTrajectoryPath = {
                     if (trajectorySegments.isNotEmpty()) {
-                        trajectorySegments = emptyList()
-                    } else {
-                        val path = timelineCachePath ?: return@TimelineImportDialog
-                        coroutineScope.launch {
-                            val anchors = withContext(Dispatchers.IO) {
-                                val cached = PhotoMapLocationCache.getInstance(context).loadAll()
-                                TrajectoryLocationEstimator.buildAnchorsFromMediaAndCache(media, cached)
-                            }
-                            val polyReport = TrajectoryLocationEstimator.reconstructPolylines(
-                                context = context,
-                                timelineFilePath = path,
-                                anchors = anchors,
-                                deviceTag = timelineSelectedDeviceTag
-                            )
-                            if (polyReport.success && polyReport.segments.isNotEmpty()) {
-                                trajectorySegments = polyReport.segments
-                                val allPoints = polyReport.segments.flatMap { seg ->
-                                    seg.points.map { it.toGeoPoint() }
-                                }
-                                mapRef?.let { map ->
-                                    fitPointsToMap(map, allPoints, animated = true)
-                                }
-                                timelineDialogVisible = false
-                                snackbarHostState.showSnackbar(
-                                    message = "Showing ${polyReport.segmentCount} trajectory segment(s) on map",
-                                    duration = SnackbarDuration.Short
-                                )
-                            } else {
-                                TimelineImportManager.setError(polyReport.error ?: "No trajectory path segments found in this backup.")
-                            }
-                        }
+                        TimelineImportManager.clearTrajectorySegments()
+                    } else if (timelineCachePath != null) {
+                        timelineDialogVisible = false
+                        TimelineImportManager.reconstructPolylines(
+                            context = context,
+                            media = media
+                        )
                     }
                 },
                 activeMapOnlyPinCount = mapOnlyEstimatedMedia.size,
@@ -1558,8 +1559,8 @@ fun PhotoMapScreen(
             )
         }
 
-        // Non-blocking floating status pill when Timeline import/estimation/apply runs in background
-        if (!timelineDialogVisible && (timelineLoading || timelineApplying)) {
+        // Non-blocking floating status pill when Timeline import/estimation/apply/path runs in background
+        if (!timelineDialogVisible && (timelineLoading || timelineApplying || timelineReconstructingPolylines)) {
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),

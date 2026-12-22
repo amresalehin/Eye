@@ -940,8 +940,10 @@ private fun ExifToolGpxGeotagCard(
     onApplyGpx: (List<ExifToolEngine.GpxTrackPoint>, Long, Long) -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var trackPoints by remember { mutableStateOf<List<ExifToolEngine.GpxTrackPoint>>(emptyList()) }
     var gpxFileName by remember { mutableStateOf("") }
+    var isParsingGpx by remember { mutableStateOf(false) }
     var maxGapMinutes by remember { mutableStateOf("60") }
     var clockOffsetSec by remember { mutableStateOf("0") }
 
@@ -949,13 +951,19 @@ private fun ExifToolGpxGeotagCard(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val xml = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull().orEmpty()
-            val parsed = ExifToolEngine.parseGpxTrack(xml)
-            trackPoints = parsed
-            gpxFileName = uri.lastPathSegment?.substringAfterLast('/') ?: "track.gpx"
-            Toast.makeText(context, "Loaded ${parsed.size} GPX trackpoint(s)", Toast.LENGTH_SHORT).show()
+            isParsingGpx = true
+            coroutineScope.launch {
+                val parsed = withContext(Dispatchers.IO) {
+                    val xml = runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    }.getOrNull().orEmpty()
+                    ExifToolEngine.parseGpxTrack(xml)
+                }
+                trackPoints = parsed
+                gpxFileName = uri.lastPathSegment?.substringAfterLast('/') ?: "track.gpx"
+                isParsingGpx = false
+                Toast.makeText(context, "Loaded ${parsed.size} GPX trackpoint(s)", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -964,7 +972,9 @@ private fun ExifToolGpxGeotagCard(
     val matchedCount = remember(selectedItems, trackPoints, maxGapSec, offsetSec) {
         if (trackPoints.isEmpty()) 0
         else selectedItems.count { item ->
-            ExifToolEngine.matchTimestampToGpx(item.dateTakenMillis, trackPoints, maxGapSec, offsetSec) != null
+            val ts = item.mediaStoreDateTakenMillis?.takeIf { it >= 946_684_800_000L }
+                ?: item.dateTakenMillis
+            ExifToolEngine.matchTimestampToGpx(ts, trackPoints, maxGapSec, offsetSec) != null
         }
     }
 
@@ -986,11 +996,18 @@ private fun ExifToolGpxGeotagCard(
 
             OutlinedButton(
                 onClick = { gpxLauncher.launch(arrayOf("application/gpx+xml", "application/xml", "text/xml", "*/*")) },
+                enabled = !isParsingGpx,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (gpxFileName.isBlank()) "Load .gpx Track File" else "$gpxFileName (${trackPoints.size} pts)")
+                if (isParsingGpx) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Parsing GPX…")
+                } else {
+                    Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (gpxFileName.isBlank()) "Load .gpx Track File" else "$gpxFileName (${trackPoints.size} pts)")
+                }
             }
 
             Row(
@@ -1023,7 +1040,7 @@ private fun ExifToolGpxGeotagCard(
 
             Button(
                 onClick = { onApplyGpx(trackPoints, maxGapSec, offsetSec) },
-                enabled = !isBusy && trackPoints.isNotEmpty() && selectedItems.isNotEmpty(),
+                enabled = !isBusy && !isParsingGpx && trackPoints.isNotEmpty() && selectedItems.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Default.AddLocationAlt, contentDescription = null, modifier = Modifier.size(18.dp))

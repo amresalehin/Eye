@@ -1078,8 +1078,11 @@ object ExifToolEngine {
         val needsPerm = ArrayList<String>()
 
         items.forEachIndexed { idx, item ->
-            val meta = UnifiedMetadataExtractor.extract(context, item, includeAllTags = false)
-            val ts = meta.captureDateMillis ?: item.dateTakenMillis.takeIf { it > 0L } ?: 0L
+            val fastTs = item.mediaStoreDateTakenMillis?.takeIf { it >= 946_684_800_000L }
+                ?: item.dateTakenMillis.takeIf { it >= 946_684_800_000L }
+            val ts = fastTs
+                ?: UnifiedMetadataExtractor.extract(context, item, includeAllTags = false).captureDateMillis
+                ?: 0L
             val match = matchTimestampToGpx(ts, track, maxGapSeconds, clockOffsetSeconds)
             if (match != null) {
                 val pt = match.first

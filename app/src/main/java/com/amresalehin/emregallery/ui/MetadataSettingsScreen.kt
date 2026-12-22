@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.TimelineGeotagSettings
 import com.amresalehin.emregallery.metadata.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -529,6 +530,138 @@ fun MetadataSettingsScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // Timeline Geotagging Defaults Card
+                    item(key = "metadata_timeline_geotagging") {
+                        LaunchedEffect(context) {
+                            TimelineGeotagSettings.ensureLoaded(context)
+                        }
+                        val timelinePrefs by TimelineGeotagSettings.state.collectAsState()
+                        val accuracyOptions = remember {
+                            listOf(
+                                100.0 to "100m",
+                                250.0 to "250m",
+                                500.0 to "500m",
+                                1000.0 to "1 km"
+                            )
+                        }
+                        val targetOptions = remember {
+                            listOf(
+                                "MAP_ONLY" to "Map",
+                                "SIDECAR_ONLY" to ".xmp",
+                                "SMART_AUTO" to "Smart",
+                                "EMBEDDED_ONLY" to "Embedded"
+                            )
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = cardBorder
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Text(
+                                    text = "Timeline Geotagging",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "Max Accuracy",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    CenteredScrollablePillRow(spacing = 8.dp) {
+                                        accuracyOptions.forEach { (meters, label) ->
+                                            MetadataChoicePill(
+                                                label = label,
+                                                selected = kotlin.math.abs(timelinePrefs.maxAccuracyMeters - meters) < 1.0,
+                                                onClick = {
+                                                    TimelineGeotagSettings.setMaxAccuracyMeters(context, meters)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "Default Target",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    CenteredScrollablePillRow(spacing = 8.dp) {
+                                        targetOptions.forEach { (key, label) ->
+                                            MetadataChoicePill(
+                                                label = label,
+                                                selected = timelinePrefs.applyTargetKey == key,
+                                                onClick = {
+                                                    TimelineGeotagSettings.setApplyTargetKey(context, key)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Use file time fallback",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp)
+                                    )
+                                    Switch(
+                                        checked = timelinePrefs.useFileTimeFallback,
+                                        onCheckedChange = {
+                                            TimelineGeotagSettings.setUseFileTimeFallback(context, it)
+                                        }
+                                    )
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Boundary extrapolation",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp)
+                                    )
+                                    Switch(
+                                        checked = timelinePrefs.allowBoundaryExtrapolation,
+                                        onCheckedChange = {
+                                            TimelineGeotagSettings.setAllowBoundaryExtrapolation(context, it)
+                                        }
+                                    )
                                 }
                             }
                         }

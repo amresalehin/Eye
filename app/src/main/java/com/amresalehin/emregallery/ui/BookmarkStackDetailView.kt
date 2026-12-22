@@ -43,11 +43,11 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -466,7 +466,7 @@ internal fun BookmarkStackDetailOverlay(
                     ) {
                         DropdownMenuItem(
                             text = { Text("Open Reader") },
-                            leadingIcon = { Icon(Icons.Outlined.MenuBook, null) },
+                            leadingIcon = { Icon(Icons.Filled.MenuBook, null) },
                             onClick = {
                                 menuExpanded = false
                                 animateSheet(true)
@@ -501,7 +501,7 @@ internal fun BookmarkStackDetailOverlay(
                             )
                             DropdownMenuItem(
                                 text = { Text("Capture Screenshot") },
-                                leadingIcon = { Icon(Icons.Outlined.CameraAlt, null) },
+                                leadingIcon = { Icon(Icons.Filled.CameraAlt, null) },
                                 onClick = {
                                     menuExpanded = false
                                     triggerScreenshot()
@@ -1038,7 +1038,7 @@ internal fun BookmarkStackDetailOverlay(
                                 )
                                 BookmarkPeekActionPill(
                                     label = if (isCapturingScreenshot) "Capturing…" else "Screenshot",
-                                    icon = Icons.Outlined.CameraAlt,
+                                    icon = Icons.Filled.CameraAlt,
                                     onClick = { triggerScreenshot() }
                                 )
                             }
@@ -1264,13 +1264,13 @@ private fun BookmarkTypographicDeckCard(
                 if (onCaptureScreenshot != null) {
                     BookmarkPeekActionPill(
                         label = if (isCapturingScreenshot) "Capturing…" else "Capture Screenshot",
-                        icon = Icons.Outlined.CameraAlt,
+                        icon = Icons.Filled.CameraAlt,
                         onClick = onCaptureScreenshot
                     )
                 }
                 BookmarkPeekActionPill(
                     label = "Read Article",
-                    icon = Icons.Outlined.MenuBook,
+                    icon = Icons.Filled.MenuBook,
                     onClick = onReadClick
                 )
             }

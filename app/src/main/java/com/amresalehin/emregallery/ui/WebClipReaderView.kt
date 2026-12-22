@@ -46,7 +46,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -763,7 +763,7 @@ internal fun WebClipReaderOverlay(
                         )
                         ReaderPill(
                             label = if (isCapturingScreenshot) "Capturing…" else "Screenshot",
-                            icon = Icons.Outlined.CameraAlt,
+                            icon = Icons.Filled.CameraAlt,
                             palette = palette,
                             onClick = {
                                 if (!isCapturingScreenshot) {

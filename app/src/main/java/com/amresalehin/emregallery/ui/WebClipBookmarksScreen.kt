@@ -61,7 +61,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
@@ -1390,7 +1389,7 @@ fun WebClipBookmarksScreen(
                                 onClick = {
                                     scope.launch {
                                         val plan = WebClipperEngine.previewTidyUpTags(context)
-                                        if (plan.affectedClips == 0) {
+                                        if (plan.affectedClipCount == 0) {
                                             Toast.makeText(context, "All tags are already tidy", Toast.LENGTH_SHORT).show()
                                         } else {
                                             pendingTidyPlan = plan
@@ -1450,7 +1449,7 @@ fun WebClipBookmarksScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.LocalOffer,
+                                        imageVector = Icons.Filled.LocalOffer,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(18.dp)
@@ -1547,7 +1546,7 @@ fun WebClipBookmarksScreen(
                         onClick = {
                             scope.launch {
                                 val plan = WebClipperEngine.previewTidyUpTags(context)
-                                if (plan.affectedClips == 0) {
+                                if (plan.affectedClipCount == 0) {
                                     Toast.makeText(context, "All tags are already tidy", Toast.LENGTH_SHORT).show()
                                 } else {
                                     pendingTidyPlan = plan
@@ -3512,7 +3511,7 @@ private fun BookmarksBottomNavigationBar(
 ) {
     val items = listOf(
         Triple(BookmarkTab.HOME, "Home", Icons.Outlined.Home to Icons.Filled.Home),
-        Triple(BookmarkTab.TAGS, "Tags", Icons.Outlined.LocalOffer to Icons.Filled.LocalOffer),
+        Triple(BookmarkTab.TAGS, "Tags", Icons.Filled.LocalOffer to Icons.Filled.LocalOffer),
         Triple(BookmarkTab.SETTINGS, "Settings", Icons.Outlined.Settings to Icons.Filled.Settings)
     )
     Surface(

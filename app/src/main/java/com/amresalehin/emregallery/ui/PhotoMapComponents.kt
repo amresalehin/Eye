@@ -43,7 +43,6 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -2291,7 +2290,7 @@ fun TimelineImportDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(
-                                imageVector = if (hasActiveTrajectoryOverlay) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                imageVector = if (hasActiveTrajectoryOverlay) Icons.Filled.VisibilityOff else Icons.Outlined.Visibility,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )

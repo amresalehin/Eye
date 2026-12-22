@@ -2123,18 +2123,11 @@ fun TimelineImportDialog(
                                 modifier = Modifier.size(22.dp),
                                 strokeWidth = 2.5.dp
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = statusMessage ?: "Reconstructing trajectories and matching unlocated media…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "You can tap Run in background and keep using the app.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                                )
-                            }
+                            Text(
+                                text = statusMessage ?: "Processing Timeline…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
@@ -2216,9 +2209,9 @@ fun TimelineImportDialog(
                                 }
                                 Text(
                                     text = if (report.queryCount == 0) {
-                                        "No unlocated items with capture timestamps found."
+                                        "No unlocated items"
                                     } else {
-                                        "Matched ${report.matchedCount} of ${report.queryCount} unlocated items."
+                                        "${report.matchedCount}/${report.queryCount} matched"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,
@@ -2260,7 +2253,7 @@ fun TimelineImportDialog(
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             MapSectionLabel(
                                 icon = Icons.Filled.Schedule,
-                                title = "Clock & matching options"
+                                title = "Clock & matching"
                             )
                             Row(
                                 modifier = Modifier
@@ -2309,7 +2302,7 @@ fun TimelineImportDialog(
                             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 MapSectionLabel(
                                     icon = Icons.Filled.Layers,
-                                    title = "Where to save GPS"
+                                    title = "Target"
                                 )
                                 Row(
                                     modifier = Modifier
@@ -2332,11 +2325,7 @@ fun TimelineImportDialog(
                                         )
                                     }
                                 }
-                                Text(
-                                    text = applyTarget.helperText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+
                                 if (isBlockedForTarget && !embeddedBlockedReason.isNullOrBlank()) {
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
@@ -2427,7 +2416,7 @@ fun TimelineImportDialog(
                             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 MapSectionLabel(
                                     icon = Icons.Filled.FilterCenterFocus,
-                                    title = "Accuracy threshold"
+                                    title = "Max accuracy"
                                 )
                                 Row(
                                     modifier = Modifier
@@ -2436,9 +2425,10 @@ fun TimelineImportDialog(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     listOf(
-                                        50.0 to "≤ 50 m",
-                                        250.0 to "≤ 250 m",
-                                        1000.0 to "≤ 1 km"
+                                        50.0 to "50m",
+                                        250.0 to "250m",
+                                        500.0 to "500m",
+                                        1000.0 to "1 km"
                                     ).forEach { (meters, label) ->
                                         val isSelected = abs(maxAccuracyMeters - meters) < 1.0
                                         PhotoMapFilterChip(
@@ -2449,15 +2439,6 @@ fun TimelineImportDialog(
                                         )
                                     }
                                 }
-                                Text(
-                                    text = if (applyTarget.writeMode == null) {
-                                        "$applicableCount item(s) ready · No files will be modified"
-                                    } else {
-                                        "$applicableCount item(s) ready · Tagged ESTIMATED · Undoable"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
 
                             // 5. Interactive per-shot review preview before apply (68% circular radius)
@@ -2560,7 +2541,7 @@ fun TimelineImportDialog(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (hasActiveTrajectoryOverlay) "Hide trajectory path" else "Show trajectory path on map"
+                                text = if (hasActiveTrajectoryOverlay) "Hide path" else "Show path"
                             )
                         }
 
@@ -2624,7 +2605,7 @@ fun TimelineImportDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(if (isLoading || isApplying) "Run in background" else "Close")
+                Text(if (isLoading || isApplying) "Background" else "Close")
             }
         }
     )

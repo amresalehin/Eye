@@ -1537,8 +1537,8 @@ fun PhotoMapScreen(
                         }
                         coroutineScope.launch {
                             snackbarHostState.showSnackbar(
-                                message = "Showing ${previewPins.size} estimated item(s) on map (amber rings, no files modified)",
-                                duration = SnackbarDuration.Long
+                                message = "${previewPins.size} pins on map",
+                                duration = SnackbarDuration.Short
                             )
                         }
                     } else {

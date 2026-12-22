@@ -543,7 +543,7 @@ fun MetadataSettingsScreen(
                         val timelinePrefs by TimelineGeotagSettings.state.collectAsState()
                         val accuracyOptions = remember {
                             listOf(
-                                100.0 to "100m",
+                                50.0 to "50m",
                                 250.0 to "250m",
                                 500.0 to "500m",
                                 1000.0 to "1 km"
@@ -624,7 +624,7 @@ fun MetadataSettingsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "Use file time fallback",
+                                        text = "File time fallback",
                                         style = MaterialTheme.typography.bodyLarge,
                                         fontWeight = FontWeight.Medium,
                                         color = MaterialTheme.colorScheme.onSurface,

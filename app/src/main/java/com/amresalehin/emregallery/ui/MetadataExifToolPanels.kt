@@ -989,7 +989,7 @@ private fun ExifToolGpxGeotagCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "GPX Track Geotagging (-geotag)",
+                text = "GPX Geotagging",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
@@ -1006,7 +1006,7 @@ private fun ExifToolGpxGeotagCard(
                 } else {
                     Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (gpxFileName.isBlank()) "Load .gpx Track File" else "$gpxFileName (${trackPoints.size} pts)")
+                    Text(if (gpxFileName.isBlank()) "Load .gpx" else "$gpxFileName (${trackPoints.size} pts)")
                 }
             }
 
@@ -1032,7 +1032,7 @@ private fun ExifToolGpxGeotagCard(
 
             if (trackPoints.isNotEmpty()) {
                 Text(
-                    text = "Matched $matchedCount/${selectedItems.size} selected item(s) within ${maxGapMinutes}m",
+                    text = "$matchedCount/${selectedItems.size} matched",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1045,7 +1045,7 @@ private fun ExifToolGpxGeotagCard(
             ) {
                 Icon(Icons.Default.AddLocationAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Geotag Selected Items")
+                Text("Geotag")
             }
         }
     }

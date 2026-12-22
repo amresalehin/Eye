@@ -200,7 +200,7 @@ object TimelineImportManager {
                 }
 
                 val sizeWarning = if (fileSizeBytes > WARN_IMPORT_BYTES) {
-                    "Large backup (${fileSizeBytes / (1024 * 1024)} MB): running in background — you can keep using the app."
+                    "Large backup (${fileSizeBytes / (1024 * 1024)} MB)"
                 } else null
 
                 if (fileSizeBytes > MAX_IMPORT_BYTES) {

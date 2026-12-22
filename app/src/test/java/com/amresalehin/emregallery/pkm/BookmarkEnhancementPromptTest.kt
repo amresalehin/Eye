@@ -35,6 +35,23 @@ class BookmarkEnhancementPromptTest {
     }
 
     @Test
+    fun legacyCategoryPrompt_isMigratedToTagsOnly() {
+        val legacy = """
+            Analyze the webpage and return ONLY valid JSON:
+            {"summary":"1-2 concise sentences","category":"one of [{{categories}}]","tags":["tag-one"]}
+            Title: {{title}}
+            Article content:
+            {{content}}
+        """.trimIndent()
+
+        val normalized = normalizeBookmarkAiEnrichmentPrompt(legacy)
+
+        assertTrue(!normalized.contains("\"category\""))
+        assertTrue(!normalized.contains("{{categories}}"))
+        assertTrue(normalized.contains("\"tags\":["))
+    }
+
+    @Test
     fun blankCustomPrompt_fallsBackToDefault() {
         val prompt = WebClipperEngine.buildAiEnrichmentPrompt(
             title = "Title",

@@ -1819,9 +1819,12 @@ fun WebClipBookmarksScreen(
                 }
 
                 SettingsSectionHeader("AI Request Tuning")
-                BookmarkAiTuningControls(settings = settings) { update ->
-                    WebClipperEngine.updateSettings(context, update)
-                }
+                BookmarkAiTuningControls(
+                    settings = settings,
+                    onSettingsChange = { update ->
+                        WebClipperEngine.updateSettings(context, update)
+                    }
+                )
 
                 // 3. Bookmark Enhancement Prompt
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

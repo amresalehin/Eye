@@ -331,9 +331,12 @@ internal fun AiProvidersScreen(
 
         AiSectionLabel("Bookmark AI tuning")
         AiGroupedCard {
-            BookmarkAiTuningControls(settings = bookmarkSettings) { update ->
-                WebClipperEngine.updateSettings(context, update)
-            }
+            BookmarkAiTuningControls(
+                settings = bookmarkSettings,
+                onSettingsChange = { update ->
+                    WebClipperEngine.updateSettings(context, update)
+                }
+            )
         }
 
         // Add / Edit Provider Form

@@ -668,9 +668,12 @@ internal fun AiBookmarksScreen(
 
         AiSectionLabel("Request tuning")
         AiGroupedCard {
-            BookmarkAiTuningControls(settings = settings) { update ->
-                WebClipperEngine.updateSettings(context, update)
-            }
+            BookmarkAiTuningControls(
+                settings = settings,
+                onSettingsChange = { update ->
+                    WebClipperEngine.updateSettings(context, update)
+                }
+            )
         }
 
         AiSectionLabel("Prompt")

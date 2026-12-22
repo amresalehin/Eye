@@ -1733,7 +1733,9 @@ object WebClipperEngine {
         // unavailable provider must never leave the user's bookmark stuck in "Fetching".
         notifyClipsChanged()
 
-        if (settings.autoAiEnrichment && bodyMarkdown.length > 120) {
+        if (settings.autoAiEnrichment && bodyMarkdown.length > 120 &&
+            !clipStatusOverride.equals("partial", ignoreCase = true)
+        ) {
             val aiEnrichment = try {
                 generateAiEnrichment(appCtx, effectiveTitle, bodyMarkdown)
             } catch (e: CancellationException) {

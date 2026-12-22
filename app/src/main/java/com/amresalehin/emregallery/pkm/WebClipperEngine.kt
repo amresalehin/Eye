@@ -1247,6 +1247,17 @@ object WebClipperEngine {
         categoryOverride: String? = null,
         clipTypeOverride: String? = null
     ): WebClipResult = withContext(Dispatchers.IO) {
+        // Reject unsafe targets before site-specific parsers or any network access.
+        if (!isSafePublicHttpUrlSyntax(url)) {
+            return@withContext WebClipResult.Failed(
+                "Blocked unsafe URL: only public HTTP/HTTPS URLs are supported"
+            )
+        }
+        if (!isSafePublicHttpUrl(url)) {
+            return@withContext WebClipResult.Failed(
+                "Blocked non-public or unresolved host"
+            )
+        }
         val appCtx = context.applicationContext
         val settings = getSettings(appCtx)
         val canonical = canonicalizeUrl(url)

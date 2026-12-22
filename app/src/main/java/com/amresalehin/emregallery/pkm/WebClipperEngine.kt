@@ -3263,7 +3263,7 @@ object WebClipperEngine {
                 "existing_tags" -> existingTagsCsv
                 else -> match.value
             }
-        }.replace("{{categories}}", "")
+        }
         return if (!hasExistingTagsPlaceholder && existingTags.isNotEmpty()) {
             "$rendered\n\nPrefer reusing relevant existing tags from the user's library when appropriate: [$existingTagsCsv]"
         } else {

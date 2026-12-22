@@ -352,8 +352,10 @@ object MetadataWriteEngine {
         )
         UnifiedMetadataStore.getInstance(context).save(updated)
         PhotoMapLocationCache.getInstance(context).save(
-            item.uri,
-            if (newLat != null && newLon != null) GeoPoint(newLat, newLon) else null
+            uri = item.uri,
+            point = if (newLat != null && newLon != null) GeoPoint(newLat, newLon) else null,
+            source = patch.gpsSource ?: PhotoMapLocationCache.SOURCE_EXIF,
+            accuracyMeters = patch.gpsAccuracyMeters
         )
         ExifMetadataCache.getInstance(context).saveEntry(
             ExifMetadataCache.CachedExif(
@@ -732,6 +734,14 @@ object MetadataWriteEngine {
             exif.setLatLong(latitude, longitude)
             if (altitudeMeters != null && altitudeMeters.isFinite()) {
                 exif.setAltitude(altitudeMeters)
+            }
+            patch.gpsAccuracyMeters?.takeIf { it.isFinite() && it > 0.0 }?.let { acc ->
+                val num = kotlin.math.round(acc * 10.0).toLong().coerceAtLeast(1L)
+                exif.setAttribute(ExifInterface.TAG_GPS_H_POSITIONING_ERROR, "$num/10")
+            }
+            patch.gpsSource?.takeIf { it.isNotBlank() }?.let { srcTag ->
+                val procMethod = if (srcTag.startsWith("estimated")) "ESTIMATED" else srcTag.uppercase(Locale.US)
+                exif.setAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD, procMethod)
             }
         }
 

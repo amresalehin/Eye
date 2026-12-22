@@ -288,3 +288,242 @@ class TrajectoryReconstructorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TrajectoryReconstructorRegressionTest(unittest.TestCase):
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.tmp = self._tmpdir.name
+
+    def tearDown(self):
+        self._tmpdir.cleanup()
+
+    def test_indoor_drift_stays_locked_to_visit_with_scatter_accuracy(self):
+        base_ms = 1_770_000_000_000
+        # 19 raw GPS fixes drifted ~180m north of visit centroid, each claiming 12m accuracy
+        raw_sigs = [
+            {
+                "position": {
+                    "LatLng": "22.52962°, 88.36500°",
+                    "accuracyMeters": 12.0,
+                    "source": "GPS",
+                    "timestamp": base_ms + i * 60_000,
+                }
+            }
+            for i in range(1, 20)
+        ]
+        payload = {
+            "semanticSegments": [
+                {
+                    "startTime": base_ms,
+                    "endTime": base_ms + 3_600_000,
+                    "visit": {
+                        "topCandidate": {
+                            "probability": 0.95,
+                            "placeLocation": {"latLng": "22.5280°, 88.3650°"},
+                        }
+                    },
+                }
+            ],
+            "rawSignals": raw_sigs,
+        }
+        path = _write_json(self.tmp, "visit_drift.json", payload)
+        report = json.loads(
+            tr.estimate_locations_for_timestamps(
+                path,
+                json.dumps([{"id": "indoor_photo", "timestampMs": base_ms + 600_000}]),
+            )
+        )
+        self.assertTrue(report["success"])
+        self.assertEqual(report["matchedCount"], 1)
+        est = report["estimates"][0]
+        self.assertEqual(est["source"], "visit_lock")
+        err_m = tr.haversine_m(est["latitude"], est["longitude"], 22.5280, 88.3650)
+        self.assertLess(err_m, 1.0)
+        # Accuracy must reflect the ~180m indoor scatter, never ~10m
+        self.assertGreaterEqual(est["accuracyMeters"], 150.0)
+        self.assertNotEqual(est["confidence"], "high")
+
+    def test_legacy_semantic_latE7_lngE7_and_waypointPath_survive(self):
+        payload = {
+            "timelineObjects": [
+                {
+                    "activitySegment": {
+                        "duration": {
+                            "startTimestamp": "2025-11-10T10:00:00Z",
+                            "endTimestamp": "2025-11-10T10:10:00Z",
+                        },
+                        "startLocation": {"latitudeE7": 225280000, "longitudeE7": 883650000},
+                        "endLocation": {"latitudeE7": 225380000, "longitudeE7": 883650000},
+                        "simplifiedRawPath": {
+                            "points": [
+                                {
+                                    "latE7": 225330000,
+                                    "lngE7": 883700000,
+                                    "accuracyMeters": 10,
+                                    "timestamp": "2025-11-10T10:05:00Z",
+                                }
+                            ]
+                        },
+                    }
+                },
+                {
+                    "activitySegment": {
+                        "duration": {
+                            "startTimestamp": "2025-11-10T11:00:00Z",
+                            "endTimestamp": "2025-11-10T11:10:00Z",
+                        },
+                        "startLocation": {"latitudeE7": 225400000, "longitudeE7": 883650000},
+                        "endLocation": {"latitudeE7": 225500000, "longitudeE7": 883650000},
+                        "waypointPath": {
+                            "waypoints": [
+                                {"latE7": 225400000, "lngE7": 883650000},
+                                {"latE7": 225450000, "lngE7": 883720000},
+                                {"latE7": 225500000, "lngE7": 883650000},
+                            ]
+                        },
+                    }
+                },
+            ]
+        }
+        path = _write_json(self.tmp, "legacy_paths.json", payload)
+        summary = json.loads(tr.inspect_timeline_json(path))
+        self.assertTrue(summary["success"])
+        # Both simplifiedRawPath corner and waypointPath corner must be parsed
+        self.assertGreaterEqual(summary["rawObservationCount"], 6)
+
+        q_corner = tr.parse_timestamp_ms("2025-11-10T10:05:00Z")
+        report = json.loads(
+            tr.estimate_locations_for_timestamps(
+                path, json.dumps([{"id": "corner", "timestampMs": q_corner}])
+            )
+        )
+        est = report["estimates"][0]
+        err = tr.haversine_m(est["latitude"], est["longitude"], 22.5330, 88.3700)
+        self.assertLess(err, 30.0)
+
+    def test_boundary_extrapolation_disabled_by_default_and_honest_when_enabled(self):
+        base_ms = 1_770_000_000_000
+        payload = {
+            "locations": [
+                {"latitudeE7": 225280000, "longitudeE7": 883650000, "accuracy": 10, "timestampMs": str(base_ms)},
+                {"latitudeE7": 225290000, "longitudeE7": 883650000, "accuracy": 10, "timestampMs": str(base_ms + 60_000)},
+            ]
+        }
+        path = _write_json(self.tmp, "boundary.json", payload)
+        q = json.dumps([{"id": "after_end", "timestampMs": base_ms + 60_000 + 150_000}])
+
+        # Default: boundary extrapolation must not emit a pin
+        default_rep = json.loads(tr.estimate_locations_for_timestamps(path, q))
+        self.assertEqual(default_rep["matchedCount"], 0)
+
+        # Opt-in: 150s off the end must NOT pass <=250m filter
+        optin_rep = json.loads(
+            tr.estimate_locations_for_timestamps(
+                path,
+                q,
+                options_json=json.dumps({
+                    "allowBoundaryExtrapolation": True,
+                    "maxAccuracyMeters": 5000.0,
+                }),
+            )
+        )
+        self.assertEqual(optin_rep["matchedCount"], 1)
+        est = optin_rep["estimates"][0]
+        self.assertEqual(est["source"], "rts_boundary")
+        self.assertGreater(est["accuracyMeters"], 2000.0)
+        self.assertEqual(est["confidence"], "low")
+
+    def test_dateline_crossing_stays_near_180(self):
+        base_ms = 1_770_000_000_000
+        payload = {
+            "locations": [
+                {"latitudeE7": 10000000, "longitudeE7": 1799000000, "accuracy": 10, "timestampMs": str(base_ms)},
+                {"latitudeE7": 10000000, "longitudeE7": -1799000000, "accuracy": 10, "timestampMs": str(base_ms + 60_000)},
+            ]
+        }
+        path = _write_json(self.tmp, "dateline.json", payload)
+        rep = json.loads(
+            tr.estimate_locations_for_timestamps(
+                path,
+                json.dumps([{"id": "dl_mid", "timestampMs": base_ms + 30_000}]),
+            )
+        )
+        self.assertEqual(rep["matchedCount"], 1)
+        est = rep["estimates"][0]
+        self.assertGreater(abs(est["longitude"]), 179.5)
+
+    def test_unrecognized_json_returns_failure_and_nanoseconds_and_hemispheres_parse(self):
+        path = _write_json(self.tmp, "unknown.json", {"hello": "world"})
+        summary = json.loads(tr.inspect_timeline_json(path))
+        self.assertFalse(summary["success"])
+        self.assertEqual(summary["format"], "unknown")
+        self.assertTrue(summary.get("error"))
+
+        ts = tr.parse_timestamp_ms("2026-05-01T08:00:00.123456789Z")
+        self.assertIsNotNone(ts)
+        self.assertEqual(ts, 1_777_622_400_123)
+
+        coords_ne = tr.parse_lat_lng("22.5° N, 88.3° E")
+        self.assertEqual(coords_ne, (22.5, 88.3))
+        coords_sw = tr.parse_lat_lng("33.8° S, 70.6° W")
+        self.assertEqual(coords_sw, (-33.8, -70.6))
+
+    def test_clock_offset_solver_recovers_timezone_shift(self):
+        base_ms = 1_775_000_000_000
+        # Track moves north at ~111m/min for 30 min
+        locs = [
+            {
+                "latitudeE7": int((22.5000 + i * 0.001) * 1e7),
+                "longitudeE7": int(88.3650 * 1e7),
+                "accuracy": 10,
+                "timestampMs": str(base_ms + i * 60_000),
+                "altitude": 12.0 + i,
+            }
+            for i in range(30)
+        ]
+        path = _write_json(self.tmp, "clock_track.json", {"locations": locs})
+        # Camera clock is 5.5 hours AHEAD (local IST saved as UTC), so photo timestamps are +19800s too large
+        camera_shift_ms = 19_800_000
+        anchors = json.dumps([
+            {"timestampMs": base_ms + 5 * 60_000 + camera_shift_ms, "lat": 22.5050, "lon": 88.3650, "accuracyMeters": 10.0},
+            {"timestampMs": base_ms + 15 * 60_000 + camera_shift_ms, "lat": 22.5150, "lon": 88.3650, "accuracyMeters": 10.0},
+            {"timestampMs": base_ms + 25 * 60_000 + camera_shift_ms, "lat": 22.5250, "lon": 88.3650, "accuracyMeters": 10.0},
+        ])
+        queries = json.dumps([
+            {"id": "shifted_photo", "timestampMs": base_ms + 10 * 60_000 + camera_shift_ms}
+        ])
+        rep = json.loads(tr.estimate_locations_for_timestamps(path, queries, anchors))
+        self.assertTrue(rep["success"])
+        self.assertEqual(rep["appliedClockOffsetSeconds"], -19800)
+        self.assertEqual(rep["matchedCount"], 1)
+        est = rep["estimates"][0]
+        err = tr.haversine_m(est["latitude"], est["longitude"], 22.5100, 88.3650)
+        self.assertLess(err, 25.0)
+        self.assertAlmostEqual(est["altitudeMeters"], 22.0, delta=1.5)
+
+    def test_estimated_anchors_rejected_and_zip_and_device_tag_supported(self):
+        # Estimated anchors must never be fed back as truth
+        parsed = tr.parse_anchor_observations([
+            {"timestampMs": 1_770_000_000_000, "lat": 22.52, "lon": 88.36, "source": "estimated_visit_lock"},
+            {"timestampMs": 1_770_000_060_000, "lat": 22.53, "lon": 88.36, "source": "exif_anchor"},
+        ])
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0].source, "exif_anchor")
+
+        # Zip archive with two devices
+        import zipfile
+        zip_path = os.path.join(self.tmp, "takeout.zip")
+        base_ms = 1_776_000_000_000
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("Takeout/Records.json", json.dumps({
+                "locations": [
+                    {"latitudeE7": 225280000, "longitudeE7": 883650000, "accuracy": 10, "timestampMs": str(base_ms), "deviceTag": 111},
+                    {"latitudeE7": 286139000, "longitudeE7": 772090000, "accuracy": 10, "timestampMs": str(base_ms + 60_000), "deviceTag": 222},
+                ]
+            }))
+        summary = json.loads(tr.inspect_timeline_json(zip_path))
+        self.assertTrue(summary["success"])
+        self.assertEqual(summary["deviceTags"], ["111", "222"])
+        summary_dev1 = json.loads(tr.inspect_timeline_json(zip_path, device_tag="111"))
+        self.assertEqual(summary_dev1["rawObservationCount"], 1)

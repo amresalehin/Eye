@@ -6,6 +6,7 @@ import com.amresalehin.emregallery.metadata.MetadataUndoStore
 import com.amresalehin.emregallery.metadata.MetadataWriteEngine
 import com.amresalehin.emregallery.metadata.MetadataWriteMode
 import com.amresalehin.emregallery.metadata.MetadataWriteOutcome
+import com.amresalehin.emregallery.metadata.UnifiedMetadataExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -14,7 +15,7 @@ import org.osmdroid.util.GeoPoint
 import java.io.File
 
 /**
- * Summary metadata returned when inspecting a Google Maps Timeline JSON backup
+ * Summary metadata returned when inspecting a Google Maps Timeline JSON or Takeout ZIP backup
  * (`Timeline.json`, iOS `location-history.json`, Takeout `Records.json`, or legacy Semantic History).
  */
 data class TimelineBackupSummary(
@@ -25,6 +26,7 @@ data class TimelineBackupSummary(
     val visitCount: Int = 0,
     val earliestTimestampMs: Long = 0L,
     val latestTimestampMs: Long = 0L,
+    val deviceTags: List<String> = emptyList(),
     val error: String? = null
 )
 
@@ -54,8 +56,13 @@ data class TrajectoryQuery(
 data class TrajectoryEstimationOptions(
     val maxGapSeconds: Double = 7200.0,
     val maxExtrapolationSeconds: Double = 1800.0,
+    val allowBoundaryExtrapolation: Boolean = false,
     val processNoiseAccelVar: Double = 0.05,
-    val maxAccuracyMeters: Double = 1500.0
+    val maxAccuracyMeters: Double = 1500.0,
+    val clockOffsetSeconds: Long? = null,
+    val autoSolveClockOffset: Boolean = true,
+    val deviceTag: String? = null,
+    val allowFileTimeFallback: Boolean = false
 )
 
 /**
@@ -68,7 +75,8 @@ data class EstimatedPhotoLocation(
     val accuracyMeters: Double,
     val nearestGapSeconds: Double,
     val confidence: String,
-    val source: String
+    val source: String,
+    val altitudeMeters: Double? = null
 ) {
     fun toGeoPoint(): GeoPoint = GeoPoint(latitude, longitude)
 }
@@ -85,6 +93,10 @@ data class TrajectoryEstimationReport(
     val segmentCount: Int = 0,
     val queryCount: Int = 0,
     val matchedCount: Int = 0,
+    val appliedClockOffsetSeconds: Long = 0L,
+    val solvedClockOffsetSeconds: Long? = null,
+    val clockOffsetResidualMeters: Double? = null,
+    val deviceTags: List<String> = emptyList(),
     val estimates: List<EstimatedPhotoLocation> = emptyList(),
     val error: String? = null
 )
@@ -137,7 +149,7 @@ data class TrajectoryBatchApplySummary(
 /**
  * Chaquopy bridge + batch EXIF integration for `trajectory_reconstructor.py`.
  *
- * Combines Google Maps Timeline JSON backups with existing geotagged media anchors from
+ * Combines Google Maps Timeline JSON/ZIP backups with existing geotagged media anchors from
  * [PhotoMapLocationCache] to reconstruct continuous trajectories via a pure-Python
  * heteroscedastic RTS Kalman smoother and backfill missing photo/video GPS metadata.
  */
@@ -148,20 +160,49 @@ object TrajectoryLocationEstimator {
 
     /**
      * Resolves the best capture timestamp in epoch milliseconds for [item], or `null`
-     * if no plausible timestamp is available.
+     * if no true capture timestamp is available.
+     *
+     * Never falls back to file modification time or MediaStore date-added unless
+     * [allowFileTimeFallback] is explicitly enabled by the user.
      */
-    fun resolveCaptureTimestampMs(item: MediaItem): Long? {
-        val candidates = listOfNotNull(
+    fun resolveCaptureTimestampMs(
+        item: MediaItem,
+        allowFileTimeFallback: Boolean = false
+    ): Long? {
+        val captureCandidates = listOfNotNull(
             item.dateTakenMillis.takeIf { it >= MIN_VALID_EPOCH_MS },
-            item.mediaStoreDateTakenMillis?.takeIf { it >= MIN_VALID_EPOCH_MS },
+            item.mediaStoreDateTakenMillis?.takeIf { it >= MIN_VALID_EPOCH_MS }
+        )
+        captureCandidates.firstOrNull()?.let { return it }
+        if (!allowFileTimeFallback) return null
+        val fileCandidates = listOfNotNull(
             (item.dateModifiedSeconds * 1000L).takeIf { it >= MIN_VALID_EPOCH_MS },
             (item.dateAddedSeconds * 1000L).takeIf { it >= MIN_VALID_EPOCH_MS }
         )
-        return candidates.firstOrNull()
+        return fileCandidates.firstOrNull()
     }
 
     /**
-     * Extracts high-accuracy EXIF GPS anchors from media items that already have cached coordinates.
+     * Resolves capture timestamp using [UnifiedMetadataExtractor] first (matching the GPX geotagger),
+     * falling back to MediaStore capture date and only optionally to file time.
+     */
+    fun resolveCaptureTimestampMs(
+        context: Context,
+        item: MediaItem,
+        allowFileTimeFallback: Boolean = false
+    ): Long? {
+        val extracted = runCatching {
+            UnifiedMetadataExtractor.extract(context, item, includeAllTags = false).captureDateMillis
+        }.getOrNull()
+        if (extracted != null && extracted >= MIN_VALID_EPOCH_MS) {
+            return extracted
+        }
+        return resolveCaptureTimestampMs(item, allowFileTimeFallback = allowFileTimeFallback)
+    }
+
+    /**
+     * Extracts high-accuracy EXIF GPS anchors from media items that already have real (non-estimated)
+     * cached coordinates. Previously estimated pins are excluded so estimates are never reused as truth.
      */
     fun buildAnchorsFromMediaAndCache(
         mediaItems: Collection<MediaItem>,
@@ -170,18 +211,22 @@ object TrajectoryLocationEstimator {
     ): List<TrajectoryAnchor> {
         val anchors = ArrayList<TrajectoryAnchor>()
         for (item in mediaItems) {
-            val point = cachedLocations[item.uri]?.point ?: continue
+            val cached = cachedLocations[item.uri] ?: continue
+            if (cached.isEstimated) continue
+            val point = cached.point ?: continue
             val lat = point.latitude
             val lon = point.longitude
             if (!lat.isFinite() || !lon.isFinite()) continue
             if (lat == 0.0 && lon == 0.0) continue
-            val ts = resolveCaptureTimestampMs(item) ?: continue
+            // Never use file mtime for an EXIF anchor
+            val ts = resolveCaptureTimestampMs(item, allowFileTimeFallback = false) ?: continue
+            val acc = cached.accuracyMeters?.takeIf { it.isFinite() && it > 0.0 } ?: defaultAccuracyMeters
             anchors.add(
                 TrajectoryAnchor(
                     timestampMs = ts,
                     latitude = lat,
                     longitude = lon,
-                    accuracyMeters = defaultAccuracyMeters,
+                    accuracyMeters = acc,
                     source = "exif_anchor"
                 )
             )
@@ -195,7 +240,9 @@ object TrajectoryLocationEstimator {
      */
     fun buildQueriesForUnlocatedMedia(
         mediaItems: Collection<MediaItem>,
-        cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>
+        cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>,
+        allowFileTimeFallback: Boolean = false,
+        context: Context? = null
     ): List<TrajectoryQuery> {
         val queries = ArrayList<TrajectoryQuery>()
         for (item in mediaItems) {
@@ -203,7 +250,11 @@ object TrajectoryLocationEstimator {
             if (existing != null && !(existing.latitude == 0.0 && existing.longitude == 0.0)) {
                 continue
             }
-            val ts = resolveCaptureTimestampMs(item) ?: continue
+            val ts = if (context != null) {
+                resolveCaptureTimestampMs(context, item, allowFileTimeFallback = allowFileTimeFallback)
+            } else {
+                resolveCaptureTimestampMs(item, allowFileTimeFallback = allowFileTimeFallback)
+            } ?: continue
             queries.add(TrajectoryQuery(id = item.uri, timestampMs = ts))
         }
         queries.sortBy { it.timestampMs }
@@ -251,13 +302,32 @@ object TrajectoryLocationEstimator {
         return array.toString()
     }
 
-    fun buildOptionsJson(options: TrajectoryEstimationOptions): String =
-        JSONObject()
+    fun buildOptionsJson(options: TrajectoryEstimationOptions): String {
+        val obj = JSONObject()
             .put("maxGapSeconds", options.maxGapSeconds)
             .put("maxExtrapolationSeconds", options.maxExtrapolationSeconds)
+            .put("allowBoundaryExtrapolation", options.allowBoundaryExtrapolation)
             .put("processNoiseAccelVar", options.processNoiseAccelVar)
             .put("maxAccuracyMeters", options.maxAccuracyMeters)
-            .toString()
+            .put("autoSolveClockOffset", options.autoSolveClockOffset)
+        if (options.clockOffsetSeconds != null) {
+            obj.put("clockOffsetSeconds", options.clockOffsetSeconds)
+        }
+        if (!options.deviceTag.isNullOrBlank()) {
+            obj.put("deviceTag", options.deviceTag)
+        }
+        return obj.toString()
+    }
+
+    private fun parseStringArray(arr: JSONArray?): List<String> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val out = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val s = arr.optString(i, "")
+            if (s.isNotEmpty()) out.add(s)
+        }
+        return out
+    }
 
     fun parseBackupSummary(rawJson: String): TimelineBackupSummary {
         return runCatching {
@@ -270,6 +340,7 @@ object TrajectoryLocationEstimator {
                 visitCount = obj.optInt("visitCount", 0),
                 earliestTimestampMs = obj.optLong("earliestTimestampMs", 0L),
                 latestTimestampMs = obj.optLong("latestTimestampMs", 0L),
+                deviceTags = parseStringArray(obj.optJSONArray("deviceTags")),
                 error = obj.optString("error", "").takeIf { it.isNotEmpty() }
             )
         }.getOrElse { err ->
@@ -293,6 +364,9 @@ object TrajectoryLocationEstimator {
                     val lat = item.optDouble("latitude", Double.NaN)
                     val lon = item.optDouble("longitude", Double.NaN)
                     if (!lat.isFinite() || !lon.isFinite()) continue
+                    val alt = if (item.has("altitudeMeters") && !item.isNull("altitudeMeters")) {
+                        item.optDouble("altitudeMeters", Double.NaN).takeIf { it.isFinite() }
+                    } else null
                     estimates.add(
                         EstimatedPhotoLocation(
                             id = id,
@@ -301,11 +375,18 @@ object TrajectoryLocationEstimator {
                             accuracyMeters = item.optDouble("accuracyMeters", 9999.0),
                             nearestGapSeconds = item.optDouble("nearestGapSeconds", 0.0),
                             confidence = item.optString("confidence", "low"),
-                            source = item.optString("source", "rts_interpolated")
+                            source = item.optString("source", "rts_interpolated"),
+                            altitudeMeters = alt
                         )
                     )
                 }
             }
+            val solvedOffset = if (obj.has("solvedClockOffsetSeconds") && !obj.isNull("solvedClockOffsetSeconds")) {
+                obj.optLong("solvedClockOffsetSeconds")
+            } else null
+            val residual = if (obj.has("clockOffsetResidualMeters") && !obj.isNull("clockOffsetResidualMeters")) {
+                obj.optDouble("clockOffsetResidualMeters", Double.NaN).takeIf { it.isFinite() }
+            } else null
             TrajectoryEstimationReport(
                 success = obj.optBoolean("success", false),
                 format = obj.optString("format", "unknown"),
@@ -315,6 +396,10 @@ object TrajectoryLocationEstimator {
                 segmentCount = obj.optInt("segmentCount", 0),
                 queryCount = obj.optInt("queryCount", 0),
                 matchedCount = obj.optInt("matchedCount", estimates.size),
+                appliedClockOffsetSeconds = obj.optLong("appliedClockOffsetSeconds", 0L),
+                solvedClockOffsetSeconds = solvedOffset,
+                clockOffsetResidualMeters = residual,
+                deviceTags = parseStringArray(obj.optJSONArray("deviceTags")),
                 estimates = estimates,
                 error = obj.optString("error", "").takeIf { it.isNotEmpty() }
             )
@@ -389,17 +474,18 @@ object TrajectoryLocationEstimator {
     }
 
     /**
-     * Inspects a local Google Maps Timeline JSON backup file without running smoothing.
+     * Inspects a local Google Maps Timeline JSON/ZIP backup file without running smoothing.
      */
     suspend fun inspectBackup(
         context: Context,
-        timelineFilePath: String
+        timelineFilePath: String,
+        deviceTag: String? = null
     ): TimelineBackupSummary = withContext(Dispatchers.IO) {
         val file = File(timelineFilePath)
-        if (!file.isFile || !file.canRead()) {
+        if (!file.exists() || !file.canRead()) {
             return@withContext TimelineBackupSummary(
                 success = false,
-                error = "Timeline JSON file is missing or unreadable: $timelineFilePath"
+                error = "Timeline backup is missing or unreadable: $timelineFilePath"
             )
         }
         val pyError = ensurePythonStarted(context)
@@ -407,16 +493,25 @@ object TrajectoryLocationEstimator {
             return@withContext TimelineBackupSummary(success = false, error = pyError)
         }
         runCatching {
-            val raw = PythonRuntimeBridge.callModule(
-                PYTHON_MODULE,
-                "inspect_timeline_json",
-                file.absolutePath
-            )
+            val raw = if (deviceTag.isNullOrBlank()) {
+                PythonRuntimeBridge.callModule(
+                    PYTHON_MODULE,
+                    "inspect_timeline_json",
+                    file.absolutePath
+                )
+            } else {
+                PythonRuntimeBridge.callModule(
+                    PYTHON_MODULE,
+                    "inspect_timeline_json",
+                    file.absolutePath,
+                    deviceTag
+                )
+            }
             parseBackupSummary(raw)
         }.getOrElse { err ->
             TimelineBackupSummary(
                 success = false,
-                error = err.message ?: "Failed to inspect Timeline JSON backup."
+                error = err.message ?: "Failed to inspect Timeline backup."
             )
         }
     }
@@ -436,15 +531,16 @@ object TrajectoryLocationEstimator {
                 success = true,
                 queryCount = 0,
                 matchedCount = 0,
+                anchorCount = anchors.size,
                 estimates = emptyList()
             )
         }
         val file = File(timelineFilePath)
-        if (!file.isFile || !file.canRead()) {
+        if (!file.exists() || !file.canRead()) {
             return@withContext TrajectoryEstimationReport(
                 success = false,
                 queryCount = queries.size,
-                error = "Timeline JSON file is missing or unreadable: $timelineFilePath"
+                error = "Timeline backup is missing or unreadable: $timelineFilePath"
             )
         }
         val pyError = ensurePythonStarted(context)
@@ -475,7 +571,7 @@ object TrajectoryLocationEstimator {
     }
 
     /**
-     * Automatically loads [PhotoMapLocationCache], treats existing geotagged media in [mediaItems]
+     * Automatically loads [PhotoMapLocationCache], treats existing real geotagged media in [mediaItems]
      * as high-precision EXIF anchors, and estimates locations for all unlocated items in [mediaItems].
      */
     suspend fun estimateMissingMediaLocations(
@@ -486,16 +582,22 @@ object TrajectoryLocationEstimator {
         extraAnchors: List<TrajectoryAnchor> = emptyList()
     ): TrajectoryEstimationReport = withContext(Dispatchers.IO) {
         val cached = PhotoMapLocationCache.getInstance(context).loadAll()
-        val queries = buildQueriesForUnlocatedMedia(mediaItems, cached)
+        val exifAnchors = buildAnchorsFromMediaAndCache(mediaItems, cached)
+        val queries = buildQueriesForUnlocatedMedia(
+            mediaItems = mediaItems,
+            cachedLocations = cached,
+            allowFileTimeFallback = options.allowFileTimeFallback,
+            context = context
+        )
         if (queries.isEmpty()) {
             return@withContext TrajectoryEstimationReport(
                 success = true,
                 queryCount = 0,
                 matchedCount = 0,
+                anchorCount = exifAnchors.size + extraAnchors.size,
                 estimates = emptyList()
             )
         }
-        val exifAnchors = buildAnchorsFromMediaAndCache(mediaItems, cached)
         val combinedAnchors = if (extraAnchors.isEmpty()) {
             exifAnchors
         } else {
@@ -520,13 +622,14 @@ object TrajectoryLocationEstimator {
         endTimestampMs: Long = 0L,
         anchors: List<TrajectoryAnchor> = emptyList(),
         simplifyEpsilonMeters: Double = 15.0,
-        maxGapSeconds: Double = 7200.0
+        maxGapSeconds: Double = 7200.0,
+        deviceTag: String? = null
     ): TrajectoryPolylinesReport = withContext(Dispatchers.IO) {
         val file = File(timelineFilePath)
-        if (!file.isFile || !file.canRead()) {
+        if (!file.exists() || !file.canRead()) {
             return@withContext TrajectoryPolylinesReport(
                 success = false,
-                error = "Timeline JSON file is missing or unreadable: $timelineFilePath"
+                error = "Timeline backup is missing or unreadable: $timelineFilePath"
             )
         }
         val pyError = ensurePythonStarted(context)
@@ -534,16 +637,30 @@ object TrajectoryLocationEstimator {
             return@withContext TrajectoryPolylinesReport(success = false, error = pyError)
         }
         runCatching {
-            val raw = PythonRuntimeBridge.callModule(
-                PYTHON_MODULE,
-                "reconstruct_trajectory_polylines",
-                file.absolutePath,
-                startTimestampMs,
-                endTimestampMs,
-                buildAnchorsJson(anchors),
-                simplifyEpsilonMeters,
-                maxGapSeconds
-            )
+            val raw = if (deviceTag.isNullOrBlank()) {
+                PythonRuntimeBridge.callModule(
+                    PYTHON_MODULE,
+                    "reconstruct_trajectory_polylines",
+                    file.absolutePath,
+                    startTimestampMs,
+                    endTimestampMs,
+                    buildAnchorsJson(anchors),
+                    simplifyEpsilonMeters,
+                    maxGapSeconds
+                )
+            } else {
+                PythonRuntimeBridge.callModule(
+                    PYTHON_MODULE,
+                    "reconstruct_trajectory_polylines",
+                    file.absolutePath,
+                    startTimestampMs,
+                    endTimestampMs,
+                    buildAnchorsJson(anchors),
+                    simplifyEpsilonMeters,
+                    maxGapSeconds,
+                    deviceTag
+                )
+            }
             parsePolylinesReport(raw)
         }.getOrElse { err ->
             TrajectoryPolylinesReport(
@@ -555,8 +672,8 @@ object TrajectoryLocationEstimator {
 
     /**
      * Writes estimated coordinates back into media files/sidecars via [MetadataWriteEngine],
-     * grouping the entire batch under a single [MetadataUndoStore] `batchId` so the user
-     * can revert all inferred GPS tags in one tap.
+     * tagging them with `GPSHPositioningError`, `GPSProcessingMethod = ESTIMATED`, and
+     * grouping the entire batch under a single [MetadataUndoStore] `batchId`.
      */
     suspend fun applyEstimatesToMedia(
         context: Context,
@@ -574,6 +691,22 @@ object TrajectoryLocationEstimator {
         val needsC2paUris = ArrayList<String>()
         val failedReasons = LinkedHashMap<String, String>()
 
+        val writesEmbedded = writeMode != MetadataWriteMode.SIDECAR_ONLY
+        if (writesEmbedded && !PhotoMapLocationCache.hasMediaLocationPermission(context)) {
+            for (estimate in estimates) {
+                failedReasons[estimate.id] = "Grant media-location permission before writing embedded GPS."
+            }
+            return@withContext TrajectoryBatchApplySummary(
+                batchId = batchId,
+                appliedCount = 0,
+                skippedLowConfidenceCount = 0,
+                skippedMissingMediaCount = 0,
+                needsPermissionUris = emptyList(),
+                needsC2paUris = emptyList(),
+                failedReasons = failedReasons
+            )
+        }
+
         for (estimate in estimates) {
             if (!estimate.accuracyMeters.isFinite() || estimate.accuracyMeters > maxAccuracyMeters) {
                 skippedLowConfidenceCount++
@@ -584,9 +717,26 @@ object TrajectoryLocationEstimator {
                 skippedMissingMediaCount++
                 continue
             }
+            // Guard against overwriting real EXIF GPS that wasn't yet in the map cache
+            if (writesEmbedded) {
+                val existingReal = PhotoMapLocationCache.extractLocationWithMeta(context, item.uri, isVideo = item.isVideo)
+                if (existingReal?.point != null && !existingReal.isEstimated) {
+                    PhotoMapLocationCache.getInstance(context).save(
+                        uri = item.uri,
+                        point = existingReal.point,
+                        source = existingReal.source,
+                        accuracyMeters = existingReal.accuracyMeters
+                    )
+                    failedReasons[item.uri] = "Skipped: file already has real camera GPS."
+                    continue
+                }
+            }
             val patch = MetadataEditPatch(
                 setLatitude = estimate.latitude,
                 setLongitude = estimate.longitude,
+                setAltitudeMeters = estimate.altitudeMeters,
+                gpsAccuracyMeters = estimate.accuracyMeters,
+                gpsSource = "estimated_${estimate.source}",
                 writeMode = writeMode
             )
             when (

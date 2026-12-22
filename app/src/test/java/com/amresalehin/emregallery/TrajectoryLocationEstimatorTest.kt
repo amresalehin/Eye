@@ -211,4 +211,51 @@ class TrajectoryLocationEstimatorTest {
         assertFalse(report.success)
         assertTrue(report.estimates.isEmpty())
     }
+
+    @Test
+    fun captureTimestampIgnoresFileTimeUnlessExplicitlyAllowed() {
+        val downloadWithoutExif = sampleMedia(
+            id = 99L,
+            uri = "content://media/99",
+            dateTakenMillis = 0L,
+            dateModifiedSeconds = 1_770_000_500L
+        )
+        assertNull(
+            TrajectoryLocationEstimator.resolveCaptureTimestampMs(
+                downloadWithoutExif,
+                allowFileTimeFallback = false
+            )
+        )
+        assertEquals(
+            1_770_000_500_000L,
+            TrajectoryLocationEstimator.resolveCaptureTimestampMs(
+                downloadWithoutExif,
+                allowFileTimeFallback = true
+            )
+        )
+    }
+
+    @Test
+    fun estimatedCachedLocationsAreExcludedFromExifAnchors() {
+        val realItem = sampleMedia(10L, "content://media/10", dateTakenMillis = 1_770_000_000_000L)
+        val estimatedItem = sampleMedia(11L, "content://media/11", dateTakenMillis = 1_770_000_060_000L)
+        val cache = mapOf(
+            realItem.uri to PhotoMapLocationCache.CachedLocation(
+                point = GeoPoint(22.5280, 88.3650),
+                source = PhotoMapLocationCache.SOURCE_EXIF,
+                accuracyMeters = 8.0
+            ),
+            estimatedItem.uri to PhotoMapLocationCache.CachedLocation(
+                point = GeoPoint(22.5300, 88.3650),
+                source = "estimated_visit_lock",
+                accuracyMeters = 120.0
+            )
+        )
+        val anchors = TrajectoryLocationEstimator.buildAnchorsFromMediaAndCache(
+            listOf(realItem, estimatedItem),
+            cache
+        )
+        assertEquals(1, anchors.size)
+        assertEquals(8.0, anchors[0].accuracyMeters, 1e-6)
+    }
 }

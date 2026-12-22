@@ -92,10 +92,27 @@ object PhotoMapBackgroundIndexer {
                     locationCache.clearAll()
                     PlaceLocationResolver.clearInMemoryCache()
                 }
+                val hasLocationPermission = locationCache.prepareForMediaLocationPermission(appContext)
                 val cached = locationCache.loadAll()
                 val locatedMap = HashMap<String, GeoPoint>(cached.size)
                 for ((uri, entry) in cached) {
                     entry.point?.let { locatedMap[uri] = it }
+                }
+                val containsContentUris = media.any {
+                    android.net.Uri.parse(it.uri).scheme == android.content.ContentResolver.SCHEME_CONTENT
+                }
+                if (!hasLocationPermission && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && containsContentUris) {
+                    // Never cache redacted Android 10+ EXIF reads as "no GPS" while permission is denied.
+                    _snapshot.update { prev ->
+                        prev.copy(
+                            cachedLocations = HashMap(locatedMap),
+                            isIndexing = false,
+                            scanProgress = 0,
+                            scanTotal = 0,
+                            version = prev.version + 1L
+                        )
+                    }
+                    return@launch
                 }
                 val uncachedItems = if (forceRescan) media else media.filterNot { cached.containsKey(it.uri) }
                 ensureActive()
@@ -114,10 +131,15 @@ object PhotoMapBackgroundIndexer {
                 for (item in uncachedItems) {
                     ensureActive()
                     UiResponsivenessCoordinator.awaitUiIdle()
-                    val point = PhotoMapLocationCache.extractLocation(appContext, item.uri, isVideo = item.isVideo)
-                    locationCache.save(item.uri, point)
-                    if (point != null) {
-                        locatedMap[item.uri] = point
+                    val loc = PhotoMapLocationCache.extractLocationWithMeta(appContext, item.uri, isVideo = item.isVideo)
+                    locationCache.save(
+                        uri = item.uri,
+                        point = loc?.point,
+                        source = loc?.source ?: PhotoMapLocationCache.SOURCE_EXIF,
+                        accuracyMeters = loc?.accuracyMeters
+                    )
+                    if (loc?.point != null) {
+                        locatedMap[item.uri] = loc.point
                     }
                     scanned++
                     if (scanned % 64 == 0 || scanned == uncachedItems.size) {

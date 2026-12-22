@@ -1,7 +1,7 @@
 """
 Pure-Python trajectory reconstruction and timestamp location estimation from
 sparse, noisy, and heterogeneous GPS observations (Google Maps Timeline JSON
-backups + EXIF/sensor anchors).
+or Takeout ZIP backups + EXIF/sensor anchors).
 
 Designed for zero-native-dependency execution inside Chaquopy (Android Python 3.10+)
 as well as desktop Python 3.10+.
@@ -10,15 +10,19 @@ Supported Google Maps backup schemas:
   1. Post-2024 Android on-device export (`Timeline.json` with `semanticSegments` / `rawSignals`)
   2. Post-2024 iOS on-device export (`location-history.json` top-level segment list)
   3. Legacy Google Takeout (`Records.json` / `Location History.json` with `locations`)
-  4. Legacy Semantic Location History (`YYYY_MONTH.json` with `timelineObjects`)
+  4. Legacy Semantic Location History (`YYYY_MONTH.json` with `timelineObjects`, or a
+     Takeout `.zip` / directory containing multiple monthly JSON files)
 
 Core estimator:
-  - Stay-point / visit interval locking (prevents indoor drift during visits)
-  - Outlier & Null-Island filtering + Mahalanobis innovation gating
-  - Local ENU 4-state Constant-Velocity Heteroscedastic RTS Kalman Smoother
-    (weights every observation by its own accuracy variance sigma^2)
-  - Exact continuous-time two-endpoint Gaussian bridge interpolation with
-    posterior uncertainty radius (estimatedAccuracyMeters) at arbitrary timestamps
+  - Hard-locked stay-point / visit intervals (drops drifted raw fixes inside visits
+    and floors reported accuracy by observed indoor scatter)
+  - Outlier, burst-glitch & Null-Island filtering + full Mahalanobis innovation gating
+  - Raw-signal temporal thinning and semantic-path deduplication
+  - Automatic or manual camera clock-offset alignment against EXIF GPS anchors
+  - Dateline-safe, spatially chunked (~50 km) Local ENU 4-state Constant-Velocity
+    Heteroscedastic RTS Kalman Smoother
+  - Honest continuous-time uncertainty (no long-gap noise deflation, reachable-distance
+    error floor, opt-in boundary extrapolation only)
 """
 
 from __future__ import annotations
@@ -26,7 +30,9 @@ from __future__ import annotations
 import bisect
 import json
 import math
+import os
 import re
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -48,7 +54,15 @@ SOURCE_DEFAULT_ACCURACY_M: Dict[str, float] = {
     "unknown": 75.0,
 }
 
-_LATLNG_RE = re.compile(r"(-?\d+(?:\.\d+)?)\s*°?\s*,\s*(-?\d+(?:\.\d+)?)\s*°?")
+# Matches signed coordinates ("22.5°, 88.3°", "geo:22.5,88.3") and hemisphere strings ("22.5° N, 88.3° E")
+_LATLNG_RE = re.compile(
+    r"(-?\d+(?:\.\d+)?)\s*°?\s*([NnSs])?\s*,\s*(-?\d+(?:\.\d+)?)\s*°?\s*([EeWw])?"
+)
+_ISO_FRAC_RE = re.compile(r"(\.\d+)")
+
+# Single-slot in-process parse cache keyed by (abs_path, mtime_ns, size, device_tag)
+_PARSE_CACHE_KEY: Optional[Tuple[str, int, int, Optional[str]]] = None
+_PARSE_CACHE_VAL: Optional[Tuple[str, List["Observation"], List["VisitInterval"], List[str]]] = None
 
 
 @dataclass(frozen=True)
@@ -59,6 +73,7 @@ class Observation:
     accuracy_m: float
     source: str
     altitude_m: Optional[float] = None
+    device_tag: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +109,17 @@ def parse_timestamp_ms(value: Any) -> Optional[int]:
             return iv * 1000 if abs(iv) < 100_000_000_000 else iv
         try:
             iso = s[:-1] + "+00:00" if s.endswith("Z") or s.endswith("z") else s
+            # Python 3.10 datetime.fromisoformat() only supports 3 or 6 fractional digits;
+            # normalize arbitrary fractional precision (e.g. 9-digit nanoseconds) to 6 digits.
+            def _norm_frac(match: re.Match) -> str:
+                digits = match.group(1)[1:]
+                if len(digits) > 6:
+                    digits = digits[:6]
+                else:
+                    digits = digits.ljust(6, "0")
+                return "." + digits
+
+            iso = _ISO_FRAC_RE.sub(_norm_frac, iso, count=1)
             dt = datetime.fromisoformat(iso)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
@@ -125,7 +151,17 @@ def parse_lat_lng(raw: Any) -> Optional[Tuple[float, float]]:
         if not m:
             return None
         lat = float(m.group(1))
-        lon = float(m.group(2))
+        lat_hem = (m.group(2) or "").upper()
+        lon = float(m.group(3))
+        lon_hem = (m.group(4) or "").upper()
+        if lat_hem == "S" and lat > 0.0:
+            lat = -lat
+        elif lat_hem == "N" and lat < 0.0:
+            lat = abs(lat)
+        if lon_hem == "W" and lon > 0.0:
+            lon = -lon
+        elif lon_hem == "E" and lon < 0.0:
+            lon = abs(lon)
         return (lat, lon) if _is_valid_lat_lon(lat, lon) else None
     if isinstance(raw, dict):
         if "latLng" in raw:
@@ -136,6 +172,13 @@ def parse_lat_lng(raw: Any) -> Optional[Tuple[float, float]]:
             try:
                 lat = float(raw["latitudeE7"]) / 1e7
                 lon = float(raw["longitudeE7"]) / 1e7
+                return (lat, lon) if _is_valid_lat_lon(lat, lon) else None
+            except (TypeError, ValueError):
+                return None
+        if "latE7" in raw and "lngE7" in raw:
+            try:
+                lat = float(raw["latE7"]) / 1e7
+                lon = float(raw["lngE7"]) / 1e7
                 return (lat, lon) if _is_valid_lat_lon(lat, lon) else None
             except (TypeError, ValueError):
                 return None
@@ -163,9 +206,25 @@ def _clamp_accuracy(val: Optional[float], source: str) -> float:
     return max(5.0, min(2500.0, float(val)))
 
 
+def _wrap_lon_delta(d_lon: float) -> float:
+    """Wraps a longitude difference into [-180, 180] degrees (dateline safe)."""
+    return ((d_lon + 180.0) % 360.0) - 180.0
+
+
+def _circular_mean_lon(lons: Sequence[float]) -> float:
+    """Computes the circular mean of longitudes in [-180, 180] (safe across ±180°)."""
+    if not lons:
+        return 0.0
+    sin_sum = sum(math.sin(lon * DEG_TO_RAD) for lon in lons)
+    cos_sum = sum(math.cos(lon * DEG_TO_RAD) for lon in lons)
+    if abs(sin_sum) < 1e-12 and abs(cos_sum) < 1e-12:
+        return lons[0]
+    return math.atan2(sin_sum, cos_sum) * RAD_TO_DEG
+
+
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     d_lat = (lat2 - lat1) * DEG_TO_RAD
-    d_lon = (lon2 - lon1) * DEG_TO_RAD
+    d_lon = _wrap_lon_delta(lon2 - lon1) * DEG_TO_RAD
     a = (
         math.sin(d_lat * 0.5) ** 2
         + math.cos(lat1 * DEG_TO_RAD)
@@ -178,7 +237,7 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 def latlon_to_enu(lat: float, lon: float, ref_lat: float, ref_lon: float) -> Tuple[float, float]:
     cos_ref = max(0.05, math.cos(ref_lat * DEG_TO_RAD))
     north = (lat - ref_lat) * DEG_TO_RAD * EARTH_RADIUS_M
-    east = (lon - ref_lon) * DEG_TO_RAD * EARTH_RADIUS_M * cos_ref
+    east = _wrap_lon_delta(lon - ref_lon) * DEG_TO_RAD * EARTH_RADIUS_M * cos_ref
     return east, north
 
 
@@ -187,16 +246,28 @@ def enu_to_latlon(east: float, north: float, ref_lat: float, ref_lon: float) -> 
     lat = ref_lat + (north / EARTH_RADIUS_M) * RAD_TO_DEG
     lon = ref_lon + (east / (EARTH_RADIUS_M * cos_ref)) * RAD_TO_DEG
     lat = max(-89.999999, min(89.999999, lat))
-    if lon > 180.0:
-        lon -= 360.0
-    elif lon < -180.0:
-        lon += 360.0
+    lon = ((lon + 180.0) % 360.0) - 180.0
     return lat, lon
 
 
 # ---------------------------------------------------------------------------
 # Multi-schema Google Maps Timeline parser
 # ---------------------------------------------------------------------------
+
+def _extract_visit_probability(visit: Dict[str, Any], top: Dict[str, Any]) -> Optional[float]:
+    probs: List[float] = []
+    for raw in (top.get("probability"), visit.get("probability")):
+        if isinstance(raw, (int, float)) and math.isfinite(raw):
+            probs.append(float(raw))
+        elif isinstance(raw, str):
+            try:
+                v = float(raw)
+                if math.isfinite(v):
+                    probs.append(v)
+            except ValueError:
+                pass
+    return max(probs) if probs else None
+
 
 def _parse_segment_list(
     segments: Sequence[Any],
@@ -216,8 +287,8 @@ def _parse_segment_list(
             coords = parse_lat_lng(top.get("placeLocation")) or parse_lat_lng(visit.get("placeLocation"))
             if coords is not None:
                 lat, lon = coords
-                prob = visit.get("probability")
-                acc = 20.0 if (isinstance(prob, (int, float)) and prob >= 0.7) else 35.0
+                prob = _extract_visit_probability(visit, top)
+                acc = 20.0 if (prob is not None and prob >= 0.7) else 35.0
                 if seg_start is not None and seg_end is not None and seg_end >= seg_start:
                     visits.append(VisitInterval(seg_start, seg_end, lat, lon, acc))
                     observations.append(Observation(seg_start, lat, lon, acc, "visit"))
@@ -258,6 +329,7 @@ def _parse_segment_list(
 def _parse_raw_signals(
     raw_signals: Sequence[Any],
     observations: List[Observation],
+    device_tags: Optional[set] = None,
 ) -> None:
     for sig in raw_signals:
         if not isinstance(sig, dict):
@@ -295,14 +367,19 @@ def _parse_raw_signals(
                 alt_m = float(pos["altitudeMeters"])
             except (TypeError, ValueError):
                 alt_m = None
+        dev_raw = sig.get("deviceTag") if "deviceTag" in sig else pos.get("deviceTag")
+        dev_tag = str(dev_raw) if dev_raw is not None else None
+        if dev_tag and device_tags is not None:
+            device_tags.add(dev_tag)
         observations.append(
-            Observation(ts, coords[0], coords[1], _clamp_accuracy(acc_m, source), source, alt_m)
+            Observation(ts, coords[0], coords[1], _clamp_accuracy(acc_m, source), source, alt_m, dev_tag)
         )
 
 
 def _parse_legacy_records(
     locations: Sequence[Any],
     observations: List[Observation],
+    device_tags: Optional[set] = None,
 ) -> None:
     for rec in locations:
         if not isinstance(rec, dict):
@@ -330,8 +407,12 @@ def _parse_legacy_records(
                 alt_m = float(rec["altitude"])
             except (TypeError, ValueError):
                 alt_m = None
+        dev_raw = rec.get("deviceTag")
+        dev_tag = str(dev_raw) if dev_raw is not None else None
+        if dev_tag and device_tags is not None:
+            device_tags.add(dev_tag)
         observations.append(
-            Observation(ts, coords[0], coords[1], _clamp_accuracy(acc_m, source), source, alt_m)
+            Observation(ts, coords[0], coords[1], _clamp_accuracy(acc_m, source), source, alt_m, dev_tag)
         )
 
 
@@ -371,7 +452,10 @@ def _parse_legacy_semantic_objects(
                 observations.append(Observation(start_ms, sc[0], sc[1], 45.0, "activity"))
             if ec is not None and end_ms is not None:
                 observations.append(Observation(end_ms, ec[0], ec[1], 45.0, "activity"))
+
+            # simplifiedRawPath points (commonly use latE7 / lngE7)
             raw_path = (act.get("simplifiedRawPath") or {}).get("points")
+            has_raw_path = False
             if isinstance(raw_path, list):
                 for pt in raw_path:
                     if not isinstance(pt, dict):
@@ -381,15 +465,40 @@ def _parse_legacy_semantic_objects(
                     if c is not None and ts is not None:
                         acc = _clamp_accuracy(pt.get("accuracyMeters"), "gps")
                         observations.append(Observation(ts, c[0], c[1], acc, "gps"))
+                        has_raw_path = True
+
+            # waypointPath waypoints (latE7 / lngE7 without per-point timestamps)
+            waypoints = (act.get("waypointPath") or {}).get("waypoints")
+            if not has_raw_path and isinstance(waypoints, list) and start_ms is not None and end_ms is not None and end_ms > start_ms:
+                valid_wp: List[Tuple[float, float]] = []
+                for wp in waypoints:
+                    if isinstance(wp, dict):
+                        c = parse_lat_lng(wp)
+                        if c is not None:
+                            valid_wp.append(c)
+                if len(valid_wp) >= 2:
+                    # Distribute timestamps proportionally by cumulative path distance
+                    cum_dist = [0.0]
+                    for idx in range(1, len(valid_wp)):
+                        cum_dist.append(
+                            cum_dist[-1]
+                            + haversine_m(
+                                valid_wp[idx - 1][0], valid_wp[idx - 1][1],
+                                valid_wp[idx][0], valid_wp[idx][1],
+                            )
+                        )
+                    total_dist = cum_dist[-1]
+                    span_ms = end_ms - start_ms
+                    for idx, (wlat, wlon) in enumerate(valid_wp):
+                        frac = (cum_dist[idx] / total_dist) if total_dist > 1.0 else (idx / max(1, len(valid_wp) - 1))
+                        ts = start_ms + int(round(frac * span_ms))
+                        observations.append(Observation(ts, wlat, wlon, 40.0, "timeline_path"))
 
 
-def load_timeline_backup(file_path: str) -> Tuple[str, List[Observation], List[VisitInterval]]:
-    with open(file_path, "r", encoding="utf-8") as fh:
-        data = json.load(fh)
-    return parse_timeline_data(data)
-
-
-def parse_timeline_data(data: Any) -> Tuple[str, List[Observation], List[VisitInterval]]:
+def parse_timeline_data(
+    data: Any,
+    device_tags: Optional[set] = None,
+) -> Tuple[str, List[Observation], List[VisitInterval]]:
     observations: List[Observation] = []
     visits: List[VisitInterval] = []
 
@@ -402,10 +511,10 @@ def parse_timeline_data(data: Any) -> Tuple[str, List[Observation], List[VisitIn
             if isinstance(data.get("semanticSegments"), list):
                 _parse_segment_list(data["semanticSegments"], observations, visits)
             if isinstance(data.get("rawSignals"), list):
-                _parse_raw_signals(data["rawSignals"], observations)
+                _parse_raw_signals(data["rawSignals"], observations, device_tags)
         elif isinstance(data.get("locations"), list):
             fmt = "takeout_records_json"
-            _parse_legacy_records(data["locations"], observations)
+            _parse_legacy_records(data["locations"], observations, device_tags)
         elif isinstance(data.get("timelineObjects"), list):
             fmt = "takeout_semantic_json"
             _parse_legacy_semantic_objects(data["timelineObjects"], observations, visits)
@@ -415,6 +524,98 @@ def parse_timeline_data(data: Any) -> Tuple[str, List[Observation], List[VisitIn
         fmt = "unknown"
 
     return fmt, observations, visits
+
+
+def _load_timeline_backup_uncached(
+    file_path: str,
+) -> Tuple[str, List[Observation], List[VisitInterval], List[str]]:
+    device_tags: set = set()
+    # Support Takeout ZIP archives or directories of monthly Semantic History JSON files
+    if os.path.isdir(file_path):
+        all_obs: List[Observation] = []
+        all_visits: List[VisitInterval] = []
+        formats: set = set()
+        for root, _, files in os.walk(file_path):
+            for fname in sorted(files):
+                if not fname.lower().endswith(".json"):
+                    continue
+                full = os.path.join(root, fname)
+                try:
+                    with open(full, "r", encoding="utf-8") as fh:
+                        data = json.load(fh)
+                    fmt, obs, vis = parse_timeline_data(data, device_tags)
+                    if fmt != "unknown":
+                        formats.add(fmt)
+                        all_obs.extend(obs)
+                        all_visits.extend(vis)
+                except Exception:
+                    continue
+        if not formats:
+            return "unknown", [], [], []
+        fmt_out = next(iter(formats)) if len(formats) == 1 else "takeout_bundle"
+        return fmt_out, all_obs, all_visits, sorted(device_tags)
+
+    if zipfile.is_zipfile(file_path):
+        all_obs = []
+        all_visits = []
+        formats = set()
+        with zipfile.ZipFile(file_path, "r") as zf:
+            for name in sorted(zf.namelist()):
+                if not name.lower().endswith(".json") or name.startswith("__MACOSX/"):
+                    continue
+                try:
+                    with zf.open(name, "r") as fh:
+                        data = json.load(fh)
+                    fmt, obs, vis = parse_timeline_data(data, device_tags)
+                    if fmt != "unknown":
+                        formats.add(fmt)
+                        all_obs.extend(obs)
+                        all_visits.extend(vis)
+                except Exception:
+                    continue
+        if not formats:
+            return "unknown", [], [], []
+        fmt_out = next(iter(formats)) if len(formats) == 1 else "takeout_bundle"
+        return fmt_out, all_obs, all_visits, sorted(device_tags)
+
+    with open(file_path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    fmt, obs, visits = parse_timeline_data(data, device_tags)
+    return fmt, obs, visits, sorted(device_tags)
+
+
+def load_timeline_backup(
+    file_path: str,
+    device_tag: Optional[str] = None,
+) -> Tuple[str, List[Observation], List[VisitInterval]]:
+    fmt, obs, visits, _ = load_timeline_backup_with_meta(file_path, device_tag=device_tag)
+    return fmt, obs, visits
+
+
+def load_timeline_backup_with_meta(
+    file_path: str,
+    device_tag: Optional[str] = None,
+) -> Tuple[str, List[Observation], List[VisitInterval], List[str]]:
+    global _PARSE_CACHE_KEY, _PARSE_CACHE_VAL
+    abs_path = os.path.abspath(file_path)
+    try:
+        st = os.stat(abs_path)
+        cache_key = (abs_path, st.st_mtime_ns, st.st_size, None)
+    except OSError:
+        cache_key = None
+
+    if cache_key is not None and _PARSE_CACHE_KEY == cache_key and _PARSE_CACHE_VAL is not None:
+        fmt, obs, visits, dev_tags = _PARSE_CACHE_VAL
+    else:
+        fmt, obs, visits, dev_tags = _load_timeline_backup_uncached(abs_path)
+        if cache_key is not None:
+            _PARSE_CACHE_KEY = cache_key
+            _PARSE_CACHE_VAL = (fmt, obs, visits, dev_tags)
+
+    if device_tag:
+        filtered = [o for o in obs if o.device_tag is None or o.device_tag == device_tag]
+        return fmt, filtered, visits, dev_tags
+    return fmt, obs, visits, dev_tags
 
 
 def parse_anchor_observations(anchors: Sequence[Dict[str, Any]]) -> List[Observation]:
@@ -427,11 +628,23 @@ def parse_anchor_observations(anchors: Sequence[Dict[str, Any]]) -> List[Observa
         if ts is None or coords is None:
             continue
         source = str(item.get("source") or "exif_anchor").strip().lower()
+        # Never treat previously estimated locations as ground-truth EXIF anchors
+        if source.startswith("estimated") or source in ("visit_lock", "rts_knot", "rts_interpolated", "rts_boundary"):
+            continue
         acc = _clamp_accuracy(
             item.get("accuracyMeters") if "accuracyMeters" in item else item.get("accuracy_m"),
             source,
         )
-        out.append(Observation(ts, coords[0], coords[1], acc, source))
+        alt_raw = item.get("altitudeMeters") if "altitudeMeters" in item else item.get("altitude_m")
+        alt_m: Optional[float] = None
+        if alt_raw is not None:
+            try:
+                v = float(alt_raw)
+                if math.isfinite(v):
+                    alt_m = v
+            except (TypeError, ValueError):
+                pass
+        out.append(Observation(ts, coords[0], coords[1], acc, source, alt_m))
     return out
 
 
@@ -529,8 +742,137 @@ def _Q_cv(dt: float, accel_var: float) -> List[List[float]]:
 
 
 # ---------------------------------------------------------------------------
-# Cleaning, segmentation, RTS smoothing, and continuous-time interpolation
+# Fast O(log N) Visit Index + Visit Hard-Locking & Scatter Calibration
 # ---------------------------------------------------------------------------
+
+class VisitIndex:
+    """Sorted interval index for O(log N) visit lookup with calibrated scatter accuracy."""
+
+    def __init__(self, visits: Sequence[VisitInterval]) -> None:
+        self._visits: List[VisitInterval] = sorted(visits, key=lambda v: (v.start_ms, v.end_ms))
+        self._starts: List[int] = [v.start_ms for v in self._visits]
+        self._prefix_max_end: List[int] = []
+        running_max = -1
+        for v in self._visits:
+            if v.end_ms > running_max:
+                running_max = v.end_ms
+            self._prefix_max_end.append(running_max)
+
+    def __len__(self) -> int:
+        return len(self._visits)
+
+    def find(self, t_ms: int) -> Optional[VisitInterval]:
+        if not self._visits:
+            return None
+        hi = bisect.bisect_right(self._starts, t_ms) - 1
+        if hi < 0:
+            return None
+        best: Optional[VisitInterval] = None
+        best_span = -1
+        i = hi
+        while i >= 0 and self._prefix_max_end[i] >= t_ms:
+            v = self._visits[i]
+            if v.start_ms <= t_ms <= v.end_ms:
+                span = v.end_ms - v.start_ms
+                if best is None or span < best_span:
+                    best = v
+                    best_span = span
+            i -= 1
+        return best
+
+
+def _calibrate_visits_and_filter_observations(
+    observations: Sequence[Observation],
+    visits: Sequence[VisitInterval],
+) -> Tuple[List[Observation], VisitIndex]:
+    """
+    Hard-locks visits:
+      - Computes the RMS / 75th-percentile scatter of raw fixes that fall inside each visit
+        and sets each visit's accuracy to at least `max(visit.accuracy_m, scatter_m)` so
+        drifted indoor GPS never reports ~10 m confidence.
+      - Drops non-EXIF raw observations strictly inside visit intervals so correlated
+        indoor GPS bias cannot pull the RTS smoother away from the visit centroid.
+    """
+    if not visits:
+        return list(observations), VisitIndex([])
+
+    raw_index = VisitIndex(visits)
+    scatter_by_visit: Dict[Tuple[int, int], List[float]] = {}
+    filtered_obs: List[Observation] = []
+
+    for obs in observations:
+        if obs.source in ("visit", "exif_anchor"):
+            filtered_obs.append(obs)
+            continue
+        v = raw_index.find(obs.timestamp_ms)
+        if v is not None:
+            d = haversine_m(obs.lat, obs.lon, v.lat, v.lon)
+            scatter_by_visit.setdefault((v.start_ms, v.end_ms), []).append(d)
+            # Drop drifted raw fixes inside visit intervals; the visit endpoints anchor the stay
+            continue
+        filtered_obs.append(obs)
+
+    calibrated: List[VisitInterval] = []
+    for v in visits:
+        dists = scatter_by_visit.get((v.start_ms, v.end_ms))
+        acc = v.accuracy_m
+        if dists:
+            dists.sort()
+            p75 = dists[int(0.75 * (len(dists) - 1))]
+            acc = max(acc, min(2500.0, p75))
+        calibrated.append(VisitInterval(v.start_ms, v.end_ms, v.lat, v.lon, acc))
+
+    return filtered_obs, VisitIndex(calibrated)
+
+
+# ---------------------------------------------------------------------------
+# Thinning, deduplication, outlier & burst filtering, segmentation, RTS smoothing
+# ---------------------------------------------------------------------------
+
+def _thin_and_deduplicate_sensors(
+    observations: Sequence[Observation],
+    thin_bucket_seconds: float = 15.0,
+) -> List[Observation]:
+    """
+    1. Thins dense raw GPS/WiFi/cell fixes to one best-accuracy observation per
+       `thin_bucket_seconds` window so correlated bursts don't collapse Kalman variance.
+    2. Drops `timeline_path` observations within ±60 s of an actual raw sensor fix
+       so semantic paths and rawSignals aren't double-counted as independent sensors.
+    """
+    if not observations:
+        return []
+
+    raw_sources = {"gps", "raw_signal", "wifi", "cell"}
+    bucket_ms = int(max(1.0, thin_bucket_seconds) * 1000.0)
+    raw_buckets: Dict[int, Observation] = {}
+    non_raw: List[Observation] = []
+
+    for obs in observations:
+        if obs.source in raw_sources:
+            b = obs.timestamp_ms // bucket_ms
+            prev = raw_buckets.get(b)
+            if prev is None or obs.accuracy_m < prev.accuracy_m:
+                raw_buckets[b] = obs
+        else:
+            non_raw.append(obs)
+
+    thinned_raw = sorted(raw_buckets.values(), key=lambda o: o.timestamp_ms)
+    raw_ts = [o.timestamp_ms for o in thinned_raw]
+
+    out: List[Observation] = list(thinned_raw)
+    for obs in non_raw:
+        if obs.source == "timeline_path" and raw_ts:
+            pos = bisect.bisect_left(raw_ts, obs.timestamp_ms)
+            near_raw = False
+            if pos < len(raw_ts) and abs(raw_ts[pos] - obs.timestamp_ms) <= 60_000:
+                near_raw = True
+            elif pos > 0 and abs(raw_ts[pos - 1] - obs.timestamp_ms) <= 60_000:
+                near_raw = True
+            if near_raw:
+                continue
+        out.append(obs)
+    return out
+
 
 def deduplicate_and_filter_outliers(
     observations: Sequence[Observation],
@@ -538,8 +880,11 @@ def deduplicate_and_filter_outliers(
 ) -> List[Observation]:
     if not observations:
         return []
-    # Sort by timestamp ascending, then best accuracy first
-    ordered = sorted(observations, key=lambda o: (o.timestamp_ms, o.accuracy_m))
+    # Sort by timestamp ascending, then EXIF anchors first, then best accuracy first
+    ordered = sorted(
+        observations,
+        key=lambda o: (o.timestamp_ms, 0 if o.source == "exif_anchor" else 1, o.accuracy_m),
+    )
     deduped: List[Observation] = []
     for obs in ordered:
         if deduped and deduped[-1].timestamp_ms == obs.timestamp_ms:
@@ -549,24 +894,64 @@ def deduplicate_and_filter_outliers(
     if len(deduped) < 3:
         return deduped
 
-    # Remove isolated single-point teleport spikes (impossible speed to BOTH neighbors)
-    cleaned: List[Observation] = [deduped[0]]
-    for i in range(1, len(deduped) - 1):
+    def _speed_between(a: Observation, b: Observation) -> float:
+        dt = max(1.0, abs(b.timestamp_ms - a.timestamp_ms) / 1000.0)
+        d = haversine_m(a.lat, a.lon, b.lat, b.lon)
+        return (d - (a.accuracy_m + b.accuracy_m)) / dt
+
+    # Check first point (if it teleports to point 1 while point 1->2 is normal)
+    start_idx = 0
+    if (
+        deduped[0].source not in ("exif_anchor", "visit")
+        and _speed_between(deduped[0], deduped[1]) > max_speed_mps
+        and _speed_between(deduped[1], deduped[2]) < max_speed_mps * 0.5
+    ):
+        start_idx = 1
+
+    # Check last point (if point n-2->n-1 teleports while n-3->n-2 is normal)
+    end_idx = len(deduped)
+    if (
+        end_idx - start_idx >= 3
+        and deduped[end_idx - 1].source not in ("exif_anchor", "visit")
+        and _speed_between(deduped[end_idx - 2], deduped[end_idx - 1]) > max_speed_mps
+        and _speed_between(deduped[end_idx - 3], deduped[end_idx - 2]) < max_speed_mps * 0.5
+    ):
+        end_idx -= 1
+
+    pts = deduped[start_idx:end_idx]
+    if len(pts) < 3:
+        return pts
+
+    # Remove isolated single-point and short multi-point (up to 3) teleport bursts
+    cleaned: List[Observation] = [pts[0]]
+    i = 1
+    n = len(pts)
+    while i < n - 1:
         prev_o = cleaned[-1]
-        cur_o = deduped[i]
-        next_o = deduped[i + 1]
-        dt1 = max(1.0, (cur_o.timestamp_ms - prev_o.timestamp_ms) / 1000.0)
-        dt2 = max(1.0, (next_o.timestamp_ms - cur_o.timestamp_ms) / 1000.0)
-        d1 = haversine_m(prev_o.lat, prev_o.lon, cur_o.lat, cur_o.lon)
-        d2 = haversine_m(cur_o.lat, cur_o.lon, next_o.lat, next_o.lon)
-        d_skip = haversine_m(prev_o.lat, prev_o.lon, next_o.lat, next_o.lon)
-        v1 = (d1 - (prev_o.accuracy_m + cur_o.accuracy_m)) / dt1
-        v2 = (d2 - (cur_o.accuracy_m + next_o.accuracy_m)) / dt2
-        v_skip = d_skip / max(1.0, (next_o.timestamp_ms - prev_o.timestamp_ms) / 1000.0)
-        if v1 > max_speed_mps and v2 > max_speed_mps and v_skip < max_speed_mps * 0.5:
+        cur_o = pts[i]
+        if cur_o.source in ("exif_anchor", "visit"):
+            cleaned.append(cur_o)
+            i += 1
             continue
+        v1 = _speed_between(prev_o, cur_o)
+        if v1 > max_speed_mps:
+            # Look ahead up to 3 points to see if the track returns near prev_o
+            skipped_burst = False
+            for burst_len in (1, 2, 3):
+                nxt_idx = i + burst_len
+                if nxt_idx >= n:
+                    break
+                nxt_o = pts[nxt_idx]
+                v_skip = _speed_between(prev_o, nxt_o)
+                if v_skip < max_speed_mps * 0.5:
+                    i = nxt_idx
+                    skipped_burst = True
+                    break
+            if skipped_burst:
+                continue
         cleaned.append(cur_o)
-    cleaned.append(deduped[-1])
+        i += 1
+    cleaned.append(pts[-1])
     return cleaned
 
 
@@ -578,6 +963,7 @@ class SmoothedSegment:
     states: List[List[float]]       # [e, n, ve, vn]
     covs: List[List[List[float]]]   # 4x4 posterior covariances
     accel_var: float
+    altitudes_m: List[Optional[float]]
 
 
 def _smooth_segment(
@@ -586,10 +972,11 @@ def _smooth_segment(
     mahalanobis_gate_sq: float = 36.0,
 ) -> SmoothedSegment:
     ref_lat = sum(o.lat for o in seg_obs) / len(seg_obs)
-    ref_lon = sum(o.lon for o in seg_obs) / len(seg_obs)
+    ref_lon = _circular_mean_lon([o.lon for o in seg_obs])
 
     n = len(seg_obs)
     timestamps = [o.timestamp_ms for o in seg_obs]
+    altitudes = [o.altitude_m for o in seg_obs]
     if n == 1:
         e0, n0 = latlon_to_enu(seg_obs[0].lat, seg_obs[0].lon, ref_lat, ref_lon)
         var0 = seg_obs[0].accuracy_m ** 2
@@ -599,9 +986,9 @@ def _smooth_segment(
             [0.0, 0.0, 25.0, 0.0],
             [0.0, 0.0, 0.0, 25.0],
         ]
-        return SmoothedSegment(ref_lat, ref_lon, timestamps, [[e0, n0, 0.0, 0.0]], [cov0], accel_var)
+        return SmoothedSegment(ref_lat, ref_lon, timestamps, [[e0, n0, 0.0, 0.0]], [cov0], accel_var, altitudes)
 
-    # Forward Kalman filter pass with heteroscedastic R_k and Mahalanobis gating
+    # Forward Kalman filter pass with heteroscedastic R_k and full Mahalanobis gating
     x_filt: List[List[float]] = []
     P_filt: List[List[List[float]]] = []
     x_pred_list: List[List[float]] = []
@@ -623,9 +1010,8 @@ def _smooth_segment(
     for k in range(1, n):
         dt = max(0.05, (seg_obs[k].timestamp_ms - seg_obs[k - 1].timestamp_ms) / 1000.0)
         F = _F_cv(dt)
-        # Scale process noise gently down over very long gaps so covariance stays well-conditioned
-        eff_q = accel_var if dt <= 300.0 else max(0.005, accel_var * (300.0 / dt))
-        Q = _Q_cv(dt, eff_q)
+        # Keep process noise honest over long gaps (do NOT deflate accel_var)
+        Q = _Q_cv(dt, accel_var)
         x_p = _mat_vec(F, x)
         P_p = _mat_add(_mat_mul(_mat_mul(F, P), _mat_t(F)), Q)
 
@@ -649,13 +1035,12 @@ def _smooth_segment(
             P_filt.append(P)
             continue
 
-        # Mahalanobis gating for noisy low-accuracy spikes (never gate EXIF anchors)
+        # Mahalanobis gating for all non-anchor, non-visit observations (catches tight-but-wrong fixes)
         maha_sq = (
             y0 * (S_inv[0][0] * y0 + S_inv[0][1] * y1)
             + y1 * (S_inv[1][0] * y0 + S_inv[1][1] * y1)
         )
-        if seg_obs[k].source not in ("exif_anchor", "visit") and seg_obs[k].accuracy_m >= 80.0 and maha_sq > mahalanobis_gate_sq:
-            # Inflate measurement variance instead of hard-dropping to preserve continuity
+        if seg_obs[k].source not in ("exif_anchor", "visit") and maha_sq > mahalanobis_gate_sq:
             inflate = max(4.0, maha_sq / mahalanobis_gate_sq)
             r_eff = r_var * inflate
             S = [
@@ -664,18 +1049,15 @@ def _smooth_segment(
             ]
             S_inv = _inv_2x2(S) or S_inv
 
-        # Kalman gain K = P_p * H^T * S^-1 (H picks first 2 rows/cols)
         PHt = [[P_p[r][0], P_p[r][1]] for r in range(4)]
         K = _mat_mul(PHt, S_inv)
         x = [x_p[r] + K[r][0] * y0 + K[r][1] * y1 for r in range(4)]
 
-        # Joseph-like stabilized covariance update: (I - K H) P_p
         I_KH = [[1.0 if r == c else 0.0 for c in range(4)] for r in range(4)]
         for r in range(4):
             I_KH[r][0] -= K[r][0]
             I_KH[r][1] -= K[r][1]
         P = _mat_mul(I_KH, P_p)
-        # Symmetrize for numerical stability
         for r in range(4):
             for c in range(r + 1, 4):
                 avg = 0.5 * (P[r][c] + P[c][r])
@@ -704,34 +1086,59 @@ def _smooth_segment(
         for r in range(4):
             P_smooth[k][r][r] = max(1.0, P_smooth[k][r][r])
 
-    return SmoothedSegment(ref_lat, ref_lon, timestamps, x_smooth, P_smooth, accel_var)
+    return SmoothedSegment(ref_lat, ref_lon, timestamps, x_smooth, P_smooth, accel_var, altitudes)
 
 
 def build_smoothed_segments(
     observations: Sequence[Observation],
     max_gap_seconds: float = 7200.0,
     accel_var: float = 0.05,
+    max_segment_span_m: float = 50_000.0,
+    thin_bucket_seconds: float = 15.0,
 ) -> List[SmoothedSegment]:
-    cleaned = deduplicate_and_filter_outliers(observations)
+    thinned = _thin_and_deduplicate_sensors(observations, thin_bucket_seconds=thin_bucket_seconds)
+    cleaned = deduplicate_and_filter_outliers(thinned)
     if not cleaned:
         return []
     max_gap_ms = int(max(60.0, max_gap_seconds) * 1000.0)
     groups: List[List[Observation]] = [[cleaned[0]]]
+    group_origin = cleaned[0]
     for obs in cleaned[1:]:
-        if obs.timestamp_ms - groups[-1][-1].timestamp_ms > max_gap_ms:
+        time_gap = obs.timestamp_ms - groups[-1][-1].timestamp_ms > max_gap_ms
+        spatial_span = haversine_m(group_origin.lat, group_origin.lon, obs.lat, obs.lon) > max_segment_span_m
+        if time_gap:
             groups.append([obs])
+            group_origin = obs
+        elif spatial_span:
+            # Overlap previous knot so interpolation across the ~50 km tangent-frame split is continuous
+            prev_knot = groups[-1][-1]
+            groups.append([prev_knot, obs])
+            group_origin = prev_knot
         else:
             groups[-1].append(obs)
     return [_smooth_segment(g, accel_var=accel_var) for g in groups]
+
+
+def _interpolate_altitude(
+    seg: SmoothedSegment,
+    k: int,
+    alpha: float,
+) -> Optional[float]:
+    a0 = seg.altitudes_m[k]
+    a1 = seg.altitudes_m[k + 1] if k + 1 < len(seg.altitudes_m) else None
+    if a0 is not None and a1 is not None:
+        return (1.0 - alpha) * a0 + alpha * a1
+    return a0 if a0 is not None else a1
 
 
 def _query_segment_at_time(
     seg: SmoothedSegment,
     t_ms: int,
     max_extrapolation_seconds: float,
-) -> Optional[Tuple[float, float, float, float, str]]:
+    allow_boundary_extrapolation: bool = False,
+) -> Optional[Tuple[float, float, float, float, str, Optional[float]]]:
     """
-    Returns (lat, lon, accuracy_m, nearest_gap_s, source) or None if out of range.
+    Returns (lat, lon, accuracy_m, nearest_gap_s, source, altitude_m) or None if out of range.
     Uses precision-weighted two-endpoint Gaussian bridge fusion between knots.
     """
     ts = seg.timestamps_ms
@@ -743,10 +1150,12 @@ def _query_segment_at_time(
         cov = seg.covs[idx]
         lat, lon = enu_to_latlon(st[0], st[1], seg.ref_lat, seg.ref_lon)
         acc = math.sqrt(max(1.0, 0.5 * (cov[0][0] + cov[1][1])))
-        return lat, lon, acc, 0.0, "rts_knot"
+        return lat, lon, acc, 0.0, "rts_knot", seg.altitudes_m[idx]
 
-    # Boundary extrapolation (damped to endpoint position with inflated uncertainty)
+    # Boundary extrapolation: opt-in only, with honest reachable-distance error radius
     if idx == 0 or idx == len(ts):
+        if not allow_boundary_extrapolation or max_extrapolation_seconds <= 0.0:
+            return None
         edge = 0 if idx == 0 else len(ts) - 1
         gap_s = abs(t_ms - ts[edge]) / 1000.0
         if gap_s > max_extrapolation_seconds:
@@ -755,9 +1164,11 @@ def _query_segment_at_time(
         cov = seg.covs[edge]
         lat, lon = enu_to_latlon(st[0], st[1], seg.ref_lat, seg.ref_lon)
         base_var = max(1.0, 0.5 * (cov[0][0] + cov[1][1]))
-        # Grow uncertainty conservatively with time from endpoint (1.5 m/s walk drift)
-        acc = math.sqrt(base_var + (gap_s * 1.5) ** 2)
-        return lat, lon, acc, gap_s, "rts_boundary"
+        # Use observed speed or 15 m/s (~54 km/h) conservative travel-speed floor
+        obs_speed = math.hypot(st[2], st[3])
+        reachable_speed = max(15.0, obs_speed)
+        acc = math.sqrt(base_var + (gap_s * reachable_speed) ** 2)
+        return lat, lon, acc, gap_s, "rts_boundary", seg.altitudes_m[edge]
 
     # Continuous-time two-endpoint Gaussian bridge between knot k and knot k+1
     k = idx - 1
@@ -766,21 +1177,18 @@ def _query_segment_at_time(
     dt_f = max(0.001, (t_ms - t0) / 1000.0)
     dt_b = max(0.001, (t1 - t_ms) / 1000.0)
     total_dt = dt_f + dt_b
-    eff_q = seg.accel_var if total_dt <= 300.0 else max(0.005, seg.accel_var * (300.0 / total_dt))
+    eff_q = seg.accel_var
 
-    # Forward prediction from k
     Ff = _F_cv(dt_f)
     Qf = _Q_cv(dt_f, eff_q)
     xf = _mat_vec(Ff, seg.states[k])
     Pf = _mat_add(_mat_mul(_mat_mul(Ff, seg.covs[k]), _mat_t(Ff)), Qf)
 
-    # Backward prediction from k+1 (negative dt)
     Fb = _F_cv(-dt_b)
     Qb = _Q_cv(dt_b, eff_q)
     xb = _mat_vec(Fb, seg.states[k + 1])
     Pb = _mat_add(_mat_mul(_mat_mul(Fb, seg.covs[k + 1]), _mat_t(Fb)), Qb)
 
-    # Fuse 2D position marginals by precision weighting: P = (Pf^-1 + Pb^-1)^-1
     Pf2 = [[Pf[0][0], Pf[0][1]], [Pf[1][0], Pf[1][1]]]
     Pb2 = [[Pb[0][0], Pb[0][1]], [Pb[1][0], Pb[1][1]]]
     Pf_inv = _inv_2x2(Pf2)
@@ -792,6 +1200,7 @@ def _query_segment_at_time(
     else:
         P_fused = None
 
+    alpha = dt_f / total_dt
     if P_fused is not None and Pf_inv is not None and Pb_inv is not None:
         rhs0 = Pf_inv[0][0] * xf[0] + Pf_inv[0][1] * xf[1] + Pb_inv[0][0] * xb[0] + Pb_inv[0][1] * xb[1]
         rhs1 = Pf_inv[1][0] * xf[0] + Pf_inv[1][1] * xf[1] + Pb_inv[1][0] * xb[0] + Pb_inv[1][1] * xb[1]
@@ -799,29 +1208,100 @@ def _query_segment_at_time(
         est_n = P_fused[1][0] * rhs0 + P_fused[1][1] * rhs1
         acc = math.sqrt(max(1.0, 0.5 * (P_fused[0][0] + P_fused[1][1])))
     else:
-        # Numerically safe linear fallback
-        alpha = dt_f / total_dt
         est_e = (1.0 - alpha) * seg.states[k][0] + alpha * seg.states[k + 1][0]
         est_n = (1.0 - alpha) * seg.states[k][1] + alpha * seg.states[k + 1][1]
         acc = math.sqrt(max(25.0, (min(dt_f, dt_b) * 1.5) ** 2))
 
+    # Floor uncertainty by reachable-distance uncertainty when gap is large (> 5 min)
+    nearest_gap = min(dt_f, dt_b)
+    if nearest_gap > 300.0:
+        seg_dist = math.hypot(seg.states[k + 1][0] - seg.states[k][0], seg.states[k + 1][1] - seg.states[k][1])
+        avg_speed = max(1.5, seg_dist / max(1.0, total_dt))
+        reachable_err = nearest_gap * min(avg_speed, 30.0) * 0.5
+        acc = max(acc, reachable_err)
+
     lat, lon = enu_to_latlon(est_e, est_n, seg.ref_lat, seg.ref_lon)
-    return lat, lon, acc, min(dt_f, dt_b), "rts_interpolated"
+    alt = _interpolate_altitude(seg, k, alpha)
+    return lat, lon, acc, nearest_gap, "rts_interpolated", alt
 
 
-def _find_matching_visit(
-    visits: Sequence[VisitInterval],
-    t_ms: int,
-) -> Optional[VisitInterval]:
-    best: Optional[VisitInterval] = None
-    best_span = -1
-    for v in visits:
-        if v.start_ms <= t_ms <= v.end_ms:
-            span = v.end_ms - v.start_ms
-            if best is None or span < best_span:
-                best = v
-                best_span = span
-    return best
+def _solve_clock_offset(
+    timeline_obs: Sequence[Observation],
+    anchor_obs: Sequence[Observation],
+    max_offset_hours: float = 18.0,
+) -> Tuple[Optional[int], Optional[float]]:
+    """
+    Estimates a constant camera clock offset (in seconds, added to photo timestamps)
+    by matching EXIF anchors against the timeline observations across ±max_offset_hours.
+    Returns (offset_seconds, median_residual_meters) or (None, None) if insufficient overlap.
+    """
+    if len(anchor_obs) < 2 or len(timeline_obs) < 2:
+        return None, None
+
+    tl = sorted(timeline_obs, key=lambda o: o.timestamp_ms)
+    tl_ts = [o.timestamp_ms for o in tl]
+    anchors = list(anchor_obs[:200])  # Bound work on huge libraries
+
+    def _eval_offset(offset_s: int) -> Tuple[int, float]:
+        offset_ms = offset_s * 1000
+        dists: List[float] = []
+        for a in anchors:
+            t = a.timestamp_ms + offset_ms
+            pos = bisect.bisect_left(tl_ts, t)
+            if pos < len(tl) and tl_ts[pos] == t:
+                dists.append(haversine_m(a.lat, a.lon, tl[pos].lat, tl[pos].lon))
+            elif 0 < pos < len(tl) and (tl_ts[pos] - tl_ts[pos - 1]) <= 1800_000:
+                o0 = tl[pos - 1]
+                o1 = tl[pos]
+                alpha = (t - o0.timestamp_ms) / max(1.0, float(o1.timestamp_ms - o0.timestamp_ms))
+                ilat = o0.lat + alpha * (o1.lat - o0.lat)
+                ilon = o0.lon + alpha * _wrap_lon_delta(o1.lon - o0.lon)
+                dists.append(haversine_m(a.lat, a.lon, ilat, ilon))
+            else:
+                best_obs: Optional[Observation] = None
+                best_dt = 300_000  # 5 min max edge match
+                for cand_idx in (pos - 1, pos):
+                    if 0 <= cand_idx < len(tl):
+                        dt = abs(tl_ts[cand_idx] - t)
+                        if dt <= best_dt:
+                            best_dt = dt
+                            best_obs = tl[cand_idx]
+                if best_obs is not None:
+                    dists.append(haversine_m(a.lat, a.lon, best_obs.lat, best_obs.lon))
+        if len(dists) < 2:
+            return len(dists), float("inf")
+        dists.sort()
+        med = dists[len(dists) // 2]
+        return len(dists), med
+
+    # Coarse grid: every 15 minutes across [-18h, +18h] (catches timezone shifts cleanly)
+    max_s = int(max_offset_hours * 3600)
+    best_offset = 0
+    best_count, best_med = _eval_offset(0)
+
+    for offset_s in range(-max_s, max_s + 1, 900):
+        cnt, med = _eval_offset(offset_s)
+        if cnt >= 2 and (med < best_med - 5.0 or (abs(med - best_med) <= 5.0 and abs(offset_s) < abs(best_offset))):
+            best_offset = offset_s
+            best_count = cnt
+            best_med = med
+
+    if best_count < 2 or not math.isfinite(best_med):
+        return None, None
+
+    # Fine grid: every 10 seconds within ±10 minutes of best coarse offset
+    coarse_center = best_offset
+    for offset_s in range(coarse_center - 600, coarse_center + 601, 10):
+        cnt, med = _eval_offset(offset_s)
+        if cnt >= 2 and (med < best_med - 1.0 or (abs(med - best_med) <= 1.0 and abs(offset_s) < abs(best_offset))):
+            best_offset = offset_s
+            best_med = med
+
+    # Only adopt a non-zero offset if it meaningfully improves over 0 s
+    zero_cnt, zero_med = _eval_offset(0)
+    if zero_cnt >= 2 and zero_med <= best_med + 15.0:
+        return 0, round(zero_med, 1)
+    return best_offset, round(best_med, 1)
 
 
 def _confidence_bucket(accuracy_m: float) -> str:
@@ -878,10 +1358,22 @@ def _rdp_simplify(
 # Public Chaquopy / CLI JSON API
 # ---------------------------------------------------------------------------
 
-def inspect_timeline_json(file_path: str) -> str:
-    """Inspects a Google Maps Timeline JSON backup and returns summary metadata as JSON."""
+def inspect_timeline_json(file_path: str, device_tag: Optional[str] = None) -> str:
+    """Inspects a Google Maps Timeline JSON or Takeout ZIP backup and returns summary metadata."""
     try:
-        fmt, obs, visits = load_timeline_backup(file_path)
+        fmt, obs, visits, dev_tags = load_timeline_backup_with_meta(file_path, device_tag=device_tag)
+        if fmt == "unknown":
+            return json.dumps({
+                "success": False,
+                "format": "unknown",
+                "error": "Unrecognized Google Maps Timeline JSON schema. Expected Timeline.json, iOS location-history.json, Takeout Records.json, or Semantic Location History.",
+                "rawObservationCount": 0,
+                "cleanObservationCount": 0,
+                "visitCount": 0,
+                "earliestTimestampMs": 0,
+                "latestTimestampMs": 0,
+                "deviceTags": [],
+            })
         cleaned = deduplicate_and_filter_outliers(obs)
         earliest = cleaned[0].timestamp_ms if cleaned else 0
         latest = cleaned[-1].timestamp_ms if cleaned else 0
@@ -893,6 +1385,7 @@ def inspect_timeline_json(file_path: str) -> str:
             "visitCount": len(visits),
             "earliestTimestampMs": earliest,
             "latestTimestampMs": latest,
+            "deviceTags": dev_tags,
         })
     except Exception as exc:
         return json.dumps({
@@ -908,24 +1401,69 @@ def estimate_locations_for_timestamps(
     options_json: str = "{}",
 ) -> str:
     """
-    Reconstructs trajectories from a Google Maps JSON backup + optional heterogeneous
-    anchor observations (e.g. EXIF GPS from existing photos) and estimates locations
-    for each requested photo timestamp.
+    Reconstructs trajectories from a Google Maps backup + optional EXIF anchors
+    and estimates locations for each requested photo timestamp.
     """
     try:
-        fmt, timeline_obs, visits = load_timeline_backup(timeline_path)
+        options = json.loads(options_json or "{}")
+        device_tag = options.get("deviceTag") or None
+        fmt, timeline_obs, visits, dev_tags = load_timeline_backup_with_meta(timeline_path, device_tag=device_tag)
+        if fmt == "unknown":
+            return json.dumps({
+                "success": False,
+                "format": "unknown",
+                "error": "Unrecognized Google Maps Timeline JSON schema.",
+                "estimates": [],
+            })
+
         raw_queries = json.loads(queries_json or "[]")
         raw_anchors = json.loads(anchors_json or "[]")
-        options = json.loads(options_json or "{}")
 
         max_gap_s = float(options.get("maxGapSeconds", 7200.0))
         max_extrap_s = float(options.get("maxExtrapolationSeconds", 1800.0))
+        allow_boundary = bool(options.get("allowBoundaryExtrapolation", False))
         accel_var = float(options.get("processNoiseAccelVar", 0.05))
         max_output_acc_m = float(options.get("maxAccuracyMeters", 1500.0))
+        thin_bucket_s = float(options.get("thinBucketSeconds", 15.0))
 
         anchor_obs = parse_anchor_observations(raw_anchors)
-        all_obs = list(timeline_obs) + anchor_obs
-        segments = build_smoothed_segments(all_obs, max_gap_seconds=max_gap_s, accel_var=accel_var)
+
+        # Clock offset: explicit manual override OR automatic solve against EXIF anchors
+        manual_offset = options.get("clockOffsetSeconds")
+        auto_solve = bool(options.get("autoSolveClockOffset", True))
+        solved_offset_s: Optional[int] = None
+        solved_residual_m: Optional[float] = None
+        if manual_offset is not None:
+            applied_offset_s = int(round(float(manual_offset)))
+        elif auto_solve and len(anchor_obs) >= 2 and len(timeline_obs) >= 2:
+            solved_offset_s, solved_residual_m = _solve_clock_offset(timeline_obs, anchor_obs)
+            applied_offset_s = solved_offset_s or 0
+        else:
+            applied_offset_s = 0
+
+        # Shift anchor timestamps by applied_offset_s so anchors align with timeline time
+        if applied_offset_s != 0 and anchor_obs:
+            shift_ms = applied_offset_s * 1000
+            aligned_anchors = [
+                Observation(a.timestamp_ms + shift_ms, a.lat, a.lon, a.accuracy_m, a.source, a.altitude_m, a.device_tag)
+                for a in anchor_obs
+            ]
+        else:
+            aligned_anchors = anchor_obs
+
+        # Hard-lock visits & calibrate visit accuracy against observed indoor scatter
+        calibrated_tl, visit_index = _calibrate_visits_and_filter_observations(timeline_obs, visits)
+        all_obs = calibrated_tl + aligned_anchors
+        segments = build_smoothed_segments(
+            all_obs,
+            max_gap_seconds=max_gap_s,
+            accel_var=accel_var,
+            thin_bucket_seconds=thin_bucket_s,
+        )
+
+        # Index aligned EXIF anchors for fast lookup inside visit windows
+        aligned_anchors_sorted = sorted(aligned_anchors, key=lambda o: o.timestamp_ms)
+        anchor_ts = [a.timestamp_ms for a in aligned_anchors_sorted]
 
         seg_starts = [s.timestamps_ms[0] for s in segments]
         results: List[Dict[str, Any]] = []
@@ -935,15 +1473,30 @@ def estimate_locations_for_timestamps(
             if not isinstance(q, dict):
                 continue
             q_id = str(q.get("id") or q.get("uri") or "")
-            ts = parse_timestamp_ms(q.get("timestampMs") if "timestampMs" in q else q.get("timestamp_ms"))
-            if not q_id or ts is None:
+            raw_ts = parse_timestamp_ms(q.get("timestampMs") if "timestampMs" in q else q.get("timestamp_ms"))
+            if not q_id or raw_ts is None:
                 continue
+            ts = raw_ts + applied_offset_s * 1000
 
-            # 1. Check stay-point / visit lock first (unless a closer EXIF anchor exists)
-            visit = _find_matching_visit(visits, ts)
-            best_candidate: Optional[Tuple[float, float, float, float, str]] = None
+            # 1. Hard-lock visit check (O(log N))
+            visit = visit_index.find(ts)
+            best_candidate: Optional[Tuple[float, float, float, float, str, Optional[float]]] = None
 
-            if segments:
+            if visit is not None:
+                # Inside a visit, ALWAYS lock to the visit centroid with scatter-calibrated accuracy
+                # unless an actual EXIF camera anchor is within 60 s of the photo.
+                best_candidate = (visit.lat, visit.lon, visit.accuracy_m, 0.0, "visit_lock", None)
+                if anchor_ts:
+                    apos = bisect.bisect_left(anchor_ts, ts)
+                    for ai in (apos - 1, apos):
+                        if 0 <= ai < len(aligned_anchors_sorted):
+                            anc = aligned_anchors_sorted[ai]
+                            gap_s = abs(ts - anc.timestamp_ms) / 1000.0
+                            if gap_s <= 60.0 and anc.accuracy_m < visit.accuracy_m:
+                                anc_acc = math.hypot(anc.accuracy_m, gap_s * 1.5)
+                                if anc_acc < best_candidate[2]:
+                                    best_candidate = (anc.lat, anc.lon, anc_acc, gap_s, "exif_anchor_near", anc.altitude_m)
+            elif segments:
                 pos = bisect.bisect_right(seg_starts, ts)
                 candidate_indices = []
                 if pos - 1 >= 0:
@@ -951,25 +1504,25 @@ def estimate_locations_for_timestamps(
                 if pos < len(segments):
                     candidate_indices.append(pos)
                 for si in candidate_indices:
-                    cand = _query_segment_at_time(segments[si], ts, max_extrap_s)
+                    cand = _query_segment_at_time(
+                        segments[si],
+                        ts,
+                        max_extrap_s,
+                        allow_boundary_extrapolation=allow_boundary,
+                    )
                     if cand is not None:
                         if best_candidate is None or cand[2] < best_candidate[2]:
                             best_candidate = cand
 
-            if visit is not None:
-                # Prefer visit centroid inside a visit unless an RTS knot/anchor is tighter
-                if best_candidate is None or best_candidate[2] > visit.accuracy_m:
-                    best_candidate = (visit.lat, visit.lon, visit.accuracy_m, 0.0, "visit_lock")
-
             if best_candidate is None:
                 continue
 
-            lat, lon, acc_m, gap_s, source = best_candidate
+            lat, lon, acc_m, gap_s, source, alt_m = best_candidate
             if acc_m > max_output_acc_m:
                 continue
 
             matched_count += 1
-            results.append({
+            entry: Dict[str, Any] = {
                 "id": q_id,
                 "latitude": round(lat, 7),
                 "longitude": round(lon, 7),
@@ -977,9 +1530,12 @@ def estimate_locations_for_timestamps(
                 "nearestGapSeconds": round(gap_s, 1),
                 "confidence": _confidence_bucket(acc_m),
                 "source": source,
-            })
+            }
+            if alt_m is not None and math.isfinite(alt_m):
+                entry["altitudeMeters"] = round(alt_m, 1)
+            results.append(entry)
 
-        return json.dumps({
+        payload: Dict[str, Any] = {
             "success": True,
             "format": fmt,
             "observationCount": len(all_obs),
@@ -988,8 +1544,15 @@ def estimate_locations_for_timestamps(
             "segmentCount": len(segments),
             "queryCount": len(raw_queries),
             "matchedCount": matched_count,
+            "appliedClockOffsetSeconds": applied_offset_s,
+            "deviceTags": dev_tags,
             "estimates": results,
-        })
+        }
+        if solved_offset_s is not None:
+            payload["solvedClockOffsetSeconds"] = solved_offset_s
+        if solved_residual_m is not None:
+            payload["clockOffsetResidualMeters"] = solved_residual_m
+        return json.dumps(payload)
     except Exception as exc:
         return json.dumps({
             "success": False,
@@ -1005,14 +1568,23 @@ def reconstruct_trajectory_polylines(
     anchors_json: str = "[]",
     simplify_epsilon_m: float = 15.0,
     max_gap_seconds: float = 7200.0,
+    device_tag: Optional[str] = None,
 ) -> str:
     """
     Returns smoothed, simplified trajectory polylines ready for Map View rendering.
     """
     try:
-        fmt, timeline_obs, _ = load_timeline_backup(timeline_path)
+        fmt, timeline_obs, visits, _ = load_timeline_backup_with_meta(timeline_path, device_tag=device_tag)
+        if fmt == "unknown":
+            return json.dumps({
+                "success": False,
+                "format": "unknown",
+                "error": "Unrecognized Google Maps Timeline JSON schema.",
+                "segments": [],
+            })
         anchor_obs = parse_anchor_observations(json.loads(anchors_json or "[]"))
-        all_obs = list(timeline_obs) + anchor_obs
+        calibrated_tl, _ = _calibrate_visits_and_filter_observations(timeline_obs, visits)
+        all_obs = calibrated_tl + anchor_obs
         if start_ms > 0:
             all_obs = [o for o in all_obs if o.timestamp_ms >= start_ms]
         if end_ms > 0:

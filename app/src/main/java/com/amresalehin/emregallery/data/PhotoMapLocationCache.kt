@@ -20,9 +20,20 @@ import java.io.File
  * Persistent SQLite cache for image and video GPS metadata, including media with no GPS coordinates.
  */
 class PhotoMapLocationCache(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "photo_map_locations.db", null, 4) {
+    SQLiteOpenHelper(context.applicationContext, "photo_map_locations.db", null, 5) {
 
-    data class CachedLocation(val point: GeoPoint?)
+    data class CachedLocation(
+        val point: GeoPoint?,
+        val source: String = SOURCE_EXIF,
+        val accuracyMeters: Double? = null
+    ) {
+        val isEstimated: Boolean
+            get() = source.startsWith("estimated") ||
+                source == "visit_lock" ||
+                source == "rts_knot" ||
+                source == "rts_interpolated" ||
+                source == "rts_boundary"
+    }
     data class CachedGeocodePlace(val placeName: String, val subtitle: String = "")
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -36,7 +47,7 @@ class PhotoMapLocationCache(context: Context) :
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
-            "CREATE TABLE IF NOT EXISTS photo_locations (uri TEXT PRIMARY KEY NOT NULL, latitude REAL, longitude REAL)"
+            "CREATE TABLE IF NOT EXISTS photo_locations (uri TEXT PRIMARY KEY NOT NULL, latitude REAL, longitude REAL, source TEXT NOT NULL DEFAULT 'exif', accuracy_meters REAL)"
         )
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS geocode_cache (bucket_key TEXT PRIMARY KEY NOT NULL, place_name TEXT NOT NULL, subtitle TEXT NOT NULL DEFAULT '')"
@@ -48,6 +59,10 @@ class PhotoMapLocationCache(context: Context) :
             db.execSQL("DROP TABLE IF EXISTS photo_locations")
         }
         onCreate(db)
+        if (oldVersion in 3..4) {
+            runCatching { db.execSQL("ALTER TABLE photo_locations ADD COLUMN source TEXT NOT NULL DEFAULT 'exif'") }
+            runCatching { db.execSQL("ALTER TABLE photo_locations ADD COLUMN accuracy_meters REAL") }
+        }
     }
 
     @Synchronized
@@ -120,12 +135,14 @@ class PhotoMapLocationCache(context: Context) :
     fun loadAll(): Map<String, CachedLocation> {
         val result = mutableMapOf<String, CachedLocation>()
         readableDatabase.query(
-            "photo_locations", arrayOf("uri", "latitude", "longitude"),
+            "photo_locations", arrayOf("uri", "latitude", "longitude", "source", "accuracy_meters"),
             null, null, null, null, null
         ).use { cursor ->
             val uriColumn = cursor.getColumnIndexOrThrow("uri")
             val latitudeColumn = cursor.getColumnIndexOrThrow("latitude")
             val longitudeColumn = cursor.getColumnIndexOrThrow("longitude")
+            val sourceColumn = cursor.getColumnIndex("source")
+            val accuracyColumn = cursor.getColumnIndex("accuracy_meters")
             while (cursor.moveToNext()) {
                 val uri = cursor.getString(uriColumn)
                 val hasCoordinates = !cursor.isNull(latitudeColumn) && !cursor.isNull(longitudeColumn)
@@ -149,22 +166,45 @@ class PhotoMapLocationCache(context: Context) :
                 // an invalid coordinate into a permanent "no GPS" cache entry: omit it
                 // so the next scan re-reads the source metadata.
                 if (hasCoordinates && point == null) continue
-                result[uri] = CachedLocation(point)
+                val source = if (sourceColumn >= 0 && !cursor.isNull(sourceColumn)) {
+                    cursor.getString(sourceColumn).ifBlank { SOURCE_EXIF }
+                } else {
+                    SOURCE_EXIF
+                }
+                val accuracy = if (accuracyColumn >= 0 && !cursor.isNull(accuracyColumn)) {
+                    cursor.getDouble(accuracyColumn).takeIf { it.isFinite() && it > 0.0 }
+                } else {
+                    null
+                }
+                result[uri] = CachedLocation(point = point, source = source, accuracyMeters = accuracy)
             }
         }
         return result
     }
 
     @Synchronized
-    fun save(uri: String, point: GeoPoint?) {
+    fun save(
+        uri: String,
+        point: GeoPoint?,
+        source: String = SOURCE_EXIF,
+        accuracyMeters: Double? = null
+    ) {
         val values = ContentValues().apply {
             put("uri", uri)
             if (point == null) {
                 putNull("latitude")
                 putNull("longitude")
+                put("source", SOURCE_EXIF)
+                putNull("accuracy_meters")
             } else {
                 put("latitude", point.latitude)
                 put("longitude", point.longitude)
+                put("source", source.ifBlank { SOURCE_EXIF })
+                if (accuracyMeters != null && accuracyMeters.isFinite() && accuracyMeters > 0.0) {
+                    put("accuracy_meters", accuracyMeters)
+                } else {
+                    putNull("accuracy_meters")
+                }
             }
         }
         writableDatabase.insertWithOnConflict(
@@ -245,23 +285,35 @@ class PhotoMapLocationCache(context: Context) :
             // Parse media before starting the DB transaction. ContentResolver/EXIF I/O can be
             // slow; holding a write lock during it blocks other location-cache readers/writers.
             val extracted = batch.map { item ->
-                item to extractLocation(context, item.uri, isVideo = item.isVideo)
+                item to extractLocationWithMeta(context, item.uri, isVideo = item.isVideo)
             }
 
             val db = writableDatabase
             db.beginTransaction()
             try {
-                val stmt = db.compileStatement("INSERT OR REPLACE INTO photo_locations (uri, latitude, longitude) VALUES (?, ?, ?)")
+                val stmt = db.compileStatement(
+                    "INSERT OR REPLACE INTO photo_locations (uri, latitude, longitude, source, accuracy_meters) VALUES (?, ?, ?, ?, ?)"
+                )
                 try {
-                    for ((item, point) in extracted) {
+                    for ((item, loc) in extracted) {
+                        val point = loc?.point
                         stmt.clearBindings()
                         stmt.bindString(1, item.uri)
                         if (point == null) {
                             stmt.bindNull(2)
                             stmt.bindNull(3)
+                            stmt.bindString(4, SOURCE_EXIF)
+                            stmt.bindNull(5)
                         } else {
                             stmt.bindDouble(2, point.latitude)
                             stmt.bindDouble(3, point.longitude)
+                            stmt.bindString(4, loc.source.ifBlank { SOURCE_EXIF })
+                            val acc = loc.accuracyMeters
+                            if (acc != null && acc.isFinite() && acc > 0.0) {
+                                stmt.bindDouble(5, acc)
+                            } else {
+                                stmt.bindNull(5)
+                            }
                             newlyLocated++
                             totalLocated++
                         }
@@ -327,6 +379,8 @@ class PhotoMapLocationCache(context: Context) :
         }
 
         const val DB_NAME = "photo_map_locations.db"
+        const val SOURCE_EXIF = "exif"
+        const val SOURCE_ESTIMATED = "estimated"
 
         fun clearIfPresent(context: Context) {
             val appCtx = context.applicationContext
@@ -366,7 +420,13 @@ class PhotoMapLocationCache(context: Context) :
             context: Context,
             uriString: String,
             isVideo: Boolean = false
-        ): GeoPoint? {
+        ): GeoPoint? = extractLocationWithMeta(context, uriString, isVideo)?.point
+
+        fun extractLocationWithMeta(
+            context: Context,
+            uriString: String,
+            isVideo: Boolean = false
+        ): CachedLocation? {
             val uri = Uri.parse(uriString)
 
             // Direct local file support
@@ -374,11 +434,11 @@ class PhotoMapLocationCache(context: Context) :
                 val path = uri.path ?: uriString
                 val file = File(path)
                 if (file.exists() && file.canRead()) {
-                    val directPoint = runCatching {
+                    val directLoc = runCatching {
                         val exif = ExifInterface(file)
-                        getGeoPointFromExif(exif)
+                        getCachedLocationFromExif(exif)
                     }.getOrNull()
-                    if (directPoint != null) return directPoint
+                    if (directLoc != null) return directLoc
                 }
             }
 
@@ -396,7 +456,7 @@ class PhotoMapLocationCache(context: Context) :
                 context.contentResolver.openFileDescriptor(targetUri, "r")?.use { pfd ->
                     val exif = ExifInterface(pfd.fileDescriptor)
                     parsedCleanly = true
-                    getGeoPointFromExif(exif)
+                    getCachedLocationFromExif(exif)
                 }
             }.getOrNull()
             if (fromFd != null) return fromFd
@@ -407,7 +467,7 @@ class PhotoMapLocationCache(context: Context) :
                 context.contentResolver.openInputStream(targetUri)?.use { stream ->
                     val exif = ExifInterface(stream)
                     parsedCleanly = true
-                    getGeoPointFromExif(exif)
+                    getCachedLocationFromExif(exif)
                 }
             }.getOrNull()
             if (fromStream != null) return fromStream
@@ -418,7 +478,7 @@ class PhotoMapLocationCache(context: Context) :
                 val fromOrigFd = runCatching {
                     context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
                         val exif = ExifInterface(pfd.fileDescriptor)
-                        getGeoPointFromExif(exif)
+                        getCachedLocationFromExif(exif)
                     }
                 }.getOrNull()
                 if (fromOrigFd != null) return fromOrigFd
@@ -426,7 +486,7 @@ class PhotoMapLocationCache(context: Context) :
                 val fromOrigStream = runCatching {
                     context.contentResolver.openInputStream(uri)?.use { stream ->
                         val exif = ExifInterface(stream)
-                        getGeoPointFromExif(exif)
+                        getCachedLocationFromExif(exif)
                     }
                 }.getOrNull()
                 if (fromOrigStream != null) return fromOrigStream
@@ -454,10 +514,26 @@ class PhotoMapLocationCache(context: Context) :
                         retriever.release()
                     }
                 }.getOrNull()
-                if (fromMetadata != null) return fromMetadata
+                if (fromMetadata != null) return CachedLocation(point = fromMetadata, source = "video", accuracyMeters = null)
             }
 
             return null
+        }
+
+        private fun getCachedLocationFromExif(exif: ExifInterface): CachedLocation? {
+            val point = getGeoPointFromExif(exif) ?: return null
+            val method = exif.getAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD)?.trim()?.uppercase()
+            val source = if (method != null && method.contains("ESTIMATED")) {
+                SOURCE_ESTIMATED
+            } else {
+                SOURCE_EXIF
+            }
+            val hErr = exif.getAttributeDouble(ExifInterface.TAG_GPS_H_POSITIONING_ERROR, Double.NaN)
+                .takeIf { it.isFinite() && it > 0.0 }
+                ?: exif.getAttributeDouble(ExifInterface.TAG_GPS_DOP, Double.NaN)
+                    .takeIf { it.isFinite() && it > 0.0 }
+                    ?.let { (it * 5.0).coerceIn(5.0, 250.0) }
+            return CachedLocation(point = point, source = source, accuracyMeters = hErr)
         }
 
         private fun getGeoPointFromExif(exif: ExifInterface): GeoPoint? {

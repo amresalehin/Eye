@@ -1929,8 +1929,31 @@ data class TimelineFolderOption(
     val matchedCount: Int
 )
 
+data class TimelineReviewItem(
+    val item: MediaItem,
+    val estimate: com.amresalehin.emregallery.data.EstimatedPhotoLocation,
+    val captureTimeMs: Long
+)
+
 internal fun normalizeTimelineFolder(relativePath: String): String =
     relativePath.trim().trimEnd('/').ifBlank { "Root" }
+
+private fun formatTimelineLocalDate(epochMs: Long): String {
+    if (epochMs <= 0L) return "—"
+    return runCatching {
+        java.text.SimpleDateFormat("MMM d, yyyy HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date(epochMs))
+    }.getOrDefault("—")
+}
+
+private fun formatClockOffsetLabel(offsetSeconds: Long): String {
+    if (offsetSeconds == 0L) return "0 min"
+    val sign = if (offsetSeconds > 0) "+" else "−"
+    val absSec = kotlin.math.abs(offsetSeconds)
+    val hrs = absSec / 3600
+    val mins = (absSec % 3600) / 60
+    return if (hrs > 0) "${sign}${hrs}h ${mins}m" else "${sign}${mins}m"
+}
 
 @Composable
 fun TimelineImportDialog(
@@ -1938,11 +1961,14 @@ fun TimelineImportDialog(
     isLoading: Boolean,
     isApplying: Boolean,
     errorMessage: String?,
+    sizeWarning: String? = null,
     summary: TimelineBackupSummary?,
     report: TrajectoryEstimationReport?,
     applicableCount: Int,
+    reviewItems: List<TimelineReviewItem> = emptyList(),
     applyTarget: TimelineApplyTarget,
     onSelectApplyTarget: (TimelineApplyTarget) -> Unit,
+    embeddedBlockedReason: String? = null,
     folderOptions: List<TimelineFolderOption>,
     selectedFolders: Set<String>,
     onToggleFolder: (String) -> Unit,
@@ -1953,6 +1979,14 @@ fun TimelineImportDialog(
     onSelectMediaScope: (TimelineMediaScope) -> Unit,
     maxAccuracyMeters: Double,
     onSelectMaxAccuracy: (Double) -> Unit,
+    useFileTimeFallback: Boolean = false,
+    onToggleUseFileTimeFallback: (Boolean) -> Unit = {},
+    allowBoundaryExtrapolation: Boolean = false,
+    onToggleAllowBoundaryExtrapolation: (Boolean) -> Unit = {},
+    manualClockOffsetMinutes: Int? = null,
+    onSelectManualClockOffsetMinutes: (Int?) -> Unit = {},
+    selectedDeviceTag: String? = null,
+    onSelectDeviceTag: (String?) -> Unit = {},
     hasActiveTrajectoryOverlay: Boolean,
     onToggleTrajectoryPath: () -> Unit,
     activeMapOnlyPinCount: Int,
@@ -1966,8 +2000,13 @@ fun TimelineImportDialog(
         "ios_timeline_json" -> "iOS Timeline JSON"
         "takeout_records_json" -> "Takeout Records.json"
         "takeout_semantic_json" -> "Takeout Semantic History"
-        else -> "Timeline JSON"
+        "takeout_bundle" -> "Takeout Archive"
+        else -> "Timeline Backup"
     }
+
+    val isEmbeddedTarget = applyTarget == TimelineApplyTarget.SMART_AUTO ||
+        applyTarget == TimelineApplyTarget.EMBEDDED_ONLY
+    val isBlockedForTarget = isEmbeddedTarget && !embeddedBlockedReason.isNullOrBlank()
 
     val confirmLabel = when (applyTarget) {
         TimelineApplyTarget.MAP_ONLY -> "Show $applicableCount on map"
@@ -2041,10 +2080,25 @@ fun TimelineImportDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 480.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (!sizeWarning.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = sizeWarning,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
                 when {
                     isLoading -> {
                         Row(
@@ -2122,20 +2176,112 @@ fun TimelineImportDialog(
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
+                                if (summary.earliestTimestampMs > 0L && summary.latestTimestampMs > 0L) {
+                                    Text(
+                                        text = "${formatTimelineLocalDate(summary.earliestTimestampMs)} – ${formatTimelineLocalDate(summary.latestTimestampMs)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Text(
                                     text = "${summary.cleanObservationCount} GPS fixes · ${summary.visitCount} visits · ${report.anchorCount} EXIF anchors",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (report.appliedClockOffsetSeconds != 0L || report.clockOffsetResidualMeters != null) {
+                                    val residualStr = report.clockOffsetResidualMeters?.let { " (residual ${it.toInt()} m)" }.orEmpty()
+                                    Text(
+                                        text = "Clock offset: ${formatClockOffsetLabel(report.appliedClockOffsetSeconds)}$residualStr",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 Text(
                                     text = if (report.queryCount == 0) {
-                                        "All photos in your gallery already have GPS coordinates."
+                                        "No unlocated items with capture timestamps found."
                                     } else {
                                         "Matched ${report.matchedCount} of ${report.queryCount} unlocated items."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        // Optional device filter when multiple devices exist in the export
+                        if (summary.deviceTags.size > 1) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                MapSectionLabel(
+                                    icon = Icons.Filled.FilterList,
+                                    title = "Device filter"
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    PhotoMapFilterChip(
+                                        label = "All devices",
+                                        selected = selectedDeviceTag == null,
+                                        onClick = { onSelectDeviceTag(null) }
+                                    )
+                                    summary.deviceTags.forEach { tag ->
+                                        PhotoMapFilterChip(
+                                            label = "Device $tag",
+                                            selected = selectedDeviceTag == tag,
+                                            onClick = { onSelectDeviceTag(tag) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Matching safety & clock controls
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MapSectionLabel(
+                                icon = Icons.Filled.Schedule,
+                                title = "Clock & matching options"
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    null to "Auto clock",
+                                    0 to "0m",
+                                    -60 to "−1h",
+                                    60 to "+1h",
+                                    -330 to "−5.5h",
+                                    330 to "+5.5h"
+                                ).forEach { (mins, label) ->
+                                    PhotoMapFilterChip(
+                                        label = label,
+                                        selected = manualClockOffsetMinutes == mins,
+                                        onClick = { onSelectManualClockOffsetMinutes(mins) }
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PhotoMapFilterChip(
+                                    label = "Use file time",
+                                    selected = useFileTimeFallback,
+                                    onClick = { onToggleUseFileTimeFallback(!useFileTimeFallback) },
+                                    leadingIcon = if (useFileTimeFallback) Icons.Outlined.Check else null
+                                )
+                                PhotoMapFilterChip(
+                                    label = "Extrapolate ends",
+                                    selected = allowBoundaryExtrapolation,
+                                    onClick = { onToggleAllowBoundaryExtrapolation(!allowBoundaryExtrapolation) },
+                                    leadingIcon = if (allowBoundaryExtrapolation) Icons.Outlined.Check else null
                                 )
                             }
                         }
@@ -2173,6 +2319,20 @@ fun TimelineImportDialog(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (isBlockedForTarget && !embeddedBlockedReason.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = embeddedBlockedReason,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
                             }
 
                             // 2. Folder multi-select filter
@@ -2275,11 +2435,69 @@ fun TimelineImportDialog(
                                     text = if (applyTarget.writeMode == null) {
                                         "$applicableCount item(s) ready · No files will be modified"
                                     } else {
-                                        "$applicableCount item(s) ready · Undoable in Metadata → History"
+                                        "$applicableCount item(s) ready · Tagged ESTIMATED · Undoable"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+
+                            // 5. Compact per-shot review preview before apply
+                            if (reviewItems.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    MapSectionLabel(
+                                        icon = Icons.Outlined.LocationOn,
+                                        title = "Preview (${reviewItems.size}${if (applicableCount > reviewItems.size) " of $applicableCount" else ""})"
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            reviewItems.take(8).forEach { row ->
+                                                val srcLabel = when (row.estimate.source) {
+                                                    "visit_lock" -> "Visit"
+                                                    "exif_anchor_near" -> "EXIF"
+                                                    "rts_boundary" -> "Boundary"
+                                                    else -> "Track"
+                                                }
+                                                val gapText = if (row.estimate.nearestGapSeconds > 0.0) {
+                                                    " · gap ${row.estimate.nearestGapSeconds.toInt()}s"
+                                                } else ""
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = row.item.name,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = formatTimelineLocalDate(row.captureTimeMs),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(
+                                                        text = "$srcLabel · ±${row.estimate.accuracyMeters.toInt()}m$gapText",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -2323,7 +2541,7 @@ fun TimelineImportDialog(
             if (!isLoading && errorMessage == null && applicableCount > 0) {
                 Button(
                     onClick = onApplyEstimates,
-                    enabled = !isApplying,
+                    enabled = !isApplying && !isBlockedForTarget,
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.inverseSurface,
@@ -2359,7 +2577,7 @@ fun TimelineImportDialog(
                 onClick = onDismiss,
                 enabled = !isApplying
             ) {
-                Text("Close")
+                Text(if (isLoading) "Cancel" else "Close")
             }
         }
     )

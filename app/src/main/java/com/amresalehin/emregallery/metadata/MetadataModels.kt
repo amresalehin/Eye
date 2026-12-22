@@ -319,6 +319,8 @@ data class MetadataEditPatch(
     val setLatitude: Double? = null,
     val setLongitude: Double? = null,
     val setAltitudeMeters: Double? = null,
+    val gpsAccuracyMeters: Double? = null,
+    val gpsSource: String? = null,
     val clearGps: Boolean = false,
     val city: String? = null,
     val state: String? = null,

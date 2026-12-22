@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -46,20 +49,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emregallery.ai.CustomAiClient
+import com.amresalehin.emregallery.ai.EndpointCapabilityReport
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.AiProviderProfile
 import com.amresalehin.emregallery.data.preferences.isOllamaEndpoint
 import com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer
-import com.amresalehin.emregallery.pkm.WebClipperEngine
 import kotlinx.coroutines.launch
 
 @Composable
@@ -71,14 +74,9 @@ internal fun AiProvidersScreen(
     onBack: () -> Unit,
     bottomBar: (@Composable () -> Unit)? = null
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val aiClient = CustomAiClient.shared
-    val initialBookmarkSettings = remember(context) { WebClipperEngine.getSettings(context) }
-    val bookmarkSettings by WebClipperEngine.settingsFlow.collectAsStateWithLifecycle(
-        initialValue = initialBookmarkSettings
-    )
 
     val configuredProviders = remember(providers) { providers.filter { it.isConfigured } }
     val remoteProviders = remember(providers) {
@@ -97,11 +95,15 @@ internal fun AiProvidersScreen(
     var baseUrlInput by remember { mutableStateOf("") }
     var apiKeyInput by remember { mutableStateOf("") }
     var modelInput by remember { mutableStateOf("") }
+    var protocolOverrideInput by remember { mutableStateOf("auto") }
+    var customHeadersInput by remember { mutableStateOf("") }
     var showApiKey by remember { mutableStateOf(false) }
 
     var availableModels by remember { mutableStateOf<List<String>>(emptyList()) }
     var modelMenuExpanded by remember { mutableStateOf(false) }
     var isFetchingModels by remember { mutableStateOf(false) }
+    var isTestingConnection by remember { mutableStateOf(false) }
+    var capabilityReport by remember { mutableStateOf<EndpointCapabilityReport?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -113,8 +115,11 @@ internal fun AiProvidersScreen(
         baseUrlInput = ""
         apiKeyInput = ""
         modelInput = ""
+        protocolOverrideInput = "auto"
+        customHeadersInput = ""
         showApiKey = false
         availableModels = emptyList()
+        capabilityReport = null
         errorMessage = null
     }
 
@@ -125,8 +130,11 @@ internal fun AiProvidersScreen(
         baseUrlInput = provider.baseUrl
         apiKeyInput = provider.apiKey
         modelInput = provider.modelId
+        protocolOverrideInput = provider.protocolOverride.ifBlank { "auto" }
+        customHeadersInput = provider.customHeadersJson
         showApiKey = false
         availableModels = emptyList()
+        capabilityReport = null
         statusMessage = null
         errorMessage = null
     }
@@ -151,7 +159,10 @@ internal fun AiProvidersScreen(
                     baseUrlInput = ""
                     apiKeyInput = ""
                     modelInput = ""
+                    protocolOverrideInput = "auto"
+                    customHeadersInput = ""
                     availableModels = emptyList()
+                    capabilityReport = null
                     statusMessage = null
                     errorMessage = null
                     isAddingProvider = true
@@ -329,16 +340,6 @@ internal fun AiProvidersScreen(
             }
         }
 
-        AiSectionLabel("Bookmark AI tuning")
-        AiGroupedCard {
-            BookmarkAiTuningControls(
-                settings = bookmarkSettings,
-                onSettingsChange = { update ->
-                    WebClipperEngine.updateSettings(context, update)
-                }
-            )
-        }
-
         // Add / Edit Provider Form
         if (showForm) {
             AiSectionLabel(if (editingProviderId != null) "Edit Provider" else "New Provider")
@@ -451,7 +452,9 @@ internal fun AiProvidersScreen(
                                     val fetchCfg = AiConfig(
                                         baseUrl = cleanUrl,
                                         apiKey = apiKeyInput.trim(),
-                                        modelId = modelInput.trim()
+                                        modelId = modelInput.trim(),
+                                        protocolOverride = protocolOverrideInput,
+                                        customHeadersJson = customHeadersInput.trim()
                                     )
                                     aiClient.fetchAvailableModels(fetchCfg)
                                         .onSuccess { list ->
@@ -478,6 +481,126 @@ internal fun AiProvidersScreen(
                                 contentDescription = "Fetch models",
                                 modifier = Modifier.size(18.dp)
                             )
+                        }
+                    }
+
+                    Text(
+                        text = "Protocol",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val protocolOptions = listOf(
+                        "auto" to "Auto",
+                        "openai" to "OpenAI",
+                        "gemini" to "Gemini",
+                        "anthropic" to "Anthropic"
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        protocolOptions.forEach { (key, label) ->
+                            val selected = protocolOverrideInput.equals(key, ignoreCase = true)
+                            Surface(
+                                shape = CircleShape,
+                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        protocolOverrideInput = key
+                                        capabilityReport = null
+                                    }
+                                    .testTag("ai_protocol_option_$key")
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = customHeadersInput,
+                        onValueChange = { customHeadersInput = it; errorMessage = null },
+                        label = { Text("Custom HTTP headers (optional)") },
+                        placeholder = { Text("Header-Name: value (one per line or JSON)") },
+                        minLines = 2,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_custom_headers_input")
+                    )
+
+                    val canTest = !isTestingConnection &&
+                        baseUrlInput.isNotBlank() &&
+                        modelInput.isNotBlank() &&
+                        (apiKeyInput.isNotBlank() || isOllamaEndpoint(baseUrlInput))
+
+                    OutlinedButton(
+                        onClick = {
+                            keyboardController?.hide()
+                            isTestingConnection = true
+                            errorMessage = null
+                            capabilityReport = null
+                            scope.launch {
+                                val testCfg = AiConfig(
+                                    baseUrl = baseUrlInput.trim().trimEnd('/'),
+                                    apiKey = apiKeyInput.trim(),
+                                    modelId = modelInput.trim(),
+                                    protocolOverride = protocolOverrideInput,
+                                    customHeadersJson = customHeadersInput.trim()
+                                )
+                                aiClient.testEndpointCapabilities(testCfg)
+                                    .onSuccess { report -> capabilityReport = report }
+                                    .onFailure { err -> errorMessage = err.message ?: "Connection test failed" }
+                                isTestingConnection = false
+                            }
+                        },
+                        enabled = canTest,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_test_connection_button")
+                    ) {
+                        Text(if (isTestingConnection) "Testing endpoint…" else "Test Connection & Capabilities")
+                    }
+
+                    capabilityReport?.let { report ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_capability_report_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Protocol: ${report.protocolLabel}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Text: ${if (report.text.supported) "OK" else "Failed"} · ${report.text.detail}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Vision: ${if (report.vision.supported) "OK" else "Failed"} · ${report.vision.detail}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
 
@@ -513,7 +636,9 @@ internal fun AiProvidersScreen(
                                                 name = nameInput,
                                                 baseUrl = baseUrlInput.trim().trimEnd('/'),
                                                 apiKey = apiKeyInput.trim(),
-                                                modelId = modelInput.trim()
+                                                modelId = modelInput.trim(),
+                                                protocolOverride = protocolOverrideInput,
+                                                customHeadersJson = customHeadersInput.trim()
                                             )
                                         }.onSuccess {
                                             resetForm()

@@ -34,6 +34,7 @@ data class KnowledgeIndexingConfig(
     val qaContextWindowTokens: Int = KnowledgeIndexingSettings.DEFAULT_QA_CONTEXT_WINDOW_AUTO,
     val qaMaxSourceChunks: Int = KnowledgeIndexingSettings.DEFAULT_QA_MAX_SOURCE_CHUNKS,
     val qaMaxResponseTokens: Int = KnowledgeIndexingSettings.DEFAULT_QA_MAX_RESPONSE_TOKENS,
+    val qaTemperature: Float = KnowledgeIndexingSettings.DEFAULT_QA_TEMPERATURE,
     val qaSystemPrompt: String = "",
     val qaPromptProfiles: Map<AskEmrePromptProfile, String> = emptyMap()
 ) {
@@ -79,6 +80,7 @@ object KnowledgeIndexingSettings {
     private const val KEY_QA_CONTEXT_WINDOW = "kb_qa_context_window"
     private const val KEY_QA_MAX_SOURCES = "kb_qa_max_sources"
     private const val KEY_QA_MAX_RESPONSE_TOKENS = "kb_qa_max_response_tokens"
+    private const val KEY_QA_TEMPERATURE = "kb_qa_temperature"
     private const val KEY_QA_SYSTEM_PROMPT = "kb_qa_system_prompt"
     private const val KEY_QA_PROMPT_PREFIX = "kb_qa_prompt_"
 
@@ -101,15 +103,19 @@ object KnowledgeIndexingSettings {
     const val MAX_FILES_PER_PASS = 10000
 
     const val DEFAULT_QA_CONTEXT_WINDOW_AUTO = 0
-    val QA_CONTEXT_WINDOW_PRESETS: List<Int> = listOf(0, 512, 1024, 2048, 4096)
+    val QA_CONTEXT_WINDOW_PRESETS: List<Int> = listOf(0, 512, 1024, 2048, 4096, 8192, 16384, 32768)
 
     const val MIN_QA_SOURCE_CHUNKS = 2
     const val DEFAULT_QA_MAX_SOURCE_CHUNKS = 5
     const val MAX_QA_SOURCE_CHUNKS = 10
 
     const val MIN_QA_RESPONSE_TOKENS = 128
-    const val DEFAULT_QA_MAX_RESPONSE_TOKENS = 256
-    const val MAX_QA_RESPONSE_TOKENS = 1024
+    const val DEFAULT_QA_MAX_RESPONSE_TOKENS = 2048
+    const val MAX_QA_RESPONSE_TOKENS = 8192
+
+    const val MIN_QA_TEMPERATURE = 0.0f
+    const val DEFAULT_QA_TEMPERATURE = 0.6f
+    const val MAX_QA_TEMPERATURE = 1.5f
 
     const val DEFAULT_QA_SYSTEM_PROMPT =
         "You are Emre, the personal AI assistant built into Emre Gallery. Be accurate, direct, and useful. Follow the user's intent, ask a focused clarification only when essential, and state uncertainty clearly. Never claim to have accessed files, tools, or external sources unless their results are present in the conversation."
@@ -136,6 +142,10 @@ object KnowledgeIndexingSettings {
             .coerceIn(MIN_QA_SOURCE_CHUNKS, MAX_QA_SOURCE_CHUNKS)
         val qaMaxTokens = prefs.getInt(KEY_QA_MAX_RESPONSE_TOKENS, DEFAULT_QA_MAX_RESPONSE_TOKENS)
             .coerceIn(MIN_QA_RESPONSE_TOKENS, MAX_QA_RESPONSE_TOKENS)
+        val qaTemp = prefs.getFloat(KEY_QA_TEMPERATURE, DEFAULT_QA_TEMPERATURE)
+            .takeIf { it.isFinite() }
+            ?.coerceIn(MIN_QA_TEMPERATURE, MAX_QA_TEMPERATURE)
+            ?: DEFAULT_QA_TEMPERATURE
         val qaPrompt = prefs.getString(KEY_QA_SYSTEM_PROMPT, null)
             ?.trim()
             .orEmpty()
@@ -158,6 +168,7 @@ object KnowledgeIndexingSettings {
             qaContextWindowTokens = qaContextWindow,
             qaMaxSourceChunks = qaMaxSources,
             qaMaxResponseTokens = qaMaxTokens,
+            qaTemperature = qaTemp,
             qaSystemPrompt = qaPrompt,
             qaPromptProfiles = qaPromptProfiles
         )
@@ -216,7 +227,8 @@ object KnowledgeIndexingSettings {
         contextWindowTokens: Int,
         maxSourceChunks: Int,
         maxResponseTokens: Int,
-        systemPrompt: String
+        systemPrompt: String,
+        temperature: Float = DEFAULT_QA_TEMPERATURE
     ) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val validWindow = if (contextWindowTokens in QA_CONTEXT_WINDOW_PRESETS) {
@@ -229,6 +241,11 @@ object KnowledgeIndexingSettings {
             putInt(KEY_QA_CONTEXT_WINDOW, validWindow)
             putInt(KEY_QA_MAX_SOURCES, maxSourceChunks.coerceIn(MIN_QA_SOURCE_CHUNKS, MAX_QA_SOURCE_CHUNKS))
             putInt(KEY_QA_MAX_RESPONSE_TOKENS, maxResponseTokens.coerceIn(MIN_QA_RESPONSE_TOKENS, MAX_QA_RESPONSE_TOKENS))
+            putFloat(
+                KEY_QA_TEMPERATURE,
+                temperature.takeIf { it.isFinite() }?.coerceIn(MIN_QA_TEMPERATURE, MAX_QA_TEMPERATURE)
+                    ?: DEFAULT_QA_TEMPERATURE
+            )
             if (cleanPrompt.isEmpty() || cleanPrompt == DEFAULT_QA_SYSTEM_PROMPT) {
                 remove(KEY_QA_SYSTEM_PROMPT)
             } else {
@@ -273,6 +290,7 @@ object KnowledgeIndexingSettings {
             .remove(KEY_QA_CONTEXT_WINDOW)
             .remove(KEY_QA_MAX_SOURCES)
             .remove(KEY_QA_MAX_RESPONSE_TOKENS)
+            .remove(KEY_QA_TEMPERATURE)
             .apply()
     }
 

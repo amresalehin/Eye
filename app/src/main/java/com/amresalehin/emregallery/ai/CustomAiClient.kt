@@ -188,6 +188,7 @@ class CustomAiClient(
                     config.apiKey.isNotBlank() ->
                         requestBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
                 }
+                applyCustomHeaders(requestBuilder, config.customHeadersJson)
                 httpClient.newCall(requestBuilder.build()).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
@@ -272,7 +273,7 @@ class CustomAiClient(
                 }
 
                 validateCredentials(config)
-                val adapter = selectAdapter(config.normalizedBaseUrl)
+                val adapter = selectAdapter(config.normalizedBaseUrl, config.protocolOverride)
 
                 val textStart = System.currentTimeMillis()
                 val textCheck = runCatching {
@@ -350,19 +351,39 @@ class CustomAiClient(
                     config = config
                 )
             }
-            val mediaMetadata = readMediaPromptMetadata(context.applicationContext, mediaUri)
+            val mediaMetadata = if (config.includeMetadataContext) {
+                readMediaPromptMetadata(
+                    context = context.applicationContext,
+                    mediaUri = mediaUri,
+                    includeLocation = config.includeLocationInPrompt,
+                    includePeople = config.includePeopleInPrompt
+                )
+            } else {
+                AiPromptMediaMetadata()
+            }
             val prompt = buildAnalysisPrompt(
                 template = config.analysisPromptTemplate,
                 mediaMetadata = mediaMetadata,
-                outputRequirements = config.analysisOutputRequirements
+                outputRequirements = config.analysisOutputRequirements,
+                includeMetadataContext = config.includeMetadataContext,
+                includeFileName = config.includeFileNameInPrompt,
+                includeLocalPath = config.includeLocalPathInPrompt,
+                includeDateTime = config.includeDateTimeInPrompt,
+                includeLocation = config.includeLocationInPrompt,
+                includePeople = config.includePeopleInPrompt
             )
             validateCredentials(config)
             if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
                 error("Strict local-only mode is enabled.")
             }
-            val jpegBase64 = encodeImageToJpegBase64(context, mediaUri)
+            val jpegBase64 = encodeImageToJpegBase64(
+                context = context,
+                uriString = mediaUri,
+                maxDimension = config.analysisImageMaxDimension,
+                jpegQuality = config.analysisImageJpegQuality
+            )
                 ?: error("Could not decode image for AI analysis.")
-            val adapter = selectAdapter(config.normalizedBaseUrl)
+            val adapter = selectAdapter(config.normalizedBaseUrl, config.protocolOverride)
             val rawResponse = executePrompt(
                 adapter = adapter,
                 prompt = prompt,
@@ -413,9 +434,14 @@ class CustomAiClient(
                 append(trimmedQuestion)
             }
 
-            val jpegBase64 = encodeImageToJpegBase64(context, mediaUri)
+            val jpegBase64 = encodeImageToJpegBase64(
+                context = context,
+                uriString = mediaUri,
+                maxDimension = config.analysisImageMaxDimension,
+                jpegQuality = config.analysisImageJpegQuality
+            )
                 ?: error("Could not decode image.")
-            val adapter = selectAdapter(config.normalizedBaseUrl)
+            val adapter = selectAdapter(config.normalizedBaseUrl, config.protocolOverride)
             executePrompt(
                 adapter = adapter,
                 prompt = prompt,
@@ -458,7 +484,7 @@ class CustomAiClient(
                 encodeImageToJpegBase64(context, mediaUri)
                     ?: error("Could not decode image for multimodal knowledge extraction.")
             }
-            val adapter = selectAdapter(config.normalizedBaseUrl)
+            val adapter = selectAdapter(config.normalizedBaseUrl, config.protocolOverride)
             executePrompt(
                 adapter = adapter,
                 prompt = prompt,
@@ -493,7 +519,7 @@ class CustomAiClient(
             val cleanMessages = messages.filter { it.content.isNotBlank() }
             require(cleanMessages.isNotEmpty()) { "At least one chat message is required." }
 
-            val adapterKind = selectAdapter(config.normalizedBaseUrl).kind
+            val adapterKind = selectAdapter(config.normalizedBaseUrl, config.protocolOverride).kind
             val sys = systemPrompt?.trim()?.takeIf { it.isNotEmpty() }
 
             when (adapterKind) {
@@ -596,6 +622,7 @@ class CustomAiClient(
         if (config.apiKey.isNotBlank()) {
             requestBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
         }
+        applyCustomHeaders(requestBuilder, config.customHeadersJson)
         val request = requestBuilder
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
@@ -765,11 +792,13 @@ class CustomAiClient(
             )
         }
 
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url(url)
             .header("x-goog-api-key", config.apiKey.trim())
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
+        applyCustomHeaders(requestBuilder, config.customHeadersJson)
+        val request = requestBuilder
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
@@ -906,12 +935,14 @@ class CustomAiClient(
             put("messages", msgArray)
         }
 
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url(url)
             .header("x-api-key", config.apiKey.trim())
             .header("anthropic-version", "2023-06-01")
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
+        applyCustomHeaders(requestBuilder, config.customHeadersJson)
+        val request = requestBuilder
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
@@ -997,7 +1028,15 @@ class CustomAiClient(
         require(config.modelId.isNotBlank()) { "Model ID is required." }
     }
 
-    internal fun selectAdapter(rawBaseUrl: String): ProtocolAdapter {
+    internal fun selectAdapter(
+        rawBaseUrl: String,
+        protocolOverride: String = "auto"
+    ): ProtocolAdapter {
+        when (protocolOverride.trim().lowercase(Locale.US)) {
+            "openai" -> return openAiAdapter
+            "gemini" -> return geminiNativeAdapter
+            "anthropic" -> return anthropicNativeAdapter
+        }
         val base = rawBaseUrl.trim().trimEnd('/')
         val lower = base.lowercase()
         val host = runCatching { URI(base).host?.lowercase().orEmpty() }.getOrDefault("")
@@ -1021,6 +1060,24 @@ class CustomAiClient(
         }
     }
 
+    private fun httpClientForTimeout(timeoutSec: Int): OkHttpClient {
+        val clamped = timeoutSec.coerceIn(15, 300).toLong()
+        return if (clamped == 120L) {
+            httpClient
+        } else {
+            httpClient.newBuilder()
+                .readTimeout(clamped, TimeUnit.SECONDS)
+                .writeTimeout(clamped, TimeUnit.SECONDS)
+                .build()
+        }
+    }
+
+    private fun applyCustomHeaders(builder: Request.Builder, rawHeaders: String) {
+        parseCustomHeaders(rawHeaders).forEach { (key, value) ->
+            builder.header(key, value)
+        }
+    }
+
     private fun executePrompt(
         adapter: ProtocolAdapter,
         prompt: String,
@@ -1029,11 +1086,11 @@ class CustomAiClient(
         expectJson: Boolean
     ): String {
         return adapter.execute(
-            httpClient = httpClient,
+            httpClient = httpClientForTimeout(config.analysisRequestTimeoutSec),
             prompt = prompt,
             jpegBase64 = jpegBase64,
             config = config,
-            expectJson = expectJson
+            expectJson = expectJson && config.analysisForceJsonMode
         )
     }
 
@@ -1080,6 +1137,8 @@ class CustomAiClient(
                     prompt
                 }
 
+                val normalizedModel = config.modelId.trim().lowercase(Locale.US).substringAfterLast('/')
+                val isOpenAiReasoningModel = Regex("^(o[1-9]|gpt-5)([-.]|$)").containsMatchIn(normalizedModel)
                 val payload = JSONObject().apply {
                     put("model", config.modelId)
                     put(
@@ -1091,7 +1150,12 @@ class CustomAiClient(
                             }
                         )
                     )
-                    put("temperature", 0.2)
+                    if (isOpenAiReasoningModel) {
+                        put("max_completion_tokens", config.analysisMaxTokens.coerceIn(128, 8192))
+                    } else {
+                        put("temperature", config.analysisTemperature.coerceIn(0f, 2f).toDouble())
+                        put("max_tokens", config.analysisMaxTokens.coerceIn(128, 8192))
+                    }
                     if (includeJsonFormat) {
                         put("response_format", JSONObject().put("type", "json_object"))
                     }
@@ -1103,6 +1167,7 @@ class CustomAiClient(
                 if (config.apiKey.isNotBlank()) {
                     requestBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
                 }
+                applyCustomHeaders(requestBuilder, config.customHeadersJson)
                 val request = requestBuilder
                     .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                     .build()
@@ -1198,7 +1263,8 @@ class CustomAiClient(
                     put(
                         "generationConfig",
                         JSONObject().apply {
-                            put("temperature", 0.2)
+                            put("temperature", config.analysisTemperature.coerceIn(0f, 2f).toDouble())
+                            put("maxOutputTokens", config.analysisMaxTokens.coerceIn(128, 8192))
                             if (includeJsonMime) {
                                 put("responseMimeType", "application/json")
                             }
@@ -1206,10 +1272,12 @@ class CustomAiClient(
                     )
                 }
 
-                val request = Request.Builder()
+                val requestBuilder = Request.Builder()
                     .url(url)
                     .header("x-goog-api-key", config.apiKey.trim())
                     .header("Content-Type", "application/json")
+                applyCustomHeaders(requestBuilder, config.customHeadersJson)
+                val request = requestBuilder
                     .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                     .build()
 
@@ -1293,8 +1361,8 @@ class CustomAiClient(
 
             val payload = JSONObject().apply {
                 put("model", config.modelId)
-                put("max_tokens", 1024)
-                put("temperature", 0.2)
+                put("max_tokens", config.analysisMaxTokens.coerceIn(128, 8192))
+                put("temperature", config.analysisTemperature.coerceIn(0f, 2f).toDouble())
                 put(
                     "messages",
                     JSONArray().put(
@@ -1306,11 +1374,13 @@ class CustomAiClient(
                 )
             }
 
-            val request = Request.Builder()
+            val requestBuilder = Request.Builder()
                 .url(url)
                 .header("x-api-key", config.apiKey.trim())
                 .header("anthropic-version", "2023-06-01")
                 .header("Content-Type", "application/json")
+            applyCustomHeaders(requestBuilder, config.customHeadersJson)
+            val request = requestBuilder
                 .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
@@ -1347,10 +1417,38 @@ class CustomAiClient(
         }.getOrNull()
     }
 
+    internal fun previewAnalysisPrompt(
+        config: AiConfig,
+        templateOverride: String = config.analysisPromptTemplate,
+        outputRequirementsOverride: String = config.analysisOutputRequirements
+    ): String = buildAnalysisPrompt(
+        template = templateOverride,
+        mediaMetadata = AiPromptMediaMetadata(
+            fileName = "<image_file_name.jpg>",
+            localPath = "<DCIM/Camera/image_file_name.jpg>",
+            dateTime = "<2026-12-22 18:30:00 (EXIF capture time)>",
+            location = "<latitude, longitude (if GPS EXIF exists)>",
+            people = listOf("<Named Person (if recognized)>")
+        ),
+        outputRequirements = outputRequirementsOverride,
+        includeMetadataContext = config.includeMetadataContext,
+        includeFileName = config.includeFileNameInPrompt,
+        includeLocalPath = config.includeLocalPathInPrompt,
+        includeDateTime = config.includeDateTimeInPrompt,
+        includeLocation = config.includeLocationInPrompt,
+        includePeople = config.includePeopleInPrompt
+    )
+
     internal fun buildAnalysisPrompt(
         template: String,
         mediaMetadata: AiPromptMediaMetadata = AiPromptMediaMetadata(),
-        outputRequirements: String = AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS
+        outputRequirements: String = AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
+        includeMetadataContext: Boolean = true,
+        includeFileName: Boolean = true,
+        includeLocalPath: Boolean = true,
+        includeDateTime: Boolean = true,
+        includeLocation: Boolean = true,
+        includePeople: Boolean = true
     ): String {
         val editablePrompt = template.ifBlank { AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE }
             .replace(
@@ -1372,28 +1470,50 @@ class CustomAiClient(
 
         return buildString {
             append(editablePrompt.trim())
-            append("\n\n")
-            append(outputRequirements.trim())
+            val req = outputRequirements.trim()
+            if (req.isNotEmpty()) {
+                append("\n\n")
+                append(req)
+            }
 
-            append("\n\nMedia metadata context (verified file and app metadata):\n")
-            append("File Name - ").append(mediaMetadata.fileName.ifBlank { "Not available" }).append('\n')
-            append("Local Path - ").append(mediaMetadata.localPath.ifBlank { "Not available" }).append('\n')
-            append("Date and Time - ").append(mediaMetadata.dateTime.ifBlank { "Not available" }).append('\n')
-            mediaMetadata.location?.takeIf { it.isNotBlank() }?.let {
-                append("Location - ").append(it).append('\n')
+            val anyMetadataFieldEnabled = includeMetadataContext &&
+                (includeFileName || includeLocalPath || includeDateTime || includeLocation || includePeople)
+            if (anyMetadataFieldEnabled) {
+                append("\n\nMedia metadata context (verified file and app metadata):\n")
+                if (includeFileName) {
+                    append("File Name - ").append(mediaMetadata.fileName.ifBlank { "Not available" }).append('\n')
+                }
+                if (includeLocalPath) {
+                    append("Local Path - ").append(mediaMetadata.localPath.ifBlank { "Not available" }).append('\n')
+                }
+                if (includeDateTime) {
+                    append("Date and Time - ").append(mediaMetadata.dateTime.ifBlank { "Not available" }).append('\n')
+                }
+                if (includeLocation) {
+                    mediaMetadata.location?.takeIf { it.isNotBlank() }?.let {
+                        append("Location - ").append(it).append('\n')
+                    }
+                }
+                if (includePeople) {
+                    val namedPeople = mediaMetadata.people
+                        .map(String::trim)
+                        .filter { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+                        .distinct()
+                    if (namedPeople.isNotEmpty()) {
+                        append("People - ").append(namedPeople.joinToString(", ")).append('\n')
+                    }
+                }
+                append("Use this metadata only as factual context. Do not invent absent values, infer a location without GPS metadata, or identify people from the image unless their names are supplied in the People section.")
             }
-            val namedPeople = mediaMetadata.people
-                .map(String::trim)
-                .filter { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
-                .distinct()
-            if (namedPeople.isNotEmpty()) {
-                append("People - ").append(namedPeople.joinToString(", ")).append('\n')
-            }
-            append("Use this metadata only as factual context. Do not invent absent values, infer a location without GPS metadata, or identify people from the image unless their names are supplied in the People section.")
         }
     }
 
-    private fun readMediaPromptMetadata(context: Context, mediaUri: String): AiPromptMediaMetadata {
+    private fun readMediaPromptMetadata(
+        context: Context,
+        mediaUri: String,
+        includeLocation: Boolean = true,
+        includePeople: Boolean = true
+    ): AiPromptMediaMetadata {
         val uri = runCatching { Uri.parse(mediaUri) }.getOrNull()
             ?: return AiPromptMediaMetadata()
         val localFile = if (uri.scheme == "file" || uri.scheme == null) {
@@ -1467,28 +1587,36 @@ class CustomAiClient(
             "Not available"
         }
 
-        val location = runCatching {
-            val point = PhotoMapLocationCache.extractLocation(
-                context = context,
-                uriString = mediaUri,
-                isVideo = mimeType?.startsWith("video/", ignoreCase = true) == true
-            ) ?: return@runCatching null
-            if (!point.latitude.isFinite() || !point.longitude.isFinite() ||
-                point.latitude !in -90.0..90.0 || point.longitude !in -180.0..180.0 ||
-                (point.latitude == 0.0 && point.longitude == 0.0)
-            ) {
-                null
-            } else {
-                String.format(Locale.US, "%.6f, %.6f", point.latitude, point.longitude)
-            }
-        }.getOrNull()
+        val location = if (includeLocation) {
+            runCatching {
+                val point = PhotoMapLocationCache.extractLocation(
+                    context = context,
+                    uriString = mediaUri,
+                    isVideo = mimeType?.startsWith("video/", ignoreCase = true) == true
+                ) ?: return@runCatching null
+                if (!point.latitude.isFinite() || !point.longitude.isFinite() ||
+                    point.latitude !in -90.0..90.0 || point.longitude !in -180.0..180.0 ||
+                    (point.latitude == 0.0 && point.longitude == 0.0)
+                ) {
+                    null
+                } else {
+                    String.format(Locale.US, "%.6f, %.6f", point.latitude, point.longitude)
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
 
-        val namedPeople = runCatching {
-            FaceClusterStore.getInstance(context).namedPeopleForMedia(
-                mediaUri = mediaUri,
-                engineId = FaceRecognitionSettings.getActiveEngine(context)
-            )
-        }.getOrDefault(emptyList())
+        val namedPeople = if (includePeople) {
+            runCatching {
+                FaceClusterStore.getInstance(context).namedPeopleForMedia(
+                    mediaUri = mediaUri,
+                    engineId = FaceRecognitionSettings.getActiveEngine(context)
+                )
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
 
         return AiPromptMediaMetadata(
             fileName = fileName,
@@ -1600,11 +1728,16 @@ class CustomAiClient(
         }
     }
 
-    private fun encodeImageToJpegBase64(context: Context, uriString: String, maxDimension: Int = 1024): String? {
-        val scaled = decodeOrientedScaledBitmap(context, uriString, maxDimension) ?: return null
+    private fun encodeImageToJpegBase64(
+        context: Context,
+        uriString: String,
+        maxDimension: Int = 1024,
+        jpegQuality: Int = 82
+    ): String? {
+        val scaled = decodeOrientedScaledBitmap(context, uriString, maxDimension.coerceIn(384, 2048)) ?: return null
         return try {
             val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            scaled.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(40, 100), out)
             Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         } finally {
             scaled.recycle()
@@ -1641,6 +1774,37 @@ class CustomAiClient(
 
 
         val shared: CustomAiClient by lazy { CustomAiClient() }
+
+        internal fun parseCustomHeaders(raw: String): Map<String, String> {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return emptyMap()
+            val result = LinkedHashMap<String, String>()
+            if (trimmed.startsWith("{")) {
+                runCatching {
+                    val obj = JSONObject(trimmed)
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next().trim()
+                        val v = obj.optString(k, "").trim()
+                        if (k.isNotEmpty() && v.isNotEmpty()) {
+                            result[k] = v
+                        }
+                    }
+                }
+                if (result.isNotEmpty()) return result
+            }
+            trimmed.lineSequence().forEach { line ->
+                val idx = line.indexOf(':')
+                if (idx > 0) {
+                    val k = line.substring(0, idx).trim()
+                    val v = line.substring(idx + 1).trim()
+                    if (k.isNotEmpty() && v.isNotEmpty()) {
+                        result[k] = v
+                    }
+                }
+            }
+            return result
+        }
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)

@@ -254,7 +254,7 @@ class ViewerDetailsState(
         try {
             val (_, cached) = withContext(Dispatchers.IO) {
                 val mediaUri = Uri.parse(item.uri)
-                val enrichment = com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher.enrichText(
+                val enrichment = com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher.enrichTextWithConfiguredProvider(
                     context = context,
                     rawOcrText = sourceText
                 )

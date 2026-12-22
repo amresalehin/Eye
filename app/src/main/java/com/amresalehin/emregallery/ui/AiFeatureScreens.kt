@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -49,11 +50,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
@@ -61,6 +64,8 @@ import com.amresalehin.emregallery.data.preferences.AiProviderProfile
 import com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher
 import com.amresalehin.emregallery.pkm.AskEmrePromptProfile
 import com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+import com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
+import com.amresalehin.emregallery.pkm.VaultGroundedQaEngine
 import com.amresalehin.emregallery.pkm.KnowledgeIndexingSettings
 import com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
 import kotlinx.coroutines.withContext
@@ -179,6 +184,77 @@ internal fun AiFeatureProviderSelector(
 }
 
 @Composable
+internal fun AiExactPromptPreviewCard(
+    title: String,
+    promptText: String,
+    subtitle: String? = null,
+    testTag: String = "ai_exact_prompt_preview"
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Text(
+                    text = if (expanded) "Hide" else "Inspect",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            if (expanded) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = promptText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun AiMediaAnalysisScreen(
     config: AiConfig,
     configuredProviders: List<AiProviderProfile>,
@@ -198,6 +274,16 @@ internal fun AiMediaAnalysisScreen(
     var promptInput by remember(config.analysisPromptTemplate) { mutableStateOf(config.analysisPromptTemplate) }
     var requirementsInput by remember(config.analysisOutputRequirements) { mutableStateOf(config.analysisOutputRequirements) }
     var saveMessage by remember { mutableStateOf<String?>(null) }
+
+    var tempInput by remember(config.analysisTemperature) {
+        mutableStateOf(String.format(java.util.Locale.US, "%.2f", config.analysisTemperature))
+    }
+    var maxTokensInput by remember(config.analysisMaxTokens) { mutableStateOf(config.analysisMaxTokens.toString()) }
+    var timeoutSecInput by remember(config.analysisRequestTimeoutSec) { mutableStateOf(config.analysisRequestTimeoutSec.toString()) }
+    var imageMaxDimInput by remember(config.analysisImageMaxDimension) { mutableStateOf(config.analysisImageMaxDimension.toString()) }
+    var jpegQualityInput by remember(config.analysisImageJpegQuality) { mutableStateOf(config.analysisImageJpegQuality.toString()) }
+    var forceJsonMode by remember(config.analysisForceJsonMode) { mutableStateOf(config.analysisForceJsonMode) }
+    var paramsMessage by remember { mutableStateOf<String?>(null) }
 
     AiScreenScaffold(title = "Media Analysis", onBack = onBack, bottomBar = bottomBar) {
         AiFeatureProviderSelector(
@@ -364,6 +450,255 @@ internal fun AiMediaAnalysisScreen(
                 }
             }
         }
+
+        AiSectionLabel("Metadata Privacy (Sent With Prompt)")
+        AiGroupedCard(modifier = Modifier.testTag("ai_media_metadata_privacy_card")) {
+            AiSwitchRow(
+                title = "Include media metadata context",
+                checked = config.includeMetadataContext,
+                onCheckedChange = { enabled ->
+                    scope.launch {
+                        prefs.setAiMediaAnalysisPrivacy(
+                            includeMetadataContext = enabled,
+                            includeFileName = config.includeFileNameInPrompt,
+                            includeLocalPath = config.includeLocalPathInPrompt,
+                            includeDateTime = config.includeDateTimeInPrompt,
+                            includeLocation = config.includeLocationInPrompt,
+                            includePeople = config.includePeopleInPrompt
+                        )
+                    }
+                }
+            )
+            if (config.includeMetadataContext) {
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "File name",
+                    checked = config.includeFileNameInPrompt,
+                    onCheckedChange = { enabled ->
+                        scope.launch {
+                            prefs.setAiMediaAnalysisPrivacy(
+                                includeMetadataContext = config.includeMetadataContext,
+                                includeFileName = enabled,
+                                includeLocalPath = config.includeLocalPathInPrompt,
+                                includeDateTime = config.includeDateTimeInPrompt,
+                                includeLocation = config.includeLocationInPrompt,
+                                includePeople = config.includePeopleInPrompt
+                            )
+                        }
+                    }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Local folder path",
+                    checked = config.includeLocalPathInPrompt,
+                    onCheckedChange = { enabled ->
+                        scope.launch {
+                            prefs.setAiMediaAnalysisPrivacy(
+                                includeMetadataContext = config.includeMetadataContext,
+                                includeFileName = config.includeFileNameInPrompt,
+                                includeLocalPath = enabled,
+                                includeDateTime = config.includeDateTimeInPrompt,
+                                includeLocation = config.includeLocationInPrompt,
+                                includePeople = config.includePeopleInPrompt
+                            )
+                        }
+                    }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Date & time",
+                    checked = config.includeDateTimeInPrompt,
+                    onCheckedChange = { enabled ->
+                        scope.launch {
+                            prefs.setAiMediaAnalysisPrivacy(
+                                includeMetadataContext = config.includeMetadataContext,
+                                includeFileName = config.includeFileNameInPrompt,
+                                includeLocalPath = config.includeLocalPathInPrompt,
+                                includeDateTime = enabled,
+                                includeLocation = config.includeLocationInPrompt,
+                                includePeople = config.includePeopleInPrompt
+                            )
+                        }
+                    }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "GPS location coordinates",
+                    checked = config.includeLocationInPrompt,
+                    onCheckedChange = { enabled ->
+                        scope.launch {
+                            prefs.setAiMediaAnalysisPrivacy(
+                                includeMetadataContext = config.includeMetadataContext,
+                                includeFileName = config.includeFileNameInPrompt,
+                                includeLocalPath = config.includeLocalPathInPrompt,
+                                includeDateTime = config.includeDateTimeInPrompt,
+                                includeLocation = enabled,
+                                includePeople = config.includePeopleInPrompt
+                            )
+                        }
+                    }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Recognized people names",
+                    checked = config.includePeopleInPrompt,
+                    onCheckedChange = { enabled ->
+                        scope.launch {
+                            prefs.setAiMediaAnalysisPrivacy(
+                                includeMetadataContext = config.includeMetadataContext,
+                                includeFileName = config.includeFileNameInPrompt,
+                                includeLocalPath = config.includeLocalPathInPrompt,
+                                includeDateTime = config.includeDateTimeInPrompt,
+                                includeLocation = config.includeLocationInPrompt,
+                                includePeople = enabled
+                            )
+                        }
+                    }
+                )
+            }
+        }
+
+        AiSectionLabel("Request Parameters")
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ai_media_request_params_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = tempInput,
+                        onValueChange = { tempInput = it; paramsMessage = null },
+                        label = { Text("Temperature") },
+                        supportingText = { Text("0.00–2.00") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = maxTokensInput,
+                        onValueChange = { maxTokensInput = it; paramsMessage = null },
+                        label = { Text("Max tokens") },
+                        supportingText = { Text("128–8192") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = timeoutSecInput,
+                        onValueChange = { timeoutSecInput = it; paramsMessage = null },
+                        label = { Text("Timeout (sec)") },
+                        supportingText = { Text("15–300") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = imageMaxDimInput,
+                        onValueChange = { imageMaxDimInput = it; paramsMessage = null },
+                        label = { Text("Image max px") },
+                        supportingText = { Text("384–2048") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedTextField(
+                    value = jpegQualityInput,
+                    onValueChange = { jpegQualityInput = it; paramsMessage = null },
+                    label = { Text("JPEG quality (%)") },
+                    supportingText = { Text("40–100") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                AiSwitchRow(
+                    title = "Force JSON response mode",
+                    checked = forceJsonMode,
+                    onCheckedChange = { forceJsonMode = it; paramsMessage = null }
+                )
+                val parsedTemp = tempInput.toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..2f }
+                val parsedMaxTok = maxTokensInput.toIntOrNull()?.takeIf { it in 128..8192 }
+                val parsedTimeout = timeoutSecInput.toIntOrNull()?.takeIf { it in 15..300 }
+                val parsedDim = imageMaxDimInput.toIntOrNull()?.takeIf { it in 384..2048 }
+                val parsedQuality = jpegQualityInput.toIntOrNull()?.takeIf { it in 40..100 }
+                val validParams = parsedTemp != null && parsedMaxTok != null &&
+                    parsedTimeout != null && parsedDim != null && parsedQuality != null
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            keyboardController?.hide()
+                            tempInput = "0.20"
+                            maxTokensInput = "1024"
+                            timeoutSecInput = "120"
+                            imageMaxDimInput = "1024"
+                            jpegQualityInput = "82"
+                            forceJsonMode = true
+                            scope.launch {
+                                prefs.setAiMediaAnalysisRequestParams(0.2f, 1024, 120, true, 1024, 82)
+                            }
+                            paramsMessage = "Reset"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Reset") }
+                    Button(
+                        onClick = {
+                            keyboardController?.hide()
+                            scope.launch {
+                                prefs.setAiMediaAnalysisRequestParams(
+                                    temperature = parsedTemp ?: return@launch,
+                                    maxTokens = parsedMaxTok ?: return@launch,
+                                    timeoutSec = parsedTimeout ?: return@launch,
+                                    forceJsonMode = forceJsonMode,
+                                    imageMaxDimension = parsedDim ?: return@launch,
+                                    imageJpegQuality = parsedQuality ?: return@launch
+                                )
+                            }
+                            paramsMessage = "Saved"
+                        },
+                        enabled = validParams,
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Save") }
+                }
+                paramsMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        AiExactPromptPreviewCard(
+            title = "Exact Prompt Sent to AI",
+            subtitle = "Includes template, output requirements, and enabled metadata fields",
+            promptText = CustomAiClient.shared.previewAnalysisPrompt(
+                config = config,
+                templateOverride = promptInput,
+                outputRequirementsOverride = requirementsInput
+            ),
+            testTag = "ai_media_exact_prompt_preview"
+        )
     }
 }
 
@@ -391,6 +726,7 @@ internal fun AiAskEmreScreen(
     var qaContextWindow by remember { mutableIntStateOf(initial.qaContextWindowTokens) }
     var qaMaxSources by remember { mutableIntStateOf(initial.qaMaxSourceChunks) }
     var qaMaxTokens by remember { mutableIntStateOf(initial.qaMaxResponseTokens) }
+    var qaTemperature by remember { mutableFloatStateOf(initial.qaTemperature) }
     var qaFeedback by remember { mutableStateOf<String?>(null) }
 
     AiScreenScaffold(title = "Ask Emre", onBack = onBack, bottomBar = bottomBar) {
@@ -450,6 +786,9 @@ internal fun AiAskEmreScreen(
                     value = promptInput,
                     onValueChange = { promptInput = it; promptFeedback = null },
                     label = { Text(selectedProfile.title) },
+                    placeholder = if (selectedProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
+                        { Text(KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT) }
+                    } else null,
                     minLines = 5,
                     maxLines = 12,
                     shape = RoundedCornerShape(14.dp),
@@ -457,6 +796,18 @@ internal fun AiAskEmreScreen(
                         .fillMaxWidth()
                         .testTag("ai_prompt_profile_editor")
                 )
+                if (selectedProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS && promptInput.isBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            promptInput = KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT
+                            promptFeedback = null
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Load built-in default into editor")
+                    }
+                }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
@@ -503,6 +854,32 @@ internal fun AiAskEmreScreen(
             }
         }
 
+        val previewTuning = remember(promptInput, selectedProfile) {
+            val current = KnowledgeIndexingSettings.load(context)
+            if (selectedProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
+                current.copy(qaSystemPrompt = promptInput)
+            } else {
+                current.copy(qaPromptProfiles = current.qaPromptProfiles + (selectedProfile to promptInput))
+            }
+        }
+        AiExactPromptPreviewCard(
+            title = "Exact System Prompt Sent to AI",
+            subtitle = "Shows built-in fallback + active profile assembly for ${selectedProfile.title}",
+            promptText = VaultGroundedQaEngine.buildAskEmreSystemPrompt(
+                tuning = previewTuning,
+                taskProfile = if (selectedProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
+                    AskEmrePromptProfile.GENERAL_CHAT
+                } else {
+                    selectedProfile
+                },
+                includeWorkspaceInstructions = selectedProfile == AskEmrePromptProfile.WORKSPACE_INSTRUCTIONS,
+                includeSourceContextInstructions = selectedProfile == AskEmrePromptProfile.RUNTIME_CONTEXT ||
+                    selectedProfile == AskEmrePromptProfile.OUTPUT_CONSTRAINTS ||
+                    selectedProfile == AskEmrePromptProfile.VAULT_QA
+            ),
+            testTag = "ai_ask_emre_exact_prompt_preview"
+        )
+
         AiSectionLabel("Parameters")
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -535,7 +912,11 @@ internal fun AiAskEmreScreen(
                                 .clickable { qaContextWindow = preset; qaFeedback = null }
                         ) {
                             Text(
-                                text = if (preset == 0) "Auto" else "${preset / 1024}K",
+                                text = when {
+                                    preset == 0 -> "Auto"
+                                    preset < 1024 -> "$preset"
+                                    else -> "${preset / 1024}K"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
@@ -579,6 +960,23 @@ internal fun AiAskEmreScreen(
                     valueRange = KnowledgeIndexingSettings.MIN_QA_RESPONSE_TOKENS.toFloat()..KnowledgeIndexingSettings.MAX_QA_RESPONSE_TOKENS.toFloat()
                 )
 
+                Text(
+                    text = "Temperature · ${String.format(java.util.Locale.US, "%.2f", qaTemperature)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Slider(
+                    value = qaTemperature,
+                    onValueChange = {
+                        qaTemperature = ((it * 20f).roundToInt() / 20f).coerceIn(
+                            KnowledgeIndexingSettings.MIN_QA_TEMPERATURE,
+                            KnowledgeIndexingSettings.MAX_QA_TEMPERATURE
+                        )
+                        qaFeedback = null
+                    },
+                    valueRange = KnowledgeIndexingSettings.MIN_QA_TEMPERATURE..KnowledgeIndexingSettings.MAX_QA_TEMPERATURE
+                )
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
@@ -586,6 +984,7 @@ internal fun AiAskEmreScreen(
                             qaContextWindow = KnowledgeIndexingSettings.DEFAULT_QA_CONTEXT_WINDOW_AUTO
                             qaMaxSources = KnowledgeIndexingSettings.DEFAULT_QA_MAX_SOURCE_CHUNKS
                             qaMaxTokens = KnowledgeIndexingSettings.DEFAULT_QA_MAX_RESPONSE_TOKENS
+                            qaTemperature = KnowledgeIndexingSettings.DEFAULT_QA_TEMPERATURE
                             qaFeedback = "Reset"
                         },
                         shape = RoundedCornerShape(20.dp),
@@ -600,7 +999,8 @@ internal fun AiAskEmreScreen(
                                 contextWindowTokens = qaContextWindow,
                                 maxSourceChunks = qaMaxSources,
                                 maxResponseTokens = qaMaxTokens,
-                                systemPrompt = KnowledgeIndexingSettings.load(context).qaSystemPrompt
+                                systemPrompt = KnowledgeIndexingSettings.load(context).qaSystemPrompt,
+                                temperature = qaTemperature
                             )
                             qaFeedback = "Saved"
                         },
@@ -642,6 +1042,9 @@ internal fun AiBookmarksScreen(
     val initialSettings = remember(context) { WebClipperEngine.getSettings(context) }
     val settings by WebClipperEngine.settingsFlow.collectAsStateWithLifecycle(initialValue = initialSettings)
 
+    var systemPromptInput by remember(settings.aiEnrichmentSystemPrompt) {
+        mutableStateOf(settings.aiEnrichmentSystemPrompt)
+    }
     var promptInput by remember(settings.aiEnrichmentPrompt) { mutableStateOf(settings.aiEnrichmentPrompt) }
     var feedback by remember { mutableStateOf<String?>(null) }
 
@@ -662,6 +1065,14 @@ internal fun AiBookmarksScreen(
                 checked = settings.autoAiEnrichment,
                 onCheckedChange = { enabled ->
                     WebClipperEngine.updateSettings(context) { it.copy(autoAiEnrichment = enabled) }
+                }
+            )
+            AiCardDivider()
+            AiSwitchRow(
+                title = "Append existing library tags to prompt",
+                checked = settings.aiEnrichmentIncludeExistingTags,
+                onCheckedChange = { enabled ->
+                    WebClipperEngine.updateSettings(context) { it.copy(aiEnrichmentIncludeExistingTags = enabled) }
                 }
             )
         }
@@ -688,9 +1099,20 @@ internal fun AiBookmarksScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
+                    value = systemPromptInput,
+                    onValueChange = { systemPromptInput = it; feedback = null },
+                    label = { Text("System prompt") },
+                    minLines = 2,
+                    maxLines = 6,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_bookmark_enrichment_system_prompt_input")
+                )
+                OutlinedTextField(
                     value = promptInput,
                     onValueChange = { promptInput = it; feedback = null },
-                    label = { Text("Prompt") },
+                    label = { Text("User prompt template") },
                     minLines = 5,
                     maxLines = 12,
                     shape = RoundedCornerShape(14.dp),
@@ -703,8 +1125,12 @@ internal fun AiBookmarksScreen(
                         onClick = {
                             keyboardController?.hide()
                             WebClipperEngine.updateSettings(context) {
-                                it.copy(aiEnrichmentPrompt = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT)
+                                it.copy(
+                                    aiEnrichmentSystemPrompt = DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
+                                    aiEnrichmentPrompt = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+                                )
                             }
+                            systemPromptInput = DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
                             promptInput = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
                             feedback = "Reset"
                         },
@@ -716,12 +1142,21 @@ internal fun AiBookmarksScreen(
                     Button(
                         onClick = {
                             keyboardController?.hide()
+                            val savedSystem = systemPromptInput.trim()
+                                .ifBlank { DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT }
                             val saved = promptInput.trim().ifBlank { DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT }
-                            WebClipperEngine.updateSettings(context) { it.copy(aiEnrichmentPrompt = saved) }
+                            WebClipperEngine.updateSettings(context) {
+                                it.copy(
+                                    aiEnrichmentSystemPrompt = savedSystem,
+                                    aiEnrichmentPrompt = saved
+                                )
+                            }
+                            systemPromptInput = savedSystem
                             promptInput = saved
                             feedback = "Saved"
                         },
-                        enabled = promptInput.trim() != settings.aiEnrichmentPrompt.trim(),
+                        enabled = promptInput.trim() != settings.aiEnrichmentPrompt.trim() ||
+                            systemPromptInput.trim() != settings.aiEnrichmentSystemPrompt.trim(),
                         shape = RoundedCornerShape(20.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.inverseSurface,
@@ -742,6 +1177,20 @@ internal fun AiBookmarksScreen(
                 }
             }
         }
+
+        val (previewSys, previewUser) = remember(settings, systemPromptInput, promptInput) {
+            WebClipperEngine.previewAiEnrichmentRequest(
+                settings = settings,
+                systemPromptOverride = systemPromptInput,
+                userPromptOverride = promptInput
+            )
+        }
+        AiExactPromptPreviewCard(
+            title = "Exact Request Sent to AI",
+            subtitle = "Shows exact system message, expanded user prompt, existing tags, and max-tag suffix",
+            promptText = "[SYSTEM]\n$previewSys\n\n[USER]\n$previewUser",
+            testTag = "ai_bookmark_exact_prompt_preview"
+        )
     }
 }
 
@@ -831,6 +1280,13 @@ internal fun AiOcrScreen(
                 }
             }
         }
+
+        AiExactPromptPreviewCard(
+            title = "Exact Prompt Sent to AI",
+            subtitle = "Includes appended JSON schema (local GGUF models also enforce GBNF JSON grammar)",
+            promptText = AiOcrEnricher.previewEnrichmentPrompt(ocrPrompt),
+            testTag = "ai_ocr_exact_prompt_preview"
+        )
     }
 }
 

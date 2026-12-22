@@ -104,15 +104,19 @@ object LocalVlmVisionAnalyzer {
         val modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath
         val mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath
         val effectivePrompt = prompt?.takeIf { it.isNotBlank() }
-            ?: buildFocusedVisionPrompt(config.customPromptInstructions)
+            ?: CustomAiClient.shared.buildAnalysisPrompt(
+                template = config.analysisPromptTemplate,
+                outputRequirements = config.analysisOutputRequirements,
+                includeMetadataContext = false
+            )
         val rawResponse = runVisionPrompt(
             context = context,
             mediaUri = mediaUri,
             modelPath = modelPath,
             mmprojPath = mmprojPath,
             prompt = effectivePrompt,
-            maxDimension = ANALYSIS_IMAGE_MAX_DIM,
-            maxTokens = ANALYSIS_MAX_TOKENS,
+            maxDimension = config.analysisImageMaxDimension.coerceIn(384, 1024),
+            maxTokens = config.analysisMaxTokens.coerceIn(128, 2048),
             backend = backend
         )
         return parseLocalVisionResponse(

@@ -1,7 +1,11 @@
 package com.amresalehin.emregallery.ocr.vlm
 
 import android.content.Context
+import com.amresalehin.emregallery.ai.AiChatMessage
+import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.ai.TruncatedJson
+import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
+import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ocr.OcrLanguageResult
 import com.amresalehin.emregallery.ocr.OcrResultStatus
 import org.json.JSONObject
@@ -83,6 +87,66 @@ object AiOcrEnricher {
                 DeepReadModelManager.isValidGgufFile(DeepReadModelManager.ggufFile(context, model))
         }
 
+    fun previewEnrichmentPrompt(instructions: String): String =
+        buildEnrichmentPrompt(
+            rawOcrText = "<Raw OCR text extracted from the image (up to $MAX_INPUT_CHARS chars)>",
+            instructions = instructions
+        )
+
+    suspend fun enrichTextWithConfiguredProvider(
+        context: Context,
+        rawOcrText: String,
+        backend: DeepReadBackend = LlamaCppBridge
+    ): AiOcrEnrichment {
+        val trimmedInput = rawOcrText.trim().take(MAX_INPUT_CHARS)
+        if (trimmedInput.isEmpty()) {
+            return AiOcrEnrichment(
+                hasMeaningfulText = false,
+                documentType = "none",
+                summary = "",
+                cleanText = "",
+                tags = emptyList(),
+                modelId = ""
+            )
+        }
+        val config = runCatching {
+            AiPreferencesManager(context.applicationContext).currentConfigFor(AiFeatureSlot.OCR_DEEP_READ)
+        }.getOrNull()
+
+        if (config != null && config.isConfigured) {
+            if (LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+                val resolvedModel = LocalVlmVisionAnalyzer.resolveModel(config.baseUrl, config.modelId)
+                return enrichText(
+                    context = context,
+                    rawOcrText = trimmedInput,
+                    model = resolvedModel,
+                    backend = backend
+                )
+            }
+            if (!config.strictLocalOnly || config.isLocalEndpoint) {
+                val prompt = buildEnrichmentPrompt(trimmedInput, resolveEnrichmentInstructions(context))
+                val rawJson = CustomAiClient.shared.streamChat(
+                    config = config,
+                    messages = listOf(AiChatMessage("user", prompt)),
+                    systemPrompt = null,
+                    temperature = config.analysisTemperature.toDouble(),
+                    maxTokens = config.analysisMaxTokens,
+                    onDelta = {}
+                ).getOrThrow()
+                return parseEnrichmentJson(
+                    rawOutput = rawJson,
+                    fallbackText = trimmedInput,
+                    modelId = config.modelId
+                )
+            }
+        }
+        return enrichText(
+            context = context,
+            rawOcrText = trimmedInput,
+            backend = backend
+        )
+    }
+
     fun enrichText(
         context: Context,
         rawOcrText: String,
@@ -128,7 +192,9 @@ object AiOcrEnricher {
     }
 
     fun toOcrLanguageResult(enrichment: AiOcrEnrichment): OcrLanguageResult {
-        val modelName = DeepReadModel.fromId(enrichment.modelId).shortName
+        val modelName = DeepReadModel.entries.firstOrNull {
+            it.id.equals(enrichment.modelId, ignoreCase = true)
+        }?.shortName ?: enrichment.modelId.ifBlank { "AI" }
         val formattedText = buildFormattedDisplayText(enrichment)
         return OcrLanguageResult(
             languageCode = LANGUAGE_CODE,

@@ -284,8 +284,18 @@ class PreferencesRepository(context: Context) {
         name: String,
         baseUrl: String,
         apiKey: String,
-        modelId: String
-    ): String = aiPrefs.saveProviderConfig(providerId, name, baseUrl, apiKey, modelId)
+        modelId: String,
+        protocolOverride: String = "auto",
+        customHeadersJson: String = ""
+    ): String = aiPrefs.saveProviderConfig(
+        providerId = providerId,
+        name = name,
+        baseUrl = baseUrl,
+        apiKey = apiKey,
+        modelId = modelId,
+        protocolOverride = protocolOverride,
+        customHeadersJson = customHeadersJson
+    )
     suspend fun setAiAutoApplyTags(enabled: Boolean) = aiPrefs.setAutoApplyTags(enabled)
     suspend fun setAiAutoOrganizeCollections(enabled: Boolean) = aiPrefs.setAutoOrganizeCollections(enabled)
     suspend fun setAiCustomPromptInstructions(instructions: String) = aiPrefs.setCustomPromptInstructions(instructions)
@@ -296,6 +306,36 @@ class PreferencesRepository(context: Context) {
         aiPrefs.setAnalysisOutputRequirements(requirements)
     suspend fun setAiStrictLocalOnly(strict: Boolean) = aiPrefs.setStrictLocalOnly(strict)
     suspend fun setAiBatchDelayMs(delayMs: Long) = aiPrefs.setBatchDelayMs(delayMs)
+    suspend fun setAiMediaAnalysisPrivacy(
+        includeMetadataContext: Boolean,
+        includeFileName: Boolean,
+        includeLocalPath: Boolean,
+        includeDateTime: Boolean,
+        includeLocation: Boolean,
+        includePeople: Boolean
+    ) = aiPrefs.setMediaAnalysisPrivacy(
+        includeMetadataContext = includeMetadataContext,
+        includeFileName = includeFileName,
+        includeLocalPath = includeLocalPath,
+        includeDateTime = includeDateTime,
+        includeLocation = includeLocation,
+        includePeople = includePeople
+    )
+    suspend fun setAiMediaAnalysisRequestParams(
+        temperature: Float,
+        maxTokens: Int,
+        timeoutSec: Int,
+        forceJsonMode: Boolean,
+        imageMaxDimension: Int,
+        imageJpegQuality: Int
+    ) = aiPrefs.setMediaAnalysisRequestParams(
+        temperature = temperature,
+        maxTokens = maxTokens,
+        timeoutSec = timeoutSec,
+        forceJsonMode = forceJsonMode,
+        imageMaxDimension = imageMaxDimension,
+        imageJpegQuality = imageJpegQuality
+    )
 
     // --- Media Downloader Customizability ---
     val videoQualityCap: Flow<DownloaderVideoQuality> get() = downloaderPrefs.videoQualityCap

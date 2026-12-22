@@ -3,6 +3,8 @@ package com.amresalehin.emregallery.data.preferences
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.amresalehin.emregallery.data.galleryDataStore
@@ -53,7 +55,9 @@ data class AiProviderProfile(
     val name: String,
     val baseUrl: String = "",
     val apiKey: String = "",
-    val modelId: String = ""
+    val modelId: String = "",
+    val protocolOverride: String = "auto",
+    val customHeadersJson: String = ""
 ) {
     val isConfigured: Boolean
         get() = baseUrl.isNotBlank() &&
@@ -74,7 +78,21 @@ data class AiConfig(
     val batchDelayMs: Long = 500L,
     val providerId: String = "legacy",
     val providerName: String = "Default provider",
-    val strictLocalOnly: Boolean = false
+    val strictLocalOnly: Boolean = false,
+    val protocolOverride: String = "auto",
+    val customHeadersJson: String = "",
+    val includeMetadataContext: Boolean = true,
+    val includeFileNameInPrompt: Boolean = true,
+    val includeLocalPathInPrompt: Boolean = true,
+    val includeDateTimeInPrompt: Boolean = true,
+    val includeLocationInPrompt: Boolean = true,
+    val includePeopleInPrompt: Boolean = true,
+    val analysisTemperature: Float = 0.2f,
+    val analysisMaxTokens: Int = 1024,
+    val analysisRequestTimeoutSec: Int = 120,
+    val analysisForceJsonMode: Boolean = true,
+    val analysisImageMaxDimension: Int = 1024,
+    val analysisImageJpegQuality: Int = 82
 ) {
     companion object {
         const val MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS = """Mandatory output requirements:
@@ -221,6 +239,18 @@ class AiPreferencesManager(private val context: Context) {
     private val aiBatchDelayMsKey = longPreferencesKey("ai_batch_delay_ms")
     private val aiStrictLocalOnlyKey = booleanPreferencesKey("ai_strict_local_only")
     private val aiFeatureAssignmentsKey = stringPreferencesKey("ai_feature_provider_assignments_json")
+    private val aiIncludeMetadataContextKey = booleanPreferencesKey("ai_include_metadata_context")
+    private val aiIncludeFileNameKey = booleanPreferencesKey("ai_include_file_name")
+    private val aiIncludeLocalPathKey = booleanPreferencesKey("ai_include_local_path")
+    private val aiIncludeDateTimeKey = booleanPreferencesKey("ai_include_date_time")
+    private val aiIncludeLocationKey = booleanPreferencesKey("ai_include_location")
+    private val aiIncludePeopleKey = booleanPreferencesKey("ai_include_people")
+    private val aiAnalysisTemperatureKey = floatPreferencesKey("ai_analysis_temperature")
+    private val aiAnalysisMaxTokensKey = intPreferencesKey("ai_analysis_max_tokens")
+    private val aiAnalysisTimeoutSecKey = intPreferencesKey("ai_analysis_timeout_sec")
+    private val aiAnalysisForceJsonModeKey = booleanPreferencesKey("ai_analysis_force_json_mode")
+    private val aiAnalysisImageMaxDimKey = intPreferencesKey("ai_analysis_image_max_dim")
+    private val aiAnalysisImageJpegQualityKey = intPreferencesKey("ai_analysis_image_jpeg_quality")
 
     /**
      * Profiles for a preferences snapshot. The legacy single-provider keys are only a migration
@@ -264,7 +294,9 @@ class AiPreferencesManager(private val context: Context) {
                             name = name,
                             baseUrl = item.optString("baseUrl"),
                             apiKey = item.optString("apiKey"),
-                            modelId = item.optString("modelId")
+                            modelId = item.optString("modelId"),
+                            protocolOverride = item.optString("protocolOverride", "auto").ifBlank { "auto" },
+                            customHeadersJson = item.optString("customHeadersJson", "")
                         )
                     )
                 }
@@ -282,6 +314,10 @@ class AiPreferencesManager(private val context: Context) {
                         put("baseUrl", profile.baseUrl)
                         put("apiKey", profile.apiKey)
                         put("modelId", profile.modelId)
+                        put("protocolOverride", profile.protocolOverride.ifBlank { "auto" })
+                        if (profile.customHeadersJson.isNotBlank()) {
+                            put("customHeadersJson", profile.customHeadersJson)
+                        }
                     }
                 )
             }
@@ -360,7 +396,21 @@ class AiPreferencesManager(private val context: Context) {
             batchDelayMs = (prefs[aiBatchDelayMsKey] ?: 500L).coerceAtLeast(0L),
             providerId = selected?.id ?: "legacy",
             providerName = selected?.name ?: "No provider selected",
-            strictLocalOnly = prefs[aiStrictLocalOnlyKey] ?: false
+            strictLocalOnly = prefs[aiStrictLocalOnlyKey] ?: false,
+            protocolOverride = selected?.protocolOverride?.ifBlank { "auto" } ?: "auto",
+            customHeadersJson = selected?.customHeadersJson.orEmpty(),
+            includeMetadataContext = prefs[aiIncludeMetadataContextKey] ?: true,
+            includeFileNameInPrompt = prefs[aiIncludeFileNameKey] ?: true,
+            includeLocalPathInPrompt = prefs[aiIncludeLocalPathKey] ?: true,
+            includeDateTimeInPrompt = prefs[aiIncludeDateTimeKey] ?: true,
+            includeLocationInPrompt = prefs[aiIncludeLocationKey] ?: true,
+            includePeopleInPrompt = prefs[aiIncludePeopleKey] ?: true,
+            analysisTemperature = (prefs[aiAnalysisTemperatureKey] ?: 0.2f).coerceIn(0f, 2f),
+            analysisMaxTokens = (prefs[aiAnalysisMaxTokensKey] ?: 1024).coerceIn(128, 8192),
+            analysisRequestTimeoutSec = (prefs[aiAnalysisTimeoutSecKey] ?: 120).coerceIn(15, 300),
+            analysisForceJsonMode = prefs[aiAnalysisForceJsonModeKey] ?: true,
+            analysisImageMaxDimension = (prefs[aiAnalysisImageMaxDimKey] ?: 1024).coerceIn(384, 2048),
+            analysisImageJpegQuality = (prefs[aiAnalysisImageJpegQualityKey] ?: 82).coerceIn(40, 100)
         )
     }.distinctUntilChanged()
 
@@ -414,7 +464,21 @@ class AiPreferencesManager(private val context: Context) {
             batchDelayMs = (prefs[aiBatchDelayMsKey] ?: 500L).coerceAtLeast(0L),
             providerId = selected?.id ?: "legacy",
             providerName = selected?.name ?: "No provider selected",
-            strictLocalOnly = prefs[aiStrictLocalOnlyKey] ?: false
+            strictLocalOnly = prefs[aiStrictLocalOnlyKey] ?: false,
+            protocolOverride = selected?.protocolOverride?.ifBlank { "auto" } ?: "auto",
+            customHeadersJson = selected?.customHeadersJson.orEmpty(),
+            includeMetadataContext = prefs[aiIncludeMetadataContextKey] ?: true,
+            includeFileNameInPrompt = prefs[aiIncludeFileNameKey] ?: true,
+            includeLocalPathInPrompt = prefs[aiIncludeLocalPathKey] ?: true,
+            includeDateTimeInPrompt = prefs[aiIncludeDateTimeKey] ?: true,
+            includeLocationInPrompt = prefs[aiIncludeLocationKey] ?: true,
+            includePeopleInPrompt = prefs[aiIncludePeopleKey] ?: true,
+            analysisTemperature = (prefs[aiAnalysisTemperatureKey] ?: 0.2f).coerceIn(0f, 2f),
+            analysisMaxTokens = (prefs[aiAnalysisMaxTokensKey] ?: 1024).coerceIn(128, 8192),
+            analysisRequestTimeoutSec = (prefs[aiAnalysisTimeoutSecKey] ?: 120).coerceIn(15, 300),
+            analysisForceJsonMode = prefs[aiAnalysisForceJsonModeKey] ?: true,
+            analysisImageMaxDimension = (prefs[aiAnalysisImageMaxDimKey] ?: 1024).coerceIn(384, 2048),
+            analysisImageJpegQuality = (prefs[aiAnalysisImageJpegQualityKey] ?: 82).coerceIn(40, 100)
         )
     }.distinctUntilChanged()
 
@@ -513,7 +577,9 @@ class AiPreferencesManager(private val context: Context) {
         name: String,
         baseUrl: String,
         apiKey: String,
-        modelId: String
+        modelId: String,
+        protocolOverride: String = "auto",
+        customHeadersJson: String = ""
     ): String {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "Enter a provider name." }
@@ -533,7 +599,9 @@ class AiPreferencesManager(private val context: Context) {
                 name = cleanName,
                 baseUrl = baseUrl.trim().trimEnd('/'),
                 apiKey = apiKey.trim(),
-                modelId = modelId.trim()
+                modelId = modelId.trim(),
+                protocolOverride = protocolOverride.trim().lowercase().ifBlank { "auto" },
+                customHeadersJson = customHeadersJson.trim()
             )
             if (index >= 0) profiles[index] = updated else profiles.add(updated)
             prefs[aiProfilesKey] = encodeProfiles(profiles)
@@ -580,6 +648,42 @@ class AiPreferencesManager(private val context: Context) {
 
     suspend fun setStrictLocalOnly(strict: Boolean) {
         context.galleryDataStore.edit { it[aiStrictLocalOnlyKey] = strict }
+    }
+
+    suspend fun setMediaAnalysisPrivacy(
+        includeMetadataContext: Boolean,
+        includeFileName: Boolean,
+        includeLocalPath: Boolean,
+        includeDateTime: Boolean,
+        includeLocation: Boolean,
+        includePeople: Boolean
+    ) {
+        context.galleryDataStore.edit { prefs ->
+            prefs[aiIncludeMetadataContextKey] = includeMetadataContext
+            prefs[aiIncludeFileNameKey] = includeFileName
+            prefs[aiIncludeLocalPathKey] = includeLocalPath
+            prefs[aiIncludeDateTimeKey] = includeDateTime
+            prefs[aiIncludeLocationKey] = includeLocation
+            prefs[aiIncludePeopleKey] = includePeople
+        }
+    }
+
+    suspend fun setMediaAnalysisRequestParams(
+        temperature: Float,
+        maxTokens: Int,
+        timeoutSec: Int,
+        forceJsonMode: Boolean,
+        imageMaxDimension: Int,
+        imageJpegQuality: Int
+    ) {
+        context.galleryDataStore.edit { prefs ->
+            prefs[aiAnalysisTemperatureKey] = temperature.coerceIn(0f, 2f)
+            prefs[aiAnalysisMaxTokensKey] = maxTokens.coerceIn(128, 8192)
+            prefs[aiAnalysisTimeoutSecKey] = timeoutSec.coerceIn(15, 300)
+            prefs[aiAnalysisForceJsonModeKey] = forceJsonMode
+            prefs[aiAnalysisImageMaxDimKey] = imageMaxDimension.coerceIn(384, 2048)
+            prefs[aiAnalysisImageJpegQualityKey] = imageJpegQuality.coerceIn(40, 100)
+        }
     }
 
 }

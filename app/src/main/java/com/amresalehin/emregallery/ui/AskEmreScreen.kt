@@ -1497,6 +1497,12 @@ fun AskEmreScreen(
         var editedSystemPrompt by remember(review) {
             mutableStateOf(review.draft.systemPrompt)
         }
+        var editedTemperature by remember(review) {
+            mutableStateOf(String.format(java.util.Locale.US, "%.2f", review.draft.temperature))
+        }
+        var editedMaxTokens by remember(review) {
+            mutableStateOf(review.draft.maxTokens.toString())
+        }
         AlertDialog(
             onDismissRequest = {
                 composerText = review.restorePrompt
@@ -1542,8 +1548,26 @@ fun AskEmreScreen(
                             .fillMaxWidth()
                             .testTag("ask_emre_request_system_prompt")
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = editedTemperature,
+                            onValueChange = { editedTemperature = it },
+                            label = { Text("Temperature") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = editedMaxTokens,
+                            onValueChange = { editedMaxTokens = it },
+                            label = { Text("Max tokens") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     Text(
-                        text = "Temperature: ${review.draft.temperature} · Max output: ${review.draft.maxTokens} tokens · Storage grounding: ${if (review.draft.vaultGroundingEnabled) "On" else "Off"} · Agent tools: ${if (review.draft.agentToolsEnabled) "On" else "Off"}",
+                        text = "Storage grounding: ${if (review.draft.vaultGroundingEnabled) "On" else "Off"} · Agent tools: ${if (review.draft.agentToolsEnabled) "On" else "Off"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1595,8 +1619,19 @@ fun AskEmreScreen(
             confirmButton = {
                 Button(
                     onClick = {
+                        val parsedTemp = editedTemperature.toDoubleOrNull()
+                            ?.takeIf { it.isFinite() }
+                            ?.coerceIn(0.0, 2.0)
+                            ?: review.draft.temperature
+                        val parsedMaxTokens = editedMaxTokens.toIntOrNull()
+                            ?.coerceIn(64, 16384)
+                            ?: review.draft.maxTokens
                         review.completion.complete(
-                            review.draft.copy(systemPrompt = editedSystemPrompt)
+                            review.draft.copy(
+                                systemPrompt = editedSystemPrompt,
+                                temperature = parsedTemp,
+                                maxTokens = parsedMaxTokens
+                            )
                         )
                     },
                     shape = CircleShape,

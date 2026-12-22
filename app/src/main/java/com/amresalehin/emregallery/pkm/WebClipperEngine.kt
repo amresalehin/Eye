@@ -145,6 +145,9 @@ data class WebClipRule(
     val saveOfflineArchive: Boolean = false
 )
 
+const val DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT =
+    "You are a concise metadata extractor. Return ONLY a single valid JSON object matching the requested schema. No markdown fences, no commentary."
+
 const val DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT = """Analyze the webpage and return ONLY valid JSON in this exact shape:
 {"summary":"1-2 concise sentences","tags":["tag-one","tag-two"]}
 Suggest 3 to 5 short, lowercase, hyphenated tags.
@@ -224,7 +227,9 @@ data class WebClipperSettings(
     val duplicatePolicy: DuplicateClipPolicy = DuplicateClipPolicy.OVERWRITE,
     val searchMode: BookmarkSearchMode = BookmarkSearchMode.HYBRID,
     val autoAiEnrichment: Boolean = true,
+    val aiEnrichmentSystemPrompt: String = DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
     val aiEnrichmentPrompt: String = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT,
+    val aiEnrichmentIncludeExistingTags: Boolean = true,
     val aiEnrichmentTimeoutMs: Long = DEFAULT_BOOKMARK_AI_ENRICHMENT_TIMEOUT_MS,
     val aiEnrichmentTemperature: Float = DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE,
     val aiEnrichmentMaxTokens: Int = DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS,
@@ -343,7 +348,9 @@ object WebClipperEngine {
     private const val KEY_DUPLICATE_POLICY = "duplicate_policy"
     private const val KEY_SEARCH_MODE = "search_mode"
     private const val KEY_AUTO_AI = "auto_ai_enrichment"
+    private const val KEY_AI_ENRICHMENT_SYSTEM_PROMPT = "ai_enrichment_system_prompt"
     private const val KEY_AI_ENRICHMENT_PROMPT = "ai_enrichment_prompt"
+    private const val KEY_AI_ENRICHMENT_INCLUDE_EXISTING_TAGS = "ai_enrichment_include_existing_tags"
     private const val KEY_AI_ENRICHMENT_TIMEOUT_MS = "ai_enrichment_timeout_ms"
     private const val KEY_AI_ENRICHMENT_TEMPERATURE = "ai_enrichment_temperature"
     private const val KEY_AI_ENRICHMENT_MAX_TOKENS = "ai_enrichment_max_tokens"
@@ -856,7 +863,9 @@ object WebClipperEngine {
                 put(KEY_DUPLICATE_POLICY, settings.duplicatePolicy.key)
                 put(KEY_SEARCH_MODE, settings.searchMode.key)
                 put(KEY_AUTO_AI, settings.autoAiEnrichment)
+                put(KEY_AI_ENRICHMENT_SYSTEM_PROMPT, settings.aiEnrichmentSystemPrompt)
                 put(KEY_AI_ENRICHMENT_PROMPT, settings.aiEnrichmentPrompt)
+                put(KEY_AI_ENRICHMENT_INCLUDE_EXISTING_TAGS, settings.aiEnrichmentIncludeExistingTags)
                 put(KEY_AI_ENRICHMENT_TIMEOUT_MS, settings.aiEnrichmentTimeoutMs)
                 put(KEY_AI_ENRICHMENT_TEMPERATURE, settings.aiEnrichmentTemperature.toDouble())
                 put(KEY_AI_ENRICHMENT_MAX_TOKENS, settings.aiEnrichmentMaxTokens)
@@ -912,10 +921,19 @@ object WebClipperEngine {
                                 ?: vaultCfg?.optString(KEY_SEARCH_MODE)?.takeIf { it.isNotBlank() }
                         ),
                         autoAiEnrichment = if (prefs.contains(KEY_AUTO_AI)) prefs.getBoolean(KEY_AUTO_AI, true) else vaultCfg?.optBoolean(KEY_AUTO_AI, true) ?: true,
+                        aiEnrichmentSystemPrompt = (
+                            prefs.getString(KEY_AI_ENRICHMENT_SYSTEM_PROMPT, null)
+                                ?: vaultCfg?.optString(KEY_AI_ENRICHMENT_SYSTEM_PROMPT)
+                            )?.takeIf { it.isNotBlank() } ?: DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
                         aiEnrichmentPrompt = normalizeBookmarkAiEnrichmentPrompt(
                             prefs.getString(KEY_AI_ENRICHMENT_PROMPT, null)
                                 ?: vaultCfg?.optString(KEY_AI_ENRICHMENT_PROMPT)?.takeIf { it.isNotBlank() }
                         ),
+                        aiEnrichmentIncludeExistingTags = if (prefs.contains(KEY_AI_ENRICHMENT_INCLUDE_EXISTING_TAGS)) {
+                            prefs.getBoolean(KEY_AI_ENRICHMENT_INCLUDE_EXISTING_TAGS, true)
+                        } else {
+                            vaultCfg?.optBoolean(KEY_AI_ENRICHMENT_INCLUDE_EXISTING_TAGS, true) ?: true
+                        },
                         aiEnrichmentTimeoutMs = if (prefs.contains(KEY_AI_ENRICHMENT_TIMEOUT_MS)) {
                             prefs.getLong(KEY_AI_ENRICHMENT_TIMEOUT_MS, DEFAULT_BOOKMARK_AI_ENRICHMENT_TIMEOUT_MS)
                         } else {
@@ -1007,7 +1025,9 @@ object WebClipperEngine {
             .putString(KEY_DUPLICATE_POLICY, next.duplicatePolicy.key)
             .putString(KEY_SEARCH_MODE, next.searchMode.key)
             .putBoolean(KEY_AUTO_AI, next.autoAiEnrichment)
+            .putString(KEY_AI_ENRICHMENT_SYSTEM_PROMPT, next.aiEnrichmentSystemPrompt)
             .putString(KEY_AI_ENRICHMENT_PROMPT, next.aiEnrichmentPrompt)
+            .putBoolean(KEY_AI_ENRICHMENT_INCLUDE_EXISTING_TAGS, next.aiEnrichmentIncludeExistingTags)
             .putLong(KEY_AI_ENRICHMENT_TIMEOUT_MS, next.aiEnrichmentTimeoutMs)
             .putFloat(KEY_AI_ENRICHMENT_TEMPERATURE, next.aiEnrichmentTemperature)
             .putInt(KEY_AI_ENRICHMENT_MAX_TOKENS, next.aiEnrichmentMaxTokens)
@@ -3555,8 +3575,24 @@ object WebClipperEngine {
         return ReadItLaterParsers.extractArticleWithJsoup(html, baseUrl)
     }
 
-    private const val BOOKMARK_ENRICHMENT_SYSTEM_PROMPT =
-        "You are a concise metadata extractor. Return ONLY a single valid JSON object matching the requested schema. No markdown fences, no commentary."
+    private const val BOOKMARK_ENRICHMENT_SYSTEM_PROMPT = DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
+
+    internal fun previewAiEnrichmentRequest(
+        settings: WebClipperSettings,
+        systemPromptOverride: String = settings.aiEnrichmentSystemPrompt,
+        userPromptOverride: String = settings.aiEnrichmentPrompt,
+        sampleExistingTags: List<String> = listOf("research", "android", "reading-list")
+    ): Pair<String, String> {
+        val system = systemPromptOverride.trim().ifBlank { DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT }
+        val existing = if (settings.aiEnrichmentIncludeExistingTags) sampleExistingTags else emptyList()
+        val user = buildAiEnrichmentPrompt(
+            title = "<Webpage Title>",
+            excerpt = "<Cleaned webpage excerpt up to ${settings.aiEnrichmentMaxExcerptChars} chars>",
+            template = userPromptOverride,
+            existingTags = existing
+        ) + "\nReturn no more than ${settings.aiEnrichmentMaxTags} tags."
+        return system to user
+    }
     internal data class AiClipEnrichment(
         val summary: String?,
         val tags: List<String>
@@ -3836,7 +3872,13 @@ object WebClipperEngine {
             return null to "Bookmark content is too short to enrich"
         }
 
-        val existingTags = runCatching { collectExistingTagVocabulary(context, limit = 40) }.getOrDefault(emptyList())
+        val existingTags = if (bookmarkSettings.aiEnrichmentIncludeExistingTags) {
+            runCatching { collectExistingTagVocabulary(context, limit = 40) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val effectiveSystemPrompt = bookmarkSettings.aiEnrichmentSystemPrompt.trim()
+            .ifBlank { DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT }
         val prompt = buildAiEnrichmentPrompt(
             title = title,
             excerpt = excerpt,
@@ -3867,7 +3909,7 @@ object WebClipperEngine {
                     CustomAiClient.shared.streamChat(
                         config = providerConfig,
                         messages = listOf(AiChatMessage("user", prompt)),
-                        systemPrompt = BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
+                        systemPrompt = effectiveSystemPrompt,
                         temperature = bookmarkSettings.aiEnrichmentTemperature.toDouble(),
                         maxTokens = bookmarkSettings.aiEnrichmentMaxTokens,
                         onDelta = {}
@@ -3914,7 +3956,7 @@ object WebClipperEngine {
                     featureSlot = AiFeatureSlot.BOOKMARKS,
                     onRequestReview = { draft ->
                         draft.copy(
-                            systemPrompt = BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
+                            systemPrompt = effectiveSystemPrompt,
                             temperature = bookmarkSettings.aiEnrichmentTemperature.toDouble(),
                             maxTokens = bookmarkSettings.aiEnrichmentMaxTokens
                         )

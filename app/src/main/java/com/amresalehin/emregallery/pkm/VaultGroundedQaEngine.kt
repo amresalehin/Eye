@@ -478,7 +478,7 @@ object VaultGroundedQaEngine {
 
         val usingCloud = engineMode != AskLlmEngineMode.LOCAL && cloudAvailable
 
-        val wsTemperature = (workspace?.temperature ?: 0.6f).coerceIn(0f, 1.5f).toDouble()
+        val wsTemperature = (workspace?.temperature ?: tuning.qaTemperature).coerceIn(0f, 1.5f).toDouble()
         val wsSimilarityThreshold = (workspace?.similarityThreshold ?: if (usingCloud) 0.16f else 0.18f)
             .coerceIn(0f, 0.9f)
         val wsHistoryDepth = (workspace?.historyDepth ?: 12).coerceIn(2, 32)
@@ -728,7 +728,7 @@ object VaultGroundedQaEngine {
             onStatus("Streaming from $label…")
             val loopAttempt = suspendRunCatching {
                 if (activeTools.isEmpty()) {
-                    val cloudMaxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(2048)
+                    val cloudMaxTokens = tuning.qaMaxResponseTokens
                     val request = prepareRequest(
                         messages = chatMessages,
                         modelLabel = label,
@@ -762,7 +762,7 @@ object VaultGroundedQaEngine {
                         val request = prepareRequest(
                             messages = turnMessages,
                             modelLabel = label,
-                            maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(2048),
+                            maxTokens = tuning.qaMaxResponseTokens,
                             agentToolsEnabled = true
                         )
                         CustomAiClient.shared.streamChat(
@@ -810,7 +810,7 @@ object VaultGroundedQaEngine {
                 sourceContextMessage?.let(::add)
                 add(AiChatMessage("user", cleanQuery, images = attachedImages))
             }
-            val localMaxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(512)
+            val localMaxTokens = tuning.qaMaxResponseTokens
             val localRequest = prepareRequest(
                 messages = localMessages,
                 modelLabel = model.shortName,
@@ -852,7 +852,7 @@ object VaultGroundedQaEngine {
                                     width = bitmap.width,
                                     height = bitmap.height,
                                     prompt = localPrompt,
-                                    maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(512),
+                                    maxTokens = localRequest.maxTokens,
                                     threads = DEFAULT_THREADS
                                 )
                             } finally {
@@ -908,9 +908,9 @@ object VaultGroundedQaEngine {
                                 modelPath = gguf.absolutePath,
                                 prompt = localPrompt,
                                 grammar = null,
-                                maxTokens = tuning.qaMaxResponseTokens.coerceAtLeast(512),
+                                maxTokens = localRequest.maxTokens,
                                 threads = DEFAULT_THREADS,
-                                temperature = wsTemperature.toFloat(),
+                                temperature = localRequest.temperature.toFloat(),
                                 callback = LlamaTokenCallback { piece ->
                                     if (!callCtx.isActive) return@LlamaTokenCallback false
                                     if (piece.isNotEmpty()) {

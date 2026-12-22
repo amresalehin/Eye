@@ -1,0 +1,170 @@
+package com.amresalehin.emregallery
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.test.core.app.ApplicationProvider
+import com.amresalehin.emregallery.ai.AiPromptMediaMetadata
+import com.amresalehin.emregallery.ai.CustomAiClient
+import com.amresalehin.emregallery.ai.ProtocolAdapterKind
+import com.amresalehin.emregallery.data.galleryDataStore
+import com.amresalehin.emregallery.data.preferences.AiConfig
+import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
+import com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher
+import com.amresalehin.emregallery.pkm.WebClipperEngine
+import com.amresalehin.emregallery.pkm.WebClipperSettings
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AiTransparencyAndControlsTest {
+
+    @Test
+    fun mediaAnalysisPrompt_respectsMetadataPrivacyToggles() {
+        val client = CustomAiClient()
+        val sampleMeta = AiPromptMediaMetadata(
+            fileName = "secret.jpg",
+            localPath = "/storage/emulated/0/Private/secret.jpg",
+            dateTime = "2026-12-22 18:00:00 IST",
+            location = "22.526000, 88.364000",
+            people = listOf("Alice", "Bob")
+        )
+
+        val strippedAll = client.buildAnalysisPrompt(
+            template = AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
+            mediaMetadata = sampleMeta,
+            includeMetadataContext = false
+        )
+        assertFalse(strippedAll.contains("Media metadata context"))
+        assertFalse(strippedAll.contains("secret.jpg"))
+        assertFalse(strippedAll.contains("22.526000"))
+        assertFalse(strippedAll.contains("Alice"))
+
+        val strippedLocationAndPeople = client.buildAnalysisPrompt(
+            template = AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
+            mediaMetadata = sampleMeta,
+            includeMetadataContext = true,
+            includeFileName = true,
+            includeLocalPath = false,
+            includeDateTime = true,
+            includeLocation = false,
+            includePeople = false
+        )
+        assertTrue(strippedLocationAndPeople.contains("File Name - secret.jpg"))
+        assertFalse(strippedLocationAndPeople.contains("Local Path -"))
+        assertTrue(strippedLocationAndPeople.contains("Date and Time - 2026-12-22"))
+        assertFalse(strippedLocationAndPeople.contains("Location -"))
+        assertFalse(strippedLocationAndPeople.contains("People -"))
+    }
+
+    @Test
+    fun protocolOverride_overridesUrlHeuristics() {
+        val client = CustomAiClient()
+        assertEquals(
+            ProtocolAdapterKind.ANTHROPIC_NATIVE,
+            client.selectAdapter("https://custom-proxy.example.com/v1", "anthropic").kind
+        )
+        assertEquals(
+            ProtocolAdapterKind.GEMINI_NATIVE,
+            client.selectAdapter("https://custom-proxy.example.com/v1", "gemini").kind
+        )
+        assertEquals(
+            ProtocolAdapterKind.OPENAI_COMPATIBLE,
+            client.selectAdapter("https://generativelanguage.googleapis.com/v1beta", "openai").kind
+        )
+    }
+
+    @Test
+    fun customHeadersParser_supportsKeyValueLinesAndJson() {
+        val fromLines = CustomAiClient.parseCustomHeaders(
+            "HTTP-Referer: https://emre.app\nX-Title: Emre Gallery"
+        )
+        assertEquals("https://emre.app", fromLines["HTTP-Referer"])
+        assertEquals("Emre Gallery", fromLines["X-Title"])
+
+        val fromJson = CustomAiClient.parseCustomHeaders(
+            """{"X-Api-Proxy":"token-123","X-Region":"in"}"""
+        )
+        assertEquals("token-123", fromJson["X-Api-Proxy"])
+        assertEquals("in", fromJson["X-Region"])
+    }
+
+    @Test
+    fun bookmarkPreview_reflectsCustomSystemPromptAndExistingTagsToggle() {
+        val settings = WebClipperSettings(
+            aiEnrichmentSystemPrompt = "Custom bookmark system instruction.",
+            aiEnrichmentIncludeExistingTags = false,
+            aiEnrichmentMaxTags = 4
+        )
+        val (sys, user) = WebClipperEngine.previewAiEnrichmentRequest(settings)
+        assertEquals("Custom bookmark system instruction.", sys)
+        assertFalse(user.contains("Prefer reusing relevant existing tags"))
+        assertTrue(user.contains("Return no more than 4 tags."))
+    }
+
+    @Test
+    fun ocrPreview_includesSchemaAndCustomInstructions() {
+        val preview = AiOcrEnricher.previewEnrichmentPrompt("Keep medical abbreviations intact.")
+        assertTrue(preview.contains("Keep medical abbreviations intact."))
+        assertTrue(preview.contains("has_meaningful_text"))
+        assertTrue(preview.contains("RAW OCR TEXT:"))
+    }
+
+    @Test
+    fun preferencesPersistProtocolHeadersPrivacyAndRequestParams() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.galleryDataStore.edit { it.clear() }
+        val manager = AiPreferencesManager(context)
+
+        val id = manager.saveProviderConfig(
+            providerId = "__new__",
+            name = "Proxy",
+            baseUrl = "https://proxy.example.com/v1",
+            apiKey = "sk-proxy",
+            modelId = "claude-sonnet",
+            protocolOverride = "anthropic",
+            customHeadersJson = "X-Proxy-Key: abc"
+        )
+        manager.selectProvider(id)
+        manager.setMediaAnalysisPrivacy(
+            includeMetadataContext = true,
+            includeFileName = true,
+            includeLocalPath = false,
+            includeDateTime = false,
+            includeLocation = false,
+            includePeople = false
+        )
+        manager.setMediaAnalysisRequestParams(
+            temperature = 0.7f,
+            maxTokens = 2048,
+            timeoutSec = 90,
+            forceJsonMode = false,
+            imageMaxDimension = 768,
+            imageJpegQuality = 75
+        )
+
+        val cfg = manager.aiConfig.first()
+        assertEquals("anthropic", cfg.protocolOverride)
+        assertEquals("X-Proxy-Key: abc", cfg.customHeadersJson)
+        assertTrue(cfg.includeMetadataContext)
+        assertTrue(cfg.includeFileNameInPrompt)
+        assertFalse(cfg.includeLocalPathInPrompt)
+        assertFalse(cfg.includeLocationInPrompt)
+        assertFalse(cfg.includePeopleInPrompt)
+        assertEquals(0.7f, cfg.analysisTemperature, 0.001f)
+        assertEquals(2048, cfg.analysisMaxTokens)
+        assertEquals(90, cfg.analysisRequestTimeoutSec)
+        assertFalse(cfg.analysisForceJsonMode)
+        assertEquals(768, cfg.analysisImageMaxDimension)
+        assertEquals(75, cfg.analysisImageJpegQuality)
+
+        context.galleryDataStore.edit { it.clear() }
+    }
+}

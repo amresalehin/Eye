@@ -166,5 +166,6 @@ class AiTransparencyAndControlsTest {
         assertEquals(75, cfg.analysisImageJpegQuality)
 
         context.galleryDataStore.edit { it.clear() }
+        Unit // JUnit 4 test methods must return void/Unit.
     }
 }

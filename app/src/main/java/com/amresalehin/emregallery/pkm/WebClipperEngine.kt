@@ -1383,8 +1383,13 @@ object WebClipperEngine {
                 if (wvDiscoveredImage != null && extracted?.imageUrl.isNullOrBlank()) {
                     extracted = extracted?.copy(imageUrl = wvDiscoveredImage)
                 }
-                if (!wvCapture.screenshotPath.isNullOrBlank() && extracted?.imageUrl.isNullOrBlank()) {
-                    extracted = extracted?.copy(imageUrl = wvCapture.screenshotPath)
+                if (!wvCapture.screenshotPath.isNullOrBlank()) {
+                    extracted = attachScreenshotFallback(
+                        extracted = extracted,
+                        screenshotPath = wvCapture.screenshotPath,
+                        url = url,
+                        fallbackTitle = fallbackTitle
+                    )
                 }
             }
         }
@@ -1454,6 +1459,34 @@ object WebClipperEngine {
             siteName = json.optString("siteName").trim().ifEmpty { null },
             markdown = json.optString("markdown").trim().take(MAX_CLIP_MARKDOWN_CHARS),
             publishedIso = json.optString("publishedIso").trim().ifEmpty { null }
+        )
+    }
+
+    /**
+     * Keeps a successful visual capture usable even when both the HTTP and WebView DOM
+     * extractors fail. The original URL remains as minimal readable bookmark content.
+     */
+    internal fun attachScreenshotFallback(
+        extracted: ExtractedWebPage?,
+        screenshotPath: String?,
+        url: String,
+        fallbackTitle: String?
+    ): ExtractedWebPage? {
+        val screenshot = screenshotPath?.takeIf { it.isNotBlank() } ?: return extracted
+        if (!extracted?.imageUrl.isNullOrBlank()) return extracted
+
+        val domain = extractDomain(url)
+        val base = extracted ?: ExtractedWebPage(
+            title = fallbackTitle?.trim()?.takeIf { it.isNotEmpty() } ?: domain,
+            description = "A page screenshot was saved; text extraction was unavailable.",
+            imageUrl = null,
+            author = null,
+            siteName = domain,
+            markdown = url
+        )
+        return base.copy(
+            imageUrl = screenshot,
+            markdown = base.markdown.trim().ifBlank { url }
         )
     }
 

@@ -408,6 +408,9 @@ fun DirectBrowserView(
         }
         return headers
     }
+    LaunchedEffect(downloaderPreferences) {
+        downloaderPreferences.migrateBrowserJavaScriptDefaultOnce()
+    }
     LaunchedEffect(browserSettings) {
         AdBlockEngine.updateConfig(browserSettings)
     }

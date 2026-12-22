@@ -2294,8 +2294,12 @@ private fun CompactMediaListRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             AsyncImage(
-                model = remember(item.uri, context) {
-                    ThumbnailUtils.buildThumbnailRequest(context, item.uri)
+                model = remember(item.uri, item.dateModifiedSeconds, item.sizeBytes, item.durationMillis, item.isVideo, context) {
+                    ThumbnailUtils.buildThumbnailRequest(
+                        context = context,
+                        uri = item.uri,
+                        cacheVersion = ThumbnailUtils.thumbnailVersionToken(item)
+                    )
                 },
                 contentDescription = item.name,
                 modifier = Modifier

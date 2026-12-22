@@ -1104,6 +1104,7 @@ fun HomeScreen(
         val imageLoader = Coil.imageLoader(appContext)
         val ramPrefetchWindows = Channel<List<MediaItem>>(Channel.CONFLATED)
         val isScrollingFlow = MutableStateFlow(false)
+        val isFastFlingFlow = MutableStateFlow(false)
         var previousFirstItem = -1
         var previousAnchor = -1
         var previousDirection = 1
@@ -1119,14 +1120,23 @@ fun HomeScreen(
                 }
                 if (pendingItems.isEmpty()) continue
 
-                // While visible tiles are actively decoding, only prefetch items that already
-                // have a prepared WebP on disk so cold items never compete for MediaStore IPC or
-                // occupy Coil fetcher slots. When idle, warm larger batches so the next screens
-                // are already decoded in RAM before the next flick.
+                // During a rapid fling, give 100% of Coil's fetcher/decoder/GPU bandwidth to
+                // visible tiles instead of decoding off-screen rows that will immediately scroll past.
+                if (isFastFlingFlow.value) {
+                    kotlinx.coroutines.delay(48L)
+                    continue
+                }
+
+                // While visible tiles are actively decoding during scroll, yield briefly so
+                // on-screen tiles always finish first without competing for ImageDecoder slots.
                 val hasVisible = ThumbnailPrewarmManager.hasActiveVisibleRequests()
+                if (hasVisible && isScrollingFlow.value) {
+                    kotlinx.coroutines.delay(32L)
+                    continue
+                }
                 val batchSize = when {
-                    hasVisible -> 4
-                    isScrollingFlow.value -> 4
+                    hasVisible -> 2
+                    isScrollingFlow.value -> 3
                     else -> 6
                 }
                 val microBatch = pendingItems.take(batchSize)
@@ -1177,7 +1187,9 @@ fun HomeScreen(
                 Triple(first, last, listState.isScrollInProgress)
             }.distinctUntilChanged().conflate().collect { (firstItemIdx, lastItemIdx, isScrolling) ->
                 isScrollingFlow.value = isScrolling
+                if (!isScrolling) isFastFlingFlow.value = false
                 if (firstItemIdx < 0 || lastItemIdx < 0 || predictivePrefetchRows.isEmpty()) {
+                    isFastFlingFlow.value = false
                     ramPrefetchWindows.trySend(emptyList())
                     previousFirstItem = firstItemIdx
                     previousAnchor = -1
@@ -1192,24 +1204,28 @@ fun HomeScreen(
                 }.let { if (it == 0) 1 else it }
                 observedScrollDirection = direction
 
-                val visibleRows = listState.layoutInfo.visibleItemsInfo
-                    .mapNotNull { predictivePrefetchIndex[it.key.toString()] }
-                    .distinct()
-                    .sorted()
-                if (visibleRows.isEmpty()) {
-                    ramPrefetchWindows.trySend(emptyList())
-                    previousFirstItem = firstItemIdx
-                    previousAnchor = -1
-                    return@collect
-                }
+                // Capture visible keys cheaply on Main, then run index lookup, sorting,
+                // look-ahead planning, and prewarm queue updates on Dispatchers.Default.
+                val visibleKeys = listState.layoutInfo.visibleItemsInfo.map { it.key }
+                val rowsSnapshot = predictivePrefetchRows
+                val indexSnapshot = predictivePrefetchIndex
+                val prevAnchorSnapshot = previousAnchor
+                val prevDirSnapshot = previousDirection
 
-                val anchor = if (direction > 0) visibleRows.last() else visibleRows.first()
-                val fastScrollJump = isFastScrollJump(previousAnchor, anchor, isScrolling)
-                val viewportMoved = anchor != previousAnchor || direction != previousDirection
-                if (viewportMoved || previousAnchor < 0 || !isScrolling) {
-                    val rowsSnapshot = predictivePrefetchRows
-                    val plan = withContext(Dispatchers.Default) {
-                        buildGranularLookAheadPlan(
+                val stepResult = withContext(Dispatchers.Default) {
+                    val visibleRows = visibleKeys
+                        .mapNotNull { indexSnapshot[it.toString()] }
+                        .distinct()
+                        .sorted()
+                    if (visibleRows.isEmpty()) {
+                        return@withContext null
+                    }
+                    val anchor = if (direction > 0) visibleRows.last() else visibleRows.first()
+                    val fastScrollJump = isFastScrollJump(prevAnchorSnapshot, anchor, isScrolling)
+                    isFastFlingFlow.value = fastScrollJump
+                    val viewportMoved = anchor != prevAnchorSnapshot || direction != prevDirSnapshot
+                    if (viewportMoved || prevAnchorSnapshot < 0 || !isScrolling) {
+                        val plan = buildGranularLookAheadPlan(
                             rows = rowsSnapshot,
                             visibleRowIndices = visibleRows,
                             direction = direction,
@@ -1228,18 +1244,26 @@ fun HomeScreen(
                             diskAheadRows = if (isScrolling || fastScrollJump) 0 else DEFAULT_DISK_LOOK_AHEAD_ROWS,
                             diskMaxItems = if (isScrolling || fastScrollJump) 0 else DEFAULT_DISK_MAX_ITEMS
                         )
+                        // Preserve any landing-window queue staged by onPreFling instead of wiping it
+                        // on the first scroll frame; replace it cleanly once the scroll settles.
+                        if (!isScrolling && !fastScrollJump) {
+                            hasFlingPrewarmHint.set(false)
+                            ThumbnailPrewarmManager.prioritize(appContext, plan.diskItems)
+                        } else if (!hasFlingPrewarmHint.get()) {
+                            ThumbnailPrewarmManager.prioritize(appContext, emptyList())
+                        }
+                        ramPrefetchWindows.trySend(plan.ramMicroBatches.flatten())
+                        anchor to direction
+                    } else {
+                        prevAnchorSnapshot to prevDirSnapshot
                     }
-                    // Preserve any landing-window queue staged by onPreFling instead of wiping it
-                    // on the first scroll frame; replace it cleanly once the scroll settles.
-                    if (!isScrolling && !fastScrollJump) {
-                        hasFlingPrewarmHint.set(false)
-                        ThumbnailPrewarmManager.prioritize(appContext, plan.diskItems)
-                    } else if (!hasFlingPrewarmHint.get()) {
-                        ThumbnailPrewarmManager.prioritize(appContext, emptyList())
-                    }
-                    ramPrefetchWindows.trySend(plan.ramMicroBatches.flatten())
-                    previousAnchor = anchor
-                    previousDirection = direction
+                }
+                if (stepResult == null) {
+                    ramPrefetchWindows.trySend(emptyList())
+                    previousAnchor = -1
+                } else {
+                    previousAnchor = stepResult.first
+                    previousDirection = stepResult.second
                 }
                 previousFirstItem = firstItemIdx
             }
@@ -1657,7 +1681,10 @@ fun HomeScreen(
                         items(
                             count = rowChunks.size,
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().uri}" },
-                            contentType = { if (isTrueMosaic) "mosaic_quilt" else "photo_row" }
+                            contentType = { rIdx ->
+                                val rowSize = rowChunks[rIdx].size
+                                if (isTrueMosaic) "mosaic_quilt_$rowSize" else "photo_row_$rowSize"
+                            }
                         ) { rowIndex ->
                             if (isTrueMosaic) {
                                 TrueMosaicRow(

@@ -57,22 +57,32 @@ object ThumbnailBoundsTracker {
 
     fun registerCoordinates(uri: String, owner: Any, coordinates: LayoutCoordinates) {
         if (!coordinates.isAttached) return
-        val rootBounds = runCatching { coordinates.boundsInRoot() }.getOrNull()
+        // Defer coordinates.boundsInRoot() to getBounds() on demand so scrolling never
+        // walks the layout tree or allocates Rects for every entering thumbnail tile.
         synchronized(lock) {
             coordinatesMap.getOrPut(uri) { LinkedHashMap() }[owner] = coordinates
-            if (rootBounds != null && rootBounds.width > 5f && rootBounds.height > 5f) {
-                cachedBounds[uri] = rootBounds
-            }
         }
     }
 
     fun unregisterCoordinates(uri: String, owner: Any) {
-        synchronized(lock) {
+        val removedCoords = synchronized(lock) {
             val owners = coordinatesMap[uri] ?: return
-            owners.remove(owner)
+            val coords = owners.remove(owner)
             if (owners.isEmpty()) {
                 coordinatesMap.remove(uri)
-                cachedBounds.remove(uri)
+                if (activeViewerUri != uri) {
+                    cachedBounds.remove(uri)
+                }
+            }
+            coords
+        }
+        // Only snapshot bounds on detach if this tile is the active viewer transition target.
+        if (activeViewerUri == uri && removedCoords != null && removedCoords.isAttached) {
+            val rootBounds = runCatching { removedCoords.boundsInRoot() }.getOrNull()
+            if (rootBounds != null && rootBounds.width > 5f && rootBounds.height > 5f) {
+                synchronized(lock) {
+                    cachedBounds[uri] = rootBounds
+                }
             }
         }
     }

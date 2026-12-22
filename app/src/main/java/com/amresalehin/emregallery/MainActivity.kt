@@ -124,7 +124,7 @@ class MainActivity : FragmentActivity() {
     private fun applyMaximumRefreshRate() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             window.setFrameRatePowerSavingsBalanced(false)
-            window.setFrameRateBoostOnTouchEnabled(false)
+            window.setFrameRateBoostOnTouchEnabled(true)
         }
         val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             display

@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
+import kotlinx.coroutines.flow.first
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -68,6 +69,11 @@ object PreparedThumbnailCache {
     private val trimLock = Any()
     @Volatile
     private var cachedPrimaryDir: File? = null
+    @Volatile
+    private var cachedLegacyDir: File? = null
+    // Checked lazily once; skips extra legacy-directory stat() syscalls on modern installs.
+    @Volatile
+    private var legacyDirMayHaveFiles: Boolean? = null
 
     // Fixed stripes avoid retaining one Mutex and URI-sized key per photo for large libraries.
     private val uriLocks = Array(256) { Mutex() }
@@ -163,7 +169,8 @@ object PreparedThumbnailCache {
         val isVideo = VideoThumbnailExtractor.isVideoUri(appContext, parsed)
         val cacheIdentity = buildCacheIdentity(uri, isVideo, cacheVersion)
         val key = cacheKey(cacheIdentity, targetWidth, targetHeight)
-        return File(cacheDirectory(appContext), "$key.webp").length() > 0L ||
+        if (File(cacheDirectory(appContext), "$key.webp").length() > 0L) return true
+        return hasLegacyCacheFiles(appContext) &&
             File(legacyCacheDirectory(appContext), "$key.webp").length() > 0L
     }
 
@@ -207,10 +214,11 @@ object PreparedThumbnailCache {
         val appContext = context.applicationContext
         scheduleInitialTrim(appContext)
         val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
+        val uriString = uri.toString()
         val isVideo = VideoThumbnailExtractor.isVideoUri(appContext, uri)
-        val cacheIdentity = buildCacheIdentity(uri.toString(), isVideo, cacheVersion)
+        val cacheIdentity = buildCacheIdentity(uriString, isVideo, cacheVersion)
         val key = cacheKey(cacheIdentity, targetWidth, targetHeight)
-        val file = cacheFile(appContext, uri.toString(), targetWidth, targetHeight, cacheVersion)
+        val file = resolveCacheFileForKey(appContext, key)
 
         // Lock-free fast path is strictly read-only: never deletes on transient decode failure.
         readPrepared(file, allowHardware = allowHardware, preferRgb565 = preferRgb565)?.let {
@@ -248,9 +256,13 @@ object PreparedThumbnailCache {
             }
 
             if (writeAsync) {
-                // During rapid flings over cold thumbnails, cap queued async WebP writes and
-                // avoid duplicating an already-queued write for the same key.
-                val canPersistAsync = !inFlightWrites.containsKey(key) &&
+                // During active scrolling/flinging over cold thumbnails, skip synchronous
+                // bitmap.copy() and async WebP queueing on visible requests so the decoded
+                // bitmap reaches Coil immediately with zero GPU readback, zero extra RAM
+                // allocation, and zero GC pressure. Idle prewarm handles disk persistence.
+                val uiBusy = com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.isUiBusy.value
+                val canPersistAsync = !(retainBitmapForCaller && uiBusy) &&
+                    !inFlightWrites.containsKey(key) &&
                     (!retainBitmapForCaller || inFlightWrites.size < MAX_PENDING_ASYNC_WRITES)
                 val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     bitmap.config == Bitmap.Config.HARDWARE
@@ -286,9 +298,12 @@ object PreparedThumbnailCache {
                 if (writeBitmap != null) {
                     val writeJob = diskWriteScope.launch {
                         try {
-                            // Yield CPU-intensive WebP compression while the user is actively
-                            // scrolling/flinging so visible frames stay smooth.
-                            com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                            // Never run CPU-intensive WebP compression while scrolling; wait
+                            // until scroll actually settles instead of timing out mid-fling.
+                            val uiBusyFlow = com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.isUiBusy
+                            if (uiBusyFlow.value) {
+                                uiBusyFlow.first { !it }
+                            }
                             writePreparedIfSafe(appContext, file, writeBitmap)
                         } finally {
                             if (recycleWriteBitmap && !writeBitmap.isRecycled) {
@@ -356,7 +371,17 @@ object PreparedThumbnailCache {
         }
 
     internal fun legacyCacheDirectory(context: Context): File =
-        File(context.cacheDir, DIRECTORY_NAME)
+        cachedLegacyDir ?: File(context.applicationContext.cacheDir, DIRECTORY_NAME).also {
+            cachedLegacyDir = it
+        }
+
+    private fun hasLegacyCacheFiles(context: Context): Boolean {
+        legacyDirMayHaveFiles?.let { return it }
+        val legacyDir = legacyCacheDirectory(context)
+        val hasFiles = legacyDir.isDirectory && (legacyDir.list()?.isNotEmpty() == true)
+        legacyDirMayHaveFiles = hasFiles
+        return hasFiles
+    }
 
     /**
      * Deletes all persisted prepared thumbnails (both current filesDir and legacy cacheDir).
@@ -392,11 +417,16 @@ object PreparedThumbnailCache {
         val isVideo = VideoThumbnailExtractor.isVideoUri(context, Uri.parse(uri))
         val cacheIdentity = buildCacheIdentity(uri, isVideo, cacheVersion)
         val key = cacheKey(cacheIdentity, normalizedWidth, normalizedHeight)
-        val persistentFile = File(cacheDirectory(context), "$key.webp")
-        if (persistentFile.isFile && persistentFile.length() > 0L) return persistentFile
+        return resolveCacheFileForKey(context, key)
+    }
 
-        val legacyFile = File(File(context.cacheDir, DIRECTORY_NAME), "$key.webp")
-        if (legacyFile.isFile && legacyFile.length() > 0L) {
+    private fun resolveCacheFileForKey(context: Context, key: String): File {
+        val persistentFile = File(cacheDirectory(context), "$key.webp")
+        if (persistentFile.length() > 0L) return persistentFile
+
+        if (!hasLegacyCacheFiles(context)) return persistentFile
+        val legacyFile = File(legacyCacheDirectory(context), "$key.webp")
+        if (legacyFile.length() > 0L) {
             val parent = persistentFile.parentFile
             if (parent != null && (parent.isDirectory || parent.mkdirs())) {
                 // renameTo is same-volume and normally constant-time. Copy is a safe fallback.

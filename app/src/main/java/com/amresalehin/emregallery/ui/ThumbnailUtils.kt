@@ -149,6 +149,31 @@ object ThumbnailUtils {
             }
     }
 
+    /**
+     * Version-aware startup prefetch matching [MosaicMediaItem]'s exact RAM/disk cache keys.
+     */
+    fun prefetchStartupMediaThumbnails(
+        context: Context,
+        items: List<com.amresalehin.emregallery.data.MediaItem>,
+        maxItems: Int = 18
+    ) {
+        if (maxItems <= 0 || items.isEmpty()) return
+        val appContext = context.applicationContext
+        val loader = Coil.imageLoader(appContext)
+        val memoryCache = loader.memoryCache
+        items.asSequence()
+            .filter { it.uri.isNotBlank() }
+            .distinctBy { it.uri }
+            .map { item -> item to thumbnailVersionToken(item) }
+            .filter { (item, version) ->
+                memoryCache?.get(MemoryCache.Key(mediaThumbnailKey(item.uri, version))) == null
+            }
+            .take(maxItems)
+            .forEach { (item, version) ->
+                loader.enqueue(buildThumbnailRequest(appContext, item.uri, cacheVersion = version))
+            }
+    }
+
     fun buildThumbnailRequest(
         context: Context,
         uri: String,

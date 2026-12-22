@@ -76,12 +76,12 @@ class GalleryApplication : Application() {
         // Avoid reserving a large fraction of the app heap for images on large libraries.
         val cachePercent = if (isLowRam) 0.18 else 0.30
 
-        // Scale Coil's IO and decode pools so an entire 3-5 column viewport decodes in
-        // parallel (MediaStore loadThumbnail is Binder-IPC-bound, not pure CPU) without
-        // starving RenderThread.
+        // MediaStoreThumbnailFetcher runs ImageDecoder and MediaStore IPC on fetcherDispatcher.
+        // Keep parallelism bounded to <= cpuCores so concurrent decodes never saturate all
+        // cores and starve the Main thread or RenderThread during scrolling.
         val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(4)
-        val imageIoDispatcher = Dispatchers.IO.limitedParallelism(if (isLowRam) 6 else (cpuCores * 2).coerceIn(8, 14))
-        val imageComputeDispatcher = Dispatchers.Default.limitedParallelism(if (isLowRam) 2 else cpuCores.coerceIn(4, 6))
+        val imageIoDispatcher = Dispatchers.IO.limitedParallelism(if (isLowRam) 4 else cpuCores.coerceIn(4, 8))
+        val imageComputeDispatcher = Dispatchers.Default.limitedParallelism(if (isLowRam) 2 else (cpuCores / 2).coerceIn(2, 4))
 
         val imageLoader = ImageLoader.Builder(this)
             .okHttpClient { OkHttpDownloader.client }
@@ -150,22 +150,35 @@ class GalleryApplication : Application() {
         if (!deferredWarmupsStarted.compareAndSet(false, true)) return
 
         deferredStartupScope.launch {
-            kotlinx.coroutines.delay(100L)
+            kotlinx.coroutines.delay(250L)
+            com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
             com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)
             com.amresalehin.emregallery.face.FaceClusterStore.getInstance(this@GalleryApplication)
                 .prewarmActivePeopleCache(this@GalleryApplication)
         }
 
         deferredStartupScope.launch {
-            kotlinx.coroutines.delay(600L)
-            launch { com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication) }
+            kotlinx.coroutines.delay(900L)
+            com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
             launch {
+                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication)
+            }
+            launch {
+                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
                 com.amresalehin.emregallery.data.AppStorageCleanupManager.pruneWebViewCachesIfOverBudget(this@GalleryApplication)
                 com.arjun.gander.GanderRuntime.warmUpWebView(this@GalleryApplication)
             }
-            launch { com.amresalehin.emregallery.data.AdBlockEngine.initialize(this@GalleryApplication) }
-            launch { com.amresalehin.emregallery.files.FileExplorerEngine.prewarmPersistentIndex(this@GalleryApplication) }
             launch {
+                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                com.amresalehin.emregallery.data.AdBlockEngine.initialize(this@GalleryApplication)
+            }
+            launch {
+                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                com.amresalehin.emregallery.files.FileExplorerEngine.prewarmPersistentIndex(this@GalleryApplication)
+            }
+            launch {
+                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
                 com.amresalehin.emregallery.data.AppStorageCleanupManager.configureBoundedMapTileCache(this@GalleryApplication)
                 com.amresalehin.emregallery.data.DownloadActivityManager.initialize(this@GalleryApplication)
                 com.amresalehin.emregallery.data.DownloadActivityManager.pruneOrphanedMediaThumbnails(this@GalleryApplication)

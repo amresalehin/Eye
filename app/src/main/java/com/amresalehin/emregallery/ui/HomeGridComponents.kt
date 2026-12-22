@@ -216,6 +216,13 @@ internal fun PrefetchUpcomingMediaThumbnails(
                 val fastJump = previousLastIdx >= 0 && abs(delta) > 12
                 previousLastIdx = lastIdx
 
+                // During rapid jumps or while visible tiles are actively decoding, yield
+                // briefly so speculative prefetch never steals Coil fetcher slots from the viewport.
+                if (fastJump) {
+                    delay(80)
+                } else if (com.amresalehin.emregallery.data.ThumbnailPrewarmManager.hasActiveVisibleRequests()) {
+                    delay(40)
+                }
                 val effectiveAhead = if (fastJump) minOf(prefetchCount, 12) else prefetchCount
                 val lookBehind = if (fastJump) 0 else minOf(8, effectiveAhead / 3)
 
@@ -2673,17 +2680,10 @@ internal fun rememberSlideSelectionGestureModifier(
 internal fun rememberSlideSelectionTargetModifier(
     item: MediaItem,
     controller: HomeSlideSelectionController?
-): Modifier {
-    DisposableEffect(item.uri, controller) {
-        onDispose { controller?.unregister(item.uri) }
-    }
-    return if (controller == null) {
-        Modifier
-    } else {
-        Modifier.onGloballyPositioned { coordinates ->
-            controller.register(item, coordinates.boundsInRoot())
-        }
-    }
+): Modifier = if (controller == null) {
+    Modifier
+} else {
+    Modifier.registerSlideSelectionCoordinates(item, controller)
 }
 
 @Stable
@@ -2934,8 +2934,8 @@ fun JustifiedMosaicRow(
                 selected = item.uri in selectedUris,
                 thumbnailSizePx = thumbnailSizePx,
                 dragSelectionController = dragSelectionController,
-                onLongPress = { onLongPress(item) },
-                onToggleSelection = { onToggleSelection(item) },
+                onLongPress = onLongPress,
+                onToggleSelection = onToggleSelection,
                 onOpen = onOpen
             )
         }
@@ -2985,8 +2985,8 @@ fun TrueMosaicRow(
                 selected = tile.item.uri in selectedUris,
                 thumbnailSizePx = tile.thumbnailSizePx,
                 dragSelectionController = dragSelectionController,
-                onLongPress = { onLongPress(tile.item) },
-                onToggleSelection = { onToggleSelection(tile.item) },
+                onLongPress = onLongPress,
+                onToggleSelection = onToggleSelection,
                 onOpen = onOpen
             )
         }
@@ -3066,8 +3066,8 @@ fun MosaicMediaItem(
     selected: Boolean = false,
     thumbnailSizePx: Int = ThumbnailUtils.THUMBNAIL_DIMENSION,
     dragSelectionController: HomeSlideSelectionController? = null,
-    onLongPress: () -> Unit = {},
-    onToggleSelection: () -> Unit = {},
+    onLongPress: (MediaItem) -> Unit = {},
+    onToggleSelection: (MediaItem) -> Unit = {},
     onOpen: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
@@ -3081,9 +3081,9 @@ fun MosaicMediaItem(
         null
     }
 
-    if (videoRetryState != null) {
-        LaunchedEffect(item.uri, cacheVersion, videoRetryState.scheduled, videoRetryState.attempt) {
-            if (videoRetryState.scheduled) {
+    if (videoRetryState != null && videoRetryState.scheduled) {
+        LaunchedEffect(item.uri, cacheVersion, videoRetryState.attempt) {
+            run {
                 delay(500L * (videoRetryState.attempt + 1))
                 // Evict any bad prepared WebP before retrying so the extractor regenerates it.
                 withContext(Dispatchers.IO) {
@@ -3148,13 +3148,13 @@ fun MosaicMediaItem(
                     Modifier.combinedClickable(
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                        onClick = { if (selected) onToggleSelection() else onOpen(item) },
-                        onLongClick = onLongPress
+                        onClick = { if (selected) onToggleSelection(item) else onOpen(item) },
+                        onLongClick = { onLongPress(item) }
                     )
                 } else {
                     Modifier.semantics {
                         onClick {
-                            if (selected) onToggleSelection() else onOpen(item)
+                            if (selected) onToggleSelection(item) else onOpen(item)
                             true
                         }
                     }

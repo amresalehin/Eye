@@ -171,9 +171,9 @@ class GalleryMediaLoader(
                 }
                 if (fastSlice.isNotEmpty() && _state.value.media.isEmpty()) {
                     mediaStoreItems = fastSlice
-                    ThumbnailUtils.prefetchStartupThumbnails(
+                    ThumbnailUtils.prefetchStartupMediaThumbnails(
                         context = appContext,
-                        uris = fastSlice.map { it.uri },
+                        items = fastSlice,
                         maxItems = 18
                     )
                     _state.update {

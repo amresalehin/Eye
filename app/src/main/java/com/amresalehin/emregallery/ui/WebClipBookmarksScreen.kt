@@ -139,6 +139,27 @@ private enum class BookmarkLayoutMode {
     MOSAIC
 }
 
+private val BARE_DOMAIN_URL_REGEX = Regex(
+    "^[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)*\\.[a-zA-Z]{2,24}(:\\d+)?(/.*)?$"
+)
+
+private fun extractSavableUrlOrNull(raw: String?): String? {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+    if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+        val afterScheme = trimmed.substringAfter("://")
+        val host = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        return if (host.contains('.') || host.equals("localhost", ignoreCase = true)) trimmed else null
+    }
+    if (trimmed.startsWith("www.", ignoreCase = true) && trimmed.indexOf('.', startIndex = 4) > 4) {
+        return "https://$trimmed"
+    }
+    if (BARE_DOMAIN_URL_REGEX.matches(trimmed)) {
+        return "https://$trimmed"
+    }
+    return null
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun WebClipBookmarksScreen(
@@ -159,6 +180,8 @@ fun WebClipBookmarksScreen(
     var searchQuery by remember { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
     var searchMode by remember { mutableStateOf(BookmarkSearchMode.HYBRID) }
+    val omnibarUrl = remember(searchQuery) { extractSavableUrlOrNull(searchQuery) }
+    var clipboardUrlCandidate by remember { mutableStateOf<String?>(null) }
     var sortOrder by remember { mutableStateOf("Newest") }
     var activeFilter by remember { mutableStateOf("All") }
     var activeTagFilter by remember { mutableStateOf<String?>(null) }
@@ -613,6 +636,23 @@ fun WebClipBookmarksScreen(
                                 )
                             }
 
+                            val saveUrlFromOmnibar: (String) -> Unit = { targetUrl ->
+                                searchQuery = ""
+                                isSearchFocused = false
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                scope.launch {
+                                    val res = WebClipperEngine.enqueueDurableUrlClip(context, targetUrl)
+                                    val msg = when (res) {
+                                        is WebClipResult.Saved -> if (res.updatedExisting) "Refreshing bookmark…" else "Saved! Enriching in background…"
+                                        is WebClipResult.DuplicateSkipped -> "Already bookmarked: ${res.existing.title}"
+                                        is WebClipResult.Failed -> "Clip failed: ${res.message}"
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    refreshClips()
+                                }
+                            }
+
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -621,7 +661,7 @@ fun WebClipBookmarksScreen(
                             ) {
                                 if (searchQuery.isEmpty()) {
                                     Text(
-                                        text = "Search bookmarks",
+                                        text = "Search or paste URL to save",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -636,16 +676,63 @@ fun WebClipBookmarksScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     ),
                                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+                                    keyboardOptions = KeyboardOptions(
+                                        imeAction = if (omnibarUrl != null) ImeAction.Done else ImeAction.Search
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            omnibarUrl?.let(saveUrlFromOmnibar) ?: keyboardController?.hide()
+                                        },
+                                        onSearch = {
+                                            omnibarUrl?.let(saveUrlFromOmnibar) ?: keyboardController?.hide()
+                                        }
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .onFocusChanged { isSearchFocused = it.isFocused }
+                                        .onFocusChanged { focusState ->
+                                            isSearchFocused = focusState.isFocused
+                                            if (focusState.isFocused) {
+                                                clipboardUrlCandidate = extractSavableUrlOrNull(
+                                                    clipboard.getText()?.text
+                                                )
+                                            }
+                                        }
                                         .testTag("bookmarks_search_input")
                                 )
                             }
 
                             if (isSearchFocused || searchQuery.isNotEmpty()) {
+                                if (omnibarUrl != null) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.inverseSurface,
+                                        modifier = Modifier
+                                            .height(30.dp)
+                                            .clip(CircleShape)
+                                            .clickable { saveUrlFromOmnibar(omnibarUrl) }
+                                            .testTag("bookmarks_omnibar_save_btn")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Add,
+                                                contentDescription = "Save URL bookmark",
+                                                tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Save",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.inverseOnSurface
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                }
                                 IconButton(
                                     onClick = { searchQuery = "" },
                                     modifier = Modifier.size(36.dp)
@@ -696,6 +783,67 @@ fun WebClipBookmarksScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // One-tap clipboard link chip when focused with empty omnibar
+            val copiedUrl = clipboardUrlCandidate
+            if (isSearchFocused && searchQuery.isEmpty() && copiedUrl != null) {
+                val displayHost = remember(copiedUrl) {
+                    copiedUrl.substringAfter("://").removePrefix("www.").take(42)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                val target = copiedUrl
+                                clipboardUrlCandidate = null
+                                searchQuery = ""
+                                isSearchFocused = false
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                scope.launch {
+                                    val res = WebClipperEngine.enqueueDurableUrlClip(context, target)
+                                    val msg = when (res) {
+                                        is WebClipResult.Saved -> if (res.updatedExisting) "Refreshing bookmark…" else "Saved! Enriching in background…"
+                                        is WebClipResult.DuplicateSkipped -> "Already bookmarked: ${res.existing.title}"
+                                        is WebClipResult.Failed -> "Clip failed: ${res.message}"
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    refreshClips()
+                                }
+                            }
+                            .testTag("bookmarks_omnibar_clipboard_save_chip")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Save copied: $displayHost",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

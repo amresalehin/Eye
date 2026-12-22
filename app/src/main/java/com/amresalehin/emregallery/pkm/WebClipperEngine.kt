@@ -153,6 +153,16 @@ Title: {{title}}
 Article content:
 {{content}}"""
 
+    internal fun normalizeBookmarkAiEnrichmentPrompt(prompt: String?): String {
+        val source = prompt?.takeIf { it.isNotBlank() } ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+        return source
+            .replace(
+                Regex(""",\s*"category"\s*:\s*"one of \[\{\{categories\}\}\]""", RegexOption.IGNORE_CASE),
+                ""
+            )
+            .replace("{{categories}}", "")
+    }
+
 data class WebClipperSettings(
     val duplicatePolicy: DuplicateClipPolicy = DuplicateClipPolicy.OVERWRITE,
     val searchMode: BookmarkSearchMode = BookmarkSearchMode.HYBRID,
@@ -792,9 +802,10 @@ object WebClipperEngine {
                                 ?: vaultCfg?.optString(KEY_SEARCH_MODE)?.takeIf { it.isNotBlank() }
                         ),
                         autoAiEnrichment = if (prefs.contains(KEY_AUTO_AI)) prefs.getBoolean(KEY_AUTO_AI, true) else vaultCfg?.optBoolean(KEY_AUTO_AI, true) ?: true,
-                        aiEnrichmentPrompt = prefs.getString(KEY_AI_ENRICHMENT_PROMPT, null)
-                            ?: vaultCfg?.optString(KEY_AI_ENRICHMENT_PROMPT)?.takeIf { it.isNotBlank() }
-                            ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT,
+                        aiEnrichmentPrompt = normalizeBookmarkAiEnrichmentPrompt(
+                            prefs.getString(KEY_AI_ENRICHMENT_PROMPT, null)
+                                ?: vaultCfg?.optString(KEY_AI_ENRICHMENT_PROMPT)?.takeIf { it.isNotBlank() }
+                        ),
                         saveOfflineArchive = if (prefs.contains(KEY_SAVE_ARCHIVE)) prefs.getBoolean(KEY_SAVE_ARCHIVE, false) else vaultCfg?.optBoolean(KEY_SAVE_ARCHIVE, false) ?: false,
                         downloadImagesOffline = if (prefs.contains(KEY_DOWNLOAD_IMAGES_OFFLINE)) prefs.getBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, true) else vaultCfg?.optBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, true) ?: true,
                         autoArchiveOnRead = if (prefs.contains(KEY_AUTO_ARCHIVE_ON_READ)) prefs.getBoolean(KEY_AUTO_ARCHIVE_ON_READ, false) else vaultCfg?.optBoolean(KEY_AUTO_ARCHIVE_ON_READ, false) ?: false,
@@ -829,7 +840,9 @@ object WebClipperEngine {
 
     fun updateSettings(context: Context, update: (WebClipperSettings) -> WebClipperSettings): WebClipperSettings {
         val current = getSettings(context)
-        val next = update(current)
+        val next = update(current).let { updated ->
+            updated.copy(aiEnrichmentPrompt = normalizeBookmarkAiEnrichmentPrompt(updated.aiEnrichmentPrompt))
+        }
         val appCtx = context.applicationContext
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
@@ -3214,7 +3227,7 @@ object WebClipperEngine {
         existingTags: List<String> = emptyList()
     ): String {
         val existingTagsCsv = existingTags.joinToString(", ")
-        val effectiveTemplate = template.takeIf { it.isNotBlank() } ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+        val effectiveTemplate = normalizeBookmarkAiEnrichmentPrompt(template)
         val hasExistingTagsPlaceholder = effectiveTemplate.contains("{{existing_tags}}")
         val rendered = Regex("""\{\{(title|content|existing_tags)\}\}""").replace(effectiveTemplate) { match ->
             when (match.groupValues[1]) {

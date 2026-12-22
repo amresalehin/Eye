@@ -2769,20 +2769,28 @@ object WebClipperEngine {
         val appCtx = context.applicationContext
         val migrationPrefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!migrationPrefs.getBoolean(KEY_BOOKMARK_CATEGORY_MIGRATION, false)) {
+            var migrationComplete = true
             files.forEach { file ->
-                val hasLegacyCategory = runCatching {
+                val metadata = runCatching {
                     val raw = file.readText(Charsets.UTF_8)
                     KnowledgeVaultManager.parseMarkdownWithFrontmatter(
                         raw,
                         fallbackTitle = file.nameWithoutExtension
-                    ).metadata.category != null
-                }.getOrDefault(false)
-                if (hasLegacyCategory) {
+                    ).metadata
+                }.getOrElse {
+                    migrationComplete = false
+                    return@forEach
+                }
+                if (metadata.category != null) {
                     // updateClipMetadata clears the legacy field and re-indexes only this bookmark.
-                    runCatching { updateClipMetadata(appCtx, file, notifyListeners = false) { it } }
+                    if (updateClipMetadata(appCtx, file, notifyListeners = false) { it } == null) {
+                        migrationComplete = false
+                    }
                 }
             }
-            migrationPrefs.edit().putBoolean(KEY_BOOKMARK_CATEGORY_MIGRATION, true).apply()
+            if (migrationComplete) {
+                migrationPrefs.edit().putBoolean(KEY_BOOKMARK_CATEGORY_MIGRATION, true).apply()
+            }
         }
 
         val activePaths = files.mapTo(HashSet()) { it.absolutePath }

@@ -1696,8 +1696,7 @@ object WebClipperEngine {
                 clipStatus = clipStatusOverride?.takeIf { it.isNotBlank() } ?: "ready",
                 readingMinutes = estimateReadingMinutes(bodyMarkdown),
                 clipType = detectedClipType,
-                clearCategory = true,
-                aiTags = mergedAiTags.toList()
+                aiTags = mergedAiTags.toList(),
                 listIds = mergedListIds.toList(),
                 createdIsoOverride = createdIsoOverride,
                 existingFileOverride = if (forceRefresh || settings.duplicatePolicy == DuplicateClipPolicy.OVERWRITE) existingFile else null
@@ -2235,7 +2234,6 @@ object WebClipperEngine {
                 clipStatus = "ready",
                 readingMinutes = estimateReadingMinutes(cleanBody),
                 clipType = "note",
-                clearCategory = true,
                 listIds = mergedLists.toList()
             )
         }.getOrElse { return@withContext WebClipResult.Failed(it.message ?: "Could not save note") }
@@ -2352,8 +2350,7 @@ object WebClipperEngine {
                 clipStatus = "ready",
                 readingMinutes = estimateReadingMinutes(bodyMarkdown),
                 clipType = "image",
-                clearCategory = true,
-                aiTags = mergedAiTags.toList()
+                aiTags = mergedAiTags.toList(),
                 listIds = mergedLists.toList()
             )
         }.getOrElse { return@withContext WebClipResult.Failed(it.message ?: "Could not save image bookmark") }
@@ -2454,8 +2451,7 @@ object WebClipperEngine {
                 clipStatus = "ready",
                 readingMinutes = estimateReadingMinutes(bodyMarkdown),
                 clipType = "pdf",
-                clearCategory = true,
-                aiTags = mergedAiTags.toList()
+                aiTags = mergedAiTags.toList(),
                 listIds = mergedLists.toList()
             )
         }.getOrElse { return@withContext WebClipResult.Failed(it.message ?: "Could not save PDF bookmark") }

@@ -831,6 +831,9 @@ object WebClipperEngine {
                             .putString(KEY_SMART_LISTS_JSON, serializeSmartListsJson(loaded.smartLists))
                             .apply()
                     }
+                    if (prefs.getString(KEY_AI_ENRICHMENT_PROMPT, null) != loaded.aiEnrichmentPrompt) {
+                        prefs.edit().putString(KEY_AI_ENRICHMENT_PROMPT, loaded.aiEnrichmentPrompt).apply()
+                    }
                     settingsInitialized = true
                 }
             }

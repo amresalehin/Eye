@@ -1,8 +1,8 @@
 package com.amresalehin.emregallery.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,9 +10,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,21 +22,27 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -66,6 +73,7 @@ import com.amresalehin.emregallery.data.preferences.isOllamaEndpoint
 import com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AiProvidersScreen(
     config: AiConfig,
@@ -182,8 +190,13 @@ internal fun AiProvidersScreen(
         }
     ) {
         // Default Provider Selector
-        AiSectionLabel("Default Provider")
-        AiGroupedCard(
+        AiCollapsibleCard(
+            title = "Default Provider",
+            icon = Icons.Outlined.AutoAwesome,
+            summary = defaultProvider?.name ?: "None",
+            initiallyExpanded = true,
+            contentPadding = PaddingValues(0.dp),
+            verticalSpacing = 0.dp,
             modifier = Modifier.testTag("ai_default_model_card")
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
@@ -254,8 +267,13 @@ internal fun AiProvidersScreen(
         }
 
         // Saved Cloud / Ollama Providers
-        AiSectionLabel("Saved Providers")
-        AiGroupedCard(
+        AiCollapsibleCard(
+            title = "Saved Providers",
+            icon = Icons.Outlined.Tune,
+            summary = "${remoteProviders.size}",
+            initiallyExpanded = true,
+            contentPadding = PaddingValues(0.dp),
+            verticalSpacing = 0.dp,
             modifier = Modifier.testTag("ai_configured_models_card")
         ) {
             if (remoteProviders.isEmpty()) {
@@ -341,14 +359,51 @@ internal fun AiProvidersScreen(
 
         // Add / Edit Provider Form
         if (showForm) {
-            AiSectionLabel(if (editingProviderId != null) "Edit Provider" else "New Provider")
-            AiGroupedCard(
+            AiCollapsibleCard(
+                title = if (editingProviderId != null) "Edit Provider" else "New Provider",
+                icon = if (editingProviderId != null) Icons.Outlined.Edit else Icons.Outlined.Add,
+                initiallyExpanded = true,
                 modifier = Modifier.testTag("ai_unified_config_card")
             ) {
+                val providerFieldShape = RoundedCornerShape(22.dp)
+                val providerFieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                )
+                val fetchModelsAction: () -> Unit = {
+                    val cleanUrl = baseUrlInput.trim().trimEnd('/')
+                    if (cleanUrl.isNotBlank() && !isFetchingModels) {
+                        isFetchingModels = true
+                        errorMessage = null
+                        scope.launch {
+                            val fetchCfg = AiConfig(
+                                baseUrl = cleanUrl,
+                                apiKey = apiKeyInput.trim(),
+                                modelId = modelInput.trim(),
+                                protocolOverride = protocolOverrideInput,
+                                customHeadersJson = customHeadersInput.trim()
+                            )
+                            aiClient.fetchAvailableModels(fetchCfg)
+                                .onSuccess { list ->
+                                    availableModels = list
+                                    if (modelInput.isBlank() && list.isNotEmpty()) {
+                                        modelInput = list.first()
+                                    }
+                                    modelMenuExpanded = list.isNotEmpty()
+                                }
+                                .onFailure { err ->
+                                    errorMessage = err.message ?: "Failed to fetch models"
+                                }
+                            isFetchingModels = false
+                        }
+                    }
+                }
+
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedTextField(
@@ -356,7 +411,8 @@ internal fun AiProvidersScreen(
                         onValueChange = { nameInput = it; errorMessage = null },
                         label = { Text("Name") },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = providerFieldShape,
+                        colors = providerFieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("ai_provider_name_input")
@@ -367,7 +423,8 @@ internal fun AiProvidersScreen(
                         onValueChange = { baseUrlInput = it; errorMessage = null },
                         label = { Text("Base URL") },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = providerFieldShape,
+                        colors = providerFieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("ai_base_url_input")
@@ -380,7 +437,10 @@ internal fun AiProvidersScreen(
                         singleLine = true,
                         visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
-                            IconButton(onClick = { showApiKey = !showApiKey }) {
+                            IconButton(
+                                onClick = { showApiKey = !showApiKey },
+                                modifier = Modifier.size(36.dp)
+                            ) {
                                 Icon(
                                     imageVector = if (showApiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                                     contentDescription = "Toggle key visibility",
@@ -388,93 +448,137 @@ internal fun AiProvidersScreen(
                                 )
                             }
                         },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = providerFieldShape,
+                        colors = providerFieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("ai_api_key_input")
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            OutlinedTextField(
-                                value = modelInput,
-                                onValueChange = { modelInput = it; errorMessage = null },
-                                label = { Text("Model") },
-                                singleLine = true,
-                                trailingIcon = if (availableModels.isNotEmpty()) {
-                                    {
-                                        IconButton(
-                                            onClick = { modelMenuExpanded = true },
-                                            modifier = Modifier.testTag("ai_model_dropdown_button")
-                                        ) {
-                                            Icon(Icons.Outlined.ArrowDropDown, contentDescription = "Models")
-                                        }
-                                    }
-                                } else null,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("ai_model_id_input")
-                            )
-                            DropdownMenu(
-                                expanded = modelMenuExpanded,
-                                onDismissRequest = { modelMenuExpanded = false }
-                            ) {
-                                availableModels.forEach { m ->
-                                    DropdownMenuItem(
-                                        text = { Text(m, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                        onClick = {
-                                            modelInput = m
-                                            modelMenuExpanded = false
-                                        }
-                                    )
-                                }
-                            }
+                    val filteredModels = remember(availableModels, modelInput) {
+                        val q = modelInput.trim()
+                        if (q.isEmpty() || availableModels.any { it.equals(q, ignoreCase = true) }) {
+                            availableModels
+                        } else {
+                            availableModels.filter { it.contains(q, ignoreCase = true) }
+                                .ifEmpty { availableModels }
                         }
+                    }
+                    val isModelDropdownOpen = modelMenuExpanded && !isFetchingModels && filteredModels.isNotEmpty()
+                    val dropdownChevronRotation by animateFloatAsState(
+                        targetValue = if (isModelDropdownOpen) 180f else 0f,
+                        label = "ai_model_dropdown_chevron"
+                    )
 
-                        OutlinedButton(
-                            onClick = {
-                                val cleanUrl = baseUrlInput.trim().trimEnd('/')
-                                if (cleanUrl.isBlank()) return@OutlinedButton
-                                isFetchingModels = true
+                    ExposedDropdownMenuBox(
+                        expanded = isModelDropdownOpen,
+                        onExpandedChange = { next ->
+                            if (availableModels.isNotEmpty()) {
+                                modelMenuExpanded = next
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = modelInput,
+                            onValueChange = {
+                                modelInput = it
                                 errorMessage = null
-                                scope.launch {
-                                    val fetchCfg = AiConfig(
-                                        baseUrl = cleanUrl,
-                                        apiKey = apiKeyInput.trim(),
-                                        modelId = modelInput.trim(),
-                                        protocolOverride = protocolOverrideInput,
-                                        customHeadersJson = customHeadersInput.trim()
-                                    )
-                                    aiClient.fetchAvailableModels(fetchCfg)
-                                        .onSuccess { list ->
-                                            availableModels = list
-                                            if (modelInput.isBlank() && list.isNotEmpty()) {
-                                                modelInput = list.first()
-                                            }
-                                            if (list.isNotEmpty()) modelMenuExpanded = true
-                                        }
-                                        .onFailure { err ->
-                                            errorMessage = err.message ?: "Failed to fetch models"
-                                        }
-                                    isFetchingModels = false
+                                if (availableModels.isNotEmpty()) {
+                                    modelMenuExpanded = true
                                 }
                             },
-                            enabled = !isFetchingModels && baseUrlInput.isNotBlank(),
-                            shape = RoundedCornerShape(14.dp),
+                            label = { Text("Model") },
+                            singleLine = true,
+                            trailingIcon = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(end = 4.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = fetchModelsAction,
+                                        enabled = !isFetchingModels && baseUrlInput.isNotBlank(),
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("ai_fetch_models_button")
+                                    ) {
+                                        if (isFetchingModels) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Refresh,
+                                                contentDescription = "Fetch models",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (availableModels.isNotEmpty()) {
+                                                modelMenuExpanded = !modelMenuExpanded
+                                            } else {
+                                                fetchModelsAction()
+                                            }
+                                        },
+                                        enabled = !isFetchingModels && (availableModels.isNotEmpty() || baseUrlInput.isNotBlank()),
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("ai_model_dropdown_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                                            contentDescription = if (isModelDropdownOpen) "Hide models" else "Show models",
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .graphicsLayer { rotationZ = dropdownChevronRotation }
+                                        )
+                                    }
+                                }
+                            },
+                            shape = providerFieldShape,
+                            colors = providerFieldColors,
                             modifier = Modifier
-                                .height(54.dp)
-                                .testTag("ai_fetch_models_button")
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryEditable, enabled = true)
+                                .testTag("ai_model_id_input")
+                        )
+                        ExposedDropdownMenu(
+                            expanded = isModelDropdownOpen,
+                            onDismissRequest = { modelMenuExpanded = false },
+                            shape = RoundedCornerShape(18.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.heightIn(max = 280.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = "Fetch models",
-                                modifier = Modifier.size(18.dp)
-                            )
+                            filteredModels.forEach { m ->
+                                val isCurrentModel = m.equals(modelInput.trim(), ignoreCase = true)
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = m,
+                                            fontWeight = if (isCurrentModel) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    trailingIcon = if (isCurrentModel) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = "Selected",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        modelInput = m
+                                        modelMenuExpanded = false
+                                        errorMessage = null
+                                    }
+                                )
+                            }
                         }
                     }
 
@@ -489,44 +593,28 @@ internal fun AiProvidersScreen(
                         "gemini" to "Gemini",
                         "anthropic" to "Anthropic"
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        protocolOptions.forEach { (key, label) ->
-                            val selected = protocolOverrideInput.equals(key, ignoreCase = true)
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        protocolOverrideInput = key
-                                        capabilityReport = null
-                                    }
-                                    .testTag("ai_protocol_option_$key")
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
+                    FileToolScrollableChoicePillRow(
+                        options = protocolOptions,
+                        selectedOption = protocolOptions.firstOrNull { (key, _) ->
+                            protocolOverrideInput.equals(key, ignoreCase = true)
+                        } ?: protocolOptions.first(),
+                        labelFor = { it.second },
+                        onSelect = { (key, _) ->
+                            protocolOverrideInput = key
+                            capabilityReport = null
                         }
-                    }
+                    )
 
                     OutlinedTextField(
                         value = customHeadersInput,
                         onValueChange = { customHeadersInput = it; errorMessage = null },
                         label = { Text("Custom headers") },
                         placeholder = { Text("Key: value or JSON") },
-                        minLines = 2,
+                        singleLine = false,
+                        minLines = 1,
                         maxLines = 4,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = providerFieldShape,
+                        colors = providerFieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("ai_custom_headers_input")
@@ -558,9 +646,10 @@ internal fun AiProvidersScreen(
                             }
                         },
                         enabled = canTest,
-                        shape = RoundedCornerShape(20.dp),
+                        shape = CircleShape,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(44.dp)
                             .testTag("ai_test_connection_button")
                     ) {
                         Text(if (isTestingConnection) "Testing…" else "Test Connection")
@@ -611,8 +700,10 @@ internal fun AiProvidersScreen(
                         if (remoteProviders.isNotEmpty()) {
                             OutlinedButton(
                                 onClick = { resetForm() },
-                                shape = RoundedCornerShape(20.dp),
-                                modifier = Modifier.weight(1f)
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
                             ) {
                                 Text("Cancel")
                             }
@@ -646,13 +737,14 @@ internal fun AiProvidersScreen(
                                 }
                             },
                             enabled = canSave,
-                            shape = RoundedCornerShape(20.dp),
+                            shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.inverseSurface,
                                 contentColor = MaterialTheme.colorScheme.inverseOnSurface
                             ),
                             modifier = Modifier
                                 .weight(1f)
+                                .height(44.dp)
                                 .testTag("ai_save_config_action_button")
                         ) {
                             Text(if (isSaving) "Saving…" else "Save")

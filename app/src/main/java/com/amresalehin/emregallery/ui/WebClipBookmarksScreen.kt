@@ -2743,6 +2743,7 @@ private fun WebClipBookmarkListRow(
     val thumbModel: Any? = clip.thumbnailUrl?.let { if (it.startsWith("/")) File(it) else it }
     var imageLoadFailed by remember(thumbModel) { mutableStateOf(false) }
     val isFailed = clip.clipStatus.equals("failed", ignoreCase = true)
+    val isPartial = clip.clipStatus.equals("partial", ignoreCase = true)
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -2785,6 +2786,7 @@ private fun WebClipBookmarkListRow(
                             append(" • ")
                             append("${clip.readingMinutes}m")
                             if (isFailed) append(" • Failed")
+                            else if (isPartial) append(" • Preview pending")
                         }
                         Text(
                             text = meta,
@@ -2906,6 +2908,7 @@ private fun WebClipBookmarkCard(
     val thumbModel: Any? = clip.thumbnailUrl?.let { if (it.startsWith("/")) File(it) else it }
     var imageLoadFailed by remember(thumbModel) { mutableStateOf(false) }
     val showThumbImage = thumbModel != null && !imageLoadFailed
+    val isPartial = clip.clipStatus.equals("partial", ignoreCase = true)
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -3028,7 +3031,10 @@ private fun WebClipBookmarkCard(
                         )
                     }
                     Text(
-                        text = "${clip.domain} • ${clip.readingMinutes}m",
+                        text = buildString {
+                            append("${clip.domain} • ${clip.readingMinutes}m")
+                            if (isPartial) append(" • Preview pending")
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

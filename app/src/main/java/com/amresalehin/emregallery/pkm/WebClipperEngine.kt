@@ -1706,8 +1706,35 @@ object WebClipperEngine {
                 bodyMarkdown = cachedImages.markdown
             }
         }
-        val usableScreenshotFallback = screenshotFallbackPath?.takeIf { path ->
+        var usableScreenshotFallback = screenshotFallbackPath?.takeIf { path ->
             File(path).let { it.isFile && it.length() > 1024L }
+        }
+        var generatedScreenshotFallback: String? = null
+        val thumbnailNeedsVisualFallback = !thumbnailCachedLocally && (
+            (settings.downloadImagesOffline &&
+                (resolvedThumb?.startsWith("http://", ignoreCase = true) == true ||
+                    resolvedThumb?.startsWith("https://", ignoreCase = true) == true)) ||
+                resolvedThumb?.substringBefore('?')?.substringBefore('#')
+                    ?.endsWith(".svg", ignoreCase = true) == true
+            )
+        if (usableScreenshotFallback == null && thumbnailNeedsVisualFallback && isSafePublicHttpUrl(url)) {
+            val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "clips/assets/$clipIdForAssets")
+                .apply { mkdirs() }
+            val screenshotFile = File(
+                assetsDir,
+                "thumb_screenshot_${UUID.randomUUID().toString().take(8)}.jpg"
+            )
+            generatedScreenshotFallback = runCatching {
+                HeadlessWebViewClipper.capture(
+                    context = appCtx,
+                    url = url,
+                    saveScreenshotFile = screenshotFile,
+                    useBrowserCookies = settings.useBrowserCookies
+                )?.screenshotPath
+            }.getOrNull()?.takeIf { path ->
+                File(path).let { it.isFile && it.length() > 1024L }
+            }
+            usableScreenshotFallback = generatedScreenshotFallback
         }
         resolvedThumb = resolveBookmarkThumbnailAfterCache(
             candidateThumbnail = resolvedThumb,
@@ -1748,6 +1775,7 @@ object WebClipperEngine {
                 existingFileOverride = if (forceRefresh || settings.duplicatePolicy == DuplicateClipPolicy.OVERWRITE) existingFile else null
             )
         }.getOrElse { err ->
+            generatedScreenshotFallback?.let { path -> runCatching { File(path).delete() } }
             return@withContext WebClipResult.Failed(err.message ?: "Failed to save web clip")
         }
 
@@ -1798,7 +1826,13 @@ object WebClipperEngine {
         }
 
         val record = parseClipFile(targetFile)
-            ?: return@withContext WebClipResult.Failed("Saved clip could not be parsed")
+        if (record == null) {
+            generatedScreenshotFallback?.let { path -> runCatching { File(path).delete() } }
+            return@withContext WebClipResult.Failed("Saved clip could not be parsed")
+        }
+        if (!generatedScreenshotFallback.isNullOrBlank() && record.thumbnailUrl != generatedScreenshotFallback) {
+            runCatching { File(generatedScreenshotFallback).delete() }
+        }
         WebClipResult.Saved(record = record, updatedExisting = existingFile != null)
     }
 

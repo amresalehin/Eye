@@ -1127,7 +1127,8 @@ object ReadItLaterParsers {
 
     data class OfflineImageCacheResult(
         val thumbnailPathOrUrl: String?,
-        val markdown: String
+        val markdown: String,
+        val thumbnailCachedLocally: Boolean = false
     )
 
     fun cacheClipImagesLocally(
@@ -1232,7 +1233,15 @@ object ReadItLaterParsers {
                 }
             }
         }
-        return OfflineImageCacheResult(resolvedThumb, rewrittenMd)
+        val thumbnailCachedLocally = resolvedThumb
+            ?.takeIf { it.startsWith("/") }
+            ?.let { path -> File(path).let { it.isFile && it.length() > 0L } }
+            ?: false
+        return OfflineImageCacheResult(
+            thumbnailPathOrUrl = resolvedThumb,
+            markdown = rewrittenMd,
+            thumbnailCachedLocally = thumbnailCachedLocally
+        )
     }
 
     // -------------------------------------------------------------------------

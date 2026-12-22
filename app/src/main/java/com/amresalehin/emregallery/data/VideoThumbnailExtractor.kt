@@ -50,6 +50,37 @@ internal object VideoThumbnailExtractor {
     ): Bitmap? = withContext(Dispatchers.IO) {
         val targetWidth = widthPx.coerceIn(MIN_DIMENSION, MAX_DIMENSION)
         val targetHeight = heightPx.coerceIn(MIN_DIMENSION, MAX_DIMENSION)
+
+        // Android 10+ fast path: MediaStore.loadThumbnail uses the system thumbnail provider
+        // and chooses a representative non-black frame without spinning up MediaMetadataRetriever.
+        val isMediaStoreUri = uri.scheme == "content" &&
+            (uri.authority == "media" || uri.authority == android.provider.MediaStore.AUTHORITY)
+        if (isMediaStoreUri && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val signal = android.os.CancellationSignal()
+            val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+            val handle = job?.invokeOnCompletion { cause ->
+                if (cause is CancellationException) signal.cancel()
+            }
+            val nativeThumb = try {
+                context.applicationContext.contentResolver.loadThumbnail(
+                    uri,
+                    android.util.Size(targetWidth, targetHeight),
+                    signal
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (cancelled: android.os.OperationCanceledException) {
+                throw CancellationException("Video thumbnail cancelled", cancelled)
+            } catch (_: Exception) {
+                null
+            } finally {
+                handle?.dispose()
+            }
+            if (nativeThumb != null && nativeThumb.width > 0 && nativeThumb.height > 0) {
+                return@withContext scaleToFit(nativeThumb, targetWidth, targetHeight)
+            }
+        }
+
         val retriever = MediaMetadataRetriever()
 
         try {
@@ -67,22 +98,32 @@ internal object VideoThumbnailExtractor {
                 }
             }
 
-            // No usable embedded artwork: use the first synchronisation frame at time zero.
-            val firstFrame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                retriever.getScaledFrameAtTime(
-                    0L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    targetWidth,
-                    targetHeight
-                )
-            } else {
-                retriever.getFrameAtTime(
-                    0L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                )
-            } ?: return@withContext null
+            // Prefer a frame ~1s in to avoid black fade-in frames at t=0, falling back to 0L.
+            val durationMs = runCatching {
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            }.getOrNull() ?: 0L
+            val targetTimeUs = if (durationMs > 1500L) 1_000_000L else 0L
 
-            scaleToFit(firstFrame, targetWidth, targetHeight)
+            fun fetchFrameAt(timeUs: Long): Bitmap? =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(
+                        timeUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        targetWidth,
+                        targetHeight
+                    )
+                } else {
+                    retriever.getFrameAtTime(
+                        timeUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                    )
+                }
+
+            val frame = fetchFrameAt(targetTimeUs)
+                ?: (if (targetTimeUs != 0L) fetchFrameAt(0L) else null)
+                ?: return@withContext null
+
+            scaleToFit(frame, targetWidth, targetHeight)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {

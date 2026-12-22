@@ -85,13 +85,41 @@ object PreparedThumbnailCache {
 
     data class ThumbnailResult(val bitmap: Bitmap)
 
-    fun hasPrepared(context: Context, uri: String, widthPx: Int = CACHED_THUMBNAIL_WIDTH, heightPx: Int = CACHED_THUMBNAIL_HEIGHT): Boolean {
-        val file = cacheFile(context.applicationContext, uri, widthPx, heightPx)
+    internal fun buildCacheIdentity(
+        uri: String,
+        isVideo: Boolean,
+        cacheVersion: String = ""
+    ): String {
+        val base = if (isVideo) "$uri|video-thumb-v2" else uri
+        return if (cacheVersion.isBlank()) base else "$base|v=$cacheVersion"
+    }
+
+    fun invalidatePrepared(
+        context: Context,
+        uri: String,
+        widthPx: Int = CACHED_THUMBNAIL_WIDTH,
+        heightPx: Int = CACHED_THUMBNAIL_HEIGHT,
+        cacheVersion: String = ""
+    ) {
+        val appContext = context.applicationContext
+        val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
+        val isVideo = VideoThumbnailExtractor.isVideoUri(appContext, Uri.parse(uri))
+        val cacheIdentity = buildCacheIdentity(uri, isVideo, cacheVersion)
+        val key = cacheKey(cacheIdentity, targetWidth, targetHeight)
+        runCatching { File(cacheDirectory(appContext), "$key.webp").delete() }
+        runCatching { File(legacyCacheDirectory(appContext), "$key.webp").delete() }
+    }
+
+    fun hasPrepared(
+        context: Context,
+        uri: String,
+        widthPx: Int = CACHED_THUMBNAIL_WIDTH,
+        heightPx: Int = CACHED_THUMBNAIL_HEIGHT,
+        cacheVersion: String = ""
+    ): Boolean {
+        val file = cacheFile(context.applicationContext, uri, widthPx, heightPx, cacheVersion)
         if (!file.isFile || file.length() <= 0L) return false
 
-        // Reject obviously corrupt cache entries during idle prewarming. A full pixel decode
-        // still happens on the visible request in readPrepared(), where truncated payloads
-        // are detected and regenerated.
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         runCatching { BitmapFactory.decodeFile(file.absolutePath, bounds) }
         val valid = bounds.outWidth > 0 && bounds.outHeight > 0
@@ -126,15 +154,17 @@ object PreparedThumbnailCache {
         context: Context,
         uri: String,
         widthPx: Int = CACHED_THUMBNAIL_WIDTH,
-        heightPx: Int = CACHED_THUMBNAIL_HEIGHT
+        heightPx: Int = CACHED_THUMBNAIL_HEIGHT,
+        cacheVersion: String = ""
     ): Boolean {
         val appContext = context.applicationContext
         val parsed = Uri.parse(uri)
         val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
         val isVideo = VideoThumbnailExtractor.isVideoUri(appContext, parsed)
-        val cacheIdentity = if (isVideo) "$uri|video-embedded-first-frame-v1" else uri
+        val cacheIdentity = buildCacheIdentity(uri, isVideo, cacheVersion)
         val key = cacheKey(cacheIdentity, targetWidth, targetHeight)
-        return File(cacheDirectory(appContext), "$key.webp").length() > 0L
+        return File(cacheDirectory(appContext), "$key.webp").length() > 0L ||
+            File(legacyCacheDirectory(appContext), "$key.webp").length() > 0L
     }
 
     fun readPreparedOnly(
@@ -143,14 +173,11 @@ object PreparedThumbnailCache {
         widthPx: Int,
         heightPx: Int,
         allowHardware: Boolean = false,
-        preferRgb565: Boolean = false
+        preferRgb565: Boolean = false,
+        cacheVersion: String = ""
     ): ThumbnailResult? {
         val appContext = context.applicationContext
-        val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
-        val isVideo = VideoThumbnailExtractor.isVideoUri(appContext, uri)
-        val cacheIdentity = if (isVideo) "$uri|video-embedded-first-frame-v1" else uri.toString()
-        val key = cacheKey(cacheIdentity, targetWidth, targetHeight)
-        val file = File(cacheDirectory(appContext), "$key.webp")
+        val file = cacheFile(appContext, uri.toString(), widthPx, heightPx, cacheVersion)
         return readPrepared(file, allowHardware = allowHardware, preferRgb565 = preferRgb565)
             ?.let(::ThumbnailResult)
     }
@@ -174,24 +201,21 @@ object PreparedThumbnailCache {
         allowHardware: Boolean = false,
         preferRgb565: Boolean = false,
         writeAsync: Boolean = false,
-        retainBitmapForCaller: Boolean = true
+        retainBitmapForCaller: Boolean = true,
+        cacheVersion: String = ""
     ): ThumbnailResult? {
         val appContext = context.applicationContext
         scheduleInitialTrim(appContext)
         val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
         val isVideo = VideoThumbnailExtractor.isVideoUri(appContext, uri)
-        // Bump only the video cache namespace so thumbnails made by the old multi-fallback
-        // pipeline are not mistaken for results from the embedded-art/first-frame policy.
-        val cacheIdentity = if (isVideo) "$uri|video-embedded-first-frame-v1" else uri.toString()
+        val cacheIdentity = buildCacheIdentity(uri.toString(), isVideo, cacheVersion)
         val key = cacheKey(cacheIdentity, targetWidth, targetHeight)
-        val file = File(cacheDirectory(appContext), "$key.webp")
+        val file = cacheFile(appContext, uri.toString(), targetWidth, targetHeight, cacheVersion)
 
+        // Lock-free fast path is strictly read-only: never deletes on transient decode failure.
         readPrepared(file, allowHardware = allowHardware, preferRgb565 = preferRgb565)?.let {
             return ThumbnailResult(it)
         }
-
-        // Never block visible/prefetch readers on a deferred background disk write;
-        // if the WebP isn't published yet, fall through to decode immediately.
 
         val stripeIndex = (key.hashCode() and Int.MAX_VALUE) % uriLocks.size
         val mutex = uriLocks[stripeIndex]
@@ -199,6 +223,15 @@ object PreparedThumbnailCache {
             currentCoroutineContext().ensureActive()
             readPrepared(file, allowHardware = allowHardware, preferRgb565 = preferRgb565)?.let {
                 return@withLock ThumbnailResult(it)
+            }
+            // Only remove an existing cache entry under the stripe lock if its header is
+            // actually unreadable/corrupt, never on a transient ImageDecoder failure.
+            if (file.isFile && file.length() > 0L) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                runCatching { BitmapFactory.decodeFile(file.absolutePath, bounds) }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    runCatching { file.delete() }
+                }
             }
 
             // Another writer may have finished between the pre-lock join and this critical
@@ -284,15 +317,17 @@ object PreparedThumbnailCache {
      * Prepares one queued look-ahead item and immediately releases its bitmap. The queue is
      * bounded and never walks the complete library.
      */
-    suspend fun prepareIfMissing(context: Context, uri: String): Boolean {
-        if (hasPrepared(context, uri)) return true
+    suspend fun prepareIfMissing(
+        context: Context,
+        uri: String,
+        cacheVersion: String = ""
+    ): Boolean {
+        if (hasPrepared(context, uri, cacheVersion = cacheVersion)) return true
         maybeTrimCache(context.applicationContext)
         if (!hasStorageHeadroom(context)) return false
 
-        // The same embedded-art/first-frame policy is used for visible and background
-        // thumbnails; one low-priority worker keeps prewarming away from active scrolling.
-        // retainBitmapForCaller = false so the software bitmap is not copied and is recycled
-        // by the write path (or immediately when write is sync).
+        // Hand off exclusive ownership of the decoded software bitmap to the async writer so
+        // WebP compression never holds the stripe mutex and never allocates an extra copy.
         val result = loadOrCreate(
             context = context,
             uri = Uri.parse(uri),
@@ -300,13 +335,14 @@ object PreparedThumbnailCache {
             heightPx = CACHED_THUMBNAIL_HEIGHT,
             allowHardware = false,
             preferRgb565 = false,
-            writeAsync = false,
-            retainBitmapForCaller = true
+            writeAsync = true,
+            retainBitmapForCaller = false,
+            cacheVersion = cacheVersion
         )
         result?.bitmap?.let { bitmap ->
             if (!bitmap.isRecycled) bitmap.recycle()
         }
-        return hasPrepared(context, uri)
+        return true
     }
 
     /**
@@ -345,10 +381,16 @@ object PreparedThumbnailCache {
         return freed
     }
 
-    private fun cacheFile(context: Context, uri: String, widthPx: Int, heightPx: Int): File {
+    private fun cacheFile(
+        context: Context,
+        uri: String,
+        widthPx: Int,
+        heightPx: Int,
+        cacheVersion: String = ""
+    ): File {
         val (normalizedWidth, normalizedHeight) = normalizedDimensions(widthPx, heightPx)
         val isVideo = VideoThumbnailExtractor.isVideoUri(context, Uri.parse(uri))
-        val cacheIdentity = if (isVideo) "$uri|video-embedded-first-frame-v1" else uri
+        val cacheIdentity = buildCacheIdentity(uri, isVideo, cacheVersion)
         val key = cacheKey(cacheIdentity, normalizedWidth, normalizedHeight)
         val persistentFile = File(cacheDirectory(context), "$key.webp")
         if (persistentFile.isFile && persistentFile.length() > 0L) return persistentFile
@@ -425,9 +467,7 @@ object PreparedThumbnailCache {
                 BitmapFactory.decodeFile(file.absolutePath, options)
             }
         }.getOrNull()
-        if (bitmap == null) {
-            runCatching { file.delete() }
-        } else {
+        if (bitmap != null) {
             val now = System.currentTimeMillis()
             // Coarse access-time updates (6h granularity) provide LRU eviction without
             // issuing filesystem metadata writes on every scroll pass.
@@ -692,7 +732,11 @@ object ThumbnailPrewarmManager {
                 } ?: break
 
                 try {
-                    val prepared = PreparedThumbnailCache.prepareIfMissing(context, item.uri)
+                    val prepared = PreparedThumbnailCache.prepareIfMissing(
+                        context = context,
+                        uri = item.uri,
+                        cacheVersion = com.amresalehin.emregallery.ui.ThumbnailUtils.thumbnailVersionToken(item)
+                    )
                     if (!prepared && !PreparedThumbnailCache.hasStorageHeadroom(context)) {
                         synchronized(lock) {
                             priorityQueue.clear()

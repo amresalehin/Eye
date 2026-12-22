@@ -32,9 +32,9 @@ internal class PdfThumbs(private val context: Context, private val width: Int) {
     @Volatile
     private var renderer: PdfRenderClient? = null
 
-    // The lane's alone
-    private val refused = HashSet<String>()
-    private val retried = HashSet<String>()
+    // The lane's alone; bounded so process-lifetime browsing does not grow unboundedly.
+    private val refused = LinkedHashSet<String>()
+    private val retried = LinkedHashSet<String>()
 
     /** Runs [job] once the pictures asked for before it are done. It may call [draw]. */
     fun queue(job: Runnable) {
@@ -70,6 +70,13 @@ internal class PdfThumbs(private val context: Context, private val width: Int) {
         // hang gets none, since the files behind it would wait as long again.
         if (renderer.gone && !renderer.hung && retried.add(key)) return draw(uri, key)
         refused += key
+        if (refused.size > MAX_REFUSED_KEYS) {
+            val iter = refused.iterator()
+            if (iter.hasNext()) {
+                iter.next()
+                iter.remove()
+            }
+        }
         return null
     }
 
@@ -125,6 +132,7 @@ internal class PdfThumbs(private val context: Context, private val width: Int) {
          * what the viewer allows a page, since a thumbnail is one small picture and every file
          * behind a hung one waits as long.
          */
-        const val HUNG_MS = 10_000L
+        const val HUNG_MS = 4_000L
+        private const val MAX_REFUSED_KEYS = 128
     }
 }

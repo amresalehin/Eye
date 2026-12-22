@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -77,7 +78,12 @@ import coil.size.Size
 import coil.size.Precision
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.withFrameNanos
@@ -105,26 +111,34 @@ internal const val GALLERY_FLING_MAX_ABS_VELOCITY = 22_000f
  * Gentle nudges remain 1:1 for precise row positioning, while purposeful flicks smoothly
  * scale up to 1.45x so scrolling through large photo timelines feels fast and effortless.
  */
-internal fun computeGalleryFlingVelocity(initialVelocity: Float): Float {
+internal fun computeGalleryFlingVelocity(
+    initialVelocity: Float,
+    density: Float = 3f
+): Float {
     if (!initialVelocity.isFinite()) return 0f
+    val densityScale = (if (density.isFinite() && density > 0f) density else 3f) / 3f
+    val startVelocity = GALLERY_FLING_BOOST_START_VELOCITY * densityScale
+    val fullVelocity = GALLERY_FLING_BOOST_FULL_VELOCITY * densityScale
+    val maxVelocity = GALLERY_FLING_MAX_ABS_VELOCITY * densityScale
     val absVelocity = abs(initialVelocity)
-    if (absVelocity <= GALLERY_FLING_BOOST_START_VELOCITY) return initialVelocity
+    if (absVelocity <= startVelocity) return initialVelocity
     val progress = (
-        (absVelocity - GALLERY_FLING_BOOST_START_VELOCITY) /
-            (GALLERY_FLING_BOOST_FULL_VELOCITY - GALLERY_FLING_BOOST_START_VELOCITY)
+        (absVelocity - startVelocity) /
+            (fullVelocity - startVelocity).coerceAtLeast(1f)
         ).coerceIn(0f, 1f)
     val multiplier = 1f + (GALLERY_FLING_MAX_MULTIPLIER - 1f) * progress
-    val boosted = (absVelocity * multiplier).coerceAtMost(GALLERY_FLING_MAX_ABS_VELOCITY)
+    val boosted = (absVelocity * multiplier).coerceAtMost(maxVelocity)
     return if (initialVelocity < 0f) -boosted else boosted
 }
 
 @Composable
 internal fun rememberGalleryFlingBehavior(): FlingBehavior {
     val decaySpec = rememberSplineBasedDecay<Float>()
-    return remember(decaySpec) {
+    val density = LocalDensity.current.density
+    return remember(decaySpec, density) {
         object : FlingBehavior {
             override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
-                val targetVelocity = computeGalleryFlingVelocity(initialVelocity)
+                val targetVelocity = computeGalleryFlingVelocity(initialVelocity, density)
                 if (abs(targetVelocity) <= 1f) return initialVelocity
                 var velocityLeft = targetVelocity
                 var lastValue = 0f
@@ -182,45 +196,95 @@ internal fun PrefetchUpcomingMediaThumbnails(
     tileWidthPx: Int = 360
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val currentMedia by rememberUpdatedState(media)
-    LaunchedEffect(context, tileWidthPx, prefetchCount) {
-        val imageLoader = coil.Coil.imageLoader(context)
-        val prefetchedUris = LinkedHashSet<String>(96)
+    LaunchedEffect(appContext, tileWidthPx, prefetchCount) {
+        val imageLoader = coil.Coil.imageLoader(appContext)
+        val prefetchedUris = LinkedHashSet<String>(128)
+        var previousLastIdx = -1
         snapshotFlow {
             val lastIdx = visibleLastIndexProvider()
-            val list = currentMedia
-            if (list.isEmpty() || lastIdx < 0) {
-                emptyList()
-            } else {
-                val start = (lastIdx + 1).coerceAtMost(list.size)
-                val end = (start + prefetchCount).coerceAtMost(list.size)
-                if (start < end) list.subList(start, end).toList() else emptyList()
-            }
+            lastIdx to currentMedia.size
         }
             .distinctUntilChanged()
-            .collectLatest { upcoming ->
-                if (upcoming.isEmpty()) return@collectLatest
-                val toWarm = upcoming.filter { item ->
-                    item.uri !in prefetchedUris &&
-                        com.amresalehin.emregallery.data.PreparedThumbnailCache.hasPreparedFileFast(
-                            context = context,
-                            uri = item.uri,
-                            widthPx = tileWidthPx,
-                            heightPx = tileWidthPx
-                        )
+            .collectLatest { (lastIdx, _) ->
+                val list = currentMedia
+                if (list.isEmpty() || lastIdx < 0) return@collectLatest
+
+                val delta = if (previousLastIdx >= 0) lastIdx - previousLastIdx else 0
+                val scrollingBackward = delta < 0
+                val fastJump = previousLastIdx >= 0 && abs(delta) > 12
+                previousLastIdx = lastIdx
+
+                val effectiveAhead = if (fastJump) minOf(prefetchCount, 12) else prefetchCount
+                val lookBehind = if (fastJump) 0 else minOf(8, effectiveAhead / 3)
+
+                val window = buildList {
+                    if (scrollingBackward) {
+                        val backStart = (lastIdx - effectiveAhead).coerceAtLeast(0)
+                        val backEnd = lastIdx.coerceAtMost(list.size)
+                        for (i in (backEnd - 1) downTo backStart) add(list[i])
+                        val fwdStart = (lastIdx + 1).coerceAtMost(list.size)
+                        val fwdEnd = (fwdStart + lookBehind).coerceAtMost(list.size)
+                        for (i in fwdStart until fwdEnd) add(list[i])
+                    } else {
+                        val fwdStart = (lastIdx + 1).coerceAtMost(list.size)
+                        val fwdEnd = (fwdStart + effectiveAhead).coerceAtMost(list.size)
+                        for (i in fwdStart until fwdEnd) add(list[i])
+                        val backStart = (lastIdx - lookBehind).coerceAtLeast(0)
+                        val backEnd = lastIdx.coerceAtMost(list.size)
+                        for (i in (backEnd - 1) downTo backStart) add(list[i])
+                    }
+                }
+                if (window.isEmpty()) return@collectLatest
+
+                // Move filesystem stat / SHA-256 / MIME checks off the main thread.
+                val toWarm = withContext(Dispatchers.Default) {
+                    val hasVisible = com.amresalehin.emregallery.data.ThumbnailPrewarmManager.hasActiveVisibleRequests()
+                    window.filter { item ->
+                        val version = ThumbnailUtils.thumbnailVersionToken(item)
+                        val cacheId = "${item.uri}|$version"
+                        cacheId !in prefetchedUris &&
+                            !ThumbnailUtils.isThumbnailInMemoryCache(appContext, item.uri, version) &&
+                            (!hasVisible || com.amresalehin.emregallery.data.PreparedThumbnailCache.hasPreparedFileFast(
+                                context = appContext,
+                                uri = item.uri,
+                                widthPx = tileWidthPx,
+                                heightPx = tileWidthPx,
+                                cacheVersion = version
+                            ))
+                    }
                 }
                 if (toWarm.isEmpty()) return@collectLatest
+
                 for (batch in toWarm.chunked(4)) {
-                    for (item in batch) {
-                        val req = ThumbnailUtils.buildThumbnailRequest(
-                            context = context,
-                            uri = item.uri,
-                            widthPx = tileWidthPx,
-                            heightPx = tileWidthPx,
-                            isPrefetch = true
-                        )
-                        imageLoader.enqueue(req)
-                        prefetchedUris.add(item.uri)
+                    val succeeded = supervisorScope {
+                        batch.map { item ->
+                            async(Dispatchers.IO) {
+                                val version = ThumbnailUtils.thumbnailVersionToken(item)
+                                val req = ThumbnailUtils.buildThumbnailRequest(
+                                    context = appContext,
+                                    uri = item.uri,
+                                    widthPx = tileWidthPx,
+                                    heightPx = tileWidthPx,
+                                    isPrefetch = true,
+                                    cacheVersion = version
+                                )
+                                try {
+                                    val result = imageLoader.execute(req)
+                                    if (result is coil.request.SuccessResult) "${item.uri}|$version" else null
+                                } catch (cancelled: CancellationException) {
+                                    if (!currentCoroutineContext().isActive) throw cancelled
+                                    null
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                            }
+                        }.awaitAll().filterNotNull()
+                    }
+                    // Only mark items as prefetched after a confirmed decode success.
+                    for (cacheId in succeeded) {
+                        prefetchedUris.add(cacheId)
                         if (prefetchedUris.size > 320) {
                             val iter = prefetchedUris.iterator()
                             if (iter.hasNext()) {
@@ -239,7 +303,7 @@ internal fun PrefetchUpcomingMediaThumbnails(
  * Fast scrollbar with an idle-hidden rail and a live section preview.
  * The thumb tracks the finger continuously without section snapping.
  */
-private data class FastScrollbarMetrics(
+internal data class FastScrollbarMetrics(
     val thumbTopPx: Float = 0f,
     val thumbHeightPx: Float = 0f,
     val canScroll: Boolean = false
@@ -361,7 +425,7 @@ private data class FastScrollbarLayoutSnapshot(
     val canScroll: Boolean
 )
 
-private data class FastScrollbarGeometry(
+internal data class FastScrollbarGeometry(
     val totalItemsCount: Int = 0,
     val visibleItemsCount: Int = 0,
     val thumbHeightPx: Float = 0f,
@@ -411,18 +475,22 @@ private fun calculateFastScrollbarGeometry(
  * The continuous scroll offset is the only per-frame input. All list-size and thumb geometry
  * calculations are cached in FastScrollbarGeometry and refreshed at item/layout boundaries.
  */
-private fun fastScrollbarMetrics(
+internal fun fastScrollbarMetrics(
     geometry: FastScrollbarGeometry,
     firstVisibleItemIndex: Int,
     firstVisibleItemScrollOffset: Int,
-    currentFirstVisibleItemSizePx: Float = geometry.firstVisibleItemSizePx
+    currentFirstVisibleItemSizePx: Float = geometry.firstVisibleItemSizePx,
+    columns: Int = 1
 ): FastScrollbarMetrics {
     if (!geometry.canScroll || geometry.totalItemsCount <= 0) return FastScrollbarMetrics()
 
-    val subItemFraction = (
+    val safeColumns = columns.coerceAtLeast(1)
+    val subRowFraction = (
         firstVisibleItemScrollOffset.toFloat() / currentFirstVisibleItemSizePx.coerceAtLeast(1f)
     ).coerceIn(0f, 1f)
-    val continuousIndex = firstVisibleItemIndex.toFloat() + subItemFraction
+    // In multi-column grids, firstVisibleItemIndex advances by `columns` per row while
+    // firstVisibleItemScrollOffset spans one full row height.
+    val continuousIndex = firstVisibleItemIndex.toFloat() + subRowFraction * safeColumns
     val scrollFraction = (continuousIndex / geometry.maxIndex).coerceIn(0f, 1f)
 
     return FastScrollbarMetrics(
@@ -430,6 +498,14 @@ private fun fastScrollbarMetrics(
         thumbHeightPx = geometry.thumbHeightPx,
         canScroll = true
     )
+}
+
+internal fun fastScrollbarSectionMarkerFraction(
+    sectionItemIndex: Int,
+    totalItemsCount: Int
+): Float {
+    val denominator = (totalItemsCount - 1).coerceAtLeast(1).toFloat()
+    return (sectionItemIndex.toFloat() / denominator).coerceIn(0f, 1f)
 }
 
 // Ignore tiny touch/scroll nudges. Two list-item boundaries are a useful
@@ -475,9 +551,10 @@ private fun buildFastScrollbarMarkerPath(
             ) &&
             section.itemIndex in 0 until geometry.totalItemsCount
         ) {
-            val markerTop = (
-                section.itemIndex.toFloat() / geometry.maxIndex
-            ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
+            val markerTop = fastScrollbarSectionMarkerFraction(
+                sectionItemIndex = section.itemIndex,
+                totalItemsCount = geometry.totalItemsCount
+            ) * geometry.maxThumbTravelPx
             val markerY = (
                 markerTop + geometry.thumbHeightPx / 2f
             ).coerceIn(0f, geometry.maxThumbTravelPx + geometry.thumbHeightPx)
@@ -622,7 +699,8 @@ internal fun HomeFastScrollbar(
                 // layout changes, or top/bottom edge transitions, back into thumb dimensions.
                 // Re-measure only when the backing LazyColumn item count changes.
                 snapshotFlow {
-                    listState.layoutInfo.totalItemsCount
+                    val layout = listState.layoutInfo
+                    layout.totalItemsCount to layout.visibleItemsInfo.isNotEmpty()
                 }.distinctUntilChanged().collect {
                     val layout = listState.layoutInfo
                     val visible = layout.visibleItemsInfo
@@ -684,7 +762,7 @@ internal fun HomeFastScrollbar(
                 }
             }
 
-            val thumbCenterX = remember(density) { with(density) { 32.dp.toPx() } }
+            val thumbCenterX = remember(density) { with(density) { 44.dp.toPx() } }
             val markerRadiusPx = remember(density) { with(density) { 1.6.dp.toPx() } }
             val activeMarkerRadiusPx = remember(density) { with(density) { 2.25.dp.toPx() } }
             val markerPath = remember(
@@ -709,7 +787,7 @@ internal fun HomeFastScrollbar(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .width(36.dp)
+                    .width(48.dp)
             ) {
                 Canvas(
                     Modifier
@@ -728,9 +806,10 @@ internal fun HomeFastScrollbar(
                         activeGroup != null &&
                         activeGroup.itemIndex in 0 until geometry.totalItemsCount
                     ) {
-                        val activeMarkerTop = (
-                            activeGroup.itemIndex.toFloat() / geometry.maxIndex
-                        ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
+                        val activeMarkerTop = fastScrollbarSectionMarkerFraction(
+                            sectionItemIndex = activeGroup.itemIndex,
+                            totalItemsCount = geometry.totalItemsCount
+                        ) * geometry.maxThumbTravelPx
                         val activeMarkerY = (
                             activeMarkerTop + geometry.thumbHeightPx / 2f
                         ).coerceIn(0f, size.height)
@@ -766,9 +845,12 @@ internal fun HomeFastScrollbar(
                 val thumbCoordinatesRef = remember(listState) {
                     java.util.concurrent.atomic.AtomicReference<LayoutCoordinates?>(null)
                 }
+                // Only compose the pointer-input hit box while the scrollbar is visible so
+                // hidden thumbs never intercept sibling touches on underlying gallery tiles.
+                if (scrollbarVisible && scrollbarGeometry.canScroll && thumbHeightDp > 0.dp) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
+                        .align(Alignment.TopEnd)
                         .graphicsLayer {
                             val liveDragTop = dragThumbTopState.floatValue
                             translationY = if (!liveDragTop.isNaN()) {
@@ -777,7 +859,7 @@ internal fun HomeFastScrollbar(
                                 scrollbarMetricsState.value.thumbTopPx
                             }
                         }
-                        .fillMaxWidth()
+                        .width(48.dp)
                         .height(thumbHeightDp)
                         .onGloballyPositioned { thumbCoordinatesRef.set(it) }
                         .pointerInput(listState) {
@@ -905,6 +987,7 @@ internal fun HomeFastScrollbar(
                             }
                         }
                 ) {
+                }
                 }
             }
             val liveGroupSectionProvider: () -> FastScrollSection? = {
@@ -1235,11 +1318,9 @@ internal fun HomeFastGridScrollbar(
             val snapshot = FastScrollbarLayoutSnapshot(
                 totalItemsCount = layout.totalItemsCount,
                 visibleItemsCount = visible.size,
-                // Grid indices advance by cells, but the scroll offset advances by rows.
-                // This shared geometry uses one logical index unit per cell.
-                firstVisibleItemSizePx = (
-                    (visible.firstOrNull()?.size?.height ?: 1).toFloat() / estimatedColumns
-                ).roundToInt().coerceAtLeast(1),
+                // Store the full row height so fastScrollbarMetrics scales
+                // firstVisibleItemScrollOffset across the full row without early saturation.
+                firstVisibleItemSizePx = (visible.firstOrNull()?.size?.height ?: 1).coerceAtLeast(1),
                 canScroll = gridState.canScrollBackward || gridState.canScrollForward
             )
             estimatedGridColumns = estimatedColumns
@@ -1267,7 +1348,12 @@ internal fun HomeFastGridScrollbar(
             if (currentGridDragging) return@collect
             withFrameNanos { }
             if (currentGridDragging) return@collect
-            scrollbarMetricsState.value = fastScrollbarMetrics(geometry, index, offset)
+            scrollbarMetricsState.value = fastScrollbarMetrics(
+                geometry = geometry,
+                firstVisibleItemIndex = index,
+                firstVisibleItemScrollOffset = offset,
+                columns = estimatedGridColumns
+            )
         }
     }
 
@@ -1329,9 +1415,10 @@ internal fun HomeFastGridScrollbar(
                 activeGroup != null &&
                 activeGroup.itemIndex in 0 until geometry.totalItemsCount
             ) {
-                val activeMarkerTop = (
-                    activeGroup.itemIndex.toFloat() / geometry.maxIndex
-                ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
+                val activeMarkerTop = fastScrollbarSectionMarkerFraction(
+                    sectionItemIndex = activeGroup.itemIndex,
+                    totalItemsCount = geometry.totalItemsCount
+                ) * geometry.maxThumbTravelPx
                 val activeMarkerY = (
                     activeMarkerTop + geometry.thumbHeightPx / 2f
                 ).coerceIn(0f, size.height)
@@ -1444,7 +1531,7 @@ internal fun HomeFastGridScrollbar(
                                             thumbTopPx = desiredThumbTop,
                                             maxThumbTravelPx = maxThumbTravel,
                                             maxIndex = geometry.maxIndex,
-                                            itemSizePx = geometry.firstVisibleItemSizePx,
+                                            itemSizePx = (geometry.firstVisibleItemSizePx / currentEstimatedGridColumns.coerceAtLeast(1)).coerceAtLeast(1f),
                                             maxValidIndex = (geometry.totalItemsCount - 1).coerceAtLeast(0),
                                             columns = currentEstimatedGridColumns
                                         )
@@ -1468,9 +1555,10 @@ internal fun HomeFastGridScrollbar(
                                     scope.launch {
                                         scrollJob.join()
                                         scrollbarMetricsState.value = fastScrollbarMetrics(
-                                            currentScrollbarGeometry,
-                                            gridState.firstVisibleItemIndex,
-                                            gridState.firstVisibleItemScrollOffset
+                                            geometry = currentScrollbarGeometry,
+                                            firstVisibleItemIndex = gridState.firstVisibleItemIndex,
+                                            firstVisibleItemScrollOffset = gridState.firstVisibleItemScrollOffset,
+                                            columns = currentEstimatedGridColumns
                                         )
                                         dragging = false
                                         dragThumbTopState.floatValue = Float.NaN
@@ -1573,7 +1661,7 @@ internal fun HomeFastStaggeredGridScrollbar(
             val snapshot = FastScrollbarLayoutSnapshot(
                 totalItemsCount = layout.totalItemsCount,
                 visibleItemsCount = visible.size,
-                firstVisibleItemSizePx = (avgHeight.toFloat() / laneCount).roundToInt().coerceAtLeast(1),
+                firstVisibleItemSizePx = avgHeight.coerceAtLeast(1),
                 canScroll = staggeredGridState.canScrollBackward || staggeredGridState.canScrollForward
             )
             scrollbarGeometry = calculateFastScrollbarGeometry(
@@ -1588,6 +1676,7 @@ internal fun HomeFastStaggeredGridScrollbar(
         mutableStateOf(FastScrollbarMetrics())
     }
     val dragThumbTopState = remember(staggeredGridState) { mutableFloatStateOf(Float.NaN) }
+    val currentStaggeredDragging by rememberUpdatedState(dragging)
     LaunchedEffect(staggeredGridState) {
         snapshotFlow {
             Triple(
@@ -1596,8 +1685,15 @@ internal fun HomeFastStaggeredGridScrollbar(
                 staggeredGridState.firstVisibleItemScrollOffset
             )
         }.conflate().collect { (geometry, index, offset) ->
+            if (currentStaggeredDragging) return@collect
             withFrameNanos { }
-            scrollbarMetricsState.value = fastScrollbarMetrics(geometry, index, offset)
+            if (currentStaggeredDragging) return@collect
+            scrollbarMetricsState.value = fastScrollbarMetrics(
+                geometry = geometry,
+                firstVisibleItemIndex = index,
+                firstVisibleItemScrollOffset = offset,
+                columns = currentLaneCount
+            )
         }
     }
 
@@ -1660,9 +1756,10 @@ internal fun HomeFastStaggeredGridScrollbar(
                 activeGroup != null &&
                 activeGroup.itemIndex in 0 until geometry.totalItemsCount
             ) {
-                val activeMarkerTop = (
-                    activeGroup.itemIndex.toFloat() / geometry.maxIndex
-                ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
+                val activeMarkerTop = fastScrollbarSectionMarkerFraction(
+                    sectionItemIndex = activeGroup.itemIndex,
+                    totalItemsCount = geometry.totalItemsCount
+                ) * geometry.maxThumbTravelPx
                 val activeMarkerY = (
                     activeMarkerTop + geometry.thumbHeightPx / 2f
                 ).coerceIn(0f, size.height)
@@ -1771,7 +1868,7 @@ internal fun HomeFastStaggeredGridScrollbar(
                                             thumbTopPx = desiredThumbTop,
                                             maxThumbTravelPx = maxThumbTravel,
                                             maxIndex = geometry.maxIndex,
-                                            itemSizePx = geometry.firstVisibleItemSizePx,
+                                            itemSizePx = (geometry.firstVisibleItemSizePx / currentLaneCount.coerceAtLeast(1)).coerceAtLeast(1f),
                                             maxValidIndex = (geometry.totalItemsCount - 1).coerceAtLeast(0),
                                             columns = currentLaneCount
                                         )
@@ -1793,9 +1890,10 @@ internal fun HomeFastStaggeredGridScrollbar(
                                     scope.launch {
                                         scrollJob.join()
                                         scrollbarMetricsState.value = fastScrollbarMetrics(
-                                            currentScrollbarGeometry,
-                                            staggeredGridState.firstVisibleItemIndex,
-                                            staggeredGridState.firstVisibleItemScrollOffset
+                                            geometry = currentScrollbarGeometry,
+                                            firstVisibleItemIndex = staggeredGridState.firstVisibleItemIndex,
+                                            firstVisibleItemScrollOffset = staggeredGridState.firstVisibleItemScrollOffset,
+                                            columns = currentLaneCount
                                         )
                                         dragging = false
                                         dragThumbTopState.floatValue = Float.NaN
@@ -1864,7 +1962,7 @@ private fun BoxScope.FastScrollbarMilestoneLabels(
         var lastY = -minSpacingPx
         for (section in sections) {
             if (section.label.isBlank() || section.itemIndex !in 0 until geometry.totalItemsCount) continue
-            val markerTop = (section.itemIndex.toFloat() / geometry.maxIndex).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
+            val markerTop = fastScrollbarSectionMarkerFraction(section.itemIndex, geometry.totalItemsCount) * geometry.maxThumbTravelPx
             val markerY = (markerTop + geometry.thumbHeightPx / 2f).coerceIn(labelHeightPx / 2f, (viewportHeightPx - labelHeightPx / 2f).coerceAtLeast(labelHeightPx / 2f))
             if (markerY - lastY >= minSpacingPx) {
                 placed.add(section to markerY)
@@ -2973,16 +3071,30 @@ fun MosaicMediaItem(
     onOpen: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
+    val cacheVersion = remember(item.dateModifiedSeconds, item.sizeBytes, item.durationMillis, item.isVideo) {
+        ThumbnailUtils.thumbnailVersionToken(item)
+    }
+    var stillImageFailed by remember(item.uri, cacheVersion) { mutableStateOf(false) }
     val videoRetryState = if (item.isVideo) {
-        remember(item.uri) { VideoRetryState() }
+        remember(item.uri, cacheVersion) { VideoRetryState() }
     } else {
         null
     }
 
     if (videoRetryState != null) {
-        LaunchedEffect(item.uri, videoRetryState.scheduled, videoRetryState.attempt) {
+        LaunchedEffect(item.uri, cacheVersion, videoRetryState.scheduled, videoRetryState.attempt) {
             if (videoRetryState.scheduled) {
                 delay(500L * (videoRetryState.attempt + 1))
+                // Evict any bad prepared WebP before retrying so the extractor regenerates it.
+                withContext(Dispatchers.IO) {
+                    com.amresalehin.emregallery.data.PreparedThumbnailCache.invalidatePrepared(
+                        context = context,
+                        uri = item.uri,
+                        widthPx = thumbnailSizePx,
+                        heightPx = thumbnailSizePx,
+                        cacheVersion = cacheVersion
+                    )
+                }
                 videoRetryState.scheduled = false
                 videoRetryState.attempt = (videoRetryState.attempt + 1).coerceAtMost(2)
             }
@@ -2990,16 +3102,15 @@ fun MosaicMediaItem(
     }
 
     val retryAttempt = videoRetryState?.attempt ?: 0
-    val imageRequest = remember(item.uri, context, thumbnailSizePx, retryAttempt) {
+    val imageRequest = remember(item.uri, cacheVersion, context, thumbnailSizePx, retryAttempt) {
         val request = ThumbnailUtils.buildThumbnailRequest(
             context = context,
             uri = item.uri,
             widthPx = thumbnailSizePx,
-            heightPx = thumbnailSizePx
+            heightPx = thumbnailSizePx,
+            cacheVersion = cacheVersion
         )
         if (item.isVideo && retryAttempt > 0) {
-            // A bounded retry must reach the fetcher again rather than reusing a failed
-            // decoded result from Coil's caches. The prepared WebP cache remains independent.
             request.newBuilder()
                 .memoryCachePolicy(CachePolicy.DISABLED)
                 .diskCachePolicy(CachePolicy.DISABLED)
@@ -3059,25 +3170,40 @@ fun MosaicMediaItem(
                 }
             },
             contentScale = ContentScale.Crop,
-            onSuccess = if (videoRetryState != null) {
-                {
+            onSuccess = {
+                if (videoRetryState != null) {
                     if (videoRetryState.unavailable) videoRetryState.unavailable = false
+                } else if (stillImageFailed) {
+                    stillImageFailed = false
                 }
-            } else {
-                null
             },
-            onError = if (videoRetryState != null) {
-                {
+            onError = {
+                if (videoRetryState != null) {
                     if (videoRetryState.attempt < 2 && !videoRetryState.scheduled) {
                         videoRetryState.scheduled = true
                     } else if (videoRetryState.attempt >= 2) {
                         videoRetryState.unavailable = true
                     }
+                } else {
+                    stillImageFailed = true
                 }
-            } else {
-                null
             }
         )
+        if (!item.isVideo && stillImageFailed) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.BrokenImage,
+                    contentDescription = "Thumbnail unavailable",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
         if (videoRetryState != null && videoRetryState.unavailable) {
             // Do not leave an unexplained empty tile if every decoder rejects the file.
             Box(

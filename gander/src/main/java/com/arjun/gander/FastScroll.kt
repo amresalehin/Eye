@@ -144,11 +144,9 @@ internal class FastScroll(
                         grabOffset = event.y - top
                         thumb.isPressed = true
                         track.parent.requestDisallowInterceptTouchEvent(true)
-                        // Nothing else can stop a fling that is already running. This
-                        // overlay is a sibling of the WebView, so the touch never reaches
-                        // it and never aborts its scroller, and the fling would then
-                        // fight every scrollTo below.
-                        probe.flingScroll(0, 0)
+                        // Abort any in-flight WebView fling by pinning scrollTo() to the
+                        // current position rather than invoking flingScroll(0, 0).
+                        probe.scrollTo(probe.scrollX, probe.scrollY)
                         thumbFader.cancelIdle()
                         dragTo(probe, event.y)
                         true

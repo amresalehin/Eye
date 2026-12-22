@@ -116,7 +116,16 @@ class GalleryApplication : Application() {
                     add(GifDecoder.Factory(enforceMinimumFrameDelay = true))
                 }
             }
-            .bitmapConfig(if (isLowRam) android.graphics.Bitmap.Config.RGB_565 else android.graphics.Bitmap.Config.ARGB_8888)
+            .apply {
+                // Keep Coil's default HARDWARE bitmapConfig on API 26+ (unless low-RAM) so
+                // MediaStoreThumbnailFetcher receives Bitmap.Config.HARDWARE and decodes directly
+                // into hardware buffers instead of software ARGB_8888 + GPU upload copy.
+                if (isLowRam) {
+                    bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
+                } else if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
+                    bitmapConfig(android.graphics.Bitmap.Config.ARGB_8888)
+                }
+            }
             .allowRgb565(true)
             .allowHardware(true)
             .crossfade(false)

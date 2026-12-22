@@ -90,7 +90,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1046,10 +1049,14 @@ fun HomeScreen(
         onDispose { UiResponsivenessCoordinator.setUiBusy("home_scroll", false) }
     }
 
-    val predictivePrefetchConnection = remember(listState, predictivePrefetchRows, predictivePrefetchIndex) {
+    val homeDensity = LocalDensity.current.density
+    val hasFlingPrewarmHint = remember(listState) { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val predictivePrefetchConnection = remember(listState, predictivePrefetchRows, predictivePrefetchIndex, homeDensity) {
         object : NestedScrollConnection {
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (predictivePrefetchRows.isEmpty() || kotlin.math.abs(available.y) < 1200f) return Velocity.Zero
+                // Density-scaled threshold (~400 dp/s, matching 1200 px/s on xxhdpi).
+                val minFlingVelocityPx = 400f * homeDensity.coerceAtLeast(1f)
+                if (predictivePrefetchRows.isEmpty() || kotlin.math.abs(available.y) < minFlingVelocityPx) return Velocity.Zero
 
                 val forward = observedScrollDirection > 0
                 val visibleIndices = listState.layoutInfo.visibleItemsInfo.mapNotNull {
@@ -1059,9 +1066,10 @@ fun HomeScreen(
 
                 val anchor = (if (forward) visibleIndices.maxOrNull() else visibleIndices.minOrNull()) ?: return Velocity.Zero
                 val rowsSnapshot = predictivePrefetchRows
+                val rowEstimatePx = (75f * homeDensity.coerceAtLeast(1f)).coerceAtLeast(75f)
                 homeScope.launch(Dispatchers.Default) {
                     val lastIndex = rowsSnapshot.lastIndex
-                    val predictedRows = (kotlin.math.abs(available.y) * 0.35f / 220f)
+                    val predictedRows = (kotlin.math.abs(available.y) * 0.35f / rowEstimatePx)
                         .toInt().coerceIn(DEFAULT_RAM_LOOK_AHEAD_ROWS, PREFETCH_FLING_MAX_ROWS)
                     val targetRange = if (forward) {
                         (anchor + 1)..(anchor + predictedRows).coerceAtMost(lastIndex)
@@ -1070,10 +1078,13 @@ fun HomeScreen(
                     }
                     val lookAheadItems = targetRange.flatMap { rowsSnapshot[it].second }
                         .asSequence().distinctBy { it.uri }.take(DEFAULT_DISK_MAX_ITEMS).toList()
-                    ThumbnailPrewarmManager.prioritize(
-                        context.applicationContext,
-                        lookAheadItems
-                    )
+                    if (lookAheadItems.isNotEmpty()) {
+                        hasFlingPrewarmHint.set(true)
+                        ThumbnailPrewarmManager.prioritize(
+                            context.applicationContext,
+                            lookAheadItems
+                        )
+                    }
                 }
                 return Velocity.Zero
             }
@@ -1099,7 +1110,7 @@ fun HomeScreen(
 
         val ramPrefetchWorker = launch(Dispatchers.Default) {
             var pendingItems = emptyList<MediaItem>()
-            while (true) {
+            while (currentCoroutineContext().isActive) {
                 if (pendingItems.isEmpty()) {
                     pendingItems = ramPrefetchWindows.receiveCatching().getOrNull() ?: break
                 }
@@ -1121,20 +1132,35 @@ fun HomeScreen(
                 val microBatch = pendingItems.take(batchSize)
                 pendingItems = pendingItems.drop(microBatch.size)
                 val uncached = microBatch.filter { item ->
-                    !ThumbnailUtils.isThumbnailInMemoryCache(appContext, item.uri) &&
-                        (!hasVisible || com.amresalehin.emregallery.data.PreparedThumbnailCache.hasPreparedFileFast(appContext, item.uri))
+                    val version = ThumbnailUtils.thumbnailVersionToken(item)
+                    !ThumbnailUtils.isThumbnailInMemoryCache(appContext, item.uri, version) &&
+                        (!hasVisible || com.amresalehin.emregallery.data.PreparedThumbnailCache.hasPreparedFileFast(
+                            context = appContext,
+                            uri = item.uri,
+                            cacheVersion = version
+                        ))
                 }
                 if (uncached.isNotEmpty()) {
-                    coroutineScope {
+                    supervisorScope {
                         uncached.map { item ->
                             async(Dispatchers.IO) {
-                                imageLoader.execute(
-                                    ThumbnailUtils.buildThumbnailRequest(
-                                        appContext,
-                                        item.uri,
-                                        isPrefetch = true
+                                val version = ThumbnailUtils.thumbnailVersionToken(item)
+                                try {
+                                    imageLoader.execute(
+                                        ThumbnailUtils.buildThumbnailRequest(
+                                            context = appContext,
+                                            uri = item.uri,
+                                            isPrefetch = true,
+                                            cacheVersion = version
+                                        )
                                     )
-                                )
+                                } catch (cancelled: CancellationException) {
+                                    // Re-throw only if the worker itself was cancelled; a yielded
+                                    // or coalesced single-item cancellation must never kill the worker.
+                                    if (!currentCoroutineContext().isActive) throw cancelled
+                                } catch (_: Throwable) {
+                                    // Ignore speculative prefetch failures; visible cells will retry.
+                                }
                             }
                         }.awaitAll()
                     }
@@ -1203,11 +1229,14 @@ fun HomeScreen(
                             diskMaxItems = if (isScrolling || fastScrollJump) 0 else DEFAULT_DISK_MAX_ITEMS
                         )
                     }
-                    // Persistent video preparation is intentionally paused during flings.
-                    ThumbnailPrewarmManager.prioritize(
-                        appContext,
-                        if (isScrolling || fastScrollJump) emptyList() else plan.diskItems
-                    )
+                    // Preserve any landing-window queue staged by onPreFling instead of wiping it
+                    // on the first scroll frame; replace it cleanly once the scroll settles.
+                    if (!isScrolling && !fastScrollJump) {
+                        hasFlingPrewarmHint.set(false)
+                        ThumbnailPrewarmManager.prioritize(appContext, plan.diskItems)
+                    } else if (!hasFlingPrewarmHint.get()) {
+                        ThumbnailPrewarmManager.prioritize(appContext, emptyList())
+                    }
                     ramPrefetchWindows.trySend(plan.ramMicroBatches.flatten())
                     previousAnchor = anchor
                     previousDirection = direction

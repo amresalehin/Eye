@@ -33,11 +33,26 @@ import kotlinx.coroutines.Dispatchers
  * Prefetch requests yield to visible cells but still attempt a cache read (and a cheap
  * prepare when the gallery is idle) instead of returning null and forcing Coil to miss.
  */
+/**
+ * Non-cancellation sentinel thrown when a speculative prefetch yields to an active visible cell.
+ * Using a normal exception (rather than CancellationException) prevents Coil's execute() from
+ * cancelling parent prefetch workers while still blocking Coil from falling through to
+ * ContentUriFetcher and decoding the full-resolution original photo.
+ */
+internal class PrefetchYieldedException(
+    message: String = "Prefetch yielded to active visible thumbnail decode"
+) : Exception(message)
+
 class MediaStoreThumbnailFetcher(
     private val context: Context,
     private val uri: Uri,
     private val options: Options
 ) : Fetcher {
+
+    private val cacheVersion: String
+        get() = options.parameters.value<String>(
+            com.amresalehin.emregallery.ui.ThumbnailUtils.PARAM_CACHE_VERSION
+        ).orEmpty()
 
     override suspend fun fetch(): FetchResult? {
         val isPrefetch = options.parameters.value<Boolean>(
@@ -46,12 +61,12 @@ class MediaStoreThumbnailFetcher(
         return if (isPrefetch) {
             // Prefer not to compete with visible cells for decode / IPC bandwidth, but still
             // serve an already-prepared disk entry so startup/scroll prefetch is not a no-op.
-            // On a cold prefetch miss while visible cells are active, cancel instead of
-            // returning null—returning null lets Coil fall through to ContentUriFetcher and
-            // decode the full-resolution 12MP+ original photo!
+            // On a cold prefetch miss while visible cells are active, throw PrefetchYieldedException
+            // instead of returning null (which falls through to full-res ContentUriFetcher) or
+            // throwing CancellationException (which cancels the caller's coroutine scope).
             if (ThumbnailPrewarmManager.hasActiveVisibleRequests()) {
                 fetchPreparedOnly()
-                    ?: throw CancellationException("Prefetch yielded to active visible thumbnail decode")
+                    ?: throw PrefetchYieldedException()
             } else {
                 fetchThumbnail(writeAsync = true)
             }
@@ -89,7 +104,8 @@ class MediaStoreThumbnailFetcher(
             widthPx = widthPx,
             heightPx = heightPx,
             allowHardware = allowHardware,
-            preferRgb565 = preferRgb565
+            preferRgb565 = preferRgb565,
+            cacheVersion = cacheVersion
         ) ?: return null
 
         return DrawableResult(
@@ -128,7 +144,8 @@ class MediaStoreThumbnailFetcher(
             allowHardware = allowHardware,
             preferRgb565 = preferRgb565,
             writeAsync = writeAsync,
-            retainBitmapForCaller = true
+            retainBitmapForCaller = true,
+            cacheVersion = cacheVersion
         )
         if (prepared != null) {
             return DrawableResult(

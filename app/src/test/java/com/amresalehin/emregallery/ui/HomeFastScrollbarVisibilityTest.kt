@@ -274,4 +274,41 @@ class HomeFastScrollbarVisibilityTest {
             )
         )
     }
+
+    @Test
+    fun gridFastScrollbarMetricsAdvancesSmoothlyAcrossFullRowWithoutEarlySaturation() {
+        val geometry = FastScrollbarGeometry(
+            totalItemsCount = 120,
+            visibleItemsCount = 12,
+            thumbHeightPx = 168f,
+            maxThumbTravelPx = 1080f,
+            maxIndex = 108f,
+            firstVisibleItemSizePx = 300f,
+            canScroll = true
+        )
+        val atZero = fastScrollbarMetrics(geometry, firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 0, columns = 3)
+        val atThird = fastScrollbarMetrics(geometry, firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 100, columns = 3)
+        val atTwoThirds = fastScrollbarMetrics(geometry, firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 200, columns = 3)
+        val atNextRow = fastScrollbarMetrics(geometry, firstVisibleItemIndex = 3, firstVisibleItemScrollOffset = 0, columns = 3)
+
+        assertEquals(0f, atZero.thumbTopPx, 0.01f)
+        assertEquals(10f, atThird.thumbTopPx, 0.01f)
+        assertEquals(20f, atTwoThirds.thumbTopPx, 0.01f)
+        assertEquals(30f, atNextRow.thumbTopPx, 0.01f)
+    }
+
+    @Test
+    fun sectionMarkerFractionDoesNotPileUpPastMaxIndex() {
+        val nearEnd = fastScrollbarSectionMarkerFraction(sectionItemIndex = 92, totalItemsCount = 100)
+        val last = fastScrollbarSectionMarkerFraction(sectionItemIndex = 99, totalItemsCount = 100)
+        assertTrue(nearEnd < last)
+        assertEquals(1f, last, 0.001f)
+    }
+
+    @Test
+    fun galleryFlingVelocityThresholdsScaleWithDisplayDensity() {
+        // 600 px/s is below xxhdpi boost threshold (900 px/s) but above mdpi boost threshold (300 px/s).
+        assertEquals(600f, computeGalleryFlingVelocity(600f, density = 3f), 0.01f)
+        assertTrue(computeGalleryFlingVelocity(600f, density = 1f) > 600f)
+    }
 }

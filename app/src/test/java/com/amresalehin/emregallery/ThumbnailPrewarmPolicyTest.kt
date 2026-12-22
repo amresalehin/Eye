@@ -191,4 +191,19 @@ class ThumbnailPrewarmPolicyTest {
         assertEquals(rows[4].second, fastPlan.ramMicroBatches.flatten())
         assertEquals(rows[5].second, fastPlan.diskItems)
     }
+
+    @Test
+    fun preparedThumbnailCacheIdentityChangesWhenGenerationVersionChanges() {
+        val original = PreparedThumbnailCache.buildCacheIdentity(
+            uri = "content://media/external/images/media/42",
+            isVideo = false,
+            cacheVersion = "1700000000_102400"
+        )
+        val edited = PreparedThumbnailCache.buildCacheIdentity(
+            uri = "content://media/external/images/media/42",
+            isVideo = false,
+            cacheVersion = "1700000500_204800"
+        )
+        assertTrue(original != edited)
+    }
 }

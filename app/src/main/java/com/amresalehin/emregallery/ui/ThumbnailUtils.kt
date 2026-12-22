@@ -28,8 +28,17 @@ object ThumbnailUtils {
     const val THUMBNAIL_DIMENSION = 420
     const val FACE_THUMBNAIL_DIMENSION = FaceThumbnailFetcher.CROP_SIZE
     const val PARAM_IS_PREFETCH = "emre_is_prefetch"
+    const val PARAM_CACHE_VERSION = "emre_cache_version"
 
-    fun mediaThumbnailKey(uri: String): String = "${uri}_thumb"
+    fun thumbnailVersionToken(item: com.amresalehin.emregallery.data.MediaItem): String =
+        if (item.isVideo) {
+            "${item.dateModifiedSeconds}_${item.sizeBytes}_${item.durationMillis}"
+        } else {
+            "${item.dateModifiedSeconds}_${item.sizeBytes}"
+        }
+
+    fun mediaThumbnailKey(uri: String, cacheVersion: String = ""): String =
+        if (cacheVersion.isBlank()) "${uri}_thumb" else "${uri}_${cacheVersion}_thumb"
     fun previewThumbnailKey(uri: String): String = "${uri}_thumb_preview"
 
     fun faceThumbnailKey(
@@ -46,10 +55,10 @@ object ThumbnailUtils {
         squareCrop = squareCrop
     )
 
-    fun isThumbnailInMemoryCache(context: Context, uri: String): Boolean {
+    fun isThumbnailInMemoryCache(context: Context, uri: String, cacheVersion: String = ""): Boolean {
         if (uri.isBlank()) return false
         val cache = Coil.imageLoader(context.applicationContext).memoryCache ?: return false
-        return cache[MemoryCache.Key(mediaThumbnailKey(uri))] != null
+        return cache[MemoryCache.Key(mediaThumbnailKey(uri, cacheVersion))] != null
     }
 
     fun isFaceThumbnailInMemoryCache(
@@ -147,7 +156,8 @@ object ThumbnailUtils {
         heightPx: Int = THUMBNAIL_DIMENSION,
         useRgb565: Boolean = true,
         cacheKey: String? = null,
-        isPrefetch: Boolean = false
+        isPrefetch: Boolean = false,
+        cacheVersion: String = ""
     ): ImageRequest {
         // Normalize ordinary grid/card/constellation sizes (160..420px) to a single unified
         // THUMBNAIL_DIMENSION so screens requesting 200px, 240px, and 420px share the exact
@@ -155,7 +165,7 @@ object ThumbnailUtils {
         val largest = max(widthPx, heightPx)
         val normalizedW = if (cacheKey == null && largest in 160..THUMBNAIL_DIMENSION) THUMBNAIL_DIMENSION else widthPx
         val normalizedH = if (cacheKey == null && largest in 160..THUMBNAIL_DIMENSION) THUMBNAIL_DIMENSION else heightPx
-        val requestCacheKey = cacheKey ?: mediaThumbnailKey(uri)
+        val requestCacheKey = cacheKey ?: mediaThumbnailKey(uri, cacheVersion)
         val builder = ImageRequest.Builder(context.applicationContext)
             .data(Uri.parse(uri))
             .size(normalizedW, normalizedH)
@@ -163,8 +173,9 @@ object ThumbnailUtils {
             // Disable crossfade so decoded thumbnails snap in with zero GPU animation frames.
             .crossfade(false)
             .placeholderMemoryCacheKey(requestCacheKey)
-            .diskCacheKey(requestCacheKey)
-            .diskCachePolicy(CachePolicy.ENABLED)
+            // PreparedThumbnailCache owns persistent disk caching for MediaStore thumbnails;
+            // disable Coil's separate disk cache so fallback paths never store duplicate copies.
+            .diskCachePolicy(CachePolicy.DISABLED)
             .memoryCacheKey(requestCacheKey)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .allowHardware(true)
@@ -172,6 +183,9 @@ object ThumbnailUtils {
 
         if (isPrefetch) {
             builder.setParameter(PARAM_IS_PREFETCH, true, memoryCacheKey = null)
+        }
+        if (cacheVersion.isNotBlank()) {
+            builder.setParameter(PARAM_CACHE_VERSION, cacheVersion, memoryCacheKey = cacheVersion)
         }
         // On Android 9+ allow Coil's HARDWARE bitmap path (avoiding software decode + GPU upload);
         // keep explicit RGB_565 only on older API levels.

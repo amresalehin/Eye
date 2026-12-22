@@ -199,7 +199,7 @@ object ReadItLaterParsers {
                     ?.optJSONObject(0)
                     ?.let { extractRedditPreviewImage(it) }
                 ?: linkedUrl?.takeIf {
-                    it.matches(Regex(".*\.(png|jpe?g|gif|webp)(\?.*)?$", RegexOption.IGNORE_CASE))
+                    it.matches(Regex(""".*\.(png|jpe?g|gif|webp)(\?.*)?$""", RegexOption.IGNORE_CASE))
                 }
                 ?: postData.optString("thumbnail").takeIf { it.startsWith("http") }
 

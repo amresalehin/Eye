@@ -282,6 +282,7 @@ object WebClipperEngine {
     private const val KEY_SEARCH_MODE = "search_mode"
     private const val KEY_AUTO_AI = "auto_ai_enrichment"
     private const val KEY_AI_ENRICHMENT_PROMPT = "ai_enrichment_prompt"
+    private const val KEY_BOOKMARK_CATEGORY_MIGRATION = "bookmark_category_migration_v1"
     private const val KEY_SAVE_ARCHIVE = "save_offline_archive"
     private const val KEY_DOWNLOAD_IMAGES_OFFLINE = "download_images_offline"
     private const val KEY_AUTO_ARCHIVE_ON_READ = "auto_archive_on_read"
@@ -2765,6 +2766,25 @@ object WebClipperEngine {
         val files = clipsDir.listFiles()
             ?.filter { it.isFile && it.extension.equals("md", ignoreCase = true) }
             ?: return emptyList()
+        val appCtx = context.applicationContext
+        val migrationPrefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!migrationPrefs.getBoolean(KEY_BOOKMARK_CATEGORY_MIGRATION, false)) {
+            files.forEach { file ->
+                val hasLegacyCategory = runCatching {
+                    val raw = file.readText(Charsets.UTF_8)
+                    KnowledgeVaultManager.parseMarkdownWithFrontmatter(
+                        raw,
+                        fallbackTitle = file.nameWithoutExtension
+                    ).metadata.category != null
+                }.getOrDefault(false)
+                if (hasLegacyCategory) {
+                    // updateClipMetadata clears the legacy field and re-indexes only this bookmark.
+                    runCatching { updateClipMetadata(appCtx, file, notifyListeners = false) { it } }
+                }
+            }
+            migrationPrefs.edit().putBoolean(KEY_BOOKMARK_CATEGORY_MIGRATION, true).apply()
+        }
+
         val activePaths = files.mapTo(HashSet()) { it.absolutePath }
         clipCache.keys.retainAll(activePaths)
         return files

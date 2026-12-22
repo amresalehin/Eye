@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import com.amresalehin.emregallery.data.MediaClassifier
+import com.amresalehin.emregallery.data.GalleryDlEngine
+import com.amresalehin.emregallery.data.GalleryDlOptions
 import com.amresalehin.emregallery.data.OkHttpDownloader
 import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.ocr.MlKitOcr
@@ -157,6 +159,7 @@ data class WebClipperSettings(
     val saveOfflineArchive: Boolean = false,
     val downloadImagesOffline: Boolean = true,
     val autoArchiveOnRead: Boolean = false,
+    val useBrowserCookies: Boolean = true,
     val rules: List<WebClipRule> = defaultRules(),
     val lists: List<BookmarkList> = emptyList(),
     val smartLists: List<SmartBookmarkList> = emptyList()
@@ -271,6 +274,7 @@ object WebClipperEngine {
     private const val KEY_SAVE_ARCHIVE = "save_offline_archive"
     private const val KEY_DOWNLOAD_IMAGES_OFFLINE = "download_images_offline"
     private const val KEY_AUTO_ARCHIVE_ON_READ = "auto_archive_on_read"
+    private const val KEY_USE_BROWSER_COOKIES = "use_browser_cookies"
     private const val KEY_RULES_JSON = "auto_rules_json"
     private const val KEY_LISTS_JSON = "bookmark_lists_json"
     private const val KEY_SMART_LISTS_JSON = "bookmark_smart_lists_json"
@@ -332,6 +336,15 @@ object WebClipperEngine {
         }
     }
 
+    private val readOnlyBrowserCookieJar = object : CookieJar {
+        override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
+            // Read-only: background clipping must never mutate the in-app browser's CookieManager.
+        }
+
+        override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> =
+            OkHttpDownloader.sharedCookieJar.loadForRequest(url)
+    }
+
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .cookieJar(CookieJar.NO_COOKIES)
@@ -341,6 +354,40 @@ object WebClipperEngine {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .build()
+    }
+
+    private val browserCookieHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .cookieJar(readOnlyBrowserCookieJar)
+            .dns(safePublicDns)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
+
+    internal fun activeHttpClient(useBrowserCookies: Boolean): OkHttpClient =
+        if (useBrowserCookies) browserCookieHttpClient else httpClient
+
+    internal enum class UrlSafetyCheck {
+        SAFE,
+        BLOCKED_UNSAFE,
+        DNS_ERROR
+    }
+
+    internal fun checkPublicHttpUrl(rawUrl: String): UrlSafetyCheck {
+        if (!isSafePublicHttpUrlSyntax(rawUrl)) return UrlSafetyCheck.BLOCKED_UNSAFE
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return UrlSafetyCheck.BLOCKED_UNSAFE
+        val host = uri.host?.trim()?.lowercase(Locale.ROOT)?.removePrefix("[")?.removeSuffix("]")
+            ?: return UrlSafetyCheck.BLOCKED_UNSAFE
+        parseLiteralIpBytes(host)?.let { bytes ->
+            return if (isPublicIpBytes(bytes)) UrlSafetyCheck.SAFE else UrlSafetyCheck.BLOCKED_UNSAFE
+        }
+        val addresses = runCatching { InetAddress.getAllByName(host) }.getOrNull()
+            ?: return UrlSafetyCheck.DNS_ERROR
+        if (addresses.isEmpty()) return UrlSafetyCheck.DNS_ERROR
+        return if (addresses.all(::isPublicInetAddress)) UrlSafetyCheck.SAFE else UrlSafetyCheck.BLOCKED_UNSAFE
     }
 
     /**
@@ -472,7 +519,7 @@ object WebClipperEngine {
 
     internal fun executeSafeRequest(
         initialRequest: Request,
-        maxRedirects: Int = 5,
+        maxRedirects: Int = 10,
         client: OkHttpClient = httpClient
     ): okhttp3.Response? {
         var currentReq = initialRequest
@@ -702,6 +749,7 @@ object WebClipperEngine {
                 put(KEY_SAVE_ARCHIVE, settings.saveOfflineArchive)
                 put(KEY_DOWNLOAD_IMAGES_OFFLINE, settings.downloadImagesOffline)
                 put(KEY_AUTO_ARCHIVE_ON_READ, settings.autoArchiveOnRead)
+                put(KEY_USE_BROWSER_COOKIES, settings.useBrowserCookies)
                 put(KEY_RULES_JSON, JSONArray(serializeRulesJson(settings.rules)))
                 put(KEY_LISTS_JSON, JSONArray(serializeListsJson(settings.lists)))
                 put(KEY_SMART_LISTS_JSON, JSONArray(serializeSmartListsJson(settings.smartLists)))
@@ -754,6 +802,7 @@ object WebClipperEngine {
                         saveOfflineArchive = if (prefs.contains(KEY_SAVE_ARCHIVE)) prefs.getBoolean(KEY_SAVE_ARCHIVE, false) else vaultCfg?.optBoolean(KEY_SAVE_ARCHIVE, false) ?: false,
                         downloadImagesOffline = if (prefs.contains(KEY_DOWNLOAD_IMAGES_OFFLINE)) prefs.getBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, true) else vaultCfg?.optBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, true) ?: true,
                         autoArchiveOnRead = if (prefs.contains(KEY_AUTO_ARCHIVE_ON_READ)) prefs.getBoolean(KEY_AUTO_ARCHIVE_ON_READ, false) else vaultCfg?.optBoolean(KEY_AUTO_ARCHIVE_ON_READ, false) ?: false,
+                        useBrowserCookies = if (prefs.contains(KEY_USE_BROWSER_COOKIES)) prefs.getBoolean(KEY_USE_BROWSER_COOKIES, true) else vaultCfg?.optBoolean(KEY_USE_BROWSER_COOKIES, true) ?: true,
                         rules = rules,
                         lists = lists,
                         smartLists = smartLists
@@ -769,6 +818,7 @@ object WebClipperEngine {
                             .putBoolean(KEY_SAVE_ARCHIVE, loaded.saveOfflineArchive)
                             .putBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, loaded.downloadImagesOffline)
                             .putBoolean(KEY_AUTO_ARCHIVE_ON_READ, loaded.autoArchiveOnRead)
+                            .putBoolean(KEY_USE_BROWSER_COOKIES, loaded.useBrowserCookies)
                             .putString(KEY_RULES_JSON, serializeRulesJson(loaded.rules))
                             .putString(KEY_LISTS_JSON, serializeListsJson(loaded.lists))
                             .putString(KEY_SMART_LISTS_JSON, serializeSmartListsJson(loaded.smartLists))
@@ -794,6 +844,7 @@ object WebClipperEngine {
             .putBoolean(KEY_SAVE_ARCHIVE, next.saveOfflineArchive)
             .putBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, next.downloadImagesOffline)
             .putBoolean(KEY_AUTO_ARCHIVE_ON_READ, next.autoArchiveOnRead)
+            .putBoolean(KEY_USE_BROWSER_COOKIES, next.useBrowserCookies)
             .putString(KEY_RULES_JSON, serializeRulesJson(next.rules))
             .putString(KEY_LISTS_JSON, serializeListsJson(next.lists))
             .putString(KEY_SMART_LISTS_JSON, serializeSmartListsJson(next.smartLists))
@@ -1192,8 +1243,10 @@ object WebClipperEngine {
         categoryOverride: String? = null,
         initialHighlight: String? = null
     ): WebClipResult = withContext(Dispatchers.IO) {
-        if (!isSafePublicHttpUrl(url)) {
-            return@withContext WebClipResult.Failed("Blocked non-public or unsupported URL")
+        // Only hard-block invalid schemes or literal non-public IPs here so transient
+        // DNS/offline errors still save a pending bookmark for WorkManager to retry.
+        if (!isSafePublicHttpUrlSyntax(url)) {
+            return@withContext WebClipResult.Failed("Blocked unsafe URL: only public HTTP/HTTPS URLs are supported")
         }
         val appCtx = context.applicationContext
         val settings = getSettings(appCtx)
@@ -1263,19 +1316,20 @@ object WebClipperEngine {
         categoryOverride: String? = null,
         clipTypeOverride: String? = null
     ): WebClipResult = withContext(Dispatchers.IO) {
-        // Reject unsafe targets before site-specific parsers or any network access.
-        if (!isSafePublicHttpUrlSyntax(url)) {
-            return@withContext WebClipResult.Failed(
+        // Reject unsafe targets before site-specific parsers or any network access,
+        // while distinguishing transient DNS/network errors from genuinely blocked IPs.
+        when (checkPublicHttpUrl(url)) {
+            UrlSafetyCheck.BLOCKED_UNSAFE -> return@withContext WebClipResult.Failed(
                 "Blocked unsafe URL: only public HTTP/HTTPS URLs are supported"
             )
-        }
-        if (!isSafePublicHttpUrl(url)) {
-            return@withContext WebClipResult.Failed(
-                "Blocked non-public or unresolved host"
+            UrlSafetyCheck.DNS_ERROR -> return@withContext WebClipResult.Failed(
+                "Could not resolve host (network or DNS error)"
             )
+            UrlSafetyCheck.SAFE -> Unit
         }
         val appCtx = context.applicationContext
         val settings = getSettings(appCtx)
+        val clientForClip = activeHttpClient(settings.useBrowserCookies)
         val canonical = canonicalizeUrl(url)
 
         val existingFile = existingFileOverride
@@ -1288,7 +1342,7 @@ object WebClipperEngine {
 
         // 1. Try site-specific parsers first (.pdf, YouTube oEmbed, Reddit JSON, GitHub API+README)
         val specialExtracted = runCatching {
-            ReadItLaterParsers.tryParseSpecialUrl(appCtx, httpClient, url, clipId)
+            ReadItLaterParsers.tryParseSpecialUrl(appCtx, clientForClip, url, clipId)
         }.getOrNull()
 
         var resolvedArchivePath = archivePath
@@ -1298,7 +1352,7 @@ object WebClipperEngine {
         var extracted: ExtractedWebPage? = if (specialExtracted != null) {
             specialExtracted
         } else {
-            when (val fetched = runCatching { fetchUrlPayload(url) }.getOrNull()) {
+            when (val fetched = runCatching { fetchUrlPayload(url, clientForClip) }.getOrNull()) {
                 is FetchedUrlPayload.Pdf -> {
                     isPdfPayload = true
                     ReadItLaterParsers.extractPdfFromBytes(
@@ -1314,6 +1368,28 @@ object WebClipperEngine {
                     extractFromHtml(fetched.html, baseUrl = fetched.finalUrl)
                 }
                 else -> null
+            }
+        }
+
+        // 1b. Reuse downloader metadata pipeline (yt-dlp / gallery-dl) when preview is missing or extraction failed
+        if (specialExtracted == null && !isPdfPayload && extracted?.imageUrl.isNullOrBlank()) {
+            val downloaderExtracted = runCatching {
+                tryExtractPreviewViaDownloader(url, settings.useBrowserCookies)
+            }.getOrNull()
+            if (downloaderExtracted != null) {
+                val current = extracted
+                extracted = if (current == null) {
+                    downloaderExtracted
+                } else {
+                    current.copy(
+                        title = current.title?.takeIf { it.isNotBlank() } ?: downloaderExtracted.title,
+                        description = current.description?.takeIf { it.isNotBlank() } ?: downloaderExtracted.description,
+                        imageUrl = current.imageUrl?.takeIf { it.isNotBlank() } ?: downloaderExtracted.imageUrl,
+                        author = current.author?.takeIf { it.isNotBlank() } ?: downloaderExtracted.author,
+                        siteName = current.siteName?.takeIf { it.isNotBlank() } ?: downloaderExtracted.siteName,
+                        markdown = current.markdown.takeIf { it.length >= 120 } ?: downloaderExtracted.markdown
+                    )
+                }
             }
         }
 
@@ -1357,7 +1433,8 @@ object WebClipperEngine {
                     context = appCtx,
                     url = url,
                     saveArchiveFile = archiveTargetFile,
-                    saveScreenshotFile = screenshotTargetFile
+                    saveScreenshotFile = screenshotTargetFile,
+                    useBrowserCookies = settings.useBrowserCookies
                 )
             }.getOrNull()
 
@@ -1582,7 +1659,7 @@ object WebClipperEngine {
             val cachedImages = runCatching {
                 ReadItLaterParsers.cacheClipImagesLocally(
                     context = appCtx,
-                    httpClient = httpClient,
+                    httpClient = activeHttpClient(settings.useBrowserCookies),
                     clipId = clipIdForAssets,
                     thumbnailUrl = resolvedThumb,
                     markdown = bodyMarkdown,
@@ -3004,14 +3081,60 @@ object WebClipperEngine {
         data class Pdf(val bytes: ByteArray, val suggestedFileName: String?) : FetchedUrlPayload
     }
 
-    private fun fetchUrlPayload(url: String): FetchedUrlPayload? {
+    private suspend fun tryExtractPreviewViaDownloader(
+        url: String,
+        useBrowserCookies: Boolean
+    ): ExtractedWebPage? {
+        if (!GalleryDlEngine.isAvailable()) return null
+        val support = GalleryDlEngine.checkSupport(url)
+        if (!support.isSupported) return null
+        val cookies = if (useBrowserCookies) {
+            OkHttpDownloader.sharedCookieJar.getCookieString(url).takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val result = GalleryDlEngine.extractMedia(
+            url,
+            GalleryDlOptions(cookies = cookies, timeoutSeconds = 20)
+        )
+        if (!result.success || result.items.isEmpty()) return null
+        val first = result.items.first()
+        val thumb = result.items.firstNotNullOfOrNull { item ->
+            item.thumbnailUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
+        } ?: first.url.takeIf { it.startsWith("http", ignoreCase = true) && !first.isVideo && !first.isAudio && !first.isStream }
+        val title = result.pageTitle.takeIf { it.isNotBlank() } ?: first.title.takeIf { it.isNotBlank() }
+        if (thumb.isNullOrBlank() && title.isNullOrBlank()) return null
+        val domain = extractDomain(url)
+        val siteName = result.extractorName.takeIf { it.isNotBlank() } ?: domain
+        val md = buildString {
+            if (!thumb.isNullOrBlank()) {
+                appendLine("![${title ?: siteName}]($thumb)")
+                appendLine()
+            }
+            if (!title.isNullOrBlank()) {
+                appendLine("**$title**")
+                appendLine()
+            }
+            appendLine("**Source:** [$domain]($url)")
+        }.trim()
+        return ExtractedWebPage(
+            title = title,
+            description = first.source.takeIf { it.isNotBlank() }?.let { "Saved from $it" },
+            imageUrl = thumb,
+            author = first.metadata["uploader"]?.takeIf { it.isNotBlank() },
+            siteName = siteName,
+            markdown = md
+        )
+    }
+
+    private fun fetchUrlPayload(url: String, client: OkHttpClient = httpClient): FetchedUrlPayload? {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
             .header("Accept", "text/html,application/xhtml+xml,application/pdf,application/xml;q=0.9,*/*;q=0.8")
             .get()
             .build()
-        (executeSafeRequest(request) ?: return null).use { response ->
+        (executeSafeRequest(request, client = client) ?: return null).use { response ->
             if (!response.isSuccessful) return null
             val contentType = response.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
             val isPdfHeader = contentType.contains("application/pdf") || contentType.contains("application/x-pdf")

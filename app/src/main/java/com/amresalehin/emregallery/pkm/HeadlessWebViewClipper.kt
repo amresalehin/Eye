@@ -52,8 +52,8 @@ data class HeadlessWebViewCaptureResult(
  */
 object HeadlessWebViewClipper {
 
-    private const val PAGE_LOAD_TIMEOUT_MS = 16_000L
-    private const val JS_HYDRATION_DELAY_MS = 1_200L
+    private const val PAGE_LOAD_TIMEOUT_MS = 20_000L
+    private const val JS_HYDRATION_DELAY_MS = 2_000L
     private const val EVAL_TIMEOUT_MS = 5_000L
     private const val ARCHIVE_TIMEOUT_MS = 8_000L
     private const val MAX_INTERCEPTED_RESPONSE_BYTES = 5 * 1024 * 1024
@@ -103,7 +103,8 @@ object HeadlessWebViewClipper {
         context: Context,
         url: String,
         saveArchiveFile: File? = null,
-        saveScreenshotFile: File? = null
+        saveScreenshotFile: File? = null,
+        useBrowserCookies: Boolean = false
     ): HeadlessWebViewCaptureResult? = webViewMutex.withLock {
         val isPublic = withContext(Dispatchers.IO) {
             WebClipperEngine.isSafePublicHttpUrl(url)
@@ -174,13 +175,17 @@ object HeadlessWebViewClipper {
                             req.requestHeaders?.forEach { (k, v) ->
                                 if (k.equals("Accept", ignoreCase = true) ||
                                     k.equals("Accept-Language", ignoreCase = true) ||
-                                    k.equals("Referer", ignoreCase = true)
+                                    k.equals("Referer", ignoreCase = true) ||
+                                    k.equals("Origin", ignoreCase = true)
                                 ) {
                                     okReqBuilder.header(k, v)
                                 }
                             }
                             val resp = runCatching {
-                                WebClipperEngine.executeSafeRequest(okReqBuilder.build())
+                                WebClipperEngine.executeSafeRequest(
+                                    initialRequest = okReqBuilder.build(),
+                                    client = WebClipperEngine.activeHttpClient(useBrowserCookies)
+                                )
                             }.getOrNull() ?: return blockedWebResourceResponse()
 
                             return resp.use { r ->

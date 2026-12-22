@@ -392,8 +392,13 @@ fun WebClipBookmarksScreen(
                 val count = activeClips.count { WebClipperEngine.matchesSmartList(it, smart) }
                 add("smart:${smart.id}|✦ ${smart.name}" to count)
             }
+            val reservedLabels = setOf(
+                "all", "unread", "highlights", "pinned",
+                "notes", "images", "pdfs", "videos",
+                "failed", "archived", "trash"
+            )
             categoryCounts.forEach { (cat, count) ->
-                if (cat !in setOf("Videos", "Notes", "Images")) add(cat to count)
+                if (cat.trim().lowercase(Locale.ROOT) !in reservedLabels) add(cat to count)
             }
             if (archivedCount > 0) add("Archived" to archivedCount)
             if (trashedClips.isNotEmpty()) add("Trash" to trashedClips.size)
@@ -852,15 +857,45 @@ fun WebClipBookmarksScreen(
                 }
             }
 
-            // Triage & Category Filter Pills
-            if (clips.isNotEmpty() || trashedClips.isNotEmpty()) {
+            // Single Triage, Category & Active #tag Filter Row
+            if (clips.isNotEmpty() || trashedClips.isNotEmpty() || activeTagFilter != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    activeTagFilter?.let { tag ->
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.inverseSurface,
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(CircleShape)
+                                .clickable { activeTagFilter = null }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = "#$tag",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.inverseOnSurface
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Clear tag filter",
+                                    tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
                     filterPills.forEach { (label, count) ->
                         val displayLabel = if (label.contains('|')) label.substringAfter('|') else label
                         val selected = activeFilter == label
@@ -897,43 +932,6 @@ fun WebClipBookmarksScreen(
                                     }
                                 )
                             }
-                        }
-                    }
-                }
-            }
-
-            // Active #tag filter chip
-            activeTagFilter?.let { tag ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.inverseSurface,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { activeTagFilter = null }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "#$tag",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.inverseOnSurface
-                            )
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = "Clear tag filter",
-                                tint = MaterialTheme.colorScheme.inverseOnSurface,
-                                modifier = Modifier.size(14.dp)
-                            )
                         }
                     }
                 }
@@ -1736,6 +1734,17 @@ fun WebClipBookmarksScreen(
                                 checked = settings.autoAiEnrichment,
                                 onCheckedChange = { enabled ->
                                     WebClipperEngine.updateSettings(context) { it.copy(autoAiEnrichment = enabled) }
+                                }
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                            )
+                            SettingsToggleRow(
+                                title = "Use in-app browser cookies",
+                                checked = settings.useBrowserCookies,
+                                onCheckedChange = { enabled ->
+                                    WebClipperEngine.updateSettings(context) { it.copy(useBrowserCookies = enabled) }
                                 }
                             )
                         }

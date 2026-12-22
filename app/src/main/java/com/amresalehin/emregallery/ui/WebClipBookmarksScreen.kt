@@ -180,6 +180,7 @@ fun WebClipBookmarksScreen(
     var allHighlights by remember { mutableStateOf<List<ClipHighlight>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
+    val settings by WebClipperEngine.settingsFlow.collectAsState()
     val searchMode = settings.searchMode
     val omnibarUrl = remember(searchQuery) { extractSavableUrlOrNull(searchQuery) }
     var clipboardUrlCandidate by remember { mutableStateOf<String?>(null) }
@@ -209,7 +210,6 @@ fun WebClipBookmarksScreen(
     val isSelectionMode = selectedPaths.isNotEmpty()
     val isInTrashView = activeFilter == "Trash"
     val isInHighlightsView = activeFilter == "Highlights"
-    val settings by WebClipperEngine.settingsFlow.collectAsState()
     var bookmarkPromptInput by remember(settings.aiEnrichmentPrompt) {
         mutableStateOf(settings.aiEnrichmentPrompt)
     }

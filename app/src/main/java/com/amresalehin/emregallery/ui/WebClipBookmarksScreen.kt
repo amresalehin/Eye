@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.ui
 
+import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -27,10 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocalOffer
@@ -83,6 +85,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -130,6 +133,12 @@ import java.util.Locale
  * - Full-screen distraction-free Reader View with rich Markdown, TTS, typography & progress
  * - Offline image caching, rule engine, browser HTML import/export, highlights digest export, and bulk actions
  */
+private enum class BookmarkLayoutMode {
+    LIST,
+    GRID,
+    MOSAIC
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun WebClipBookmarksScreen(
@@ -153,7 +162,8 @@ fun WebClipBookmarksScreen(
     var sortOrder by remember { mutableStateOf("Newest") }
     var activeFilter by remember { mutableStateOf("All") }
     var activeTagFilter by remember { mutableStateOf<String?>(null) }
-    var isListView by remember { mutableStateOf(true) }
+    var layoutMode by remember { mutableStateOf(BookmarkLayoutMode.LIST) }
+    val thumbnailAspectRatios = remember { mutableStateMapOf<String, Float>() }
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var activeReaderClip by remember { mutableStateOf<WebClipRecord?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -927,7 +937,7 @@ fun WebClipBookmarksScreen(
                 EmptyBookmarksPlaceholder(
                     title = if (searchQuery.isBlank()) "No bookmarks" else "No results"
                 )
-            } else if (isListView) {
+            } else if (layoutMode == BookmarkLayoutMode.LIST) {
                 LazyColumn(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -957,22 +967,106 @@ fun WebClipBookmarksScreen(
                         )
                     }
                 }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
+            } else if (layoutMode == BookmarkLayoutMode.GRID) {
+                // Paired rows with IntrinsicSize.Max ensure both cards in every 2-column row
+                // match in total outline height regardless of title, snippet, or tag length.
+                val gridRows = remember(displayedResults) { displayedResults.chunked(2) }
+                LazyColumn(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("bookmarks_grid")
                 ) {
-                    items(displayedResults, key = { it.first.file.absolutePath }) { (clip, matchSnippet) ->
+                    items(
+                        items = gridRows,
+                        key = { row -> row.joinToString("|") { it.first.file.absolutePath } }
+                    ) { rowItems ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Max),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowItems.forEach { (clip, matchSnippet) ->
+                                val isSelected = clip.file.absolutePath in selectedPaths
+                                WebClipBookmarkCard(
+                                    clip = clip,
+                                    matchSnippet = matchSnippet,
+                                    isSelected = isSelected,
+                                    onTagClick = { tag -> activeTagFilter = tag },
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            selectedPaths = if (isSelected) selectedPaths - clip.file.absolutePath
+                                            else selectedPaths + clip.file.absolutePath
+                                        } else {
+                                            activeReaderClip = clip
+                                        }
+                                    },
+                                    onLongClick = {
+                                        selectedPaths = if (isSelected) selectedPaths - clip.file.absolutePath
+                                        else selectedPaths + clip.file.absolutePath
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                )
+                            }
+                            if (rowItems.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Pre-probe local cached thumbnail bounds off-thread so Mosaic lays out without reflow.
+                LaunchedEffect(displayedResults) {
+                    val localThumbs = displayedResults.mapNotNull { (clip, _) ->
+                        val url = clip.thumbnailUrl
+                        if (url != null && url.startsWith("/") && url !in thumbnailAspectRatios) url else null
+                    }
+                    if (localThumbs.isNotEmpty()) {
+                        val decoded = withContext(Dispatchers.IO) {
+                            buildMap<String, Float> {
+                                localThumbs.forEach { path ->
+                                    runCatching {
+                                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                        BitmapFactory.decodeFile(path, opts)
+                                        if (opts.outWidth > 0 && opts.outHeight > 0) {
+                                            put(path, (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.55f, 2.2f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        thumbnailAspectRatios.putAll(decoded)
+                    }
+                }
+
+                LazyVerticalStaggeredGrid(
+                    columns = StaggeredGridCells.Fixed(2),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalItemSpacing = 10.dp,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("bookmarks_grid")
+                ) {
+                    staggeredItems(displayedResults, key = { it.first.file.absolutePath }) { (clip, matchSnippet) ->
                         val isSelected = clip.file.absolutePath in selectedPaths
+                        val thumbKey = clip.thumbnailUrl
+                        val resolvedAspect = thumbKey?.let { thumbnailAspectRatios[it] } ?: 1.5f
                         WebClipBookmarkCard(
                             clip = clip,
                             matchSnippet = matchSnippet,
                             isSelected = isSelected,
+                            preserveImageAspect = true,
+                            imageAspectRatio = resolvedAspect,
+                            onImageAspectResolved = { ratio ->
+                                if (thumbKey != null && thumbKey !in thumbnailAspectRatios) {
+                                    thumbnailAspectRatios[thumbKey] = ratio.coerceIn(0.55f, 2.2f)
+                                }
+                            },
                             onTagClick = { tag -> activeTagFilter = tag },
                             onClick = {
                                 if (isSelectionMode) {
@@ -1284,10 +1378,11 @@ fun WebClipBookmarksScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf(
-                            Triple(true, "List", Icons.Filled.ViewAgenda),
-                            Triple(false, "Grid", Icons.Filled.GridView)
-                        ).forEach { (listOption, label, icon) ->
-                            val selected = isListView == listOption
+                            Triple(BookmarkLayoutMode.LIST, "List", Icons.Filled.ViewAgenda),
+                            Triple(BookmarkLayoutMode.GRID, "Grid", Icons.Filled.GridView),
+                            Triple(BookmarkLayoutMode.MOSAIC, "Mosaic", Icons.Filled.AutoAwesomeMosaic)
+                        ).forEach { (modeOption, label, icon) ->
+                            val selected = layoutMode == modeOption
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1295,7 +1390,7 @@ fun WebClipBookmarksScreen(
                                     1.dp,
                                     if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                                 ),
-                                onClick = { isListView = listOption },
+                                onClick = { layoutMode = modeOption },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Row(
@@ -2631,7 +2726,11 @@ private fun WebClipBookmarkCard(
     isSelected: Boolean,
     onTagClick: (String) -> Unit,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    preserveImageAspect: Boolean = false,
+    imageAspectRatio: Float = 1.5f,
+    onImageAspectResolved: ((Float) -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val thumbModel: Any? = clip.thumbnailUrl?.let { if (it.startsWith("/")) File(it) else it }
@@ -2642,16 +2741,25 @@ private fun WebClipBookmarkCard(
             width = if (isSelected) 1.75.dp else 1.dp,
             color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
         ),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
+            val previewModifier = when {
+                preserveImageAspect && thumbModel != null -> Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(imageAspectRatio.coerceIn(0.55f, 2.2f))
+                preserveImageAspect && thumbModel == null -> Modifier
+                    .fillMaxWidth()
+                    .height(72.dp)
+                else -> Modifier
                     .fillMaxWidth()
                     .aspectRatio(1.5f)
+            }
+            Box(
+                modifier = previewModifier
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center
             ) {
@@ -2659,7 +2767,15 @@ private fun WebClipBookmarkCard(
                     AsyncImage(
                         model = ImageRequest.Builder(context).data(thumbModel).crossfade(true).build(),
                         contentDescription = clip.title,
-                        contentScale = ContentScale.Crop,
+                        contentScale = if (preserveImageAspect) ContentScale.Fit else ContentScale.Crop,
+                        onSuccess = { state ->
+                            if (preserveImageAspect && onImageAspectResolved != null) {
+                                val size = state.painter.intrinsicSize
+                                if (size.width.isFinite() && size.height.isFinite() && size.width > 0f && size.height > 0f) {
+                                    onImageAspectResolved(size.width / size.height)
+                                }
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {

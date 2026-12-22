@@ -94,7 +94,7 @@ data class ReaderTypographyPrefs(
 
 enum class BookmarkSearchMode(val key: String, val label: String) {
     KEYWORD("keyword", "Keyword"),
-    HYBRID("hybrid", "Hybrid"),
+    HYBRID("hybrid", "All"),
     SEMANTIC("semantic", "Semantic");
 
     companion object {
@@ -2454,6 +2454,60 @@ object WebClipperEngine {
     fun bulkMarkRead(context: Context, files: List<File>, isRead: Boolean) {
         files.forEach { markRead(context, it, isRead) }
         notifyClipsChanged()
+    }
+
+    /**
+     * Renames a bookmark tag (and any slash-delimited child tags) across all active clips.
+     */
+    fun renameTag(context: Context, oldTag: String, newTag: String): Int {
+        val oldClean = oldTag.trim().trimStart('#').trim('/')
+        val newClean = newTag.trim().trimStart('#').trim('/')
+        if (oldClean.isEmpty() || newClean.isEmpty() || oldClean.equals(newClean, ignoreCase = true)) return 0
+        var updatedCount = 0
+        fun remap(raw: String): String {
+            val clean = raw.trim().trimStart('#').trim('/')
+            return when {
+                clean.equals(oldClean, ignoreCase = true) -> newClean
+                clean.startsWith("$oldClean/", ignoreCase = true) -> newClean + clean.substring(oldClean.length)
+                else -> raw
+            }
+        }
+        listClips(context).forEach { clip ->
+            val nextTags = normalizeBookmarkTags(clip.tags.map(::remap))
+            val nextAiTags = normalizeBookmarkTags(clip.aiTags.map(::remap))
+            if (nextTags != clip.tags || nextAiTags != clip.aiTags) {
+                updateClipMetadata(context, clip.file) { meta ->
+                    meta.copy(tags = nextTags, aiTags = nextAiTags)
+                }
+                updatedCount++
+            }
+        }
+        return updatedCount
+    }
+
+    /**
+     * Deletes a bookmark tag (and optionally its slash-delimited child tags) across all active clips.
+     */
+    fun deleteTag(context: Context, tagPath: String, includeChildren: Boolean = true): Int {
+        val target = tagPath.trim().trimStart('#').trim('/')
+        if (target.isEmpty()) return 0
+        var updatedCount = 0
+        fun matches(raw: String): Boolean {
+            val clean = raw.trim().trimStart('#').trim('/')
+            return clean.equals(target, ignoreCase = true) ||
+                (includeChildren && clean.startsWith("$target/", ignoreCase = true))
+        }
+        listClips(context).forEach { clip ->
+            val nextTags = clip.tags.filterNot(::matches)
+            val nextAiTags = clip.aiTags.filterNot(::matches)
+            if (nextTags.size != clip.tags.size || nextAiTags.size != clip.aiTags.size) {
+                updateClipMetadata(context, clip.file) { meta ->
+                    meta.copy(tags = nextTags, aiTags = nextAiTags)
+                }
+                updatedCount++
+            }
+        }
+        return updatedCount
     }
 
     fun bulkAddTags(context: Context, files: List<File>, tagsToAdd: List<String>) {

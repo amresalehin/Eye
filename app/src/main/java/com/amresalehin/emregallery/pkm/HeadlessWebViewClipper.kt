@@ -341,6 +341,15 @@ object HeadlessWebViewClipper {
                     var savedScreenshotPath: String? = null
                     if (saveScreenshotFile != null) {
                         wv.invalidate()
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                            val visualReady = CompletableDeferred<Unit>()
+                            wv.postVisualStateCallback(1L, object : WebView.VisualStateCallback() {
+                                override fun onComplete(requestId: Long) {
+                                    if (!visualReady.isCompleted) visualReady.complete(Unit)
+                                }
+                            })
+                            withTimeoutOrNull(800L) { visualReady.await() }
+                        }
                         delay(350L)
                         savedScreenshotPath = runCatching {
                             val vw = wv.width.takeIf { it > 0 } ?: 1280
@@ -364,7 +373,7 @@ object HeadlessWebViewClipper {
                                 rawBitmap.recycle()
                                 return@runCatching null
                             }
-                            val scaled = Bitmap.createScaledBitmap(rawBitmap, 640, 360, true)
+                            val scaled = Bitmap.createScaledBitmap(rawBitmap, 960, 540, true)
                             if (scaled !== rawBitmap) rawBitmap.recycle()
                             withContext(Dispatchers.IO) {
                                 saveScreenshotFile.parentFile?.mkdirs()

@@ -1762,7 +1762,11 @@ fun MediaStackDetailTab(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     item {
-                                        DetailTagChip(label = activeItem?.format?.ifBlank { "MEDIA" } ?: "MEDIA")
+                                        val rawFmt = activeItem?.format?.trim().orEmpty()
+                                        val cleanFmt = rawFmt.takeIf {
+                                            it.isNotBlank() && it.lowercase(Locale.ROOT) !in setOf("yt-dlp", "ytdlp", "gallery-dl", "gallerydl", "hybrid")
+                                        } ?: "MEDIA"
+                                        DetailTagChip(label = cleanFmt)
                                     }
                                     item {
                                         DetailTagChip(

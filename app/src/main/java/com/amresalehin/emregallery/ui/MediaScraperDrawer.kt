@@ -382,9 +382,12 @@ fun formatScrapedMediaDimensionOrSize(
     }
 
     val formatClean = item.format.trim().uppercase(Locale.ROOT)
+    val engineLabels = setOf("dom", "yt-dlp", "ytdlp", "gallery-dl", "gallerydl", "hybrid", "static", "browser")
+    val cleanFormat = formatClean.takeIf { it.isNotBlank() && it.lowercase(Locale.ROOT) !in engineLabels }
+    val cleanSource = item.source.trim().takeIf { it.isNotBlank() && it.lowercase(Locale.ROOT) !in engineLabels }
     return when {
-        item.source.isNotBlank() && !item.source.equals("DOM", ignoreCase = true) -> item.source
-        formatClean.isNotBlank() -> formatClean
+        cleanFormat != null -> cleanFormat
+        cleanSource != null -> cleanSource
         else -> item.mediaKind.singularLabel
     }
 }

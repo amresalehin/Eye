@@ -304,7 +304,7 @@ internal fun BookmarkStackDetailOverlay(
             .background(MaterialTheme.colorScheme.background)
     ) {
         val fullHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-        val collapsedOffsetPx = (fullHeightPx * 0.54f).coerceIn(220f, fullHeightPx - 220f)
+        val collapsedOffsetPx = (fullHeightPx * 0.74f).coerceIn(220f, fullHeightPx - 180f)
         val expandedOffsetPx = 0f
 
         val sheetOffsetPx = remember(clip.file.absolutePath, fullHeightPx) {
@@ -747,67 +747,33 @@ internal fun BookmarkStackDetailOverlay(
                     }
                 }
 
-                // Numeric Page Indicator + Caption Pill
+                // Numeric Page Indicator (matches MediaStackDetailTab)
                 if (visualItems.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.padding(top = 8.dp, bottom = 6.dp, start = 20.dp, end = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        modifier = Modifier.padding(top = 8.dp, bottom = 10.dp)
                     ) {
-                        if (visualItems.size > 1) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = "${activeIndex + 1}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontSize = 12.sp
-                                    )
-                                    Text(
-                                        text = " / ${visualItems.size}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                            }
-                        }
-                        if (activeVisual != null && activeVisual.label.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                                modifier = Modifier.clickable { openVisualInViewer(activeVisual) }
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = activeVisual.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Outlined.Fullscreen,
-                                        contentDescription = "Open full screen",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "${activeIndex + 1}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = " / ${visualItems.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp
+                            )
                         }
                     }
                 }
@@ -942,21 +908,15 @@ internal fun BookmarkStackDetailOverlay(
                                         )
                                     }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = clip.siteName?.takeIf { it.isNotBlank() } ?: clip.domain,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${clip.readingMinutes} min read",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Text(
+                                    text = clip.siteName?.takeIf { it.isNotBlank() } ?: clip.domain,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                             Surface(
                                 shape = CircleShape,
@@ -1131,14 +1091,15 @@ private fun BookmarkDeckVisualCard(
     var loadFailed by remember(item.source) { mutableStateOf(false) }
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(32.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        tonalElevation = 8.dp,
         shadowElevation = elevation,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         modifier = modifier
-            .fillMaxWidth(0.84f)
-            .height(276.dp)
-            .clip(RoundedCornerShape(24.dp))
+            .fillMaxWidth(0.82f)
+            .fillMaxHeight(0.94f)
+            .clip(RoundedCornerShape(32.dp))
             .clickable(onClick = onClick)
     ) {
         Box(
@@ -1192,14 +1153,15 @@ private fun BookmarkTypographicDeckCard(
     onCaptureScreenshot: (() -> Unit)?
 ) {
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 12.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(32.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        tonalElevation = 8.dp,
+        shadowElevation = 16.dp,
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         modifier = Modifier
-            .fillMaxWidth(0.86f)
-            .height(250.dp)
-            .clip(RoundedCornerShape(24.dp))
+            .fillMaxWidth(0.82f)
+            .fillMaxHeight(0.94f)
+            .clip(RoundedCornerShape(32.dp))
             .clickable(onClick = onReadClick)
     ) {
         Column(

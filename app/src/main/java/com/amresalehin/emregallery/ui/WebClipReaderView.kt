@@ -1875,7 +1875,7 @@ internal fun extractBookmarkVisualMedia(
         val isShot = thumb.contains("thumb_screenshot_", ignoreCase = true)
         addSource(
             rawSource = thumb,
-            label = if (isShot) "Webpage screenshot" else "Cover preview",
+            label = "",
             isScreenshot = isShot
         )
     }

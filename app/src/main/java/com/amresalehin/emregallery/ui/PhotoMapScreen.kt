@@ -375,17 +375,25 @@ fun PhotoMapScreen(
 
     val mediaByUri = remember(media) { media.associateBy { it.uri } }
 
-    // Sweep orphaned timeline_import_* temp files from prior crashed sessions on startup (keeping any active session)
+    // Restore persisted Timeline session first, then sweep any orphaned legacy temp files in cacheDir
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
-            TrajectoryLocationEstimator.cleanupOrphanedCacheFiles(context, keepPath = timelineCachePath)
+            TimelineImportManager.ensureRestoredBlocking(context)
+            TrajectoryLocationEstimator.cleanupOrphanedCacheFiles(
+                context,
+                keepPath = TimelineImportManager.state.value.cachePath
+            )
         }
     }
 
-    // Sync matched folder filters whenever a background estimation report arrives
-    LaunchedEffect(timelineReport) {
+    // Sync matched folder filters once per estimation report (waiting until media is loaded on cold start)
+    var syncedFoldersForReport by remember { mutableStateOf<TrajectoryEstimationReport?>(null) }
+    LaunchedEffect(timelineReport, mediaByUri.size) {
         val report = timelineReport
-        if (report != null && report.success) {
+        if (report == null) {
+            syncedFoldersForReport = null
+        } else if (report.success && mediaByUri.isNotEmpty() && syncedFoldersForReport !== report) {
+            syncedFoldersForReport = report
             timelineExcludedIds = emptySet()
             timelinePlaceNames = emptyMap()
             val matchedFolders = report.estimates.mapNotNullTo(LinkedHashSet()) { est ->
@@ -1227,7 +1235,7 @@ fun PhotoMapScreen(
                             ) {
                                 {
                                     if (trajectorySegments.isNotEmpty()) {
-                                        TimelineImportManager.clearTrajectorySegments()
+                                        TimelineImportManager.clearTrajectorySegments(context)
                                     } else if (timelineCachePath != null) {
                                         isDrawerExpanded = false
                                         TimelineImportManager.reconstructPolylines(
@@ -1562,7 +1570,7 @@ fun PhotoMapScreen(
                         hasActiveTrajectoryOverlay = trajectorySegments.isNotEmpty(),
                         onToggleTrajectoryPath = {
                             if (trajectorySegments.isNotEmpty()) {
-                                TimelineImportManager.clearTrajectorySegments()
+                                TimelineImportManager.clearTrajectorySegments(context)
                             } else if (timelineCachePath != null) {
                                 isDrawerExpanded = false
                                 TimelineImportManager.reconstructPolylines(

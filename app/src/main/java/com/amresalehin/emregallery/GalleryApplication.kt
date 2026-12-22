@@ -67,6 +67,8 @@ class GalleryApplication : Application() {
         AppNotifications.ensureChannels(this)
         // Clear any stale KEY_RUNNING=true persisted before a prior process death.
         IndexingForegroundService.clearStaleRunningState(this)
+        // Restore any persisted Google Maps Timeline session in the background.
+        com.amresalehin.emregallery.data.TimelineImportManager.ensureRestored(this)
         val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val isLowRam = activityManager?.isLowRamDevice ?: false
 

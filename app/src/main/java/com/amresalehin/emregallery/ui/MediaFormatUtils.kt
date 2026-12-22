@@ -199,6 +199,7 @@ fun readMediaMetadata(context: Context, item: MediaItem): Map<String, String> {
     }
 
     val timelineEstimate = if (unified.latitude == null || unified.longitude == null) {
+        com.amresalehin.emregallery.data.TimelineImportManager.ensureRestoredBlocking(context)
         com.amresalehin.emregallery.data.TimelineImportManager.state.value.report?.estimates
             ?.firstOrNull { it.id == item.uri }
     } else {

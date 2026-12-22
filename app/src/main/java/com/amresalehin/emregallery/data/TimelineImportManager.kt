@@ -14,7 +14,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class TimelineApplyCompletedEvent(
     val summary: TrajectoryBatchApplySummary,
@@ -67,6 +70,258 @@ object TimelineImportManager {
     private var activeJob: Job? = null
     private var applyJob: Job? = null
     private var polylineJob: Job? = null
+    private val restoredOnce = AtomicBoolean(false)
+    private val restoreLock = Any()
+    private val persistLock = Any()
+
+    private fun sessionDir(appCtx: Context): File =
+        File(appCtx.filesDir, "timeline_session").apply { mkdirs() }
+
+    private fun sessionStateFile(appCtx: Context): File =
+        File(sessionDir(appCtx), "session_state.json")
+
+    fun ensureRestored(context: Context) {
+        if (restoredOnce.get()) return
+        val appCtx = context.applicationContext
+        scope.launch {
+            ensureRestoredBlocking(appCtx)
+        }
+    }
+
+    fun ensureRestoredBlocking(context: Context) {
+        if (restoredOnce.get()) return
+        val appCtx = context.applicationContext
+        synchronized(restoreLock) {
+            if (restoredOnce.get()) return
+            restoredOnce.set(true)
+            if (_state.value.hasActiveSession) return
+            val restored = runCatching { readPersistedSession(appCtx) }.getOrNull() ?: return
+            if (!_state.value.hasActiveSession) {
+                _state.value = restored
+            }
+        }
+    }
+
+    private fun persistSession(appCtx: Context) {
+        val snap = _state.value
+        synchronized(persistLock) {
+            runCatching {
+                val dir = sessionDir(appCtx)
+                val target = File(dir, "session_state.json")
+                if (!snap.hasActiveSession || (snap.cachePath == null && snap.report == null && snap.summary == null && snap.trajectorySegments.isEmpty())) {
+                    target.delete()
+                    return
+                }
+                val root = JSONObject().apply {
+                    put("fileName", snap.fileName)
+                    snap.cachePath?.let { put("cachePath", it) }
+                    snap.sizeWarning?.let { put("sizeWarning", it) }
+                    put("useFileTime", snap.useFileTime)
+                    put("allowBoundary", snap.allowBoundary)
+                    snap.clockOffsetMinutes?.let { put("clockOffsetMinutes", it) }
+                    snap.selectedDeviceTag?.let { put("selectedDeviceTag", it) }
+                    snap.summary?.let { s ->
+                        put("summary", JSONObject().apply {
+                            put("success", s.success)
+                            put("format", s.format)
+                            put("rawObservationCount", s.rawObservationCount)
+                            put("cleanObservationCount", s.cleanObservationCount)
+                            put("visitCount", s.visitCount)
+                            put("earliestTimestampMs", s.earliestTimestampMs)
+                            put("latestTimestampMs", s.latestTimestampMs)
+                            put("deviceTags", JSONArray(s.deviceTags))
+                            s.error?.let { put("error", it) }
+                        })
+                    }
+                    snap.report?.let { r ->
+                        put("report", JSONObject().apply {
+                            put("success", r.success)
+                            put("format", r.format)
+                            put("observationCount", r.observationCount)
+                            put("anchorCount", r.anchorCount)
+                            put("visitCount", r.visitCount)
+                            put("segmentCount", r.segmentCount)
+                            put("queryCount", r.queryCount)
+                            put("matchedCount", r.matchedCount)
+                            put("appliedClockOffsetSeconds", r.appliedClockOffsetSeconds)
+                            r.solvedClockOffsetSeconds?.let { put("solvedClockOffsetSeconds", it) }
+                            r.clockOffsetResidualMeters?.let { put("clockOffsetResidualMeters", it) }
+                            put("deviceTags", JSONArray(r.deviceTags))
+                            r.error?.let { put("error", it) }
+                            val estArr = JSONArray()
+                            for (e in r.estimates) {
+                                estArr.put(JSONObject().apply {
+                                    put("id", e.id)
+                                    put("lat", e.latitude)
+                                    put("lon", e.longitude)
+                                    put("acc", e.accuracyMeters)
+                                    put("gap", e.nearestGapSeconds)
+                                    put("conf", e.confidence)
+                                    put("src", e.source)
+                                    e.altitudeMeters?.let { put("alt", it) }
+                                })
+                            }
+                            put("estimates", estArr)
+                        })
+                    }
+                    if (snap.trajectorySegments.isNotEmpty()) {
+                        val segArr = JSONArray()
+                        for (seg in snap.trajectorySegments) {
+                            val ptsArr = JSONArray()
+                            for (pt in seg.points) {
+                                ptsArr.put(JSONArray().apply {
+                                    put(pt.latitude)
+                                    put(pt.longitude)
+                                    put(pt.timestampMs)
+                                })
+                            }
+                            segArr.put(JSONObject().apply {
+                                put("start", seg.startTimestampMs)
+                                put("end", seg.endTimestampMs)
+                                put("count", seg.pointCount)
+                                put("points", ptsArr)
+                            })
+                        }
+                        put("trajectorySegments", segArr)
+                    }
+                }
+                val tmp = File(dir, "session_state.json.tmp")
+                tmp.writeText(root.toString(), Charsets.UTF_8)
+                if (!tmp.renameTo(target)) {
+                    target.writeText(root.toString(), Charsets.UTF_8)
+                    tmp.delete()
+                }
+            }
+        }
+    }
+
+    private fun readPersistedSession(appCtx: Context): TimelineImportSessionState? {
+        val file = sessionStateFile(appCtx)
+        if (!file.isFile) return null
+        val root = JSONObject(file.readText(Charsets.UTF_8))
+        val rawCachePath = root.optString("cachePath", "").ifBlank { null }
+        val validCachePath = rawCachePath?.takeIf { File(it).isFile }
+        val summary = root.optJSONObject("summary")?.let { s ->
+            val tags = mutableListOf<String>()
+            val tagsArr = s.optJSONArray("deviceTags")
+            if (tagsArr != null) {
+                for (i in 0 until tagsArr.length()) {
+                    tags.add(tagsArr.optString(i))
+                }
+            }
+            TimelineBackupSummary(
+                success = s.optBoolean("success", false),
+                format = s.optString("format", "unknown"),
+                rawObservationCount = s.optInt("rawObservationCount", 0),
+                cleanObservationCount = s.optInt("cleanObservationCount", 0),
+                visitCount = s.optInt("visitCount", 0),
+                earliestTimestampMs = s.optLong("earliestTimestampMs", 0L),
+                latestTimestampMs = s.optLong("latestTimestampMs", 0L),
+                deviceTags = tags,
+                error = s.optString("error", "").ifBlank { null }
+            )
+        }
+        val report = root.optJSONObject("report")?.let { r ->
+            val tags = mutableListOf<String>()
+            val tagsArr = r.optJSONArray("deviceTags")
+            if (tagsArr != null) {
+                for (i in 0 until tagsArr.length()) {
+                    tags.add(tagsArr.optString(i))
+                }
+            }
+            val estimates = mutableListOf<EstimatedPhotoLocation>()
+            val estArr = r.optJSONArray("estimates")
+            if (estArr != null) {
+                for (i in 0 until estArr.length()) {
+                    val e = estArr.optJSONObject(i) ?: continue
+                    val id = e.optString("id", "")
+                    if (id.isBlank()) continue
+                    estimates.add(
+                        EstimatedPhotoLocation(
+                            id = id,
+                            latitude = e.optDouble("lat", 0.0),
+                            longitude = e.optDouble("lon", 0.0),
+                            accuracyMeters = e.optDouble("acc", 0.0),
+                            nearestGapSeconds = e.optDouble("gap", 0.0),
+                            confidence = e.optString("conf", ""),
+                            source = e.optString("src", ""),
+                            altitudeMeters = if (e.has("alt") && !e.isNull("alt")) e.optDouble("alt") else null
+                        )
+                    )
+                }
+            }
+            TrajectoryEstimationReport(
+                success = r.optBoolean("success", false),
+                format = r.optString("format", "unknown"),
+                observationCount = r.optInt("observationCount", 0),
+                anchorCount = r.optInt("anchorCount", 0),
+                visitCount = r.optInt("visitCount", 0),
+                segmentCount = r.optInt("segmentCount", 0),
+                queryCount = r.optInt("queryCount", 0),
+                matchedCount = r.optInt("matchedCount", 0),
+                appliedClockOffsetSeconds = r.optLong("appliedClockOffsetSeconds", 0L),
+                solvedClockOffsetSeconds = if (r.has("solvedClockOffsetSeconds") && !r.isNull("solvedClockOffsetSeconds")) {
+                    r.optLong("solvedClockOffsetSeconds")
+                } else null,
+                clockOffsetResidualMeters = if (r.has("clockOffsetResidualMeters") && !r.isNull("clockOffsetResidualMeters")) {
+                    r.optDouble("clockOffsetResidualMeters")
+                } else null,
+                deviceTags = tags,
+                estimates = estimates,
+                error = r.optString("error", "").ifBlank { null }
+            )
+        }
+        val segments = mutableListOf<ReconstructedTrajectorySegment>()
+        val segArr = root.optJSONArray("trajectorySegments")
+        if (segArr != null) {
+            for (i in 0 until segArr.length()) {
+                val seg = segArr.optJSONObject(i) ?: continue
+                val ptsArr = seg.optJSONArray("points")
+                val pts = mutableListOf<ReconstructedTrajectoryPoint>()
+                if (ptsArr != null) {
+                    for (j in 0 until ptsArr.length()) {
+                        val p = ptsArr.optJSONArray(j) ?: continue
+                        if (p.length() >= 3) {
+                            pts.add(
+                                ReconstructedTrajectoryPoint(
+                                    latitude = p.optDouble(0, 0.0),
+                                    longitude = p.optDouble(1, 0.0),
+                                    timestampMs = p.optLong(2, 0L)
+                                )
+                            )
+                        }
+                    }
+                }
+                if (pts.isNotEmpty()) {
+                    segments.add(
+                        ReconstructedTrajectorySegment(
+                            startTimestampMs = seg.optLong("start", 0L),
+                            endTimestampMs = seg.optLong("end", 0L),
+                            pointCount = seg.optInt("count", pts.size),
+                            points = pts
+                        )
+                    )
+                }
+            }
+        }
+        if (validCachePath == null && summary == null && report == null && segments.isEmpty()) {
+            return null
+        }
+        return TimelineImportSessionState(
+            fileName = root.optString("fileName", ""),
+            cachePath = validCachePath,
+            sizeWarning = root.optString("sizeWarning", "").ifBlank { null },
+            summary = summary,
+            report = report,
+            trajectorySegments = segments,
+            useFileTime = root.optBoolean("useFileTime", false),
+            allowBoundary = root.optBoolean("allowBoundary", false),
+            clockOffsetMinutes = if (root.has("clockOffsetMinutes") && !root.isNull("clockOffsetMinutes")) {
+                root.optInt("clockOffsetMinutes")
+            } else null,
+            selectedDeviceTag = root.optString("selectedDeviceTag", "").ifBlank { null }
+        )
+    }
 
     fun setError(message: String?) {
         _state.update { it.copy(error = message) }
@@ -80,7 +335,7 @@ object TimelineImportManager {
         _state.update { it.copy(completedPolylineCount = null) }
     }
 
-    fun clearTrajectorySegments() {
+    fun clearTrajectorySegments(context: Context? = null) {
         polylineJob?.cancel()
         polylineJob = null
         _state.update {
@@ -89,6 +344,9 @@ object TimelineImportManager {
                 trajectorySegments = emptyList(),
                 completedPolylineCount = null
             )
+        }
+        context?.applicationContext?.let { appCtx ->
+            scope.launch { persistSession(appCtx) }
         }
     }
 
@@ -127,6 +385,7 @@ object TimelineImportManager {
                             completedPolylineCount = polyReport.segmentCount
                         )
                     }
+                    persistSession(appCtx)
                 } else {
                     _state.update {
                         it.copy(
@@ -163,6 +422,7 @@ object TimelineImportManager {
         polylineJob?.cancel()
         polylineJob = null
 
+        restoredOnce.set(true)
         _state.value = TimelineImportSessionState(
             fileName = "Timeline.json",
             isLoading = true,
@@ -225,7 +485,7 @@ object TimelineImportManager {
                 }
 
                 val ext = if (displayName.endsWith(".zip", ignoreCase = true)) "zip" else "json"
-                val outFile = File(appCtx.cacheDir, "timeline_import_${System.currentTimeMillis()}.$ext")
+                val outFile = File(sessionDir(appCtx), "timeline_import_${System.currentTimeMillis()}.$ext")
                 var copied = 0L
                 appCtx.contentResolver.openInputStream(uri)?.use { input ->
                     outFile.outputStream().use { output ->
@@ -365,6 +625,7 @@ object TimelineImportManager {
                 error = if (report.success) null else (report.error ?: "Failed to match photos against Timeline history.")
             )
         }
+        persistSession(appCtx)
     }
 
     fun applyEstimates(
@@ -437,6 +698,16 @@ object TimelineImportManager {
             scope.launch {
                 if (!pathToDelete.isNullOrBlank()) {
                     runCatching { File(pathToDelete).delete() }
+                }
+                synchronized(persistLock) {
+                    runCatching { sessionStateFile(appCtx).delete() }
+                    runCatching {
+                        sessionDir(appCtx).listFiles()?.forEach { f ->
+                            if (f.isFile && (f.name.startsWith("timeline_import_") || f.name.startsWith("session_state."))) {
+                                f.delete()
+                            }
+                        }
+                    }
                 }
                 runCatching { TrajectoryLocationEstimator.clearPythonParseCache(appCtx) }
             }

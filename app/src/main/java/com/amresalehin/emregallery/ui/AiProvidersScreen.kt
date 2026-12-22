@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -181,8 +182,15 @@ internal fun AiProvidersScreen(
         }
     ) {
         // Default Provider Selector
-        AiSectionLabel("Default Provider")
-        AiGroupedCard(modifier = Modifier.testTag("ai_default_model_card")) {
+        AiCollapsibleCard(
+            title = "Default Provider",
+            icon = Icons.Outlined.AutoAwesome,
+            summary = defaultProvider?.name ?: "None",
+            initiallyExpanded = true,
+            contentPadding = PaddingValues(0.dp),
+            verticalSpacing = 0.dp,
+            modifier = Modifier.testTag("ai_default_model_card")
+        ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
@@ -250,28 +258,29 @@ internal fun AiProvidersScreen(
             }
         }
 
-        // Saved Cloud / Ollama Providers (separated cards)
-        AiSectionLabel("Saved Providers")
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("ai_configured_models_card"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        // Saved Cloud / Ollama Providers
+        AiCollapsibleCard(
+            title = "Saved Providers",
+            icon = Icons.Outlined.Tune,
+            summary = "${remoteProviders.size}",
+            initiallyExpanded = true,
+            contentPadding = PaddingValues(0.dp),
+            verticalSpacing = 0.dp,
+            modifier = Modifier.testTag("ai_configured_models_card")
         ) {
             if (remoteProviders.isEmpty()) {
-                AiGroupedCard {
-                    Text(
-                        text = "No providers",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .padding(horizontal = 16.dp, vertical = 16.dp)
-                            .testTag("ai_configured_models_empty_state")
-                    )
-                }
+                Text(
+                    text = "No providers",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 16.dp)
+                        .testTag("ai_configured_models_empty_state")
+                )
             } else {
-                remoteProviders.forEach { provider ->
-                    AiGroupedCard {
+                remoteProviders.forEachIndexed { idx, provider ->
+                    if (idx > 0) AiCardDivider()
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         val isActiveProvider = provider.id == config.providerId
                         Row(
                             modifier = Modifier
@@ -342,19 +351,14 @@ internal fun AiProvidersScreen(
 
         // Add / Edit Provider Form
         if (showForm) {
-            AiSectionLabel(if (editingProviderId != null) "Edit Provider" else "New Provider")
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("ai_unified_config_card")
+            AiCollapsibleCard(
+                title = if (editingProviderId != null) "Edit Provider" else "New Provider",
+                icon = if (editingProviderId != null) Icons.Outlined.Edit else Icons.Outlined.Add,
+                initiallyExpanded = true,
+                modifier = Modifier.testTag("ai_unified_config_card")
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedTextField(

@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,6 +14,7 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -120,8 +122,17 @@ internal fun AiLocalModelsScreen(
         onBack = onBack,
         bottomBar = bottomBar
     ) {
-        models.forEach { model ->
-            AiGroupedCard {
+        AiCollapsibleCard(
+            title = "On-Device Models",
+            icon = Icons.Filled.Storage,
+            summary = "${installedIds.size} installed",
+            initiallyExpanded = true,
+            contentPadding = PaddingValues(0.dp),
+            verticalSpacing = 0.dp
+        ) {
+            models.forEachIndexed { idx, model ->
+                if (idx > 0) AiCardDivider()
+                Column(modifier = Modifier.fillMaxWidth()) {
                 val isInstalled = model.id in installedIds
                 val isDownloading = downloadingId == model.id
                 val modelProviderId = LocalVlmVisionAnalyzer.providerIdForModel(model)
@@ -248,30 +259,35 @@ internal fun AiLocalModelsScreen(
                 }
             }
         }
+        }
 
         if (onNavigateDestination != null) {
-            AiSectionLabel("Parameters")
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("ai_local_models_inference_summary"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            AiCollapsibleCard(
+                title = "Parameters",
+                icon = Icons.Outlined.Tune,
+                initiallyExpanded = false,
+                modifier = Modifier.testTag("ai_local_models_inference_summary")
             ) {
-                OutlinedButton(
-                    onClick = { onNavigateDestination(AiSettingsDestination.MEDIA_ANALYSIS) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("ai_local_open_media_controls")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Media Analysis")
-                }
-                OutlinedButton(
-                    onClick = { onNavigateDestination(AiSettingsDestination.ASK_EMRE) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("ai_local_open_ask_controls")
-                ) {
-                    Text("Ask Emre")
+                    OutlinedButton(
+                        onClick = { onNavigateDestination(AiSettingsDestination.MEDIA_ANALYSIS) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_local_open_media_controls")
+                    ) {
+                        Text("Media Analysis")
+                    }
+                    OutlinedButton(
+                        onClick = { onNavigateDestination(AiSettingsDestination.ASK_EMRE) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_local_open_ask_controls")
+                    ) {
+                        Text("Ask Emre")
+                    }
                 }
             }
         }

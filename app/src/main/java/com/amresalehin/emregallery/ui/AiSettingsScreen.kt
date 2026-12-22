@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -12,6 +13,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
@@ -66,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -150,8 +154,14 @@ fun AiSettingsScreen(
                 onBack = navigateBack,
                 bottomBar = topLevelBottomBar
             ) {
-                // Master toggles (separated cards matching Storage & Data / Metadata)
-                AiGroupedCard {
+                AiCollapsibleCard(
+                    title = "Controls",
+                    icon = Icons.Outlined.Tune,
+                    summary = if (config.enabled) "On" else "Paused",
+                    initiallyExpanded = true,
+                    contentPadding = PaddingValues(0.dp),
+                    verticalSpacing = 0.dp
+                ) {
                     AiSwitchRow(
                         icon = Icons.Outlined.AutoAwesome,
                         title = "AI Features",
@@ -160,8 +170,7 @@ fun AiSettingsScreen(
                             scope.launch { prefs.setAiEnabled(enabled) }
                         }
                     )
-                }
-                AiGroupedCard {
+                    AiCardDivider()
                     AiSwitchRow(
                         icon = Icons.Outlined.Lock,
                         title = "Strict Local Only",
@@ -172,9 +181,14 @@ fun AiSettingsScreen(
                     )
                 }
 
-                // Credentials, Local Models & Knowledge Indexing
-                AiSectionLabel("Providers, Models & Indexing")
-                AiGroupedCard {
+                AiCollapsibleCard(
+                    title = "Providers, Models & Indexing",
+                    icon = Icons.Filled.Storage,
+                    summary = defaultProvider?.name ?: "$installedLocalCount local",
+                    initiallyExpanded = true,
+                    contentPadding = PaddingValues(0.dp),
+                    verticalSpacing = 0.dp
+                ) {
                     AiNavRow(
                         icon = Icons.Outlined.Tune,
                         title = "API Keys & Providers",
@@ -182,8 +196,7 @@ fun AiSettingsScreen(
                         onClick = { destination = AiSettingsDestination.PROVIDERS },
                         modifier = Modifier.testTag("ai_nav_providers")
                     )
-                }
-                AiGroupedCard {
+                    AiCardDivider()
                     AiNavRow(
                         icon = Icons.Filled.Storage,
                         title = "Local Models",
@@ -191,8 +204,7 @@ fun AiSettingsScreen(
                         onClick = { destination = AiSettingsDestination.LOCAL_MODELS },
                         modifier = Modifier.testTag("ai_nav_local_models")
                     )
-                }
-                AiGroupedCard {
+                    AiCardDivider()
                     AiNavRow(
                         icon = Icons.Outlined.Folder,
                         title = "Knowledge Indexing",
@@ -528,6 +540,91 @@ internal fun AiGroupedCard(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             content()
+        }
+    }
+}
+
+@Composable
+internal fun AiCollapsibleCard(
+    title: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    iconHighlighted: Boolean = false,
+    summary: String? = null,
+    initiallyExpanded: Boolean = false,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
+    verticalSpacing: Dp = 10.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var expanded by rememberSaveable(title) { mutableStateOf(initiallyExpanded) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "ai_card_chevron"
+    )
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (icon != null) {
+                    AiRowIconBadge(icon = icon, highlighted = iconHighlighted || expanded)
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!summary.isNullOrBlank()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = chevronRotation }
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AiCardDivider()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(contentPadding),
+                        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+                        content = content
+                    )
+                }
+            }
         }
     }
 }

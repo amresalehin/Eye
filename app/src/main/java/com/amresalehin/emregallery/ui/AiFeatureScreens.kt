@@ -1,5 +1,7 @@
 package com.amresalehin.emregallery.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,10 +19,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -47,6 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -96,8 +107,15 @@ internal fun AiFeatureProviderSelector(
         assignedProviderId?.let { id -> configuredProviders.firstOrNull { it.id == id } }
     }
 
-    AiSectionLabel("Model")
-    AiGroupedCard(modifier = Modifier.testTag("ai_slot_${slot.key}_selector_card")) {
+    AiCollapsibleCard(
+        title = "Model",
+        icon = Icons.Outlined.AutoAwesome,
+        summary = assignedProvider?.name ?: defaultProvider?.name ?: "Default",
+        initiallyExpanded = false,
+        contentPadding = PaddingValues(0.dp),
+        verticalSpacing = 0.dp,
+        modifier = Modifier.testTag("ai_slot_${slot.key}_selector_card")
+    ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
@@ -187,6 +205,7 @@ internal fun AiFeatureProviderSelector(
 internal fun AiExactPromptPreviewCard(
     title: String,
     promptText: String,
+    icon: ImageVector? = Icons.Filled.Visibility,
     subtitle: String? = null,
     systemPromptText: String? = null,
     systemPromptLabel: String = "System prompt",
@@ -198,6 +217,10 @@ internal fun AiExactPromptPreviewCard(
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     var expanded by remember { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "ai_prompt_preview_chevron"
+    )
     var draftSystem by remember(systemPromptText) { mutableStateOf(systemPromptText.orEmpty()) }
     var draftPrompt by remember(promptText) { mutableStateOf(promptText) }
     var feedback by remember { mutableStateOf<String?>(null) }
@@ -216,19 +239,18 @@ internal fun AiExactPromptPreviewCard(
             .fillMaxWidth()
             .testTag(testTag)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (icon != null) {
+                    AiRowIconBadge(icon = icon, highlighted = expanded || (editable && isCustomOverride))
+                }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = title,
@@ -244,19 +266,40 @@ internal fun AiExactPromptPreviewCard(
                         )
                     }
                 }
-                Text(
-                    text = when {
-                        expanded -> "Hide"
-                        editable && isCustomOverride -> "Custom · Edit"
-                        editable -> "Edit"
-                        else -> "Inspect"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
+                if (editable && isCustomOverride) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = "Custom",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = chevronRotation }
                 )
             }
-            if (expanded) {
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AiCardDivider()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                 if (editable) {
                     if (systemPromptText != null) {
                         OutlinedTextField(
@@ -345,6 +388,8 @@ internal fun AiExactPromptPreviewCard(
                         }
                     }
                 }
+                    }
+                }
             }
         }
     }
@@ -390,16 +435,20 @@ internal fun AiMediaAnalysisScreen(
             prefs = prefs
         )
 
-        AiSectionLabel("Automation")
-        AiGroupedCard {
+        AiCollapsibleCard(
+            title = "Automation",
+            icon = Icons.Outlined.AutoAwesome,
+            initiallyExpanded = false,
+            contentPadding = PaddingValues(0.dp),
+            verticalSpacing = 0.dp
+        ) {
             AiSwitchRow(
                 icon = Icons.Outlined.AutoAwesome,
                 title = "Auto-apply tags",
                 checked = config.autoApplyTags,
                 onCheckedChange = { scope.launch { prefs.setAiAutoApplyTags(it) } }
             )
-        }
-        AiGroupedCard {
+            AiCardDivider()
             AiSwitchRow(
                 icon = Icons.Outlined.Folder,
                 title = "Auto-organize collections",
@@ -408,17 +457,15 @@ internal fun AiMediaAnalysisScreen(
             )
         }
 
-        AiSectionLabel("Request Delay")
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("ai_request_delay_card")
+        AiCollapsibleCard(
+            title = "Request Delay",
+            icon = Icons.Outlined.Refresh,
+            summary = "${String.format("%.1f", delayMs / 1000f)} s",
+            initiallyExpanded = false,
+            modifier = Modifier.testTag("ai_request_delay_card")
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -465,17 +512,14 @@ internal fun AiMediaAnalysisScreen(
             }
         }
 
-        AiSectionLabel("Prompt")
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("ai_custom_prompt_card")
+        AiCollapsibleCard(
+            title = "Prompt",
+            icon = Icons.Outlined.Edit,
+            initiallyExpanded = false,
+            modifier = Modifier.testTag("ai_custom_prompt_card")
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
@@ -547,8 +591,15 @@ internal fun AiMediaAnalysisScreen(
             }
         }
 
-        AiSectionLabel("Metadata Privacy (Sent With Prompt)")
-        AiGroupedCard(modifier = Modifier.testTag("ai_media_metadata_privacy_card")) {
+        AiCollapsibleCard(
+            title = "Metadata Privacy",
+            icon = Icons.Outlined.Lock,
+            summary = if (config.includeMetadataContext) "On" else "Off",
+            initiallyExpanded = false,
+            contentPadding = PaddingValues(0.dp),
+            verticalSpacing = 0.dp,
+            modifier = Modifier.testTag("ai_media_metadata_privacy_card")
+        ) {
             AiSwitchRow(
                 title = "Include metadata",
                 checked = config.includeMetadataContext,
@@ -654,17 +705,15 @@ internal fun AiMediaAnalysisScreen(
             }
         }
 
-        AiSectionLabel("Request Parameters")
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("ai_media_request_params_card")
+        AiCollapsibleCard(
+            title = "Request Parameters",
+            icon = Icons.Outlined.Tune,
+            summary = "${config.analysisMaxTokens} tok",
+            initiallyExpanded = false,
+            modifier = Modifier.testTag("ai_media_request_params_card")
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -863,17 +912,15 @@ internal fun AiAskEmreScreen(
             prefs = prefs
         )
 
-        AiSectionLabel("Prompt Profiles")
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("ai_vault_qa_card")
+        AiCollapsibleCard(
+            title = "Prompt Profiles",
+            icon = Icons.Outlined.Edit,
+            summary = selectedProfile.title,
+            initiallyExpanded = false,
+            modifier = Modifier.testTag("ai_vault_qa_card")
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -1033,15 +1080,14 @@ internal fun AiAskEmreScreen(
             testTag = "ai_ask_emre_exact_prompt_preview"
         )
 
-        AiSectionLabel("Parameters")
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-            modifier = Modifier.fillMaxWidth()
+        AiCollapsibleCard(
+            title = "Parameters",
+            icon = Icons.Outlined.Tune,
+            summary = "$qaMaxTokens tok",
+            initiallyExpanded = false
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
@@ -1210,8 +1256,14 @@ internal fun AiBookmarksScreen(
             prefs = prefs
         )
 
-        AiSectionLabel("Automation")
-        AiGroupedCard {
+        AiCollapsibleCard(
+            title = "Automation",
+            icon = Icons.Outlined.AutoAwesome,
+            summary = if (settings.autoAiEnrichment) "Auto" else "Manual",
+            initiallyExpanded = false,
+            contentPadding = PaddingValues(0.dp),
+            verticalSpacing = 0.dp
+        ) {
             AiSwitchRow(
                 icon = Icons.Outlined.AutoAwesome,
                 title = "Auto AI enrichment",
@@ -1230,33 +1282,28 @@ internal fun AiBookmarksScreen(
             )
         }
 
-        AiSectionLabel("Request Tuning")
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("ai_bookmark_request_tuning_card")
+        AiCollapsibleCard(
+            title = "Request Tuning",
+            icon = Icons.Outlined.Tune,
+            summary = "${settings.aiEnrichmentTimeoutMs / 1000L}s · ${settings.aiEnrichmentMaxTokens} tok",
+            initiallyExpanded = false,
+            modifier = Modifier.testTag("ai_bookmark_request_tuning_card")
         ) {
             BookmarkAiTuningControls(
                 settings = settings,
                 onSettingsChange = { update ->
                     WebClipperEngine.updateSettings(context, update)
-                },
-                modifier = Modifier.padding(16.dp)
+                }
             )
         }
 
-        AiSectionLabel("Prompt")
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-            modifier = Modifier.fillMaxWidth()
+        AiCollapsibleCard(
+            title = "Prompt",
+            icon = Icons.Outlined.Edit,
+            initiallyExpanded = false
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
@@ -1412,17 +1459,14 @@ internal fun AiOcrScreen(
             prefs = prefs
         )
 
-        AiSectionLabel("Prompt")
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("ai_ocr_prompt_card")
+        AiCollapsibleCard(
+            title = "Prompt",
+            icon = Icons.Outlined.Edit,
+            initiallyExpanded = false,
+            modifier = Modifier.testTag("ai_ocr_prompt_card")
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
@@ -1560,17 +1604,15 @@ internal fun AiKnowledgeIndexingScreen(
     }
 
     AiScreenScaffold(title = "Knowledge Indexing", onBack = onBack, bottomBar = bottomBar) {
-        AiSectionLabel("Chunking & Limits")
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("ai_knowledge_indexing_card")
+        AiCollapsibleCard(
+            title = "Chunking & Limits",
+            icon = Icons.Outlined.Tune,
+            summary = if (chunkWordLimit == 0) "Auto" else "${chunkWordLimit}w",
+            initiallyExpanded = false,
+            modifier = Modifier.testTag("ai_knowledge_indexing_card")
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
@@ -1751,12 +1793,15 @@ internal fun AiKnowledgeIndexingScreen(
             }
         }
 
-        AiSectionLabel("Reranker")
-        AiGroupedCard(modifier = Modifier.testTag("ai_knowledge_reranker_card")) {
+        AiCollapsibleCard(
+            title = "Reranker",
+            icon = Icons.Outlined.Search,
+            summary = if (rerankerInstalled) "Installed" else OnDeviceReranker.APPROX_SIZE_LABEL,
+            initiallyExpanded = false,
+            modifier = Modifier.testTag("ai_knowledge_reranker_card")
+        ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -1841,8 +1886,15 @@ internal fun AiKnowledgeIndexingScreen(
             }
         }
 
-        AiSectionLabel("Document Library · ${indexedDocs.size}")
-        AiGroupedCard(modifier = Modifier.testTag("ai_knowledge_indexed_docs_card")) {
+        AiCollapsibleCard(
+            title = "Document Library",
+            icon = Icons.Outlined.Folder,
+            summary = "${indexedDocs.size}",
+            initiallyExpanded = false,
+            contentPadding = PaddingValues(0.dp),
+            verticalSpacing = 0.dp,
+            modifier = Modifier.testTag("ai_knowledge_indexed_docs_card")
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

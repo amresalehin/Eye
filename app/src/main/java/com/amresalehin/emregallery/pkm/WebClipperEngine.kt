@@ -1469,7 +1469,8 @@ object WebClipperEngine {
                         extracted = extracted,
                         screenshotPath = wvCapture.screenshotPath,
                         url = url,
-                        fallbackTitle = fallbackTitle
+                        fallbackTitle = fallbackTitle,
+                        force = needsSpaFallback
                     )
                     // Avoid orphaned fallback screenshots when another thumbnail won
                     if (extracted?.imageUrl != wvCapture.screenshotPath) {
@@ -1576,10 +1577,11 @@ object WebClipperEngine {
         extracted: ExtractedWebPage?,
         screenshotPath: String?,
         url: String,
-        fallbackTitle: String?
+        fallbackTitle: String?,
+        force: Boolean = false
     ): ExtractedWebPage? {
         val screenshot = screenshotPath?.takeIf { it.isNotBlank() } ?: return extracted
-        if (!extracted?.imageUrl.isNullOrBlank()) return extracted
+        if (!force && !extracted?.imageUrl.isNullOrBlank()) return extracted
 
         val domain = extractDomain(url)
         val base = extracted ?: ExtractedWebPage(
@@ -3453,7 +3455,8 @@ object WebClipperEngine {
         }.getOrNull()
 
         if (providerConfig?.isConfigured == true &&
-            !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(providerConfig.baseUrl)
+            !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(providerConfig.baseUrl) &&
+            !(providerConfig.strictLocalOnly && !providerConfig.isLocalEndpoint)
         ) {
             try {
                 val raw = withTimeoutOrNull(AI_ENRICHMENT_TIMEOUT_MS) {

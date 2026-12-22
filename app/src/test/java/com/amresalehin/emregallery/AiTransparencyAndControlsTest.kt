@@ -10,6 +10,9 @@ import com.amresalehin.emregallery.data.galleryDataStore
 import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher
+import com.amresalehin.emregallery.pkm.AskEmrePromptProfile
+import com.amresalehin.emregallery.pkm.KnowledgeIndexingSettings
+import com.amresalehin.emregallery.pkm.VaultGroundedQaEngine
 import com.amresalehin.emregallery.pkm.WebClipperEngine
 import com.amresalehin.emregallery.pkm.WebClipperSettings
 import kotlinx.coroutines.flow.first
@@ -165,7 +168,59 @@ class AiTransparencyAndControlsTest {
         assertEquals(768, cfg.analysisImageMaxDimension)
         assertEquals(75, cfg.analysisImageJpegQuality)
 
+        manager.setAnalysisSystemPrompt("You are a strict forensic photo cataloger.")
+        manager.setAnalysisFinalPromptOverride("Custom prompt for <image_file_name.jpg>")
+        val cfgWithOverrides = manager.aiConfig.first()
+        assertEquals("You are a strict forensic photo cataloger.", cfgWithOverrides.analysisSystemPrompt)
+        assertEquals("Custom prompt for <image_file_name.jpg>", cfgWithOverrides.analysisFinalPromptOverride)
+
         context.galleryDataStore.edit { it.clear() }
         Unit // JUnit 4 test methods must return void/Unit.
+    }
+
+    @Test
+    fun editableFinalPromptOverrides_resolvePlaceholdersAcrossFeatures() {
+        // 1. Media analysis final prompt override resolves metadata placeholders
+        val client = CustomAiClient()
+        val mediaPrompt = client.buildAnalysisPrompt(
+            template = AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
+            mediaMetadata = AiPromptMediaMetadata(fileName = "scan_01.jpg", location = "22.52, 88.36"),
+            finalPromptOverride = "Inspect <image_file_name.jpg> at <latitude, longitude (if GPS EXIF exists)>"
+        )
+        assertEquals("Inspect scan_01.jpg at 22.52, 88.36", mediaPrompt)
+
+        // 2. Bookmarks final prompt override resolves title/excerpt placeholders
+        val bookmarkSettings = WebClipperSettings(
+            aiEnrichmentSystemPrompt = "Bookmark system override",
+            aiEnrichmentFinalPromptOverride = "Summarize <Webpage Title>: <Cleaned webpage excerpt up to 3500 chars>"
+        )
+        val (bmSys, bmPreviewUser) = WebClipperEngine.previewAiEnrichmentRequest(bookmarkSettings)
+        assertEquals("Bookmark system override", bmSys)
+        assertEquals(bookmarkSettings.aiEnrichmentFinalPromptOverride, bmPreviewUser)
+        val bmResolved = WebClipperEngine.resolveBookmarkFinalPrompt(
+            override = bookmarkSettings.aiEnrichmentFinalPromptOverride,
+            title = "Kotlin Coroutines",
+            excerpt = "Structured concurrency guide"
+        )
+        assertEquals("Summarize Kotlin Coroutines: Structured concurrency guide", bmResolved)
+
+        // 3. OCR final prompt override resolves raw OCR text placeholder
+        val ocrResolved = AiOcrEnricher.buildEnrichmentPrompt(
+            rawOcrText = "Total: Rs 450",
+            finalPromptOverride = "Clean text only:\n<Raw OCR text extracted from the image (up to 6000 chars)>"
+        )
+        assertEquals("Clean text only:\nTotal: Rs 450", ocrResolved)
+
+        // 4. Ask Emre final system prompt override persists and overrides assembled system prompt
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        KnowledgeIndexingSettings.saveFinalSystemPromptOverride(context, "Custom final Ask Emre system prompt.")
+        val loaded = KnowledgeIndexingSettings.load(context)
+        assertEquals("Custom final Ask Emre system prompt.", loaded.qaFinalSystemPromptOverride)
+        val built = VaultGroundedQaEngine.buildAskEmreSystemPrompt(
+            tuning = loaded,
+            taskProfile = AskEmrePromptProfile.GENERAL_CHAT
+        )
+        assertEquals("Custom final Ask Emre system prompt.", built)
+        KnowledgeIndexingSettings.resetFinalSystemPromptOverride(context)
     }
 }

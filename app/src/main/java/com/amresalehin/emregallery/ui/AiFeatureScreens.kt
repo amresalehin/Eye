@@ -188,9 +188,26 @@ internal fun AiExactPromptPreviewCard(
     title: String,
     promptText: String,
     subtitle: String? = null,
+    systemPromptText: String? = null,
+    systemPromptLabel: String = "System prompt",
+    promptLabel: String = "Final prompt",
+    isCustomOverride: Boolean = false,
+    onSave: ((systemPrompt: String?, finalPrompt: String) -> Unit)? = null,
+    onReset: (() -> Unit)? = null,
     testTag: String = "ai_exact_prompt_preview"
 ) {
+    val keyboardController = LocalSoftwareKeyboardController.current
     var expanded by remember { mutableStateOf(false) }
+    var draftSystem by remember(systemPromptText) { mutableStateOf(systemPromptText.orEmpty()) }
+    var draftPrompt by remember(promptText) { mutableStateOf(promptText) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+
+    val editable = onSave != null
+    val hasChanges = editable && (
+        draftPrompt != promptText ||
+            (systemPromptText != null && draftSystem != systemPromptText)
+        )
+
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -203,7 +220,7 @@ internal fun AiExactPromptPreviewCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -228,25 +245,104 @@ internal fun AiExactPromptPreviewCard(
                     }
                 }
                 Text(
-                    text = if (expanded) "Hide" else "Inspect",
+                    text = when {
+                        expanded -> "Hide"
+                        editable && isCustomOverride -> "Custom · Edit"
+                        editable -> "Edit"
+                        else -> "Inspect"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary
                 )
             }
             if (expanded) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    SelectionContainer {
-                        Text(
-                            text = promptText,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(12.dp)
+                if (editable) {
+                    if (systemPromptText != null) {
+                        OutlinedTextField(
+                            value = draftSystem,
+                            onValueChange = { draftSystem = it; feedback = null },
+                            label = { Text(systemPromptLabel) },
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            minLines = 2,
+                            maxLines = 8,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("${testTag}_system_input")
                         )
+                    }
+                    OutlinedTextField(
+                        value = draftPrompt,
+                        onValueChange = { draftPrompt = it; feedback = null },
+                        label = { Text(promptLabel) },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        minLines = 6,
+                        maxLines = 16,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("${testTag}_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onReset != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    keyboardController?.hide()
+                                    onReset()
+                                    feedback = "Reset"
+                                },
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("${testTag}_reset")
+                            ) { Text("Reset") }
+                        }
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                onSave?.invoke(
+                                    if (systemPromptText != null) draftSystem else null,
+                                    draftPrompt
+                                )
+                                feedback = "Saved"
+                            },
+                            enabled = hasChanges,
+                            shape = RoundedCornerShape(20.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("${testTag}_save")
+                        ) { Text("Save") }
+                    }
+                    feedback?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("${testTag}_feedback")
+                        )
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = promptText,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -689,13 +785,42 @@ internal fun AiMediaAnalysisScreen(
             }
         }
 
-        AiExactPromptPreviewCard(
-            title = "Prompt Preview",
-            promptText = CustomAiClient.shared.previewAnalysisPrompt(
+        val defaultMediaPreview = remember(config, promptInput, requirementsInput) {
+            CustomAiClient.shared.previewAnalysisPrompt(
+                config = config,
+                templateOverride = promptInput,
+                outputRequirementsOverride = requirementsInput,
+                finalPromptOverride = ""
+            )
+        }
+        val activeMediaPreview = remember(config, promptInput, requirementsInput) {
+            CustomAiClient.shared.previewAnalysisPrompt(
                 config = config,
                 templateOverride = promptInput,
                 outputRequirementsOverride = requirementsInput
-            ),
+            )
+        }
+        AiExactPromptPreviewCard(
+            title = "Prompt Preview",
+            systemPromptText = config.analysisSystemPrompt,
+            promptText = activeMediaPreview,
+            isCustomOverride = config.analysisFinalPromptOverride.isNotBlank() ||
+                config.analysisSystemPrompt.isNotBlank(),
+            onSave = { sys, finalPrompt ->
+                scope.launch {
+                    prefs.setAiAnalysisSystemPrompt(sys.orEmpty())
+                    val trimmedFinal = finalPrompt.trim()
+                    prefs.setAiAnalysisFinalPromptOverride(
+                        if (trimmedFinal == defaultMediaPreview.trim()) "" else trimmedFinal
+                    )
+                }
+            },
+            onReset = {
+                scope.launch {
+                    prefs.setAiAnalysisSystemPrompt("")
+                    prefs.setAiAnalysisFinalPromptOverride("")
+                }
+            },
             testTag = "ai_media_exact_prompt_preview"
         )
     }
@@ -721,6 +846,7 @@ internal fun AiAskEmreScreen(
         mutableStateOf(KnowledgeIndexingSettings.load(context).promptFor(selectedProfile))
     }
     var promptFeedback by remember { mutableStateOf<String?>(null) }
+    var finalSystemPromptOverride by remember { mutableStateOf(initial.qaFinalSystemPromptOverride) }
 
     var qaContextWindow by remember { mutableIntStateOf(initial.qaContextWindowTokens) }
     var qaMaxSources by remember { mutableIntStateOf(initial.qaMaxSourceChunks) }
@@ -853,28 +979,57 @@ internal fun AiAskEmreScreen(
             }
         }
 
-        val previewTuning = remember(promptInput, selectedProfile) {
-            val current = KnowledgeIndexingSettings.load(context)
+        val previewTuning = remember(promptInput, selectedProfile, finalSystemPromptOverride) {
+            val current = KnowledgeIndexingSettings.load(context).copy(
+                qaFinalSystemPromptOverride = finalSystemPromptOverride
+            )
             if (selectedProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
                 current.copy(qaSystemPrompt = promptInput)
             } else {
                 current.copy(qaPromptProfiles = current.qaPromptProfiles + (selectedProfile to promptInput))
             }
         }
+        val previewTaskProfile = if (selectedProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
+            AskEmrePromptProfile.GENERAL_CHAT
+        } else {
+            selectedProfile
+        }
+        val previewIncludeWorkspace = selectedProfile == AskEmrePromptProfile.WORKSPACE_INSTRUCTIONS
+        val previewIncludeSources = selectedProfile == AskEmrePromptProfile.RUNTIME_CONTEXT ||
+            selectedProfile == AskEmrePromptProfile.OUTPUT_CONSTRAINTS ||
+            selectedProfile == AskEmrePromptProfile.VAULT_QA
+        val defaultAskEmrePreview = remember(previewTuning, previewTaskProfile, previewIncludeWorkspace, previewIncludeSources) {
+            VaultGroundedQaEngine.buildAskEmreSystemPrompt(
+                tuning = previewTuning,
+                taskProfile = previewTaskProfile,
+                includeWorkspaceInstructions = previewIncludeWorkspace,
+                includeSourceContextInstructions = previewIncludeSources,
+                ignoreFinalOverride = true
+            )
+        }
+        val activeAskEmrePreview = remember(previewTuning, previewTaskProfile, previewIncludeWorkspace, previewIncludeSources) {
+            VaultGroundedQaEngine.buildAskEmreSystemPrompt(
+                tuning = previewTuning,
+                taskProfile = previewTaskProfile,
+                includeWorkspaceInstructions = previewIncludeWorkspace,
+                includeSourceContextInstructions = previewIncludeSources
+            )
+        }
         AiExactPromptPreviewCard(
             title = "Prompt Preview",
-            promptText = VaultGroundedQaEngine.buildAskEmreSystemPrompt(
-                tuning = previewTuning,
-                taskProfile = if (selectedProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
-                    AskEmrePromptProfile.GENERAL_CHAT
-                } else {
-                    selectedProfile
-                },
-                includeWorkspaceInstructions = selectedProfile == AskEmrePromptProfile.WORKSPACE_INSTRUCTIONS,
-                includeSourceContextInstructions = selectedProfile == AskEmrePromptProfile.RUNTIME_CONTEXT ||
-                    selectedProfile == AskEmrePromptProfile.OUTPUT_CONSTRAINTS ||
-                    selectedProfile == AskEmrePromptProfile.VAULT_QA
-            ),
+            promptLabel = "Final system prompt",
+            promptText = activeAskEmrePreview,
+            isCustomOverride = finalSystemPromptOverride.isNotBlank(),
+            onSave = { _, finalPrompt ->
+                val trimmedFinal = finalPrompt.trim()
+                val overrideToSave = if (trimmedFinal == defaultAskEmrePreview.trim()) "" else trimmedFinal
+                KnowledgeIndexingSettings.saveFinalSystemPromptOverride(context, overrideToSave)
+                finalSystemPromptOverride = overrideToSave
+            },
+            onReset = {
+                KnowledgeIndexingSettings.resetFinalSystemPromptOverride(context)
+                finalSystemPromptOverride = ""
+            },
             testTag = "ai_ask_emre_exact_prompt_preview"
         )
 
@@ -1075,13 +1230,21 @@ internal fun AiBookmarksScreen(
             )
         }
 
-        AiSectionLabel("Request tuning")
-        AiGroupedCard {
+        AiSectionLabel("Request Tuning")
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ai_bookmark_request_tuning_card")
+        ) {
             BookmarkAiTuningControls(
                 settings = settings,
                 onSettingsChange = { update ->
                     WebClipperEngine.updateSettings(context, update)
-                }
+                },
+                modifier = Modifier.padding(16.dp)
             )
         }
 
@@ -1176,6 +1339,14 @@ internal fun AiBookmarksScreen(
             }
         }
 
+        val (_, defaultPreviewUser) = remember(settings, systemPromptInput, promptInput) {
+            WebClipperEngine.previewAiEnrichmentRequest(
+                settings = settings,
+                systemPromptOverride = systemPromptInput,
+                userPromptOverride = promptInput,
+                finalPromptOverride = ""
+            )
+        }
         val (previewSys, previewUser) = remember(settings, systemPromptInput, promptInput) {
             WebClipperEngine.previewAiEnrichmentRequest(
                 settings = settings,
@@ -1185,7 +1356,32 @@ internal fun AiBookmarksScreen(
         }
         AiExactPromptPreviewCard(
             title = "Prompt Preview",
-            promptText = "[SYSTEM]\n$previewSys\n\n[USER]\n$previewUser",
+            systemPromptText = previewSys,
+            promptLabel = "Final user prompt",
+            promptText = previewUser,
+            isCustomOverride = settings.aiEnrichmentFinalPromptOverride.isNotBlank(),
+            onSave = { sys, finalPrompt ->
+                val savedSystem = sys?.trim().orEmpty()
+                    .ifBlank { DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT }
+                val trimmedFinal = finalPrompt.trim()
+                val overrideToSave = if (trimmedFinal == defaultPreviewUser.trim()) "" else trimmedFinal
+                WebClipperEngine.updateSettings(context) {
+                    it.copy(
+                        aiEnrichmentSystemPrompt = savedSystem,
+                        aiEnrichmentFinalPromptOverride = overrideToSave
+                    )
+                }
+                systemPromptInput = savedSystem
+            },
+            onReset = {
+                WebClipperEngine.updateSettings(context) {
+                    it.copy(
+                        aiEnrichmentSystemPrompt = DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
+                        aiEnrichmentFinalPromptOverride = ""
+                    )
+                }
+                systemPromptInput = DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
+            },
             testTag = "ai_bookmark_exact_prompt_preview"
         )
     }
@@ -1203,6 +1399,8 @@ internal fun AiOcrScreen(
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var ocrPrompt by remember { mutableStateOf(AiOcrEnricher.resolveEnrichmentInstructions(context)) }
+    var ocrSystemPrompt by remember { mutableStateOf(AiOcrEnricher.getCustomSystemPrompt(context)) }
+    var ocrFinalPromptOverride by remember { mutableStateOf(AiOcrEnricher.getCustomFinalPromptOverride(context)) }
     var feedback by remember { mutableStateOf<String?>(null) }
 
     AiScreenScaffold(title = "OCR & Deep Read", onBack = onBack, bottomBar = bottomBar) {
@@ -1278,9 +1476,32 @@ internal fun AiOcrScreen(
             }
         }
 
+        val defaultOcrPreview = remember(ocrPrompt) {
+            AiOcrEnricher.previewEnrichmentPrompt(ocrPrompt, finalPromptOverride = "")
+        }
+        val activeOcrPreview = remember(ocrPrompt, ocrFinalPromptOverride) {
+            AiOcrEnricher.previewEnrichmentPrompt(ocrPrompt, finalPromptOverride = ocrFinalPromptOverride)
+        }
         AiExactPromptPreviewCard(
             title = "Prompt Preview",
-            promptText = AiOcrEnricher.previewEnrichmentPrompt(ocrPrompt),
+            systemPromptText = ocrSystemPrompt,
+            promptText = activeOcrPreview,
+            isCustomOverride = ocrFinalPromptOverride.isNotBlank() || ocrSystemPrompt.isNotBlank(),
+            onSave = { sys, finalPrompt ->
+                val savedSystem = sys.orEmpty().trim()
+                val trimmedFinal = finalPrompt.trim()
+                val overrideToSave = if (trimmedFinal == defaultOcrPreview.trim()) "" else trimmedFinal
+                AiOcrEnricher.setCustomSystemPrompt(context, savedSystem)
+                AiOcrEnricher.setCustomFinalPromptOverride(context, overrideToSave)
+                ocrSystemPrompt = savedSystem
+                ocrFinalPromptOverride = overrideToSave
+            },
+            onReset = {
+                AiOcrEnricher.setCustomSystemPrompt(context, "")
+                AiOcrEnricher.setCustomFinalPromptOverride(context, "")
+                ocrSystemPrompt = ""
+                ocrFinalPromptOverride = ""
+            },
             testTag = "ai_ocr_exact_prompt_preview"
         )
     }

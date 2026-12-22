@@ -103,12 +103,18 @@ object LocalVlmVisionAnalyzer {
 
         val modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath
         val mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath
-        val effectivePrompt = prompt?.takeIf { it.isNotBlank() }
+        val basePrompt = prompt?.takeIf { it.isNotBlank() }
             ?: CustomAiClient.shared.buildAnalysisPrompt(
                 template = config.analysisPromptTemplate,
                 outputRequirements = config.analysisOutputRequirements,
-                includeMetadataContext = false
+                includeMetadataContext = false,
+                finalPromptOverride = config.analysisFinalPromptOverride
             )
+        val effectivePrompt = if (prompt.isNullOrBlank() && config.analysisSystemPrompt.isNotBlank()) {
+            "${config.analysisSystemPrompt.trim()}\n\n$basePrompt"
+        } else {
+            basePrompt
+        }
         val rawResponse = runVisionPrompt(
             context = context,
             mediaUri = mediaUri,

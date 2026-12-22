@@ -314,8 +314,34 @@ object VaultGroundedQaEngine {
         includeWorkspaceInstructions: Boolean = false,
         includeSourceContextInstructions: Boolean = false,
         strictQueryMode: Boolean = false,
-        agentTools: List<VaultAgentTool> = emptyList()
-    ): String = buildString {
+        agentTools: List<VaultAgentTool> = emptyList(),
+        ignoreFinalOverride: Boolean = false
+    ): String {
+        val customFinal = if (ignoreFinalOverride) "" else tuning.qaFinalSystemPromptOverride.trim()
+        if (customFinal.isNotEmpty()) {
+            return buildString {
+                append(customFinal)
+                if (strictQueryMode && !customFinal.contains("Strict Query Mode is active", ignoreCase = true)) {
+                    appendLine()
+                    appendLine()
+                    append(
+                        "Strict Query Mode is active: answer only from the source-context message and attached material. " +
+                            "Cite retrieved document excerpts with [1], [2] where applicable. If no relevant information " +
+                            "appears in the supplied workspace material, say that no matching information was found " +
+                            "instead of guessing."
+                    )
+                }
+                if (agentTools.isNotEmpty()) {
+                    appendLine()
+                    appendLine()
+                    append(VaultAgentLoop.buildAgentSystemInstruction(agentTools))
+                    appendLine()
+                    appendLine()
+                    append(ACTION_HINT_SUFFIX)
+                }
+            }.trim()
+        }
+        return buildString {
         append(
             tuning.qaSystemPrompt.trim().ifBlank {
                 KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT
@@ -381,6 +407,7 @@ object VaultGroundedQaEngine {
             append(ACTION_HINT_SUFFIX)
         }
     }.trim()
+    }
 
     /**
      * Inspects configured remote (OpenAI/Gemini/Anthropic/Ollama) and installed on-device GGUF

@@ -36,7 +36,8 @@ data class KnowledgeIndexingConfig(
     val qaMaxResponseTokens: Int = KnowledgeIndexingSettings.DEFAULT_QA_MAX_RESPONSE_TOKENS,
     val qaTemperature: Float = KnowledgeIndexingSettings.DEFAULT_QA_TEMPERATURE,
     val qaSystemPrompt: String = "",
-    val qaPromptProfiles: Map<AskEmrePromptProfile, String> = emptyMap()
+    val qaPromptProfiles: Map<AskEmrePromptProfile, String> = emptyMap(),
+    val qaFinalSystemPromptOverride: String = ""
 ) {
     fun promptFor(profile: AskEmrePromptProfile): String =
         if (profile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
@@ -83,6 +84,7 @@ object KnowledgeIndexingSettings {
     private const val KEY_QA_TEMPERATURE = "kb_qa_temperature"
     private const val KEY_QA_SYSTEM_PROMPT = "kb_qa_system_prompt"
     private const val KEY_QA_PROMPT_PREFIX = "kb_qa_prompt_"
+    private const val KEY_QA_FINAL_SYSTEM_PROMPT_OVERRIDE = "kb_qa_final_system_prompt_override"
 
     const val MIN_FILE_SIZE_MB = 1
     const val DEFAULT_MAX_FILE_SIZE_MB = 15
@@ -156,6 +158,9 @@ object KnowledgeIndexingSettings {
                     ?.trim()
                     .orEmpty()
             }
+        val qaFinalSystemPromptOverride = prefs.getString(KEY_QA_FINAL_SYSTEM_PROMPT_OVERRIDE, null)
+            ?.trim()
+            .orEmpty()
 
         return KnowledgeIndexingConfig(
             maxFileSizeMb = maxSizeMb,
@@ -170,7 +175,8 @@ object KnowledgeIndexingSettings {
             qaMaxResponseTokens = qaMaxTokens,
             qaTemperature = qaTemp,
             qaSystemPrompt = qaPrompt,
-            qaPromptProfiles = qaPromptProfiles
+            qaPromptProfiles = qaPromptProfiles,
+            qaFinalSystemPromptOverride = qaFinalSystemPromptOverride
         )
     }
 
@@ -282,6 +288,23 @@ object KnowledgeIndexingSettings {
             KEY_QA_PROMPT_PREFIX + profile.storageKey
         }
         prefs.edit().remove(key).apply()
+    }
+
+    fun saveFinalSystemPromptOverride(context: Context, prompt: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val cleanPrompt = prompt.trim()
+        prefs.edit().apply {
+            if (cleanPrompt.isEmpty()) {
+                remove(KEY_QA_FINAL_SYSTEM_PROMPT_OVERRIDE)
+            } else {
+                putString(KEY_QA_FINAL_SYSTEM_PROMPT_OVERRIDE, cleanPrompt)
+            }
+        }.apply()
+    }
+
+    fun resetFinalSystemPromptOverride(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().remove(KEY_QA_FINAL_SYSTEM_PROMPT_OVERRIDE).apply()
     }
 
     fun resetQaParameters(context: Context) {

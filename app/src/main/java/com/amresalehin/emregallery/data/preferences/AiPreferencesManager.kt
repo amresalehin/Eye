@@ -75,6 +75,8 @@ data class AiConfig(
     val customPromptInstructions: String = "",
     val analysisPromptTemplate: String = DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
     val analysisOutputRequirements: String = MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
+    val analysisSystemPrompt: String = "",
+    val analysisFinalPromptOverride: String = "",
     val batchDelayMs: Long = 500L,
     val providerId: String = "legacy",
     val providerName: String = "Default provider",
@@ -236,6 +238,8 @@ class AiPreferencesManager(private val context: Context) {
     private val aiCustomPromptKey = stringPreferencesKey("ai_custom_prompt_instructions")
     private val aiAnalysisPromptTemplateKey = stringPreferencesKey("ai_analysis_prompt_template")
     private val aiAnalysisOutputRequirementsKey = stringPreferencesKey("ai_analysis_output_requirements")
+    private val aiAnalysisSystemPromptKey = stringPreferencesKey("ai_analysis_system_prompt")
+    private val aiAnalysisFinalPromptOverrideKey = stringPreferencesKey("ai_analysis_final_prompt_override")
     private val aiBatchDelayMsKey = longPreferencesKey("ai_batch_delay_ms")
     private val aiStrictLocalOnlyKey = booleanPreferencesKey("ai_strict_local_only")
     private val aiFeatureAssignmentsKey = stringPreferencesKey("ai_feature_provider_assignments_json")
@@ -393,6 +397,8 @@ class AiPreferencesManager(private val context: Context) {
             ),
             analysisOutputRequirements = prefs[aiAnalysisOutputRequirementsKey]
                 ?: AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
+            analysisSystemPrompt = prefs[aiAnalysisSystemPromptKey]?.trim().orEmpty(),
+            analysisFinalPromptOverride = prefs[aiAnalysisFinalPromptOverrideKey]?.trim().orEmpty(),
             batchDelayMs = (prefs[aiBatchDelayMsKey] ?: 500L).coerceAtLeast(0L),
             providerId = selected?.id ?: "legacy",
             providerName = selected?.name ?: "No provider selected",
@@ -461,6 +467,8 @@ class AiPreferencesManager(private val context: Context) {
             ),
             analysisOutputRequirements = prefs[aiAnalysisOutputRequirementsKey]
                 ?: AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
+            analysisSystemPrompt = prefs[aiAnalysisSystemPromptKey]?.trim().orEmpty(),
+            analysisFinalPromptOverride = prefs[aiAnalysisFinalPromptOverrideKey]?.trim().orEmpty(),
             batchDelayMs = (prefs[aiBatchDelayMsKey] ?: 500L).coerceAtLeast(0L),
             providerId = selected?.id ?: "legacy",
             providerName = selected?.name ?: "No provider selected",
@@ -640,6 +648,22 @@ class AiPreferencesManager(private val context: Context) {
 
     suspend fun setAnalysisOutputRequirements(requirements: String) {
         context.galleryDataStore.edit { it[aiAnalysisOutputRequirementsKey] = requirements }
+    }
+
+    suspend fun setAnalysisSystemPrompt(prompt: String) {
+        val trimmed = prompt.trim()
+        context.galleryDataStore.edit { prefs ->
+            if (trimmed.isEmpty()) prefs.remove(aiAnalysisSystemPromptKey)
+            else prefs[aiAnalysisSystemPromptKey] = trimmed
+        }
+    }
+
+    suspend fun setAnalysisFinalPromptOverride(prompt: String) {
+        val trimmed = prompt.trim()
+        context.galleryDataStore.edit { prefs ->
+            if (trimmed.isEmpty()) prefs.remove(aiAnalysisFinalPromptOverrideKey)
+            else prefs[aiAnalysisFinalPromptOverrideKey] = trimmed
+        }
     }
 
     suspend fun setBatchDelayMs(delayMs: Long) {

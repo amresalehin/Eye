@@ -2439,6 +2439,14 @@ fun WebClipBookmarksScreen(
                             modifier = Modifier.testTag("bookmark_ai_enrichment_prompt_feedback")
                         )
                     }
+                    val (_, defaultSheetPreviewUser) = remember(settings, bookmarkSystemPromptInput, bookmarkPromptInput) {
+                        WebClipperEngine.previewAiEnrichmentRequest(
+                            settings = settings,
+                            systemPromptOverride = bookmarkSystemPromptInput,
+                            userPromptOverride = bookmarkPromptInput,
+                            finalPromptOverride = ""
+                        )
+                    }
                     val (previewSys, previewUser) = remember(settings, bookmarkSystemPromptInput, bookmarkPromptInput) {
                         WebClipperEngine.previewAiEnrichmentRequest(
                             settings = settings,
@@ -2448,11 +2456,33 @@ fun WebClipBookmarksScreen(
                     }
                     AiExactPromptPreviewCard(
                         title = "Prompt Preview",
-                        promptText = """[SYSTEM]
-$previewSys
-
-[USER]
-$previewUser""",
+                        systemPromptText = previewSys,
+                        promptLabel = "Final user prompt",
+                        promptText = previewUser,
+                        isCustomOverride = settings.aiEnrichmentFinalPromptOverride.isNotBlank(),
+                        onSave = { sys, finalPrompt ->
+                            val savedSystem = sys?.trim().orEmpty().ifBlank {
+                                com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
+                            }
+                            val trimmedFinal = finalPrompt.trim()
+                            val overrideToSave = if (trimmedFinal == defaultSheetPreviewUser.trim()) "" else trimmedFinal
+                            WebClipperEngine.updateSettings(context) {
+                                it.copy(
+                                    aiEnrichmentSystemPrompt = savedSystem,
+                                    aiEnrichmentFinalPromptOverride = overrideToSave
+                                )
+                            }
+                            bookmarkSystemPromptInput = savedSystem
+                        },
+                        onReset = {
+                            WebClipperEngine.updateSettings(context) {
+                                it.copy(
+                                    aiEnrichmentSystemPrompt = com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
+                                    aiEnrichmentFinalPromptOverride = ""
+                                )
+                            }
+                            bookmarkSystemPromptInput = com.amresalehin.emregallery.pkm.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
+                        },
                         testTag = "bookmark_sheet_exact_prompt_preview"
                     )
                 }

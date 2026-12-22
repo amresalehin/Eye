@@ -229,6 +229,7 @@ data class WebClipperSettings(
     val autoAiEnrichment: Boolean = true,
     val aiEnrichmentSystemPrompt: String = DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
     val aiEnrichmentPrompt: String = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT,
+    val aiEnrichmentFinalPromptOverride: String = "",
     val aiEnrichmentIncludeExistingTags: Boolean = true,
     val aiEnrichmentTimeoutMs: Long = DEFAULT_BOOKMARK_AI_ENRICHMENT_TIMEOUT_MS,
     val aiEnrichmentTemperature: Float = DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE,
@@ -350,6 +351,7 @@ object WebClipperEngine {
     private const val KEY_AUTO_AI = "auto_ai_enrichment"
     private const val KEY_AI_ENRICHMENT_SYSTEM_PROMPT = "ai_enrichment_system_prompt"
     private const val KEY_AI_ENRICHMENT_PROMPT = "ai_enrichment_prompt"
+    private const val KEY_AI_ENRICHMENT_FINAL_PROMPT_OVERRIDE = "ai_enrichment_final_prompt_override"
     private const val KEY_AI_ENRICHMENT_INCLUDE_EXISTING_TAGS = "ai_enrichment_include_existing_tags"
     private const val KEY_AI_ENRICHMENT_TIMEOUT_MS = "ai_enrichment_timeout_ms"
     private const val KEY_AI_ENRICHMENT_TEMPERATURE = "ai_enrichment_temperature"
@@ -865,6 +867,7 @@ object WebClipperEngine {
                 put(KEY_AUTO_AI, settings.autoAiEnrichment)
                 put(KEY_AI_ENRICHMENT_SYSTEM_PROMPT, settings.aiEnrichmentSystemPrompt)
                 put(KEY_AI_ENRICHMENT_PROMPT, settings.aiEnrichmentPrompt)
+                put(KEY_AI_ENRICHMENT_FINAL_PROMPT_OVERRIDE, settings.aiEnrichmentFinalPromptOverride)
                 put(KEY_AI_ENRICHMENT_INCLUDE_EXISTING_TAGS, settings.aiEnrichmentIncludeExistingTags)
                 put(KEY_AI_ENRICHMENT_TIMEOUT_MS, settings.aiEnrichmentTimeoutMs)
                 put(KEY_AI_ENRICHMENT_TEMPERATURE, settings.aiEnrichmentTemperature.toDouble())
@@ -929,6 +932,10 @@ object WebClipperEngine {
                             prefs.getString(KEY_AI_ENRICHMENT_PROMPT, null)
                                 ?: vaultCfg?.optString(KEY_AI_ENRICHMENT_PROMPT)?.takeIf { it.isNotBlank() }
                         ),
+                        aiEnrichmentFinalPromptOverride = (
+                            prefs.getString(KEY_AI_ENRICHMENT_FINAL_PROMPT_OVERRIDE, null)
+                                ?: vaultCfg?.optString(KEY_AI_ENRICHMENT_FINAL_PROMPT_OVERRIDE)
+                            )?.trim().orEmpty(),
                         aiEnrichmentIncludeExistingTags = if (prefs.contains(KEY_AI_ENRICHMENT_INCLUDE_EXISTING_TAGS)) {
                             prefs.getBoolean(KEY_AI_ENRICHMENT_INCLUDE_EXISTING_TAGS, true)
                         } else {
@@ -987,7 +994,9 @@ object WebClipperEngine {
                             .putString(KEY_DUPLICATE_POLICY, loaded.duplicatePolicy.key)
                             .putString(KEY_SEARCH_MODE, loaded.searchMode.key)
                             .putBoolean(KEY_AUTO_AI, normalizedLoaded.autoAiEnrichment)
+                            .putString(KEY_AI_ENRICHMENT_SYSTEM_PROMPT, normalizedLoaded.aiEnrichmentSystemPrompt)
                             .putString(KEY_AI_ENRICHMENT_PROMPT, normalizedLoaded.aiEnrichmentPrompt)
+                            .putString(KEY_AI_ENRICHMENT_FINAL_PROMPT_OVERRIDE, normalizedLoaded.aiEnrichmentFinalPromptOverride)
                             .putLong(KEY_AI_ENRICHMENT_TIMEOUT_MS, normalizedLoaded.aiEnrichmentTimeoutMs)
                             .putFloat(KEY_AI_ENRICHMENT_TEMPERATURE, normalizedLoaded.aiEnrichmentTemperature)
                             .putInt(KEY_AI_ENRICHMENT_MAX_TOKENS, normalizedLoaded.aiEnrichmentMaxTokens)
@@ -1027,6 +1036,7 @@ object WebClipperEngine {
             .putBoolean(KEY_AUTO_AI, next.autoAiEnrichment)
             .putString(KEY_AI_ENRICHMENT_SYSTEM_PROMPT, next.aiEnrichmentSystemPrompt)
             .putString(KEY_AI_ENRICHMENT_PROMPT, next.aiEnrichmentPrompt)
+            .putString(KEY_AI_ENRICHMENT_FINAL_PROMPT_OVERRIDE, next.aiEnrichmentFinalPromptOverride.trim())
             .putBoolean(KEY_AI_ENRICHMENT_INCLUDE_EXISTING_TAGS, next.aiEnrichmentIncludeExistingTags)
             .putLong(KEY_AI_ENRICHMENT_TIMEOUT_MS, next.aiEnrichmentTimeoutMs)
             .putFloat(KEY_AI_ENRICHMENT_TEMPERATURE, next.aiEnrichmentTemperature)
@@ -3635,9 +3645,14 @@ object WebClipperEngine {
         settings: WebClipperSettings,
         systemPromptOverride: String = settings.aiEnrichmentSystemPrompt,
         userPromptOverride: String = settings.aiEnrichmentPrompt,
-        sampleExistingTags: List<String> = listOf("research", "android", "reading-list")
+        sampleExistingTags: List<String> = listOf("research", "android", "reading-list"),
+        finalPromptOverride: String = settings.aiEnrichmentFinalPromptOverride
     ): Pair<String, String> {
         val system = systemPromptOverride.trim().ifBlank { DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT }
+        val customFinal = finalPromptOverride.trim()
+        if (customFinal.isNotEmpty()) {
+            return system to customFinal
+        }
         val existing = if (settings.aiEnrichmentIncludeExistingTags) sampleExistingTags else emptyList()
         val user = buildAiEnrichmentPrompt(
             title = "<Webpage Title>",
@@ -3646,6 +3661,21 @@ object WebClipperEngine {
             existingTags = existing
         ) + "\nReturn no more than ${settings.aiEnrichmentMaxTags} tags."
         return system to user
+    }
+
+    internal fun resolveBookmarkFinalPrompt(
+        override: String,
+        title: String,
+        excerpt: String,
+        existingTags: List<String> = emptyList()
+    ): String {
+        val existingTagsCsv = existingTags.joinToString(", ")
+        return override.trim()
+            .replace("<Webpage Title>", title)
+            .replace("{{title}}", title)
+            .replace(Regex("<Cleaned webpage excerpt[^>]*>"), Regex.escapeReplacement(excerpt))
+            .replace("{{content}}", excerpt)
+            .replace("{{existing_tags}}", existingTagsCsv)
     }
     internal data class AiClipEnrichment(
         val summary: String?,
@@ -3933,12 +3963,21 @@ object WebClipperEngine {
         }
         val effectiveSystemPrompt = bookmarkSettings.aiEnrichmentSystemPrompt.trim()
             .ifBlank { DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT }
-        val prompt = buildAiEnrichmentPrompt(
-            title = title,
-            excerpt = excerpt,
-            template = bookmarkSettings.aiEnrichmentPrompt,
-            existingTags = existingTags
-        ) + "\nReturn no more than ${bookmarkSettings.aiEnrichmentMaxTags} tags."
+        val prompt = if (bookmarkSettings.aiEnrichmentFinalPromptOverride.isNotBlank()) {
+            resolveBookmarkFinalPrompt(
+                override = bookmarkSettings.aiEnrichmentFinalPromptOverride,
+                title = title,
+                excerpt = excerpt,
+                existingTags = existingTags
+            )
+        } else {
+            buildAiEnrichmentPrompt(
+                title = title,
+                excerpt = excerpt,
+                template = bookmarkSettings.aiEnrichmentPrompt,
+                existingTags = existingTags
+            ) + "\nReturn no more than ${bookmarkSettings.aiEnrichmentMaxTags} tags."
+        }
 
         // Use the provider selected for the Bookmarks feature directly. This avoids a separate
         // availability pre-check disagreeing with the provider that the request actually uses.

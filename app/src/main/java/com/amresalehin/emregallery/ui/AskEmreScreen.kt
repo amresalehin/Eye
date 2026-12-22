@@ -1255,27 +1255,58 @@ fun AskEmreScreen(
                             modifier = Modifier.testTag("ask_emre_prompt_profile_feedback")
                         )
                     }
-                    val previewQaTuning = remember(promptProfileInput, selectedPromptProfile) {
-                        val current = KnowledgeIndexingSettings.load(context.applicationContext)
+                    var sheetFinalSystemPromptOverride by remember {
+                        mutableStateOf(KnowledgeIndexingSettings.load(context.applicationContext).qaFinalSystemPromptOverride)
+                    }
+                    val previewQaTuning = remember(promptProfileInput, selectedPromptProfile, sheetFinalSystemPromptOverride) {
+                        val current = KnowledgeIndexingSettings.load(context.applicationContext).copy(
+                            qaFinalSystemPromptOverride = sheetFinalSystemPromptOverride
+                        )
                         if (selectedPromptProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
                             current.copy(qaSystemPrompt = promptProfileInput)
                         } else {
                             current.copy(qaPromptProfiles = current.qaPromptProfiles + (selectedPromptProfile to promptProfileInput))
                         }
                     }
+                    val sheetPreviewTaskProfile = if (selectedPromptProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
+                        AskEmrePromptProfile.GENERAL_CHAT
+                    } else {
+                        selectedPromptProfile
+                    }
+                    val sheetIncludeWorkspace = selectedPromptProfile == AskEmrePromptProfile.WORKSPACE_INSTRUCTIONS ||
+                        activeWorkspace.systemPrompt.isNotBlank()
+                    val defaultSheetPreview = remember(previewQaTuning, sheetPreviewTaskProfile, sheetIncludeWorkspace, effectiveVaultGrounding) {
+                        VaultGroundedQaEngine.buildAskEmreSystemPrompt(
+                            tuning = previewQaTuning,
+                            taskProfile = sheetPreviewTaskProfile,
+                            includeWorkspaceInstructions = sheetIncludeWorkspace,
+                            includeSourceContextInstructions = effectiveVaultGrounding,
+                            ignoreFinalOverride = true
+                        )
+                    }
+                    val activeSheetPreview = remember(previewQaTuning, sheetPreviewTaskProfile, sheetIncludeWorkspace, effectiveVaultGrounding) {
+                        VaultGroundedQaEngine.buildAskEmreSystemPrompt(
+                            tuning = previewQaTuning,
+                            taskProfile = sheetPreviewTaskProfile,
+                            includeWorkspaceInstructions = sheetIncludeWorkspace,
+                            includeSourceContextInstructions = effectiveVaultGrounding
+                        )
+                    }
                     AiExactPromptPreviewCard(
                         title = "Prompt Preview",
-                        promptText = VaultGroundedQaEngine.buildAskEmreSystemPrompt(
-                            tuning = previewQaTuning,
-                            taskProfile = if (selectedPromptProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
-                                AskEmrePromptProfile.GENERAL_CHAT
-                            } else {
-                                selectedPromptProfile
-                            },
-                            includeWorkspaceInstructions = selectedPromptProfile == AskEmrePromptProfile.WORKSPACE_INSTRUCTIONS ||
-                                activeWorkspace.systemPrompt.isNotBlank(),
-                            includeSourceContextInstructions = effectiveVaultGrounding
-                        ),
+                        promptLabel = "Final system prompt",
+                        promptText = activeSheetPreview,
+                        isCustomOverride = sheetFinalSystemPromptOverride.isNotBlank(),
+                        onSave = { _, finalPrompt ->
+                            val trimmedFinal = finalPrompt.trim()
+                            val overrideToSave = if (trimmedFinal == defaultSheetPreview.trim()) "" else trimmedFinal
+                            KnowledgeIndexingSettings.saveFinalSystemPromptOverride(context.applicationContext, overrideToSave)
+                            sheetFinalSystemPromptOverride = overrideToSave
+                        },
+                        onReset = {
+                            KnowledgeIndexingSettings.resetFinalSystemPromptOverride(context.applicationContext)
+                            sheetFinalSystemPromptOverride = ""
+                        },
                         testTag = "ask_emre_sheet_exact_prompt_preview"
                     )
                 }

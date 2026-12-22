@@ -370,7 +370,8 @@ class CustomAiClient(
                 includeLocalPath = config.includeLocalPathInPrompt,
                 includeDateTime = config.includeDateTimeInPrompt,
                 includeLocation = config.includeLocationInPrompt,
-                includePeople = config.includePeopleInPrompt
+                includePeople = config.includePeopleInPrompt,
+                finalPromptOverride = config.analysisFinalPromptOverride
             )
             validateCredentials(config)
             if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
@@ -389,7 +390,8 @@ class CustomAiClient(
                 prompt = prompt,
                 jpegBase64 = jpegBase64,
                 config = config,
-                expectJson = true
+                expectJson = true,
+                systemPrompt = config.analysisSystemPrompt.trim().ifBlank { null }
             )
 
             parseAnalysisJson(
@@ -1083,14 +1085,16 @@ class CustomAiClient(
         prompt: String,
         jpegBase64: String?,
         config: AiConfig,
-        expectJson: Boolean
+        expectJson: Boolean,
+        systemPrompt: String? = null
     ): String {
         return adapter.execute(
             httpClient = httpClientForTimeout(config.analysisRequestTimeoutSec),
             prompt = prompt,
             jpegBase64 = jpegBase64,
             config = config,
-            expectJson = expectJson && config.analysisForceJsonMode
+            expectJson = expectJson && config.analysisForceJsonMode,
+            systemPrompt = systemPrompt
         )
     }
 
@@ -1101,7 +1105,8 @@ class CustomAiClient(
             prompt: String,
             jpegBase64: String?,
             config: AiConfig,
-            expectJson: Boolean
+            expectJson: Boolean,
+            systemPrompt: String? = null
         ): String
     }
 
@@ -1113,7 +1118,8 @@ class CustomAiClient(
             prompt: String,
             jpegBase64: String?,
             config: AiConfig,
-            expectJson: Boolean
+            expectJson: Boolean,
+            systemPrompt: String?
         ): String {
             val base = config.normalizedBaseUrl
             val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
@@ -1139,17 +1145,25 @@ class CustomAiClient(
 
                 val normalizedModel = config.modelId.trim().lowercase(Locale.US).substringAfterLast('/')
                 val isOpenAiReasoningModel = Regex("^(o[1-9]|gpt-5)([-.]|$)").containsMatchIn(normalizedModel)
-                val payload = JSONObject().apply {
-                    put("model", config.modelId)
-                    put(
-                        "messages",
-                        JSONArray().put(
+                val messagesArr = JSONArray().apply {
+                    systemPrompt?.trim()?.takeIf { it.isNotEmpty() }?.let { sys ->
+                        put(
                             JSONObject().apply {
-                                put("role", "user")
-                                put("content", contentValue)
+                                put("role", "system")
+                                put("content", sys)
                             }
                         )
+                    }
+                    put(
+                        JSONObject().apply {
+                            put("role", "user")
+                            put("content", contentValue)
+                        }
                     )
+                }
+                val payload = JSONObject().apply {
+                    put("model", config.modelId)
+                    put("messages", messagesArr)
                     if (isOpenAiReasoningModel) {
                         put("max_completion_tokens", config.analysisMaxTokens.coerceIn(128, 8192))
                     } else {
@@ -1218,7 +1232,8 @@ class CustomAiClient(
             prompt: String,
             jpegBase64: String?,
             config: AiConfig,
-            expectJson: Boolean
+            expectJson: Boolean,
+            systemPrompt: String?
         ): String {
             val base = config.normalizedBaseUrl
             val model = config.modelId.removePrefix("models/")
@@ -1251,6 +1266,15 @@ class CustomAiClient(
                 }
 
                 val payload = JSONObject().apply {
+                    systemPrompt?.trim()?.takeIf { it.isNotEmpty() }?.let { sys ->
+                        put(
+                            "system_instruction",
+                            JSONObject().put(
+                                "parts",
+                                JSONArray().put(JSONObject().put("text", sys))
+                            )
+                        )
+                    }
                     put(
                         "contents",
                         JSONArray().put(
@@ -1328,7 +1352,8 @@ class CustomAiClient(
             prompt: String,
             jpegBase64: String?,
             config: AiConfig,
-            expectJson: Boolean
+            expectJson: Boolean,
+            systemPrompt: String?
         ): String {
             val base = config.normalizedBaseUrl
             val url = when {
@@ -1363,6 +1388,9 @@ class CustomAiClient(
                 put("model", config.modelId)
                 put("max_tokens", config.analysisMaxTokens.coerceIn(128, 8192))
                 put("temperature", config.analysisTemperature.coerceIn(0f, 2f).toDouble())
+                systemPrompt?.trim()?.takeIf { it.isNotEmpty() }?.let { sys ->
+                    put("system", sys)
+                }
                 put(
                     "messages",
                     JSONArray().put(
@@ -1420,7 +1448,8 @@ class CustomAiClient(
     internal fun previewAnalysisPrompt(
         config: AiConfig,
         templateOverride: String = config.analysisPromptTemplate,
-        outputRequirementsOverride: String = config.analysisOutputRequirements
+        outputRequirementsOverride: String = config.analysisOutputRequirements,
+        finalPromptOverride: String = config.analysisFinalPromptOverride
     ): String = buildAnalysisPrompt(
         template = templateOverride,
         mediaMetadata = AiPromptMediaMetadata(
@@ -1436,7 +1465,8 @@ class CustomAiClient(
         includeLocalPath = config.includeLocalPathInPrompt,
         includeDateTime = config.includeDateTimeInPrompt,
         includeLocation = config.includeLocationInPrompt,
-        includePeople = config.includePeopleInPrompt
+        includePeople = config.includePeopleInPrompt,
+        finalPromptOverride = finalPromptOverride
     )
 
     internal fun buildAnalysisPrompt(
@@ -1448,8 +1478,28 @@ class CustomAiClient(
         includeLocalPath: Boolean = true,
         includeDateTime: Boolean = true,
         includeLocation: Boolean = true,
-        includePeople: Boolean = true
+        includePeople: Boolean = true,
+        finalPromptOverride: String = ""
     ): String {
+        val customFinal = finalPromptOverride.trim()
+        if (customFinal.isNotEmpty()) {
+            val namedPeople = mediaMetadata.people
+                .map(String::trim)
+                .filter { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+                .distinct()
+            return customFinal
+                .replace("<image_file_name.jpg>", mediaMetadata.fileName.ifBlank { "Not available" })
+                .replace("<DCIM/Camera/image_file_name.jpg>", mediaMetadata.localPath.ifBlank { "Not available" })
+                .replace("<2026-12-22 18:30:00 (EXIF capture time)>", mediaMetadata.dateTime.ifBlank { "Not available" })
+                .replace(
+                    "<latitude, longitude (if GPS EXIF exists)>",
+                    mediaMetadata.location?.takeIf { it.isNotBlank() } ?: "Not available"
+                )
+                .replace(
+                    "<Named Person (if recognized)>",
+                    namedPeople.joinToString(", ").ifBlank { "Not available" }
+                )
+        }
         val editablePrompt = template.ifBlank { AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE }
             .replace(
                 Regex("""(?m)^[ \t]*"key_details"\s*:\s*[^\r\n]*,?[ \t]*\r?\n?"""),

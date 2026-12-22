@@ -40,6 +40,8 @@ object AiOcrEnricher {
     private const val MAX_INPUT_CHARS = 6000
     private const val PREFS_NAME = "deep_read_vlm_prefs"
     private const val KEY_CUSTOM_ENRICHMENT_PROMPT = "custom_ai_ocr_enrichment_prompt"
+    private const val KEY_CUSTOM_SYSTEM_PROMPT = "custom_ai_ocr_system_prompt"
+    private const val KEY_CUSTOM_FINAL_PROMPT_OVERRIDE = "custom_ai_ocr_final_prompt_override"
 
     val DEFAULT_ENRICHMENT_INSTRUCTIONS: String = """
         You are an OCR post-processor. Clean and structure the following raw OCR text without inventing facts, numbers, or names.
@@ -69,6 +71,36 @@ object AiOcrEnricher {
     fun resolveEnrichmentInstructions(context: Context): String =
         getCustomEnrichmentPrompt(context).trim().ifBlank { DEFAULT_ENRICHMENT_INSTRUCTIONS }
 
+    fun getCustomSystemPrompt(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_CUSTOM_SYSTEM_PROMPT, "").orEmpty()
+    }
+
+    fun setCustomSystemPrompt(context: Context, prompt: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty()) {
+            prefs.edit().remove(KEY_CUSTOM_SYSTEM_PROMPT).apply()
+        } else {
+            prefs.edit().putString(KEY_CUSTOM_SYSTEM_PROMPT, trimmed).apply()
+        }
+    }
+
+    fun getCustomFinalPromptOverride(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_CUSTOM_FINAL_PROMPT_OVERRIDE, "").orEmpty()
+    }
+
+    fun setCustomFinalPromptOverride(context: Context, prompt: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty()) {
+            prefs.edit().remove(KEY_CUSTOM_FINAL_PROMPT_OVERRIDE).apply()
+        } else {
+            prefs.edit().putString(KEY_CUSTOM_FINAL_PROMPT_OVERRIDE, trimmed).apply()
+        }
+    }
+
     /**
      * GBNF grammar enforced at sampling time by llama.cpp:
      * {"has_meaningful_text":bool,"document_type":string,"summary":string,"clean_text":string,"tags":[string,...]}
@@ -87,11 +119,17 @@ object AiOcrEnricher {
                 DeepReadModelManager.isValidGgufFile(DeepReadModelManager.ggufFile(context, model))
         }
 
-    fun previewEnrichmentPrompt(instructions: String): String =
-        buildEnrichmentPrompt(
+    fun previewEnrichmentPrompt(
+        instructions: String,
+        finalPromptOverride: String = ""
+    ): String {
+        val customFinal = finalPromptOverride.trim()
+        if (customFinal.isNotEmpty()) return customFinal
+        return buildEnrichmentPrompt(
             rawOcrText = "<Raw OCR text extracted from the image (up to $MAX_INPUT_CHARS chars)>",
             instructions = instructions
         )
+    }
 
     suspend fun enrichTextWithConfiguredProvider(
         context: Context,
@@ -124,11 +162,16 @@ object AiOcrEnricher {
                 )
             }
             if (!config.strictLocalOnly || config.isLocalEndpoint) {
-                val prompt = buildEnrichmentPrompt(trimmedInput, resolveEnrichmentInstructions(context))
+                val prompt = buildEnrichmentPrompt(
+                    rawOcrText = trimmedInput,
+                    instructions = resolveEnrichmentInstructions(context),
+                    finalPromptOverride = getCustomFinalPromptOverride(context)
+                )
+                val customSystemPrompt = getCustomSystemPrompt(context).trim().ifBlank { null }
                 val rawJson = CustomAiClient.shared.streamChat(
                     config = config,
                     messages = listOf(AiChatMessage("user", prompt)),
-                    systemPrompt = null,
+                    systemPrompt = customSystemPrompt,
                     temperature = config.analysisTemperature.toDouble(),
                     maxTokens = config.analysisMaxTokens,
                     onDelta = {}
@@ -176,7 +219,17 @@ object AiOcrEnricher {
             )
         }
 
-        val prompt = buildEnrichmentPrompt(trimmedInput, resolveEnrichmentInstructions(context))
+        val basePrompt = buildEnrichmentPrompt(
+            rawOcrText = trimmedInput,
+            instructions = resolveEnrichmentInstructions(context),
+            finalPromptOverride = getCustomFinalPromptOverride(context)
+        )
+        val customSystemPrompt = getCustomSystemPrompt(context).trim()
+        val prompt = if (customSystemPrompt.isNotEmpty()) {
+            "$customSystemPrompt\n\n$basePrompt"
+        } else {
+            basePrompt
+        }
         val rawJson = backend.generateText(
             modelPath = gguf.absolutePath,
             prompt = prompt,
@@ -233,8 +286,23 @@ object AiOcrEnricher {
 
     internal fun buildEnrichmentPrompt(
         rawOcrText: String,
-        instructions: String = DEFAULT_ENRICHMENT_INSTRUCTIONS
+        instructions: String = DEFAULT_ENRICHMENT_INSTRUCTIONS,
+        finalPromptOverride: String = ""
     ): String {
+        val customFinal = finalPromptOverride.trim()
+        if (customFinal.isNotEmpty()) {
+            val previewPlaceholderRegex = Regex("<Raw OCR text[^>]*>")
+            val hasPreviewPlaceholder = previewPlaceholderRegex.containsMatchIn(customFinal)
+            val hasTokenPlaceholder = customFinal.contains("{{raw_ocr_text}}")
+            val resolved = customFinal
+                .replace(previewPlaceholderRegex, Regex.escapeReplacement(rawOcrText))
+                .replace("{{raw_ocr_text}}", rawOcrText)
+            return if (hasPreviewPlaceholder || hasTokenPlaceholder) {
+                resolved
+            } else {
+                "$resolved\n\nRAW OCR TEXT:\n$rawOcrText"
+            }
+        }
         val effectiveInstructions = instructions.trim().ifBlank { DEFAULT_ENRICHMENT_INSTRUCTIONS }
         return buildString {
             append(effectiveInstructions)

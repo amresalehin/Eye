@@ -304,6 +304,10 @@ class PreferencesRepository(context: Context) {
         aiPrefs.setAnalysisOutputRequirements(requirements)
     suspend fun setAiAnalysisOutputRequirements(requirements: String) =
         aiPrefs.setAnalysisOutputRequirements(requirements)
+    suspend fun setAiAnalysisSystemPrompt(prompt: String) =
+        aiPrefs.setAnalysisSystemPrompt(prompt)
+    suspend fun setAiAnalysisFinalPromptOverride(prompt: String) =
+        aiPrefs.setAnalysisFinalPromptOverride(prompt)
     suspend fun setAiStrictLocalOnly(strict: Boolean) = aiPrefs.setStrictLocalOnly(strict)
     suspend fun setAiBatchDelayMs(delayMs: Long) = aiPrefs.setBatchDelayMs(delayMs)
     suspend fun setAiMediaAnalysisPrivacy(

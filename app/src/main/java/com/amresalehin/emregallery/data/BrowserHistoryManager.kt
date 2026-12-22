@@ -117,6 +117,30 @@ object BrowserSiteLabelResolver {
         "x" to "X"
     )
 
+    /**
+     * Canonical URL key for per-page history and bookmark deduplication.
+     * Preserves path and query string while normalizing scheme/host case and stripping fragments
+     * and trailing slashes on non-root paths.
+     */
+    fun normalizeUrlKey(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return ""
+        return runCatching {
+            val uri = java.net.URI(trimmed)
+            val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return@runCatching trimmed.lowercase(Locale.ROOT)
+            val host = uri.host?.lowercase(Locale.ROOT)?.removePrefix("www.")?.trimEnd('.') ?: return@runCatching trimmed.lowercase(Locale.ROOT)
+            val portPart = when {
+                uri.port == -1 -> ""
+                (scheme == "http" && uri.port == 80) || (scheme == "https" && uri.port == 443) -> ""
+                else -> ":${uri.port}"
+            }
+            val rawPath = uri.rawPath.orEmpty().ifEmpty { "/" }
+            val cleanPath = if (rawPath.length > 1) rawPath.trimEnd('/') else rawPath
+            val queryPart = uri.rawQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
+            "$scheme://$host$portPart$cleanPath$queryPart"
+        }.getOrElse { trimmed.substringBefore('#').trimEnd('/') }
+    }
+
     fun normalizeDomain(rawUrlOrDomain: String): String {
         val trimmed = rawUrlOrDomain.trim()
         if (trimmed.isBlank()) return ""
@@ -335,9 +359,9 @@ class BrowserHistoryManager(private val context: Context) {
 
         context.galleryDataStore.edit { prefs ->
             val list = decodeSites(prefs[historyKey]).toMutableList()
+            val urlKey = BrowserSiteLabelResolver.normalizeUrlKey(trimmed)
             val existingIndex = list.indexOfFirst {
-                BrowserSiteLabelResolver.normalizeDomain(it.domain).equals(domain, ignoreCase = true) ||
-                    it.url.equals(trimmed, ignoreCase = true)
+                BrowserSiteLabelResolver.normalizeUrlKey(it.url) == urlKey
             }
 
             if (existingIndex >= 0) {
@@ -369,7 +393,7 @@ class BrowserHistoryManager(private val context: Context) {
                 )
             }
 
-            prefs[historyKey] = encodeSites(list.sortedByDescending { it.lastVisitedMillis }.take(30))
+            prefs[historyKey] = encodeSites(list.sortedByDescending { it.lastVisitedMillis }.take(100))
         }
     }
 
@@ -394,10 +418,14 @@ class BrowserHistoryManager(private val context: Context) {
         if (cleanedTitle.isBlank() && cleanedSiteName.isBlank()) return
 
         context.galleryDataStore.edit { prefs ->
+            val urlKey = BrowserSiteLabelResolver.normalizeUrlKey(trimmed)
             val historyList = decodeSites(prefs[historyKey]).toMutableList()
             val historyIndex = historyList.indexOfFirst {
-                it.url.equals(trimmed, ignoreCase = true) ||
+                BrowserSiteLabelResolver.normalizeUrlKey(it.url) == urlKey
+            }.let { idx ->
+                if (idx >= 0) idx else historyList.indexOfFirst {
                     BrowserSiteLabelResolver.normalizeDomain(it.domain).equals(domain, ignoreCase = true)
+                }
             }
             if (historyIndex >= 0) {
                 val existing = historyList[historyIndex]
@@ -415,8 +443,7 @@ class BrowserHistoryManager(private val context: Context) {
 
             val savedList = decodeSites(prefs[savedSitesKey]).toMutableList()
             val savedIndex = savedList.indexOfFirst {
-                it.url.equals(trimmed, ignoreCase = true) ||
-                    BrowserSiteLabelResolver.normalizeDomain(it.domain).equals(domain, ignoreCase = true)
+                BrowserSiteLabelResolver.normalizeUrlKey(it.url) == urlKey
             }
             if (savedIndex >= 0) {
                 val existing = savedList[savedIndex]
@@ -442,12 +469,12 @@ class BrowserHistoryManager(private val context: Context) {
      * without affecting saved shortcuts or other history entries.
      */
     suspend fun removeHistorySite(rawUrl: String) {
-        val domain = BrowserSiteLabelResolver.normalizeDomain(rawUrl)
+        val urlKey = BrowserSiteLabelResolver.normalizeUrlKey(rawUrl)
         val trimmed = rawUrl.trim()
-        if (domain.isBlank() && trimmed.isBlank()) return
+        if (urlKey.isBlank() && trimmed.isBlank()) return
         context.galleryDataStore.edit { prefs ->
             val remaining = decodeSites(prefs[historyKey]).filterNot {
-                (domain.isNotBlank() && BrowserSiteLabelResolver.normalizeDomain(it.domain).equals(domain, ignoreCase = true)) ||
+                BrowserSiteLabelResolver.normalizeUrlKey(it.url) == urlKey ||
                     it.url.equals(trimmed, ignoreCase = true)
             }
             if (remaining.isEmpty()) {
@@ -467,9 +494,9 @@ class BrowserHistoryManager(private val context: Context) {
 
         context.galleryDataStore.edit { prefs ->
             val list = decodeSites(prefs[savedSitesKey]).toMutableList()
+            val urlKey = BrowserSiteLabelResolver.normalizeUrlKey(site.url)
             val existingIndex = list.indexOfFirst {
-                BrowserSiteLabelResolver.normalizeDomain(it.domain).equals(site.domain, ignoreCase = true) ||
-                    it.url.equals(site.url, ignoreCase = true)
+                BrowserSiteLabelResolver.normalizeUrlKey(it.url) == urlKey
             }
 
             if (existingIndex >= 0) {
@@ -486,7 +513,7 @@ class BrowserHistoryManager(private val context: Context) {
             }
 
             prefs[savedSitesKey] = encodeSites(
-                list.sortedByDescending { it.lastVisitedMillis }.take(30)
+                list.sortedByDescending { it.lastVisitedMillis }.take(100)
             )
         }
     }
@@ -498,8 +525,9 @@ class BrowserHistoryManager(private val context: Context) {
     suspend fun removeSavedSite(rawUrl: String) {
         val site = createSavableSite(rawUrl, null, null) ?: return
         context.galleryDataStore.edit { prefs ->
+            val urlKey = BrowserSiteLabelResolver.normalizeUrlKey(site.url)
             val remaining = decodeSites(prefs[savedSitesKey]).filterNot {
-                BrowserSiteLabelResolver.normalizeDomain(it.domain).equals(site.domain, ignoreCase = true) ||
+                BrowserSiteLabelResolver.normalizeUrlKey(it.url) == urlKey ||
                     it.url.equals(site.url, ignoreCase = true)
             }
             if (remaining.isEmpty()) {

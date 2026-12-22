@@ -712,7 +712,7 @@ class BrowserMediaExtractor(private val context: Context) {
 
                         // Install page-context API/Blob hooks before DOM and mutation scans.
                         wv.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(blobCaptureToken), null)
-                        wv.evaluateJavascript(MediaCaptureEngine.getMutationObserverScript(), null)
+                        wv.evaluateJavascript(MediaCaptureEngine.getMutationObserverScript(blobCaptureToken), null)
 
                         // Native media elements are muted and started inside this private extraction
                         // WebView so player libraries request their lazy manifests and media segments.

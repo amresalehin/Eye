@@ -46,11 +46,15 @@ object BraveAdBlockNative {
     external fun nativeCheckNetworkRequest(
         url: String,
         sourceUrl: String,
-        requestType: String
+        requestType: String,
+        method: String
     ): Boolean
 
     @JvmStatic
     external fun nativeGetCosmeticHideCss(url: String): String
+
+    @JvmStatic
+    external fun nativeGetCosmeticScriptlet(url: String): String
 
     @JvmStatic
     external fun nativeIsLoaded(): Boolean

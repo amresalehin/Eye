@@ -10,7 +10,7 @@ class BrowserHomeFaviconTest {
     @Test
     fun buildsFaviconUrlFromSiteDomain() {
         assertEquals(
-            "https://www.google.com/s2/favicons?domain=example.com&sz=128",
+            "https://example.com/favicon.ico",
             browserFaviconUrl("example.com")
         )
     }
@@ -18,7 +18,7 @@ class BrowserHomeFaviconTest {
     @Test
     fun stripsWwwAndNormalizesHostCase() {
         assertEquals(
-            "https://www.google.com/s2/favicons?domain=example.com&sz=128",
+            "https://example.com/favicon.ico",
             browserFaviconUrl("WWW.Example.COM")
         )
     }

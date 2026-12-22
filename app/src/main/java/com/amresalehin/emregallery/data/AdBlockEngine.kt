@@ -19,7 +19,11 @@ import java.io.File
 import java.io.InputStreamReader
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 
 data class BraveShieldsStats(
@@ -100,13 +104,41 @@ object AdBlockEngine {
     @Volatile
     private var activeConfig: BrowserSettingsSnapshot = BrowserSettingsSnapshot()
 
+    private val PRIMARY_LIST_ASSETS = linkedMapOf(
+        "easylist" to "adblock/easylist.txt.gz",
+        "easyprivacy" to "adblock/easyprivacy.txt.gz",
+        "brave_specific" to "adblock/brave_specific.txt.gz",
+        "ublock_filters" to "adblock/ublock_filters.txt.gz"
+    )
+    private const val STATS_PUBLISH_MIN_INTERVAL_MS = 250L
+
     private val initLock = Any()
     private val totalBlockedCounter = AtomicInteger(0)
     private val blockedCountMap = ConcurrentHashMap<String, Int>()
     private val recentBlockedMap = ConcurrentHashMap<String, List<String>>()
+    private val httpsFallbackHosts = ConcurrentHashMap.newKeySet<String>()
+    private val lastStatsPublishMs = AtomicLong(0L)
+    private val statsPublishScheduled = AtomicBoolean(false)
+    private val statsScheduler = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "AdBlockStatsPublisher").apply { isDaemon = true }
+    }
 
     private val _stats = MutableStateFlow(BraveShieldsStats())
     val stats: StateFlow<BraveShieldsStats> = _stats.asStateFlow()
+
+    fun recordHttpsUpgradeFallback(urlOrHost: String) {
+        val host = normalizeHost(urlOrHost)
+        if (host.isNotBlank()) httpsFallbackHosts.add(host)
+    }
+
+    fun isHttpsFallbackHost(urlOrHost: String): Boolean {
+        val host = normalizeHost(urlOrHost)
+        return host.isNotBlank() && httpsFallbackHosts.contains(host)
+    }
+
+    fun clearHttpsFallbackHosts() {
+        httpsFallbackHosts.clear()
+    }
 
     fun updateConfig(settings: BrowserSettingsSnapshot) {
         activeConfig = settings
@@ -175,7 +207,21 @@ object AdBlockEngine {
                 else (listOf(blockedUrl) + list).take(MAX_RECENT_URLS_PER_HOST)
             }
         }
-        publishStats()
+        scheduleStatsPublish()
+    }
+
+    private fun scheduleStatsPublish() {
+        val now = (System.nanoTime() / 1_000_000L)
+        val prev = lastStatsPublishMs.get()
+        if (now - prev >= STATS_PUBLISH_MIN_INTERVAL_MS && lastStatsPublishMs.compareAndSet(prev, now)) {
+            publishStats()
+        } else if (statsPublishScheduled.compareAndSet(false, true)) {
+            statsScheduler.schedule({
+                statsPublishScheduled.set(false)
+                lastStatsPublishMs.set((System.nanoTime() / 1_000_000L))
+                publishStats()
+            }, STATS_PUBLISH_MIN_INTERVAL_MS, TimeUnit.MILLISECONDS)
+        }
     }
 
     private fun publishStats() {
@@ -430,6 +476,7 @@ object AdBlockEngine {
         val configHash = (enabledLists.sorted().joinToString(",") + "|" + customRules.trim())
             .hashCode().toUInt().toString(16)
         val cacheFile = File(appContext.cacheDir, "${CACHE_FILE_PREFIX}${nativeVer}_${configHash}$CACHE_FILE_SUFFIX")
+        val metaFile = File(appContext.cacheDir, "${cacheFile.name}.meta")
 
         // 1. Fast path: deserialize previously compiled FlatBuffer snapshot (~10 ms)
         if (!forceRebuild && cacheFile.isFile && cacheFile.length() > 64L) {
@@ -438,24 +485,49 @@ object AdBlockEngine {
                 BraveAdBlockNative.nativeInitFromSerialized(bytes)
             }.getOrDefault(false)
             if (loaded) {
+                val restoredCount = runCatching {
+                    metaFile.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
+                }.getOrNull() ?: 0
+                if (restoredCount > 0) braveRuleCount = restoredCount
                 braveReady = true
                 publishStats()
-                Log.i(TAG, "Loaded Brave adblock-rust engine from cache (${cacheFile.length()} bytes)")
+                Log.i(TAG, "Loaded Brave adblock-rust engine from cache (${cacheFile.length()} bytes, $braveRuleCount rules)")
                 return braveRuleCount
             } else {
                 runCatching { cacheFile.delete() }
+                runCatching { metaFile.delete() }
             }
         }
 
-        // 2. Cold / rebuild path: decompress bundled Brave/EasyList/EasyPrivacy/uBO filter lists
-        val baseListsText = if (enabledLists.any { it in setOf("easylist", "easyprivacy", "brave_specific", "ublock_filters") }) {
-            runCatching {
-                appContext.assets.open(BUNDLED_LISTS_ASSET).use { raw ->
-                    GZIPInputStream(raw).use { gz ->
-                        BufferedReader(InputStreamReader(gz, Charsets.UTF_8)).readText()
+        // 2. Cold / rebuild path: decompress only the enabled per-list filter assets (with fallback to combined bundle)
+        val requestedPrimary = PRIMARY_LIST_ASSETS.filterKeys { it in enabledLists }
+        val baseListsText = if (requestedPrimary.isNotEmpty()) {
+            val perListBuilder = StringBuilder()
+            var loadedAnyPerList = false
+            for ((_, assetPath) in requestedPrimary) {
+                val text = runCatching {
+                    appContext.assets.open(assetPath).use { raw ->
+                        GZIPInputStream(raw).use { gz ->
+                            BufferedReader(InputStreamReader(gz, Charsets.UTF_8)).readText()
+                        }
                     }
+                }.getOrNull()
+                if (!text.isNullOrBlank()) {
+                    perListBuilder.append(text).append('\n')
+                    loadedAnyPerList = true
                 }
-            }.getOrNull().orEmpty()
+            }
+            if (loadedAnyPerList) {
+                perListBuilder.toString()
+            } else {
+                runCatching {
+                    appContext.assets.open(BUNDLED_LISTS_ASSET).use { raw ->
+                        GZIPInputStream(raw).use { gz ->
+                            BufferedReader(InputStreamReader(gz, Charsets.UTF_8)).readText()
+                        }
+                    }
+                }.getOrNull().orEmpty()
+            }
         } else {
             ""
         }
@@ -511,6 +583,7 @@ object AdBlockEngine {
                         cacheFile.writeBytes(serialized)
                         tmp.delete()
                     }
+                    runCatching { metaFile.writeText(parsedRules.toString()) }
                 }
             }
             return parsedRules
@@ -551,7 +624,9 @@ object AdBlockEngine {
         if (settings.blockTrackingParams) {
             url = stripTrackingParameters(url)
         }
-        if (settings.httpsUpgradeMode != BraveHttpsUpgradeMode.DISABLED) {
+        if (settings.httpsUpgradeMode == BraveHttpsUpgradeMode.STRICT ||
+            (settings.httpsUpgradeMode == BraveHttpsUpgradeMode.STANDARD && !isHttpsFallbackHost(url))
+        ) {
             url = upgradeUrlToHttps(url)
         }
         return url
@@ -716,7 +791,8 @@ object AdBlockEngine {
             url = reqUrl,
             preParsedHost = uri.host,
             sourceUrl = effectivePageUrl,
-            requestType = requestType
+            requestType = requestType,
+            method = request.method ?: "GET"
         )
         if (blocked) {
             recordBlocked(effectivePageUrl, reqUrl)
@@ -731,7 +807,8 @@ object AdBlockEngine {
         url: String,
         preParsedHost: String? = null,
         sourceUrl: String = "",
-        requestType: String = "other"
+        requestType: String = "other",
+        method: String = "GET"
     ): Boolean {
         if (url.isBlank()) return false
         val cfg = activeConfig
@@ -771,7 +848,7 @@ object AdBlockEngine {
         if (braveReady) {
             val effectiveSource = sourceUrl.ifBlank { "https://example.invalid/" }
             val matched = runCatching {
-                BraveAdBlockNative.nativeCheckNetworkRequest(url, effectiveSource, requestType)
+                BraveAdBlockNative.nativeCheckNetworkRequest(url, effectiveSource, requestType, method)
             }.getOrDefault(false)
             if (matched) return true
         }
@@ -825,6 +902,16 @@ object AdBlockEngine {
             "if(!s){s=document.createElement('style');s.id=id;(document.head||document.documentElement).appendChild(s);}" +
             "s.textContent='$escapedCss';" +
             "}catch(e){}})();"
+    }
+
+    fun getCosmeticScriptlet(pageUrl: String): String? {
+        val cfg = activeConfig
+        if (!braveReady || !isShieldsEnabledForUrl(pageUrl) || !cfg.cosmeticFilteringEnabled || pageUrl.isBlank()) {
+            return null
+        }
+        return runCatching {
+            BraveAdBlockNative.nativeGetCosmeticScriptlet(pageUrl)
+        }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     /**
@@ -927,7 +1014,7 @@ object AdBlockEngine {
             "}).filter(Boolean).join('');" +
             "if(!paras){paras='<p>'+(document.body.innerText||'').slice(0,12000).replace(/</g,'&lt;')+'</p>';}" +
             "var dark=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;" +
-            "var bg=dark?'#121212':'#FAFAFA';var fg=dark?'#EAEAEA':'#181818';" +
+            "var bg=dark?'#101010':'#FFFFFF';var fg=dark?'#F0F0F0':'#101010';" +
             "var ov=document.createElement('div');ov.id='emre-brave-reader';" +
             "ov.style.cssText='position:fixed;inset:0;z-index:2147483647;overflow-y:auto;background:'+bg+';color:'+fg+';padding:24px 20px 64px;font-family:Georgia,serif;line-height:1.7;font-size:18px;';" +
             "ov.innerHTML='<div style=\"max-width:680px;margin:0 auto;\">'+" +

@@ -4,24 +4,25 @@ use adblock::request::Request;
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jint, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 const ENGINE_VERSION: &str = "brave-adblock-rust-0.13.7";
 const MAX_COSMETIC_SELECTORS: usize = 4000;
+const COSMETIC_CHUNK_SIZE: usize = 50;
 
-static ENGINE_SLOT: OnceLock<RwLock<Option<Arc<Mutex<Engine>>>>> = OnceLock::new();
+static ENGINE_SLOT: OnceLock<RwLock<Option<Arc<Engine>>>> = OnceLock::new();
 
-fn engine_slot() -> &'static RwLock<Option<Arc<Mutex<Engine>>>> {
+fn engine_slot() -> &'static RwLock<Option<Arc<Engine>>> {
     ENGINE_SLOT.get_or_init(|| RwLock::new(None))
 }
 
-fn current_engine() -> Option<Arc<Mutex<Engine>>> {
+fn current_engine() -> Option<Arc<Engine>> {
     engine_slot().read().ok().and_then(|guard| guard.clone())
 }
 
 fn store_engine(engine: Engine) {
     if let Ok(mut guard) = engine_slot().write() {
-        *guard = Some(Arc::new(Mutex::new(engine)));
+        *guard = Some(Arc::new(engine));
     }
 }
 
@@ -93,10 +94,7 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
     let Some(engine_arc) = current_engine() else {
         return JByteArray::default();
     };
-    let bytes = match engine_arc.lock() {
-        Ok(engine) => engine.serialize(),
-        Err(_) => return JByteArray::default(),
-    };
+    let bytes = engine_arc.serialize();
     env.byte_array_from_slice(&bytes)
         .unwrap_or_else(|_| JByteArray::default())
 }
@@ -110,6 +108,7 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
     url: JString<'local>,
     source_url: JString<'local>,
     request_type: JString<'local>,
+    method: JString<'local>,
 ) -> jboolean {
     let Some(engine_arc) = current_engine() else {
         return JNI_FALSE;
@@ -126,21 +125,21 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
         Ok(s) => s.into(),
         Err(_) => "other".to_string(),
     };
+    let method_str: String = match env.get_string(&method) {
+        Ok(s) => {
+            let m: String = s.into();
+            if m.is_empty() { "GET".to_string() } else { m }
+        }
+        Err(_) => "GET".to_string(),
+    };
 
-    let req = match Request::new(&url_str, &source_str, &type_str, "GET") {
+    let req = match Request::new(&url_str, &source_str, &type_str, &method_str) {
         Ok(r) => r,
         Err(_) => return JNI_FALSE,
     };
 
-    let matched = match engine_arc.lock() {
-        Ok(engine) => {
-            let res = engine.check_network_request(&req);
-            res.filter.is_some() && (res.important || res.exception.is_none())
-        }
-        Err(_) => false,
-    };
-
-    if matched { JNI_TRUE } else { JNI_FALSE }
+    let res = engine_arc.check_network_request(&req);
+    if res.matched { JNI_TRUE } else { JNI_FALSE }
 }
 
 #[no_mangle]
@@ -162,32 +161,55 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
         return empty_jstring(&env);
     }
 
-    let selectors: Vec<String> = match engine_arc.lock() {
-        Ok(engine) => {
-            let resources = engine.url_cosmetic_resources(&url_str);
-            resources
-                .hide_selectors
-                .into_iter()
-                .filter(|s| !s.is_empty() && !s.contains('\n') && !s.contains('\r'))
-                .take(MAX_COSMETIC_SELECTORS)
-                .collect()
-        }
-        Err(_) => return empty_jstring(&env),
-    };
+    let resources = engine_arc.url_cosmetic_resources(&url_str);
+    let selectors: Vec<String> = resources
+        .hide_selectors
+        .into_iter()
+        .filter(|s| !s.is_empty() && !s.contains('\n') && !s.contains('\r'))
+        .take(MAX_COSMETIC_SELECTORS)
+        .collect();
 
     if selectors.is_empty() {
         return empty_jstring(&env);
     }
 
-    // Chunk selectors into safe CSS rule blocks (200 selectors per rule) so browsers
-    // do not drop an entire monolithic rule if one selector is unsupported.
+    // Chunk selectors into small CSS rule blocks (50 selectors per rule) so an
+    // unsupported selector on older WebViews only affects a small block.
     let mut css = String::new();
-    for chunk in selectors.chunks(200) {
+    for chunk in selectors.chunks(COSMETIC_CHUNK_SIZE) {
         css.push_str(&chunk.join(","));
         css.push_str("{display:none!important;visibility:hidden!important;}");
     }
 
     env.new_string(&css).unwrap_or_else(|_| JString::default())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_nativeGetCosmeticScriptlet<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    url: JString<'local>,
+) -> JString<'local> {
+    let Some(engine_arc) = current_engine() else {
+        return empty_jstring(&env);
+    };
+    let url_str: String = match env.get_string(&url) {
+        Ok(s) => s.into(),
+        Err(_) => return empty_jstring(&env),
+    };
+    if url_str.is_empty() {
+        return empty_jstring(&env);
+    }
+
+    let resources = engine_arc.url_cosmetic_resources(&url_str);
+    if resources.injected_script.is_empty() {
+        return empty_jstring(&env);
+    }
+
+    env.new_string(&resources.injected_script)
+        .unwrap_or_else(|_| JString::default())
 }
 
 #[no_mangle]

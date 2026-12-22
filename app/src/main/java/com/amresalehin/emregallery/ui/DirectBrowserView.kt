@@ -12,7 +12,13 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.webkit.*
 import android.widget.Toast
+import android.net.http.SslError
+import android.os.Message
+import android.view.View
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -52,6 +58,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
@@ -82,10 +89,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.amresalehin.emregallery.data.AdBlockEngine
 import com.amresalehin.emregallery.data.BrowserBlobCaptureStore
+import com.amresalehin.emregallery.data.BrowserFaviconCache
 import com.amresalehin.emregallery.data.BrowserHistoryManager
+import com.amresalehin.emregallery.data.DownloadQueueManager
 import com.amresalehin.emregallery.data.LiveBrowserWebViewRegistry
 import com.amresalehin.emregallery.data.BrowserSearchEngine
 import com.amresalehin.emregallery.data.preferences.BraveCookieBlockingMode
+import com.amresalehin.emregallery.data.preferences.BraveHttpsUpgradeMode
 import com.amresalehin.emregallery.data.preferences.BraveShieldsBlockingMode
 import com.amresalehin.emregallery.data.preferences.BrowserSettingsSnapshot
 import com.amresalehin.emregallery.data.preferences.DownloaderPreferencesManager
@@ -136,6 +146,51 @@ private data class BrowserTabSession(
     val scrollY: Int = 0
 )
 
+private data class BrowserPageError(
+    val url: String,
+    val title: String,
+    val detail: String,
+    val isSslError: Boolean = false
+)
+
+private const val MAX_LIVE_TAB_WEBVIEWS = 4
+
+private fun encodePersistedBrowserTabs(tabs: List<BrowserTabSession>): String {
+    val array = JSONArray()
+    tabs.forEach { tab ->
+        array.put(
+            JSONObject().apply {
+                put("id", tab.id)
+                put("url", tab.url)
+                put("title", tab.title)
+            }
+        )
+    }
+    return array.toString()
+}
+
+private fun decodePersistedBrowserTabs(raw: String): List<BrowserTabSession> {
+    if (raw.isBlank()) return emptyList()
+    return runCatching {
+        val array = JSONArray(raw)
+        buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val id = obj.optInt("id", -1)
+                if (id > 0) {
+                    add(
+                        BrowserTabSession(
+                            id = id,
+                            url = obj.optString("url", ""),
+                            title = obj.optString("title", "")
+                        )
+                    )
+                }
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
 @Composable
 private fun BrowserLoadingProgressBar(
     isLoading: Boolean,
@@ -155,6 +210,16 @@ private fun BrowserLoadingProgressBar(
 
 internal const val DESKTOP_USER_AGENT =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+internal fun buildDesktopUserAgent(context: android.content.Context): String {
+    val defaultUa = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull().orEmpty()
+    val chromeVersion = Regex("Chrome/([0-9.]+)").find(defaultUa)?.groupValues?.getOrNull(1)
+    return if (!chromeVersion.isNullOrBlank()) {
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeVersion Safari/537.36"
+    } else {
+        DESKTOP_USER_AGENT
+    }
+}
 internal const val BROWSER_MIN_ZOOM_PERCENT = 50
 internal const val BROWSER_MAX_ZOOM_PERCENT = 300
 internal const val BROWSER_ZOOM_STEP_PERCENT = 10
@@ -364,8 +429,8 @@ fun DirectBrowserView(
     val browserJavaScriptEnabled = browserSettings.javaScriptEnabled
     val browserAdBlockingEnabled = browserSettings.adBlockingEnabled
     val browserLoadImages = browserSettings.loadImages
-    val browserThirdPartyCookies = browserSettings.thirdPartyCookies
     val browserSaveHistory = browserSettings.saveHistory
+    val resolvedDesktopUserAgent = remember(context) { buildDesktopUserAgent(context) }
     val browserDesktopSiteByDefault = browserSettings.desktopSiteByDefault
     val browserTextZoom = browserSettings.textZoom
     val browserSafeBrowsingEnabled = browserSettings.safeBrowsingEnabled
@@ -382,7 +447,6 @@ fun DirectBrowserView(
     val latestSaveHistoryEnabled by rememberUpdatedState(browserSaveHistory)
     val latestJavaScriptEnabled by rememberUpdatedState(browserJavaScriptEnabled)
     val latestDefaultSearchEngine by rememberUpdatedState(defaultSearchEngine)
-    val shieldsStats by AdBlockEngine.stats.collectAsState()
     val dlVideoQuality by downloaderPreferences.videoQualityCap.collectAsState(initial = DownloaderVideoQuality.BEST)
     val dlAudioOnly by downloaderPreferences.audioOnlyMode.collectAsState(initial = false)
     val dlSubfolderMode by downloaderPreferences.subfolderMode.collectAsState(initial = DownloaderSubfolderMode.FLAT)
@@ -425,19 +489,46 @@ fun DirectBrowserView(
         }
     }
 
-    var currentUrl by remember { mutableStateOf(startUrl) }
-    val addressInputState = remember { mutableStateOf(startUrl) }
-    var pageTitle by remember { mutableStateOf("") }
-    var browserTabs by remember {
-        mutableStateOf(listOf(BrowserTabSession(id = 1, url = startUrl, title = "")))
+    var persistedTabsJson by rememberSaveable {
+        mutableStateOf(encodePersistedBrowserTabs(listOf(BrowserTabSession(id = 1, url = startUrl, title = ""))))
     }
+    var activeBrowserTabId by rememberSaveable { mutableIntStateOf(1) }
+    val restoredTabsInitial = remember {
+        decodePersistedBrowserTabs(persistedTabsJson).ifEmpty {
+            listOf(BrowserTabSession(id = 1, url = startUrl, title = ""))
+        }
+    }
+    var browserTabs by remember { mutableStateOf(restoredTabsInitial) }
+    val initialActiveTab = remember(restoredTabsInitial, activeBrowserTabId) {
+        restoredTabsInitial.firstOrNull { it.id == activeBrowserTabId } ?: restoredTabsInitial.first()
+    }
+    var currentUrl by remember { mutableStateOf(initialActiveTab.url) }
+    val addressInputState = remember { mutableStateOf(initialActiveTab.url) }
+    var pageTitle by remember { mutableStateOf(initialActiveTab.title) }
     // The first request is represented by the initial tab. Later request IDs are external
     // opens (paste URL, downloader action or share handoff) and must create separate tabs.
-    var lastHandledNavigationRequestId by remember {
+    var lastHandledNavigationRequestId by rememberSaveable {
         mutableIntStateOf(navigationRequestId)
     }
-    var activeBrowserTabId by remember { mutableIntStateOf(1) }
-    var nextBrowserTabId by remember { mutableIntStateOf(2) }
+    var nextBrowserTabId by rememberSaveable {
+        mutableIntStateOf((restoredTabsInitial.maxOfOrNull { it.id } ?: 1) + 1)
+    }
+    LaunchedEffect(browserTabs) {
+        persistedTabsJson = encodePersistedBrowserTabs(browserTabs)
+    }
+
+    var pageErrorState by remember { mutableStateOf<BrowserPageError?>(null) }
+    var fullscreenCustomView by remember { mutableStateOf<View?>(null) }
+    var fullscreenCustomViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var pendingFileChooserCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val callback = pendingFileChooserCallback
+        pendingFileChooserCallback = null
+        callback?.onReceiveValue(if (uris.isNullOrEmpty()) null else uris.toTypedArray())
+    }
+    val upgradedHttpUrls = remember { ConcurrentHashMap<String, String>() }
     var showTabSwitcher by remember { mutableStateOf(false) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
@@ -474,6 +565,8 @@ fun DirectBrowserView(
 
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
+    val tabWebViewPool = remember { LinkedHashMap<Int, WebView>(MAX_LIVE_TAB_WEBVIEWS + 1, 0.75f, true) }
+    var webViewHostContainer by remember { mutableStateOf<FrameLayout?>(null) }
     var rendererRecoveryMessage by remember { mutableStateOf<String?>(null) }
     var rendererCrashUrl by remember { mutableStateOf("") }
     var rendererCrashAttempts by remember { mutableIntStateOf(0) }
@@ -534,10 +627,13 @@ fun DirectBrowserView(
     val clipboardManager = LocalClipboardManager.current
     val historyManager = remember { BrowserHistoryManager(context) }
     val savedSites by historyManager.savedSites.collectAsState(initial = emptyList())
-    val currentSiteDomain = remember(currentUrl) {
-        runCatching { URL(currentUrl).host.removePrefix("www.").lowercase() }.getOrDefault("")
+    val allHistorySites by historyManager.allSites.collectAsState(initial = emptyList())
+    val currentUrlKey = remember(currentUrl) { BrowserSiteLabelResolver.normalizeUrlKey(currentUrl) }
+    val currentSiteIsSaved = remember(savedSites, currentUrlKey) {
+        currentUrlKey.isNotBlank() && savedSites.any {
+            BrowserSiteLabelResolver.normalizeUrlKey(it.url) == currentUrlKey
+        }
     }
-    val currentSiteIsSaved = savedSites.any { it.domain.equals(currentSiteDomain, ignoreCase = true) }
     val configuredHomeUrl = remember(browserHomepageUrl, defaultSearchEngine) {
         browserHomepageUrl.trim().takeIf { it.isNotBlank() }?.let {
             MediaClassifier.formatQueryOrUrl(it, defaultSearchEngine)
@@ -620,24 +716,74 @@ fun DirectBrowserView(
         }
     }
 
+    fun performBrowserExitCleanup(clearTabs: Boolean) {
+        val settings = latestBrowserSettings
+        if (settings.forgetSiteDataOnClose || settings.privateBrowsingOnly || settings.clearDataOnExit) {
+            if (settings.clearDataOnExit) {
+                coroutineScope.launch { historyManager.clearHistory() }
+                tabWebViewPool.values.forEach { wv ->
+                    runCatching { wv.clearHistory() }
+                    runCatching { wv.clearCache(true) }
+                    runCatching { wv.clearFormData() }
+                }
+                webViewInstance?.apply {
+                    runCatching { clearHistory() }
+                    runCatching { clearCache(true) }
+                    runCatching { clearFormData() }
+                }
+                BrowserFaviconCache.clearAll(context)
+            }
+            if (settings.privateBrowsingOnly) {
+                tabWebViewPool.values.forEach { wv ->
+                    runCatching { wv.clearCache(true) }
+                    runCatching { wv.clearFormData() }
+                }
+            }
+            runCatching { OkHttpDownloader.sharedCookieJar.clearSession() }
+            runCatching {
+                CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
+            }
+            runCatching { WebStorage.getInstance().deleteAllData() }
+        }
+        if (clearTabs && (settings.closeTabsOnExit || settings.privateBrowsingOnly)) {
+            val resetTabs = listOf(BrowserTabSession(id = 1, url = "", title = ""))
+            browserTabs = resetTabs
+            persistedTabsJson = encodePersistedBrowserTabs(resetTabs)
+            activeBrowserTabId = 1
+            currentUrl = ""
+            addressInputState.value = ""
+            webViewInstance?.loadUrl("about:blank")
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             pendingDomScanJob?.cancel()
             pendingCandidateChannel.close()
             blobCaptureStore.abortAll()
-            webViewInstance?.let { wv ->
-                releaseBrowserWebView(wv)
-                webViewInstance = null
-            }
+            pendingFileChooserCallback?.onReceiveValue(null)
+            pendingFileChooserCallback = null
+            fullscreenCustomViewCallback?.onCustomViewHidden()
+            fullscreenCustomViewCallback = null
+            fullscreenCustomView = null
+            performBrowserExitCleanup(clearTabs = false)
+            val allViews = (tabWebViewPool.values + listOfNotNull(webViewInstance)).distinct()
+            tabWebViewPool.clear()
+            webViewInstance = null
+            allViews.forEach { wv -> releaseBrowserWebView(wv) }
         }
     }
 
-    // Intercept back button when browser can navigate back
-    BackHandler(enabled = isActive && (showBrowserSettings || (canGoBack && !isAddressBarFocused))) {
-        if (showBrowserSettings) {
-            showBrowserSettings = false
-        } else {
-            webViewInstance?.goBack()
+    // Intercept back button for fullscreen video, settings, or WebView history
+    BackHandler(enabled = isActive && (fullscreenCustomView != null || showBrowserSettings || (canGoBack && !isAddressBarFocused))) {
+        when {
+            fullscreenCustomView != null -> {
+                fullscreenCustomViewCallback?.onCustomViewHidden()
+                fullscreenCustomViewCallback = null
+                fullscreenCustomView = null
+            }
+            showBrowserSettings -> showBrowserSettings = false
+            else -> webViewInstance?.goBack()
         }
     }
 
@@ -682,6 +828,31 @@ fun DirectBrowserView(
         }
     }
 
+    fun evictExcessPooledWebViews(keepTabId: Int) {
+        while (tabWebViewPool.size > MAX_LIVE_TAB_WEBVIEWS) {
+            val eldestEntry = tabWebViewPool.entries.firstOrNull { it.key != keepTabId } ?: break
+            val (evictedId, evictedView) = eldestEntry
+            val state = Bundle()
+            val saved = runCatching {
+                evictedView.saveState(state)
+                !state.isEmpty
+            }.getOrDefault(false)
+            if (saved) {
+                browserTabs = browserTabs.map { tab ->
+                    if (tab.id == evictedId) {
+                        tab.copy(
+                            savedWebViewState = Bundle(state),
+                            scrollX = evictedView.scrollX,
+                            scrollY = evictedView.scrollY
+                        )
+                    } else tab
+                }
+            }
+            tabWebViewPool.remove(evictedId)
+            releaseBrowserWebView(evictedView)
+        }
+    }
+
     fun activateBrowserTab(tabId: Int) {
         if (tabId == activeBrowserTabId) {
             showTabSwitcher = false
@@ -693,30 +864,38 @@ fun DirectBrowserView(
 
         pendingDomScanJob?.cancel()
         webViewInstance?.let { oldView ->
-            runCatching { oldView.onPause() }
-            releaseBrowserWebView(oldView)
+            if (!latestBrowserSettings.backgroundPlayEnabled) {
+                runCatching { oldView.onPause() }
+            }
+            if (!destroyedWebViews.contains(oldView)) {
+                tabWebViewPool[activeBrowserTabId] = oldView
+            }
         }
-        webViewInstance = null
 
         activeBrowserTabId = targetTab.id
-        currentUrl = targetTab.url
-        addressInputState.value = targetTab.url
-        pageTitle = targetTab.title
-        pageTitleRef.set(targetTab.title)
-        activeBaseUrlRef.set(targetTab.url)
-        lastNotifiedUrl = targetTab.url
-        lastRecordedHistoryUrl = targetTab.url
+        val pooledTarget = tabWebViewPool[targetTab.id]?.takeUnless { destroyedWebViews.contains(it) }
+        val resolvedUrl = pooledTarget?.url?.takeIf { it.isNotBlank() && it != "about:blank" } ?: targetTab.url
+        val resolvedTitle = pooledTarget?.title?.takeIf { it.isNotBlank() } ?: targetTab.title
+
+        currentUrl = resolvedUrl
+        addressInputState.value = resolvedUrl
+        pageTitle = resolvedTitle
+        pageTitleRef.set(resolvedTitle)
+        activeBaseUrlRef.set(resolvedUrl)
+        lastNotifiedUrl = resolvedUrl
+        lastRecordedHistoryUrl = resolvedUrl
         lastScannedDomUrl = ""
         seenRawUrls.clear()
-        canGoBack = false
-        canGoForward = false
-        isLoading = targetTab.url.isNotBlank()
+        pageErrorState = null
+        canGoBack = pooledTarget?.canGoBack() == true
+        canGoForward = pooledTarget?.canGoForward() == true
+        isLoading = pooledTarget == null && resolvedUrl.isNotBlank()
         loadingProgressState.floatValue = 0f
         rendererRecoveryMessage = null
         rendererCrashUrl = ""
         rendererCrashAttempts = 0
         browserRecoverySnapshotRef.set(
-            if (targetTab.url.isNotBlank()) {
+            if (pooledTarget == null && targetTab.url.isNotBlank()) {
                 BrowserRendererRecoverySnapshot(
                     url = targetTab.url,
                     webViewState = targetTab.savedWebViewState?.let { Bundle(it) },
@@ -726,9 +905,10 @@ fun DirectBrowserView(
             } else null
         )
         showTabSwitcher = false
+        evictExcessPooledWebViews(keepTabId = targetTab.id)
         webViewGeneration += 1
-        onUrlChange?.invoke(targetTab.url)
-        onPageTitleChanged?.invoke(targetTab.title)
+        onUrlChange?.invoke(resolvedUrl)
+        onPageTitleChanged?.invoke(resolvedTitle)
         focusManager.clearFocus()
     }
 
@@ -750,12 +930,27 @@ fun DirectBrowserView(
     fun closeBrowserTab(tabId: Int) {
         val closingIndex = browserTabs.indexOfFirst { it.id == tabId }
         if (closingIndex < 0) return
-        if (latestBrowserSettings.forgetSiteDataOnClose || latestBrowserSettings.privateBrowsingOnly) {
-            CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
-            WebStorage.getInstance().deleteAllData()
+        val isLastTab = browserTabs.size == 1
+        if (isLastTab && (latestBrowserSettings.forgetSiteDataOnClose || latestBrowserSettings.privateBrowsingOnly)) {
+            runCatching { OkHttpDownloader.sharedCookieJar.clearSession() }
+            runCatching { CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() } }
+            runCatching { WebStorage.getInstance().deleteAllData() }
+            if (latestBrowserSettings.privateBrowsingOnly) {
+                tabWebViewPool.values.forEach { wv ->
+                    runCatching { wv.clearCache(true) }
+                    runCatching { wv.clearFormData() }
+                }
+            }
         }
 
-        if (browserTabs.size == 1) {
+        tabWebViewPool.remove(tabId)?.let { pooledView ->
+            if (pooledView !== webViewInstance) {
+                runCatching { pooledView.onPause() }
+                releaseBrowserWebView(pooledView)
+            }
+        }
+
+        if (isLastTab) {
             val homeUrl = browserHomepageUrl.trim().takeIf { it.isNotBlank() }?.let {
                 MediaClassifier.formatQueryOrUrl(it, defaultSearchEngine)
             }.orEmpty()
@@ -764,6 +959,7 @@ fun DirectBrowserView(
                 releaseBrowserWebView(oldView)
             }
             webViewInstance = null
+            pageErrorState = null
             pendingDomScanJob?.cancel()
             browserTabs = listOf(BrowserTabSession(id = tabId, url = homeUrl, title = ""))
             activeBrowserTabId = tabId
@@ -828,6 +1024,10 @@ fun DirectBrowserView(
         }
         val rawFormatted = rewriteUrlForDesktopMode(MediaClassifier.formatQueryOrUrl(trimmed, effectiveSearchEngine), isDesktopMode)
         val formatted = AdBlockEngine.cleanNavigationUrl(rawFormatted, latestBrowserSettings)
+        if (rawFormatted.startsWith("http://", ignoreCase = true) && formatted.startsWith("https://", ignoreCase = true)) {
+            upgradedHttpUrls[formatted] = rawFormatted
+        }
+        pageErrorState = null
         if (formatted != currentUrl) {
             seenRawUrls.clear()
             lastScannedDomUrl = ""
@@ -905,34 +1105,75 @@ fun DirectBrowserView(
         }
     }
 
-    var lastAppliedBrowserSettings by remember { mutableStateOf<String?>(null) }
-    val browserRuntimeSettingsKey = listOf(
+    fun applyWebViewSettings(wv: WebView, s: BrowserSettingsSnapshot, desktop: Boolean) {
+        if (destroyedWebViews.contains(wv)) return
+        val pinchEnabled = s.pinchZoomEnabled || s.forceEnableZoom
+        wv.setBackgroundColor(browserSurfaceColor)
+        wv.settings.apply {
+            javaScriptEnabled = s.javaScriptEnabled
+            blockNetworkImage = !s.loadImages
+            textZoom = s.textZoom.coerceIn(50, 200)
+            safeBrowsingEnabled = s.safeBrowsingEnabled
+            javaScriptCanOpenWindowsAutomatically = !s.blockPopups
+            setSupportMultipleWindows(true)
+            mixedContentMode = if (s.blockMixedContent) {
+                WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            } else {
+                WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            }
+            mediaPlaybackRequiresUserGesture = !s.allowAutoplay
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                setAlgorithmicDarkeningAllowed(s.darkenWebsites)
+            }
+            setSupportZoom(pinchEnabled)
+            builtInZoomControls = pinchEnabled
+            displayZoomControls = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            userAgentString = if (desktop) {
+                resolvedDesktopUserAgent
+            } else {
+                OkHttpDownloader.DEFAULT_USER_AGENT
+            }
+            domStorageEnabled = s.domStorageEnabled
+            databaseEnabled = s.domStorageEnabled
+        }
+        CookieManager.getInstance().setAcceptCookie(s.cookieBlockingMode != BraveCookieBlockingMode.ALL)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, s.cookieBlockingMode == BraveCookieBlockingMode.DISABLED)
+    }
+
+    var lastAppliedReloadSettings by remember { mutableStateOf<String?>(null) }
+    val reloadRequiringSettingsKey = listOf(
         browserJavaScriptEnabled,
         browserAdBlockingEnabled,
         browserLoadImages,
-        browserThirdPartyCookies,
         browserSafeBrowsingEnabled,
         browserBlockPopups,
         browserBlockMixedContent,
-        browserAllowAutoplay,
-        browserPinchZoomEnabled,
-        browserDarkenWebsites,
         isDesktopMode,
         browserSettings.shieldsBlockingMode.id,
         browserSettings.httpsUpgradeMode.id,
         browserSettings.cookieBlockingMode.id,
         browserSettings.fingerprintingMode.id,
-        browserSettings.cosmeticFilteringEnabled,
         browserSettings.blockCookieConsentNotices,
         browserSettings.blockSocialTrackers,
-        browserSettings.blockYouTubeDistractions,
-        browserSettings.forceEnableZoom,
         browserSettings.domStorageEnabled,
-        browserSettings.blockSwitchToAppNotices,
         browserSettings.blockWebRtcLeaks,
-        browserSettings.muteSitesByDefault,
         browserSettings.preferredLanguage,
         browserSettings.disabledShieldsHosts.sorted().joinToString(",")
+    ).joinToString("|")
+
+    val liveApplicableSettingsKey = listOf(
+        browserSurfaceColor,
+        browserTextZoom,
+        browserAllowAutoplay,
+        browserPinchZoomEnabled,
+        browserDarkenWebsites,
+        browserSettings.cosmeticFilteringEnabled,
+        browserSettings.blockYouTubeDistractions,
+        browserSettings.blockSwitchToAppNotices,
+        browserSettings.forceEnableZoom,
+        browserSettings.muteSitesByDefault
     ).joinToString("|")
 
     fun applyBrowserPageZoom(view: WebView?, targetPercent: Int) {
@@ -959,31 +1200,41 @@ fun DirectBrowserView(
         }
     }
 
-    LaunchedEffect(webViewInstance, browserRuntimeSettingsKey) {
+    LaunchedEffect(webViewInstance, liveApplicableSettingsKey, reloadRequiringSettingsKey) {
         val activeWebView = webViewInstance ?: return@LaunchedEffect
-        val previousSettings = lastAppliedBrowserSettings
-        lastAppliedBrowserSettings = browserRuntimeSettingsKey
+        applyWebViewSettings(activeWebView, latestBrowserSettings, isDesktopMode)
+        if (latestJavaScriptEnabled && currentUrl.isNotBlank()) {
+            if (latestBrowserSettings.muteSitesByDefault) {
+                activeWebView.evaluateJavascript(AdBlockEngine.getMuteMediaScript(), null)
+            }
+            if (latestBrowserSettings.forceEnableZoom) {
+                activeWebView.evaluateJavascript(AdBlockEngine.getForceZoomScript(), null)
+            }
+            if (latestBrowserSettings.blockYouTubeDistractions) {
+                AdBlockEngine.getYouTubeDistractionsScript(currentUrl)?.let {
+                    activeWebView.evaluateJavascript(it, null)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(webViewInstance, reloadRequiringSettingsKey) {
+        val activeWebView = webViewInstance ?: return@LaunchedEffect
+        val previousSettings = lastAppliedReloadSettings
+        lastAppliedReloadSettings = reloadRequiringSettingsKey
         if (previousSettings != null &&
-            previousSettings != browserRuntimeSettingsKey &&
+            previousSettings != reloadRequiringSettingsKey &&
             currentUrl.isNotBlank()
         ) {
-            activeWebView.settings.userAgentString = if (isDesktopMode) {
-                DESKTOP_USER_AGENT
-            } else {
-                OkHttpDownloader.DEFAULT_USER_AGENT
-            }
-            activeWebView.settings.setSupportZoom(browserPinchZoomEnabled)
-            activeWebView.settings.builtInZoomControls = browserPinchZoomEnabled
-            activeWebView.settings.displayZoomControls = false
-            activeWebView.settings.useWideViewPort = true
-            activeWebView.settings.loadWithOverviewMode = true
+            applyWebViewSettings(activeWebView, latestBrowserSettings, isDesktopMode)
             activeWebView.setInitialScale(0)
             val activeUrl = activeWebView.url?.takeIf {
                 it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
             } ?: currentUrl
             val targetUrl = rewriteUrlForDesktopMode(activeUrl, isDesktopMode)
+            val headers = buildBraveHeaders(latestBrowserSettings)
             if (targetUrl != activeUrl) {
-                activeWebView.loadUrl(targetUrl)
+                if (headers.isNotEmpty()) activeWebView.loadUrl(targetUrl, headers) else activeWebView.loadUrl(targetUrl)
             } else {
                 activeWebView.reload()
             }
@@ -1128,6 +1379,27 @@ fun DirectBrowserView(
                             onNavigate = { target -> navigateToUrl(target) },
                             modifier = Modifier.weight(1f)
                         )
+
+                    if (browserSettings.showShieldsIconInToolbar && currentUrl.isNotBlank()) {
+                        val shieldsUpForCurrent = AdBlockEngine.isShieldsEnabledForUrl(currentUrl)
+                        IconButton(
+                            onClick = { showBraveShieldsPanel = true },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("browser_shields_toolbar_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shield,
+                                contentDescription = "Emre Shields",
+                                tint = if (shieldsUpForCurrent) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
 
                     // Chrome-style tab switcher: a rounded outlined tile with the tab count inside.
                     IconButton(
@@ -1598,28 +1870,7 @@ fun DirectBrowserView(
                                     },
                                     onClick = {
                                         browserMenuExpanded = false
-                                        if (latestBrowserSettings.forgetSiteDataOnClose ||
-                                            latestBrowserSettings.privateBrowsingOnly ||
-                                            latestBrowserSettings.clearDataOnExit
-                                        ) {
-                                            if (latestBrowserSettings.clearDataOnExit) {
-                                                coroutineScope.launch { historyManager.clearHistory() }
-                                                webViewInstance?.apply {
-                                                    clearHistory()
-                                                    clearCache(true)
-                                                    clearFormData()
-                                                }
-                                            }
-                                            CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
-                                            WebStorage.getInstance().deleteAllData()
-                                        }
-                                        if (latestBrowserSettings.closeTabsOnExit) {
-                                            browserTabs = listOf(BrowserTabSession(id = 1, url = "", title = ""))
-                                            activeBrowserTabId = 1
-                                            currentUrl = ""
-                                            addressInputState.value = ""
-                                            webViewInstance?.loadUrl("about:blank")
-                                        }
+                                        performBrowserExitCleanup(clearTabs = true)
                                         onClose.invoke()
                                     },
                                     modifier = Modifier.testTag("browser_menu_close_browser")
@@ -1661,12 +1912,10 @@ fun DirectBrowserView(
                     .weight(1f)
                     .background(MaterialTheme.colorScheme.surface)
             ) {
-                key(webViewGeneration) {
-                AndroidView(
-                    factory = { ctx ->
-                        val recoveryUrl = activeBaseUrlRef.get().ifBlank { currentUrl }
-                        val recoverySnapshot = browserRecoverySnapshotRef.get()?.takeIf { it.url == recoveryUrl }
-                        WebView(ctx).apply {
+                fun createConfiguredWebView(ctx: android.content.Context): WebView {
+                    val recoveryUrl = activeBaseUrlRef.get().ifBlank { currentUrl }
+                    val recoverySnapshot = browserRecoverySnapshotRef.get()?.takeIf { it.url == recoveryUrl }
+                    return WebView(ctx).apply {
                             setBackgroundColor(browserSurfaceColor)
                             webViewInstance = this
                             LiveBrowserWebViewRegistry.register(
@@ -1702,13 +1951,14 @@ fun DirectBrowserView(
                                 }
                                 safeBrowsingEnabled = browserSafeBrowsingEnabled
                                 javaScriptCanOpenWindowsAutomatically = !browserBlockPopups
+                                setSupportMultipleWindows(true)
                                 mixedContentMode = if (browserBlockMixedContent) {
                                     WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                 } else {
                                     WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                 }
                                 userAgentString = if (isDesktopMode) {
-                                    DESKTOP_USER_AGENT
+                                    resolvedDesktopUserAgent
                                 } else {
                                     OkHttpDownloader.DEFAULT_USER_AGENT
                                 }
@@ -1858,6 +2108,49 @@ fun DirectBrowserView(
                                 "EmreBridge"
                             )
 
+                            setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, _ ->
+                                if (downloadUrl.isNullOrBlank()) return@setDownloadListener
+                                val fileName = URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
+                                val cookieHeader = runCatching {
+                                    CookieManager.getInstance().getCookie(downloadUrl)
+                                }.getOrNull().orEmpty()
+                                val referer = activeBaseUrlRef.get().takeIf {
+                                    it.startsWith("http://", true) || it.startsWith("https://", true)
+                                }
+                                val headers = buildMap {
+                                    if (!userAgent.isNullOrBlank()) put("User-Agent", userAgent)
+                                    if (cookieHeader.isNotBlank()) put("Cookie", cookieHeader)
+                                    if (!referer.isNullOrBlank()) put("Referer", referer)
+                                }
+                                val classification = MediaClassifier.classify(downloadUrl, mimeType)
+                                val item = ScrapedMediaItem(
+                                    id = "browser_dl_${System.currentTimeMillis()}_${downloadUrl.hashCode().toUInt().toString(16)}",
+                                    url = downloadUrl,
+                                    title = fileName,
+                                    isVideo = classification.isVideo,
+                                    isAudio = classification.isAudio,
+                                    isStream = classification.isStream,
+                                    category = classification.category,
+                                    format = classification.format,
+                                    mediaKind = classification.mediaKind,
+                                    deliveryProtocol = classification.deliveryProtocol,
+                                    liveStatus = classification.liveStatus,
+                                    source = "Browser Download",
+                                    mimeType = mimeType?.takeIf { it.isNotBlank() } ?: classification.mimeType,
+                                    downloadHeaders = headers
+                                )
+                                val domain = runCatching { URL(referer ?: downloadUrl).host }.getOrDefault("")
+                                DownloadQueueManager.enqueueDownload(
+                                    context = context.applicationContext,
+                                    item = item,
+                                    referer = referer,
+                                    stackTitle = pageTitleRef.get().ifBlank { domain.ifBlank { "Browser Download" } },
+                                    sourceDomain = domain,
+                                    sourceUrl = referer ?: downloadUrl
+                                )
+                                Toast.makeText(context, "Downloading $fileName…", Toast.LENGTH_SHORT).show()
+                            }
+
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     loadingProgressState.floatValue = newProgress / 100f
@@ -1892,6 +2185,98 @@ fun DirectBrowserView(
                                     callback: GeolocationPermissions.Callback?
                                 ) {
                                     callback?.invoke(origin, latestBrowserSettings.geolocationEnabled, false)
+                                }
+
+                                override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
+                                    if (icon == null || latestBrowserSettings.privateBrowsingOnly) return
+                                    val iconUrl = view?.url?.takeIf {
+                                        it.startsWith("http://", ignoreCase = true) ||
+                                            it.startsWith("https://", ignoreCase = true)
+                                    } ?: activeBaseUrlRef.get()
+                                    if (iconUrl.isNotBlank()) {
+                                        val copy = runCatching { icon.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                                        if (copy != null) {
+                                            coroutineScope.launch(Dispatchers.IO) {
+                                                BrowserFaviconCache.saveIcon(context, iconUrl, copy)
+                                                copy.recycle()
+                                            }
+                                        }
+                                    }
+                                }
+
+                                override fun onShowFileChooser(
+                                    webView: WebView?,
+                                    filePathCallback: ValueCallback<Array<Uri>>?,
+                                    fileChooserParams: FileChooserParams?
+                                ): Boolean {
+                                    if (filePathCallback == null) return false
+                                    pendingFileChooserCallback?.onReceiveValue(null)
+                                    pendingFileChooserCallback = filePathCallback
+                                    val mimeTypes = fileChooserParams?.acceptTypes
+                                        ?.mapNotNull { it?.trim()?.takeIf { t -> t.isNotBlank() && t.contains('/') } }
+                                        ?.distinct()
+                                        ?.toTypedArray()
+                                        ?.takeIf { it.isNotEmpty() }
+                                        ?: arrayOf("*/*")
+                                    return runCatching {
+                                        fileChooserLauncher.launch(mimeTypes)
+                                        true
+                                    }.getOrElse {
+                                        pendingFileChooserCallback = null
+                                        filePathCallback.onReceiveValue(null)
+                                        false
+                                    }
+                                }
+
+                                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                    if (view == null) {
+                                        callback?.onCustomViewHidden()
+                                        return
+                                    }
+                                    fullscreenCustomViewCallback?.onCustomViewHidden()
+                                    fullscreenCustomView = view
+                                    fullscreenCustomViewCallback = callback
+                                }
+
+                                override fun onHideCustomView() {
+                                    fullscreenCustomViewCallback?.onCustomViewHidden()
+                                    fullscreenCustomViewCallback = null
+                                    fullscreenCustomView = null
+                                }
+
+                                override fun onCreateWindow(
+                                    view: WebView?,
+                                    isDialog: Boolean,
+                                    isUserGesture: Boolean,
+                                    resultMsg: Message?
+                                ): Boolean {
+                                    if (!isUserGesture && latestBrowserSettings.blockPopups) return false
+                                    val hitUrl = view?.hitTestResult?.extra?.takeIf {
+                                        it.startsWith("http://", ignoreCase = true) ||
+                                            it.startsWith("https://", ignoreCase = true)
+                                    }
+                                    if (!hitUrl.isNullOrBlank()) {
+                                        createBrowserTab(hitUrl)
+                                        return false
+                                    }
+                                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                    val tempWebView = WebView(ctx).apply {
+                                        webViewClient = object : WebViewClient() {
+                                            override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                                                val target = req?.url?.toString()
+                                                if (!target.isNullOrBlank() &&
+                                                    (target.startsWith("http://", true) || target.startsWith("https://", true))
+                                                ) {
+                                                    createBrowserTab(target)
+                                                }
+                                                runCatching { v?.destroy() }
+                                                return true
+                                            }
+                                        }
+                                    }
+                                    transport.webView = tempWebView
+                                    resultMsg.sendToTarget()
+                                    return true
                                 }
 
                                 override fun onPermissionRequest(request: PermissionRequest?) {
@@ -1931,6 +2316,9 @@ fun DirectBrowserView(
                                     // Internal browser schemes: apply Brave De-AMP, Query Filter & HTTPS Upgrade
                                     if (lower.startsWith("http://") || lower.startsWith("https://")) {
                                         val cleaned = AdBlockEngine.cleanNavigationUrl(urlString, latestBrowserSettings)
+                                        if (lower.startsWith("http://") && cleaned.startsWith("https://", ignoreCase = true)) {
+                                            upgradedHttpUrls[cleaned] = urlString
+                                        }
                                         if (cleaned != urlString) {
                                             val headers = buildBraveHeaders(latestBrowserSettings)
                                             if (headers.isNotEmpty()) {
@@ -2066,6 +2454,7 @@ fun DirectBrowserView(
                                     return handleExternalNavigation(view, url)
                                 }
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    pageErrorState = null
                                     view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(blobCaptureToken), null)
                                     if (latestJavaScriptEnabled) {
                                         AdBlockEngine.getFingerprintingProtectionScript(
@@ -2206,7 +2595,7 @@ fun DirectBrowserView(
                                             }
                                             // Install dynamic media hooks before the live observer and DOM scan.
                                             view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(blobCaptureToken), null)
-                                            view?.evaluateJavascript(MediaCaptureEngine.getMutationObserverScript(), null)
+                                            view?.evaluateJavascript(MediaCaptureEngine.getMutationObserverScript(blobCaptureToken), null)
                                             if (latestJavaScriptEnabled) {
                                                 if (latestDesktopMode) {
                                                     view?.evaluateJavascript(buildDesktopViewportScript(true), null)
@@ -2231,6 +2620,9 @@ fun DirectBrowserView(
                                                 if (latestAdBlockingEnabled) {
                                                     AdBlockEngine.getCosmeticHideScript(it)?.let { cosmeticJs ->
                                                         view?.evaluateJavascript(cosmeticJs, null)
+                                                    }
+                                                    AdBlockEngine.getCosmeticScriptlet(it)?.let { scriptletJs ->
+                                                        view?.evaluateJavascript(scriptletJs, null)
                                                     }
                                                 }
                                                 if (latestBrowserSettings.blockYouTubeDistractions) {
@@ -2263,11 +2655,63 @@ fun DirectBrowserView(
                                     }
                                 }
 
+                                override fun onReceivedSslError(
+                                    view: WebView?,
+                                    handler: SslErrorHandler?,
+                                    error: SslError?
+                                ) {
+                                    handler?.cancel()
+                                    val failedUrl = error?.url ?: view?.url.orEmpty()
+                                    val httpFallback = upgradedHttpUrls.remove(failedUrl)
+                                    if (httpFallback != null &&
+                                        latestBrowserSettings.httpsUpgradeMode == BraveHttpsUpgradeMode.STANDARD
+                                    ) {
+                                        AdBlockEngine.recordHttpsUpgradeFallback(httpFallback)
+                                        view?.loadUrl(httpFallback)
+                                        return
+                                    }
+                                    if (failedUrl.isNotBlank()) {
+                                        pageErrorState = BrowserPageError(
+                                            url = failedUrl,
+                                            title = "Connection is not private",
+                                            detail = "This site's security certificate could not be verified.",
+                                            isSslError = true
+                                        )
+                                    }
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?
+                                ) {
+                                    if (request?.isForMainFrame != true) return
+                                    val failedUrl = request.url?.toString().orEmpty()
+                                    val httpFallback = upgradedHttpUrls.remove(failedUrl)
+                                    if (httpFallback != null &&
+                                        latestBrowserSettings.httpsUpgradeMode == BraveHttpsUpgradeMode.STANDARD
+                                    ) {
+                                        AdBlockEngine.recordHttpsUpgradeFallback(httpFallback)
+                                        view?.loadUrl(httpFallback)
+                                        return
+                                    }
+                                    val desc = error?.description?.toString().orEmpty().ifBlank { "Unable to reach this page." }
+                                    if (failedUrl.isNotBlank() && !desc.contains("ERR_ABORTED", ignoreCase = true)) {
+                                        pageErrorState = BrowserPageError(
+                                            url = failedUrl,
+                                            title = "Page couldn't load",
+                                            detail = desc,
+                                            isSslError = false
+                                        )
+                                    }
+                                }
+
                                 override fun onRenderProcessGone(
                                     view: WebView?,
                                     detail: RenderProcessGoneDetail?
                                 ): Boolean {
                                     val crashedView = view ?: return true
+                                    tabWebViewPool.entries.removeAll { it.value === crashedView }
                                     if (webViewInstance !== crashedView) {
                                         releaseBrowserWebView(crashedView)
                                         return true
@@ -2387,60 +2831,65 @@ fun DirectBrowserView(
                                     }
                                 }, 350L)
                             } else if (recoveryUrl.isNotBlank()) {
-                                loadUrl(recoveryUrl)
+                                val headers = buildBraveHeaders(latestBrowserSettings)
+                                if (headers.isNotEmpty()) loadUrl(recoveryUrl, headers) else loadUrl(recoveryUrl)
                             } else {
                                 loadUrl("about:blank")
                             }
                         }
-                    },
-                    update = { wv ->
-                        // AndroidView can briefly issue an update for its previous child after a
-                        // renderer crash. Never re-register a destroyed WebView as active.
-                        if (!destroyedWebViews.contains(wv)) {
-                            if (webViewInstance !== wv) {
-                                webViewInstance = wv
-                            }
-                            wv.setBackgroundColor(browserSurfaceColor)
-                            wv.settings.javaScriptEnabled = browserJavaScriptEnabled
-                            wv.settings.blockNetworkImage = !browserLoadImages
-                            wv.settings.textZoom = browserTextZoom.coerceIn(50, 200)
-                            wv.settings.safeBrowsingEnabled = browserSafeBrowsingEnabled
-                            wv.settings.javaScriptCanOpenWindowsAutomatically = !browserBlockPopups
-                            wv.settings.mixedContentMode = if (browserBlockMixedContent) {
-                                WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            } else {
-                                WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                            }
-                            wv.settings.mediaPlaybackRequiresUserGesture = !browserAllowAutoplay
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                wv.settings.setAlgorithmicDarkeningAllowed(browserDarkenWebsites)
-                            }
-                            wv.settings.setSupportZoom(browserPinchZoomEnabled)
-                            wv.settings.builtInZoomControls = browserPinchZoomEnabled
-                            wv.settings.displayZoomControls = false
-                            wv.settings.useWideViewPort = true
-                            wv.settings.loadWithOverviewMode = true
-                            wv.settings.userAgentString = if (isDesktopMode) {
-                                DESKTOP_USER_AGENT
-                            } else {
-                                OkHttpDownloader.DEFAULT_USER_AGENT
-                            }
-                            wv.settings.domStorageEnabled = browserSettings.domStorageEnabled
-                            wv.settings.databaseEnabled = browserSettings.domStorageEnabled
-                            CookieManager.getInstance().setAcceptCookie(browserSettings.cookieBlockingMode != BraveCookieBlockingMode.ALL)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(wv, browserSettings.cookieBlockingMode == BraveCookieBlockingMode.DISABLED)
+                    }
+
+                AndroidView(
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            layoutParams = android.view.ViewGroup.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            webViewHostContainer = this
                         }
                     },
-                    onRelease = { wv ->
-                        releaseBrowserWebView(wv)
-                        if (webViewInstance === wv) {
-                            webViewInstance = null
+                    update = { host ->
+                        if (webViewHostContainer !== host) {
+                            webViewHostContainer = host
+                        }
+                    },
+                    onRelease = { host ->
+                        host.removeAllViews()
+                        if (webViewHostContainer === host) {
+                            webViewHostContainer = null
                         }
                     },
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("browser_webview_canvas")
                 )
+
+                LaunchedEffect(webViewHostContainer, activeBrowserTabId, webViewGeneration) {
+                    val host = webViewHostContainer ?: return@LaunchedEffect
+                    val existing = tabWebViewPool[activeBrowserTabId]?.takeUnless { destroyedWebViews.contains(it) }
+                    val targetView = existing ?: createConfiguredWebView(host.context).also { created ->
+                        tabWebViewPool[activeBrowserTabId] = created
+                        evictExcessPooledWebViews(keepTabId = activeBrowserTabId)
+                    }
+                    if (host.childCount != 1 || host.getChildAt(0) !== targetView) {
+                        (targetView.parent as? android.view.ViewGroup)?.removeView(targetView)
+                        host.removeAllViews()
+                        host.addView(
+                            targetView,
+                            FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                    }
+                    webViewInstance = targetView
+                    applyWebViewSettings(targetView, latestBrowserSettings, isDesktopMode)
+                    if (isActive && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        runCatching { targetView.onResume() }
+                    }
+                    canGoBack = targetView.canGoBack()
+                    canGoForward = targetView.canGoForward()
                 }
 
                 if (pullToRefreshOffsetPx > 1f || isPullRefreshing) {
@@ -2541,6 +2990,64 @@ fun DirectBrowserView(
                     }
                 }
 
+                pageErrorState?.let { err ->
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(24.dp)
+                            .zIndex(4f),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 8.dp,
+                        shadowElevation = 12.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = if (err.isSslError) Icons.Outlined.Lock else Icons.Default.Language,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text(
+                                text = err.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = err.detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (canGoBack) {
+                                    OutlinedButton(onClick = {
+                                        pageErrorState = null
+                                        webViewInstance?.goBack()
+                                    }) {
+                                        Text("Go back")
+                                    }
+                                }
+                                Button(onClick = {
+                                    pageErrorState = null
+                                    webViewInstance?.reload()
+                                }) {
+                                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Retry")
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (currentUrl.isBlank()) {
                     BrowserEmptyHomePage(
                         onNavigate = { target ->
@@ -2555,7 +3062,6 @@ fun DirectBrowserView(
                         showShortcuts = browserShowShortcuts,
                         showRecentlyVisited = browserShowRecentlyVisited,
                         showBraveStats = browserSettings.showBraveStatsOnNtp,
-                        braveBlockedCount = shieldsStats.totalBlocked,
                         modifier = Modifier
                             .fillMaxSize()
                             .background(MaterialTheme.colorScheme.surface)
@@ -2566,14 +3072,122 @@ fun DirectBrowserView(
             }
         }
 
+        if (isAddressBarFocused && browserSettings.searchSuggestionsEnabled && addressInputState.value.isNotBlank()) {
+            val query = addressInputState.value.trim()
+            val suggestions = remember(query, savedSites, allHistorySites) {
+                val lower = query.lowercase()
+                (savedSites + allHistorySites)
+                    .distinctBy { BrowserSiteLabelResolver.normalizeUrlKey(it.url) }
+                    .filter { site ->
+                        site.url.contains(lower, ignoreCase = true) ||
+                            site.title.contains(lower, ignoreCase = true) ||
+                            site.domain.contains(lower, ignoreCase = true)
+                    }
+                    .take(5)
+            }
+            if (suggestions.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 6.dp,
+                    shadowElevation = 10.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .align(if (isBottomToolbar) Alignment.BottomCenter else Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = 16.dp,
+                            vertical = if (isBottomToolbar) 72.dp else 0.dp
+                        )
+                        .then(
+                            if (isBottomToolbar) {
+                                Modifier.navigationBarsPadding()
+                            } else {
+                                Modifier.statusBarsPadding().padding(top = 68.dp)
+                            }
+                        )
+                        .zIndex(6f)
+                        .testTag("browser_autocomplete_suggestions")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        suggestions.forEachIndexed { idx, site ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { navigateToUrl(site.url) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Language,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = BrowserSiteLabelResolver.resolveRecentTitle(site),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = site.url,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (idx < suggestions.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        fullscreenCustomView?.let { customView ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(androidx.compose.ui.graphics.Color.Black)
+                    .zIndex(20f)
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            (customView.parent as? android.view.ViewGroup)?.removeView(customView)
+                            addView(
+                                customView,
+                                FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                    FrameLayout.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+                    },
+                    onRelease = { host -> host.removeAllViews() },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
         if (showTabSwitcher) {
             ModalBottomSheet(
                 onDismissRequest = { showTabSwitcher = false },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .padding(horizontal = 18.dp)
                         .padding(bottom = 18.dp)
                 ) {
@@ -2719,6 +3333,7 @@ fun DirectBrowserView(
         }
 
         if (showBraveShieldsPanel) {
+            val shieldsStats by AdBlockEngine.stats.collectAsState()
             BraveShieldsPanelDialog(
                 currentUrl = currentUrl,
                 settings = browserSettings,
@@ -2749,6 +3364,7 @@ fun DirectBrowserView(
         }
 
         if (showBrowserSettings) {
+            val shieldsStats by AdBlockEngine.stats.collectAsState()
             BraveBrowserSettingsScreen(
                 isVisible = isActive,
                 settings = browserSettings,
@@ -2962,7 +3578,9 @@ fun DirectBrowserView(
                         lastRecordedHistoryUrl = ""
                     }
                     if (selection.clearCache) {
+                        tabWebViewPool.values.forEach { wv -> runCatching { wv.clearCache(true) } }
                         webViewInstance?.clearCache(true)
+                        BrowserFaviconCache.clearAll(context)
                     }
                     if (selection.clearFormData) {
                         webViewInstance?.clearFormData()
@@ -3026,7 +3644,7 @@ fun DirectBrowserView(
 fun browserFaviconUrl(domain: String): String {
     val host = domain.trim().lowercase().removePrefix("www.")
     if (host.isBlank() || host.any { it.isWhitespace() || it in "/?#@" }) return ""
-    return "https://www.google.com/s2/favicons?domain=$host&sz=128"
+    return "https://$host/favicon.ico"
 }
 
 /**
@@ -3076,12 +3694,14 @@ private fun BrowserHomeFavicon(
     iconPadding: Dp = 8.dp
 ) {
     val context = LocalContext.current
-    val faviconUrl = remember(site.domain) { browserFaviconUrl(site.domain) }
+    val cachedIconFile = remember(site.domain) {
+        BrowserFaviconCache.getCachedIconFile(context, site.domain)
+    }
     val brandLabel = remember(site.siteName, site.title, site.domain) {
         BrowserSiteLabelResolver.resolveShortcutLabel(site)
     }
-    var faviconLoaded by remember(faviconUrl) { mutableStateOf(false) }
-    var faviconFailed by remember(faviconUrl) { mutableStateOf(faviconUrl.isBlank()) }
+    var faviconLoaded by remember(cachedIconFile) { mutableStateOf(false) }
+    var faviconFailed by remember(cachedIconFile) { mutableStateOf(cachedIconFile == null) }
 
     Box(
         modifier = modifier,
@@ -3096,11 +3716,11 @@ private fun BrowserHomeFavicon(
                 maxLines = 1
             )
         }
-        if (!faviconFailed) {
+        if (cachedIconFile != null && !faviconFailed) {
             AsyncImage(
-                model = remember(faviconUrl, context) {
+                model = remember(cachedIconFile, context) {
                     ImageRequest.Builder(context)
-                        .data(faviconUrl)
+                        .data(cachedIconFile)
                         .crossfade(true)
                         .listener(
                             onSuccess = { _, _ -> faviconLoaded = true },
@@ -3218,37 +3838,48 @@ fun BrowserEmptyHomePage(
     var historySitePendingRemoval by remember { mutableStateOf<BrowserSite?>(null) }
     var showAllSaved by remember { mutableStateOf(false) }
 
+    val liveBlockedCount = if (showBraveStats) {
+        val stats by AdBlockEngine.stats.collectAsState()
+        stats.totalBlocked
+    } else {
+        braveBlockedCount
+    }
+    val savedUrlKeys = remember(savedSites) {
+        savedSites.mapTo(HashSet()) { BrowserSiteLabelResolver.normalizeUrlKey(it.url) }
+    }
     val savedDomains = remember(savedSites) {
         savedSites.mapTo(HashSet()) { BrowserSiteLabelResolver.normalizeDomain(it.domain) }
     }
     val shortcutSites = remember(allHistorySites, savedDomains, showShortcuts) {
         if (showShortcuts) {
             allHistorySites
-                .asSequence()
-                .filterNot { BrowserSiteLabelResolver.normalizeDomain(it.domain) in savedDomains }
+                .groupBy { BrowserSiteLabelResolver.normalizeDomain(it.domain) }
+                .filterKeys { it.isNotBlank() && it !in savedDomains }
+                .values
+                .map { group ->
+                    val latest = group.maxBy { it.lastVisitedMillis }
+                    latest.copy(visitCount = group.sumOf { it.visitCount })
+                }
                 .sortedWith(
                     compareByDescending<BrowserSite> { it.visitCount }
                         .thenByDescending { it.lastVisitedMillis }
                 )
                 .take(8)
-                .toList()
         } else {
             emptyList()
         }
     }
-    val shortcutDomains = remember(shortcutSites) {
-        shortcutSites.mapTo(HashSet()) { BrowserSiteLabelResolver.normalizeDomain(it.domain) }
+    val shortcutUrlKeys = remember(shortcutSites) {
+        shortcutSites.mapTo(HashSet()) { BrowserSiteLabelResolver.normalizeUrlKey(it.url) }
     }
-    val recentSites = remember(allHistorySites, savedDomains, shortcutDomains, showShortcuts, showRecentlyVisited) {
+    val recentSites = remember(allHistorySites, savedUrlKeys, shortcutUrlKeys, showShortcuts, showRecentlyVisited) {
         if (showRecentlyVisited) {
             allHistorySites
                 .asSequence()
-                .filterNot { BrowserSiteLabelResolver.normalizeDomain(it.domain) in savedDomains }
-                .filterNot {
-                    showShortcuts && BrowserSiteLabelResolver.normalizeDomain(it.domain) in shortcutDomains
-                }
+                .filterNot { BrowserSiteLabelResolver.normalizeUrlKey(it.url) in savedUrlKeys }
+                .filterNot { showShortcuts && BrowserSiteLabelResolver.normalizeUrlKey(it.url) in shortcutUrlKeys }
                 .sortedByDescending { it.lastVisitedMillis }
-                .take(8)
+                .take(12)
                 .toList()
         } else {
             emptyList()
@@ -3264,13 +3895,13 @@ fun BrowserEmptyHomePage(
         horizontalAlignment = Alignment.Start
     ) {
         if (showBraveStats) {
-            val estDataSavedKb = braveBlockedCount * 38
+            val estDataSavedKb = liveBlockedCount * 38
             val dataSavedLabel = if (estDataSavedKb >= 1024) {
                 String.format(java.util.Locale.US, "%.1f MB", estDataSavedKb / 1024f)
             } else {
                 "$estDataSavedKb KB"
             }
-            val timeSavedSec = (braveBlockedCount * 50) / 1000
+            val timeSavedSec = (liveBlockedCount * 50) / 1000
             val timeSavedLabel = if (timeSavedSec >= 60) "${timeSavedSec / 60}m" else "${timeSavedSec}s"
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -3287,7 +3918,7 @@ fun BrowserEmptyHomePage(
                 ) {
                     Column(horizontalAlignment = Alignment.Start) {
                         Text(
-                            text = "$braveBlockedCount",
+                            text = "$liveBlockedCount",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )

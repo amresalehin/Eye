@@ -65,6 +65,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -593,6 +594,11 @@ fun BraveBrowserSettingsScreen(
                         onCheckedChange = onShowHomeButtonChange
                     )
                     BraveSettingsSwitchRow(
+                        title = "Show Shields icon",
+                        checked = settings.showShieldsIconInToolbar,
+                        onCheckedChange = onShowShieldsIconChange
+                    )
+                    BraveSettingsSwitchRow(
                         title = "Always show full URLs",
                         checked = settings.alwaysShowFullUrls,
                         onCheckedChange = onAlwaysShowFullUrlsChange
@@ -631,11 +637,6 @@ fun BraveBrowserSettingsScreen(
                         checked = settings.closeTabsOnExit,
                         onCheckedChange = onCloseTabsOnExitChange
                     )
-                    BraveSettingsSwitchRow(
-                        title = "Tab groups",
-                        checked = settings.enableTabGroups,
-                        onCheckedChange = onEnableTabGroupsChange
-                    )
                 }
 
                 BraveSettingsRoute.ACCESSIBILITY -> {
@@ -646,6 +647,9 @@ fun BraveBrowserSettingsScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        var pendingTextZoom by remember(settings.textZoom) {
+                            mutableFloatStateOf(settings.textZoom.toFloat().coerceIn(50f, 200f))
+                        }
                         Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -661,14 +665,20 @@ fun BraveBrowserSettingsScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "${settings.textZoom}%",
+                                    text = "${pendingTextZoom.toInt()}%",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             Slider(
-                                value = settings.textZoom.toFloat().coerceIn(50f, 200f),
-                                onValueChange = { onTextZoomChange(it.toInt().coerceIn(50, 200)) },
+                                value = pendingTextZoom,
+                                onValueChange = { pendingTextZoom = it.coerceIn(50f, 200f) },
+                                onValueChangeFinished = {
+                                    val committed = pendingTextZoom.toInt().coerceIn(50, 200)
+                                    if (committed != settings.textZoom) {
+                                        onTextZoomChange(committed)
+                                    }
+                                },
                                 valueRange = 50f..200f,
                                 steps = 29,
                                 modifier = Modifier.testTag("browser_text_zoom_slider")
@@ -1358,6 +1368,9 @@ private fun BraveDownloadsSettingsContent(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
     ) {
+        var pendingMaxConcurrent by remember(downloadsSettings.maxConcurrentDownloads) {
+            mutableFloatStateOf(downloadsSettings.maxConcurrentDownloads.toFloat().coerceIn(1f, 6f))
+        }
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1373,14 +1386,20 @@ private fun BraveDownloadsSettingsContent(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "${downloadsSettings.maxConcurrentDownloads}",
+                    text = "${pendingMaxConcurrent.toInt()}",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
             }
             Slider(
-                value = downloadsSettings.maxConcurrentDownloads.toFloat().coerceIn(1f, 6f),
-                onValueChange = { onMaxConcurrentDownloadsChange(it.toInt().coerceIn(1, 6)) },
+                value = pendingMaxConcurrent,
+                onValueChange = { pendingMaxConcurrent = it.coerceIn(1f, 6f) },
+                onValueChangeFinished = {
+                    val committed = pendingMaxConcurrent.toInt().coerceIn(1, 6)
+                    if (committed != downloadsSettings.maxConcurrentDownloads) {
+                        onMaxConcurrentDownloadsChange(committed)
+                    }
+                },
                 valueRange = 1f..6f,
                 steps = 4
             )

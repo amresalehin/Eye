@@ -495,6 +495,7 @@ object AppStorageCleanupManager {
         runCatching { MediaInboxSearchHistory(context).clear() }
         runCatching { OkHttpDownloader.sharedCookieJar.clearSession() }
         runCatching { LiveBrowserWebViewRegistry.clearActiveWebViewData() }
+        runCatching { BrowserFaviconCache.clearAll(context) }
 
         // Await WebView cookie removal + flush cleanly instead of fire-and-forget.
         withTimeoutOrNull(COOKIE_CLEAR_TIMEOUT_MS) {

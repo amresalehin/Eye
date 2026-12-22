@@ -173,13 +173,14 @@ class BrowserBlobCaptureStore(context: Context) {
     private fun pruneStaleAndEnforceQuotaLocked(incomingBytes: Long) {
         val files = captureDirectory.listFiles() ?: return
         val activeTempPaths = sessions.values.map { it.temporaryFile.absolutePath }.toHashSet()
+        val protectedDownloads = activeDownloadPaths()
         val now = System.currentTimeMillis()
         val retained = mutableListOf<File>()
         var totalBytes = 0L
         for (f in files) {
             if (!f.isFile) continue
             val canonical = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
-            if (f.absolutePath in activeTempPaths || canonical in activeTempFilePaths) {
+            if (f.absolutePath in activeTempPaths || canonical in activeTempFilePaths || canonical in protectedDownloads) {
                 totalBytes += f.length()
                 continue
             }
@@ -226,6 +227,22 @@ class BrowserBlobCaptureStore(context: Context) {
          */
         private val activeTempFilePaths = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+        private fun activeDownloadPaths(): Set<String> = runCatching {
+            DownloadActivityManager.activities.value
+                .asSequence()
+                .filter {
+                    it.status == DownloadActivityStatus.DOWNLOADING ||
+                        it.status == DownloadActivityStatus.RETRYING ||
+                        it.status == DownloadActivityStatus.PAUSED
+                }
+                .mapNotNull { item ->
+                    if (item.mediaUrl.startsWith("file:", ignoreCase = true)) {
+                        runCatching { File(java.net.URI(item.mediaUrl)).canonicalPath }.getOrNull()
+                    } else null
+                }
+                .toHashSet()
+        }.getOrDefault(emptySet())
+
         fun permittedCaptureRoots(context: Context): List<File> {
             val appCtx = context.applicationContext
             return listOf(
@@ -238,21 +255,7 @@ class BrowserBlobCaptureStore(context: Context) {
             val appCtx = context.applicationContext
             val dirs = permittedCaptureRoots(appCtx)
             val now = System.currentTimeMillis()
-            val protectedPaths = runCatching {
-                DownloadActivityManager.activities.value
-                    .asSequence()
-                    .filter {
-                        it.status == DownloadActivityStatus.DOWNLOADING ||
-                            it.status == DownloadActivityStatus.RETRYING ||
-                            it.status == DownloadActivityStatus.PAUSED
-                    }
-                    .mapNotNull { item ->
-                        if (item.mediaUrl.startsWith("file:", ignoreCase = true)) {
-                            runCatching { File(java.net.URI(item.mediaUrl)).canonicalPath }.getOrNull()
-                        } else null
-                    }
-                    .toHashSet()
-            }.getOrDefault(emptySet())
+            val protectedPaths = activeDownloadPaths()
 
             for (dir in dirs) {
                 val files = dir.listFiles() ?: continue

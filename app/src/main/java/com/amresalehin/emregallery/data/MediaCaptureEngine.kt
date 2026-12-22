@@ -890,7 +890,8 @@ object MediaCaptureEngine {
     /**
      * Shared JavaScript MutationObserver injection for dynamic DOM additions.
      */
-    fun getMutationObserverScript(): String {
+    fun getMutationObserverScript(bridgeToken: String? = null): String {
+        val safeToken = bridgeToken?.replace(Regex("[^A-Za-z0-9_-]"), "").orEmpty()
         return """
             (function() {
                 if (window.__emreObserverInstalled) {
@@ -898,6 +899,7 @@ object MediaCaptureEngine {
                     return;
                 }
                 window.__emreObserverInstalled = true;
+                var __emreCaptureToken = '$safeToken';
                 var seenUrls = new Set();
                 var pendingNodes = new Set();
                 var flushTimer = null;

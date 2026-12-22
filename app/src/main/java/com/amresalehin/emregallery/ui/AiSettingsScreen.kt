@@ -210,7 +210,7 @@ fun AiSettingsScreen(
             providersLoaded = providersLoaded,
             prefs = prefs,
             onBack = navigateBack,
-            bottomBar = null
+            bottomBar = topLevelBottomBar
         )
 
         AiSettingsDestination.LOCAL_MODELS -> AiLocalModelsScreen(

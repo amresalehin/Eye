@@ -350,6 +350,9 @@ fun PhotoMapScreen(
     val timelineSelectedDeviceTag = timelineSession.selectedDeviceTag
     val trajectorySegments = timelineSession.trajectorySegments
 
+    // Map reference is declared before effects that fit trajectory points.
+    var mapRef by remember { mutableStateOf<MapView?>(null) }
+
     LaunchedEffect(context) {
         TimelineGeotagSettings.ensureLoaded(context)
     }
@@ -491,7 +494,6 @@ fun PhotoMapScreen(
     }
 
     val screenDensity = LocalDensity.current.density
-    var mapRef by remember { mutableStateOf<MapView?>(null) }
     var placeEditor by rememberSaveable(stateSaver = CustomPlaceEditorStateSaver) {
         mutableStateOf<CustomPlaceEditorState?>(null)
     }

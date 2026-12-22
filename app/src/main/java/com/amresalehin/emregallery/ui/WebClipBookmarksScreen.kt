@@ -2448,11 +2448,11 @@ fun WebClipBookmarksScreen(
                     }
                     AiExactPromptPreviewCard(
                         title = "Prompt Preview",
-                        promptText = "[SYSTEM]
+                        promptText = """[SYSTEM]
 $previewSys
 
 [USER]
-$previewUser",
+$previewUser""",
                         testTag = "bookmark_sheet_exact_prompt_preview"
                     )
                 }
@@ -3208,7 +3208,7 @@ $previewUser",
             shape = RoundedCornerShape(24.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = { Text("Delete Tag?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
-            text = { Text("Remove "$targetTag" from all bookmarks.") },
+            text = { Text("Remove \"$targetTag\" from all bookmarks.") },
             confirmButton = {
                 TextButton(
                     onClick = {

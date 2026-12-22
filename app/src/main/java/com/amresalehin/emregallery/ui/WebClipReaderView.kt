@@ -486,7 +486,6 @@ internal fun WebClipReaderOverlay(
                 // Quiet metadata line
                 val metaParts = buildList {
                     add(clip.domain)
-                    clip.category.takeIf { it.isNotBlank() }?.let { add(it) }
                     add("${clip.readingMinutes} min read")
                     clip.publishedIso?.take(10)?.takeIf { it.length == 10 }?.let { add(it) }
                 }
@@ -630,7 +629,6 @@ internal fun WebClipReaderOverlay(
                                             fallbackTitle = clip.title,
                                             existingFileOverride = clip.file,
                                             forceRefresh = true,
-                                            categoryOverride = clip.category.takeIf { it.isNotBlank() }
                                         )
                                         isRefreshing = false
                                         when (res) {
@@ -1464,31 +1462,22 @@ internal fun WebClipReaderOverlay(
         )
     }
 
-    // Edit Tags & Category Dialog
+    // Edit Tags Dialog
     if (showEditTagsDialog) {
         var tagsInput by remember { mutableStateOf(clip.tags.joinToString(", ")) }
-        var categoryInput by remember { mutableStateOf(clip.category) }
         AlertDialog(
             onDismissRequest = { showEditTagsDialog = false },
             shape = RoundedCornerShape(24.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = {
                 Text(
-                    text = "Tags & Category",
+                    text = "Tags",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = categoryInput,
-                        onValueChange = { categoryInput = it },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        label = { Text("Category") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
                     OutlinedTextField(
                         value = tagsInput,
                         onValueChange = { tagsInput = it },
@@ -1506,7 +1495,7 @@ internal fun WebClipReaderOverlay(
                         showEditTagsDialog = false
                         scope.launch {
                             withContext(Dispatchers.IO) {
-                                WebClipperEngine.updateTagsAndCategory(context, clip.file, updatedTags, categoryInput)
+                                WebClipperEngine.updateTags(context, clip.file, updatedTags)
                             }
                             Toast.makeText(context, "Bookmark updated", Toast.LENGTH_SHORT).show()
                             onUpdated()

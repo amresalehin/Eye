@@ -367,6 +367,7 @@ fun PhotoMapScreen(
     var timelineMediaScope by remember { mutableStateOf(TimelineMediaScope.ALL) }
     var timelineSelectedFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
     var timelineExcludedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var timelineMaxGapMinutes by rememberSaveable { mutableIntStateOf(120) }
     var timelinePlaceNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var mapOnlyEstimatedMedia by remember { mutableStateOf<List<Pair<MediaItem, GeoPoint>>>(emptyList()) }
     var activeTrajectoryOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
@@ -862,11 +863,13 @@ fun PhotoMapScreen(
     val filteredTimelineEstimates = remember(
         timelineReport,
         timelineMaxAccuracyMeters,
+        timelineMaxGapMinutes,
         timelineSelectedFolders,
         timelineMediaScope,
         mediaByUri
     ) {
         val report = timelineReport ?: return@remember emptyList()
+        val maxGapSec = timelineMaxGapMinutes * 60.0
         val accuracyFiltered = TrajectoryLocationEstimator.filterApplicableEstimates(
             estimates = report.estimates,
             maxAccuracyMeters = timelineMaxAccuracyMeters
@@ -875,7 +878,8 @@ fun PhotoMapScreen(
             val item = mediaByUri[est.id] ?: return@filter false
             val folderOk = timelineSelectedFolders.contains(normalizeTimelineFolder(item.relativePath))
             val mediaOk = timelineMediaScope == TimelineMediaScope.ALL || !item.isVideo
-            folderOk && mediaOk
+            val gapOk = est.nearestGapSeconds <= maxGapSec
+            folderOk && mediaOk && gapOk
         }
     }
 
@@ -1195,6 +1199,26 @@ fun PhotoMapScreen(
                             } else {
                                 null
                             },
+                            hasActiveTrajectoryOverlay = trajectorySegments.isNotEmpty(),
+                            onToggleTimelinePath = if (
+                                placeEditor == null &&
+                                selectedTab == PhotoMapTab.TIMELINE &&
+                                (timelineCachePath != null || trajectorySegments.isNotEmpty())
+                            ) {
+                                {
+                                    if (trajectorySegments.isNotEmpty()) {
+                                        TimelineImportManager.clearTrajectorySegments()
+                                    } else if (timelineCachePath != null) {
+                                        isDrawerExpanded = false
+                                        TimelineImportManager.reconstructPolylines(
+                                            context = context,
+                                            media = media
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
 
@@ -1414,12 +1438,12 @@ fun PhotoMapScreen(
                 selectedTab == PhotoMapTab.TIMELINE -> {
                     val hasMediaLocPerm = PhotoMapLocationCache.hasMediaLocationPermission(context)
                     val embeddedBlockedReason = when {
-                        !hasMediaLocPerm -> "Grant media-location permission before writing embedded EXIF so existing camera GPS is not overwritten."
-                        uiState.loading -> "Wait for the gallery GPS scan to finish before writing embedded EXIF."
+                        !hasMediaLocPerm -> "Allow media location"
+                        uiState.loading -> "Indexing GPS…"
                         else -> null
                     }
                     val reviewItems = remember(filteredTimelineEstimates, mediaByUri, timelinePlaceNames, timelineUseFileTime) {
-                        filteredTimelineEstimates.take(25).mapNotNull { est ->
+                        filteredTimelineEstimates.mapNotNull { est ->
                             val item = mediaByUri[est.id] ?: return@mapNotNull null
                             TimelineReviewItem(
                                 item = item,
@@ -1444,6 +1468,7 @@ fun PhotoMapScreen(
                         applicableCount = selectedTimelineEstimates.size,
                         reviewItems = reviewItems,
                         excludedItemIds = timelineExcludedIds,
+                        onOpenPhoto = onOpen,
                         onToggleReviewItem = { itemId ->
                             timelineExcludedIds = if (itemId in timelineExcludedIds) {
                                 timelineExcludedIds - itemId
@@ -1474,6 +1499,8 @@ fun PhotoMapScreen(
                         onSelectMediaScope = { timelineMediaScope = it },
                         maxAccuracyMeters = timelineMaxAccuracyMeters,
                         onSelectMaxAccuracy = { TimelineGeotagSettings.setMaxAccuracyMeters(context, it) },
+                        maxGapMinutes = timelineMaxGapMinutes,
+                        onSelectMaxGapMinutes = { timelineMaxGapMinutes = it },
                         useFileTimeFallback = timelineUseFileTime,
                         onToggleUseFileTimeFallback = { enabled ->
                             TimelineGeotagSettings.setUseFileTimeFallback(context, enabled)

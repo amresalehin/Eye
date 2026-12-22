@@ -153,15 +153,15 @@ Title: {{title}}
 Article content:
 {{content}}"""
 
-    internal fun normalizeBookmarkAiEnrichmentPrompt(prompt: String?): String {
-        val source = prompt?.takeIf { it.isNotBlank() } ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
-        return source
-            .replace(
-                Regex(""",\s*"category"\s*:\s*"one of \[\{\{categories\}\}\]""", RegexOption.IGNORE_CASE),
-                ""
-            )
-            .replace("{{categories}}", "")
-    }
+internal fun normalizeBookmarkAiEnrichmentPrompt(prompt: String?): String {
+    val source = prompt?.takeIf { it.isNotBlank() } ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+    return source
+        .replace(
+            Regex(""",\s*"category"\s*:\s*"one of \[\{\{categories\}\}\]""", RegexOption.IGNORE_CASE),
+            ""
+        )
+        .replace("{{categories}}", "")
+}
 
 data class WebClipperSettings(
     val duplicatePolicy: DuplicateClipPolicy = DuplicateClipPolicy.OVERWRITE,

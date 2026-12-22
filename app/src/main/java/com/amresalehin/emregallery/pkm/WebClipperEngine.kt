@@ -3424,7 +3424,7 @@ object WebClipperEngine {
                 } else {
                     val parsed = parseAiEnrichmentJson(raw)
                     if (parsed != null) return parsed
-                    Log.w("WebClipperEngine", "Bookmark AI provider returned no parseable summary/category/tags")
+                    Log.w("WebClipperEngine", "Bookmark AI provider returned no parseable summary or tags")
                 }
             } catch (e: CancellationException) {
                 throw e

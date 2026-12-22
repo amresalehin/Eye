@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,7 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -368,8 +368,9 @@ internal fun BookmarkStackDetailOverlay(
         val readerNestedScroll = remember(collapsedOffsetPx, expandedOffsetPx) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (source != NestedScrollSource.UserInput) return Offset.Zero
                     val deltaY = available.y
-                    if (deltaY < 0f && sheetOffsetPx.value > expandedOffsetPx + 0.5f) {
+                    if (sheetOffsetPx.value > expandedOffsetPx + 0.5f && deltaY != 0f) {
                         val next = (sheetOffsetPx.value + deltaY).coerceIn(expandedOffsetPx, collapsedOffsetPx)
                         val consumed = next - sheetOffsetPx.value
                         scope.launch { sheetOffsetPx.snapTo(next) }
@@ -383,6 +384,7 @@ internal fun BookmarkStackDetailOverlay(
                     available: Offset,
                     source: NestedScrollSource
                 ): Offset {
+                    if (source != NestedScrollSource.UserInput) return Offset.Zero
                     val deltaY = available.y
                     if (deltaY > 0f && readerScrollState.value == 0) {
                         val next = (sheetOffsetPx.value + deltaY).coerceIn(expandedOffsetPx, collapsedOffsetPx)
@@ -651,12 +653,15 @@ internal fun BookmarkStackDetailOverlay(
                                     refererUrl = clip.url,
                                     elevation = cardElevation,
                                     modifier = if (depth == 0) {
-                                        Modifier.pointerInput(activeIndex, visualItems.size) {
+                                        Modifier.pointerInput(activeIndex, visualItems.size, collapsedOffsetPx, expandedOffsetPx) {
                                             awaitEachGesture {
-                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                val down = awaitFirstDown(requireUnconsumed = true)
                                                 var hasMoved = false
+                                                // 0 = undecided, 1 = horizontal card swipe, 2 = vertical sheet drag
+                                                var gestureAxis = 0
                                                 var dragDeltaX = 0f
                                                 var dragDeltaY = 0f
+                                                var lastVerticalDelta = 0f
                                                 val touchSlop = viewConfiguration.touchSlop
                                                 val singleCardDamping = if (visualItems.size <= 1) 0.35f else 1f
 
@@ -671,62 +676,81 @@ internal fun BookmarkStackDetailOverlay(
                                                     if (posDelta != Offset.Zero) {
                                                         dragDeltaX += posDelta.x
                                                         dragDeltaY += posDelta.y
-                                                        val dist = sqrt(dragDeltaX * dragDeltaX + dragDeltaY * dragDeltaY)
-                                                        if (dist > touchSlop) hasMoved = true
+                                                        if (!hasMoved) {
+                                                            val dist = sqrt(dragDeltaX * dragDeltaX + dragDeltaY * dragDeltaY)
+                                                            if (dist > touchSlop) {
+                                                                hasMoved = true
+                                                                gestureAxis = if (abs(dragDeltaY) > abs(dragDeltaX) * 1.15f && dragDeltaY < 0f) {
+                                                                    2
+                                                                } else {
+                                                                    1
+                                                                }
+                                                            }
+                                                        }
                                                         if (hasMoved) {
                                                             change.consume()
-                                                            scope.launch {
-                                                                dragOffsetX.snapTo(dragOffsetX.value + posDelta.x * singleCardDamping)
-                                                                dragOffsetY.snapTo(dragOffsetY.value + posDelta.y * singleCardDamping)
+                                                            if (gestureAxis == 2) {
+                                                                lastVerticalDelta = posDelta.y
+                                                                val next = (sheetOffsetPx.value + posDelta.y)
+                                                                    .coerceIn(expandedOffsetPx, collapsedOffsetPx)
+                                                                scope.launch { sheetOffsetPx.snapTo(next) }
+                                                            } else {
+                                                                scope.launch {
+                                                                    dragOffsetX.snapTo(dragOffsetX.value + posDelta.x * singleCardDamping)
+                                                                    dragOffsetY.snapTo((dragOffsetY.value + posDelta.y * 0.2f * singleCardDamping).coerceIn(-60f, 60f))
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
 
-                                                val offsetX = dragOffsetX.value
-                                                val offsetY = dragOffsetY.value
-                                                val totalDrag = sqrt(offsetX * offsetX + offsetY * offsetY)
-
-                                                if (!hasMoved || totalDrag < 45f) {
+                                                if (!hasMoved) {
+                                                    // Clean tap without drag -> open image in Gallery Viewer
                                                     openVisualInViewer(item)
-                                                } else if ((offsetX < -140f || offsetY < -150f) && activeIndex < visualItems.size - 1) {
-                                                    scope.launch {
-                                                        val exitX = if (abs(offsetX) > 20f) (if (offsetX < 0) -1300f else 1300f) else 0f
-                                                        val exitY = if (abs(offsetY) > 20f) (if (offsetY < 0) -1300f else 1300f) else 0f
-                                                        launch { dragOffsetX.animateTo(exitX, tween(160)) }
-                                                        launch { dragOffsetY.animateTo(exitY, tween(160)) }
-                                                        delay(160)
-                                                        currentIndex = (activeIndex + 1).coerceAtMost(visualItems.size - 1)
-                                                        dragOffsetX.snapTo(0f)
-                                                        dragOffsetY.snapTo(0f)
-                                                    }
-                                                } else if (offsetX > 140f && activeIndex > 0) {
-                                                    scope.launch {
-                                                        launch { dragOffsetX.animateTo(1300f, tween(160)) }
-                                                        delay(160)
-                                                        currentIndex = (activeIndex - 1).coerceAtLeast(0)
-                                                        dragOffsetX.snapTo(0f)
-                                                        dragOffsetY.snapTo(0f)
-                                                    }
+                                                } else if (gestureAxis == 2) {
+                                                    // Upward drag -> settle the Bookmark Reader sheet
+                                                    settleSheet(lastVerticalDelta)
                                                 } else {
-                                                    scope.launch {
-                                                        launch {
-                                                            dragOffsetX.animateTo(
-                                                                0f,
-                                                                spring(
-                                                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                                                    stiffness = Spring.StiffnessMedium
-                                                                )
-                                                            )
+                                                    val offsetX = dragOffsetX.value
+                                                    if (offsetX < -120f && activeIndex < visualItems.size - 1) {
+                                                        scope.launch {
+                                                            launch { dragOffsetX.animateTo(-1300f, tween(160)) }
+                                                            launch { dragOffsetY.animateTo(0f, tween(160)) }
+                                                            delay(160)
+                                                            currentIndex = (activeIndex + 1).coerceAtMost(visualItems.size - 1)
+                                                            dragOffsetX.snapTo(0f)
+                                                            dragOffsetY.snapTo(0f)
                                                         }
-                                                        launch {
-                                                            dragOffsetY.animateTo(
-                                                                0f,
-                                                                spring(
-                                                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                                                    stiffness = Spring.StiffnessMedium
+                                                    } else if (offsetX > 120f && activeIndex > 0) {
+                                                        scope.launch {
+                                                            launch { dragOffsetX.animateTo(1300f, tween(160)) }
+                                                            launch { dragOffsetY.animateTo(0f, tween(160)) }
+                                                            delay(160)
+                                                            currentIndex = (activeIndex - 1).coerceAtLeast(0)
+                                                            dragOffsetX.snapTo(0f)
+                                                            dragOffsetY.snapTo(0f)
+                                                        }
+                                                    } else {
+                                                        // Below swipe threshold -> always snap back (never accidentally open viewer)
+                                                        scope.launch {
+                                                            launch {
+                                                                dragOffsetX.animateTo(
+                                                                    0f,
+                                                                    spring(
+                                                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                                        stiffness = Spring.StiffnessMedium
+                                                                    )
                                                                 )
-                                                            )
+                                                            }
+                                                            launch {
+                                                                dragOffsetY.animateTo(
+                                                                    0f,
+                                                                    spring(
+                                                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                                        stiffness = Spring.StiffnessMedium
+                                                                    )
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -740,8 +764,7 @@ internal fun BookmarkStackDetailOverlay(
                                                 currentIndex = i
                                             }
                                         }
-                                    },
-                                    onClick = { openVisualInViewer(item) }
+                                    }
                                 )
                             }
                         }
@@ -781,12 +804,20 @@ internal fun BookmarkStackDetailOverlay(
             }
         }
 
-        // Subtle scrim as the bottom Reader sheet rises toward full screen
+        // Subtle scrim as the bottom Reader sheet rises toward full screen; consumes taps so Layer 1 never triggers behind it
         if (expandFraction > 0.02f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.32f * expandFraction))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        if (isReaderExpanded && visualItems.isNotEmpty() && !wasAutoExpandedTextOnly) {
+                            animateSheet(false)
+                        }
+                    }
             )
         }
 
@@ -794,7 +825,33 @@ internal fun BookmarkStackDetailOverlay(
         // LAYER 2: Swipe-Up Bottom Sheet -> Full-Screen Reader
         // -----------------------------------------------------------------------
         val topCornerRadius = (32f * (1f - expandFraction)).dp
-        val showFullReader = expandFraction > 0.38f || isReaderExpanded
+        // Only swap between Peek and Full Reader on settled state so mid-drag transitions never cancel pointerInput
+        val showFullReader = isReaderExpanded
+
+        // Outer sheet drag handler when peeking so dragging anywhere vertically expands the sheet cleanly
+        val peekSheetDragModifier = if (!showFullReader) {
+            Modifier.pointerInput(collapsedOffsetPx, expandedOffsetPx) {
+                var lastDelta = 0f
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        lastDelta = dragAmount
+                        val next = (sheetOffsetPx.value + dragAmount).coerceIn(expandedOffsetPx, collapsedOffsetPx)
+                        scope.launch { sheetOffsetPx.snapTo(next) }
+                    },
+                    onDragEnd = {
+                        settleSheet(lastDelta)
+                        lastDelta = 0f
+                    },
+                    onDragCancel = {
+                        settleSheet(0f)
+                        lastDelta = 0f
+                    }
+                )
+            }
+        } else {
+            Modifier
+        }
 
         Surface(
             shape = RoundedCornerShape(topStart = topCornerRadius, topEnd = topCornerRadius),
@@ -809,6 +866,13 @@ internal fun BookmarkStackDetailOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .offset { IntOffset(0, sheetOffsetPx.value.roundToInt()) }
+                // Block pointer pass-through to Layer 1 stack cards behind the sheet
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .then(peekSheetDragModifier)
         ) {
             if (showFullReader) {
                 Box(
@@ -829,7 +893,11 @@ internal fun BookmarkStackDetailOverlay(
                         externalScrollState = readerScrollState,
                         onOpenMedia = onOpenMedia,
                         isEmbeddedInSheet = true,
-                        onCollapseToStack = { animateSheet(false) },
+                        onCollapseToStack = if (visualItems.isNotEmpty() && !wasAutoExpandedTextOnly) {
+                            { animateSheet(false) }
+                        } else {
+                            null
+                        },
                         onHeaderVerticalDrag = { deltaY ->
                             val next = (sheetOffsetPx.value + deltaY).coerceIn(expandedOffsetPx, collapsedOffsetPx)
                             scope.launch { sheetOffsetPx.snapTo(next) }
@@ -840,27 +908,7 @@ internal fun BookmarkStackDetailOverlay(
                     )
                 }
             } else {
-                // Peeking Lower Drawer Sheet (matches MediaStackDetailTab)
-                val peekDragModifier = Modifier.pointerInput(collapsedOffsetPx, expandedOffsetPx) {
-                    var lastDelta = 0f
-                    detectVerticalDragGestures(
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            lastDelta = dragAmount
-                            val next = (sheetOffsetPx.value + dragAmount).coerceIn(expandedOffsetPx, collapsedOffsetPx)
-                            scope.launch { sheetOffsetPx.snapTo(next) }
-                        },
-                        onDragEnd = {
-                            settleSheet(lastDelta)
-                            lastDelta = 0f
-                        },
-                        onDragCancel = {
-                            settleSheet(0f)
-                            lastDelta = 0f
-                        }
-                    )
-                }
-
+                // Peeking Lower Drawer Sheet (no competing inner verticalScroll — dragging up expands the Reader)
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -870,7 +918,6 @@ internal fun BookmarkStackDetailOverlay(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(peekDragModifier)
                             .clickable { animateSheet(true) }
                             .padding(horizontal = 20.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -948,12 +995,11 @@ internal fun BookmarkStackDetailOverlay(
                         }
                     }
 
-                    // Scrollable Peek Body
+                    // Peek Body (no nested verticalScroll so vertical drags cleanly expand the Reader sheet)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp)
                             .padding(bottom = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1085,8 +1131,7 @@ private fun BookmarkDeckVisualCard(
     item: BookmarkVisualMedia,
     refererUrl: String?,
     elevation: Dp,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var loadFailed by remember(item.source) { mutableStateOf(false) }
@@ -1097,21 +1142,24 @@ private fun BookmarkDeckVisualCard(
         tonalElevation = 8.dp,
         shadowElevation = elevation,
         border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-        modifier = modifier
-            .fillMaxWidth(0.82f)
+        modifier = Modifier
+            .fillMaxWidth(0.84f)
             .fillMaxHeight(0.94f)
             .clip(RoundedCornerShape(32.dp))
-            .clickable(onClick = onClick)
+            .then(modifier)
     ) {
         Box(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
             contentAlignment = Alignment.Center
         ) {
             if (!loadFailed) {
                 AsyncImage(
                     model = buildReaderImageRequest(context, item.source, refererUrl),
                     contentDescription = item.label,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.Center,
                     onError = { loadFailed = true },
                     modifier = Modifier.fillMaxSize()
                 )

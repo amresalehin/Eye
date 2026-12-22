@@ -412,7 +412,6 @@ internal fun WebClipReaderOverlay(
                 border = BorderStroke(1.dp, palette.divider),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(headerDragModifier)
                     .padding(horizontal = 16.dp, vertical = 10.dp)
                     .height(52.dp)
             ) {
@@ -436,6 +435,7 @@ internal fun WebClipReaderOverlay(
                     Column(
                         modifier = Modifier
                             .weight(1f)
+                            .then(headerDragModifier)
                             .padding(horizontal = 4.dp)
                     ) {
                         Text(

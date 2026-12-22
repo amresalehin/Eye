@@ -115,7 +115,8 @@ import com.amresalehin.emregallery.metadata.MetadataWriteMode
 
 enum class PhotoMapTab {
     EXPLORE,
-    PLACES
+    PLACES,
+    TIMELINE
 }
 
 @Composable
@@ -130,25 +131,28 @@ fun PhotoMapTopBar(
     selectedTab: PhotoMapTab = PhotoMapTab.EXPLORE,
     onSelectTab: (PhotoMapTab) -> Unit = {},
     onAddPlace: () -> Unit = {},
-    onImportTimeline: () -> Unit = {},
+    hasTimelineBackgroundActivity: Boolean = false,
+    onFitTimelineOverlay: () -> Unit = {},
     isEditingCustomPlace: Boolean = false,
     editingPlaceTitle: String = "New place",
     onCancelEditPlace: () -> Unit = {},
     onFitEditingPlace: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    Box(
+    // Non-overlapping Row so Explore / Places / Timeline never collide on compact widths.
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Surface(
             onClick = if (isEditingCustomPlace) onCancelEditPlace else onBack,
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .size(42.dp)
+                .size(40.dp)
                 .testTag(if (isEditingCustomPlace) "custom_place_editor_close_button" else "photo_map_back_button")
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -160,59 +164,72 @@ fun PhotoMapTopBar(
             }
         }
 
-        if (isEditingCustomPlace) {
-            Text(
-                text = editingPlaceTitle,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 96.dp)
-                    .testTag("custom_place_editor_title")
-            )
-        } else {
-            // Centered Tab Switcher Pill (Explore / Places)
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .height(40.dp)
-                    .testTag("photo_map_tab_switcher")
-            ) {
-                Row(
-                    modifier = Modifier.padding(3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isEditingCustomPlace) {
+                Text(
+                    text = editingPlaceTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("custom_place_editor_title")
+                )
+            } else {
+                // Centered Tab Switcher Pill (Explore / Places / Timeline)
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .height(40.dp)
+                        .testTag("photo_map_tab_switcher")
                 ) {
-                    listOf(
-                        PhotoMapTab.EXPLORE to "Explore",
-                        PhotoMapTab.PLACES to "Places"
-                    ).forEach { (tab, label) ->
-                        val isSelected = selectedTab == tab
-                        Surface(
-                            onClick = { onSelectTab(tab) },
-                            shape = CircleShape,
-                            color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .testTag("photo_map_tab_${label.lowercase(Locale.ROOT)}")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp)
+                    Row(
+                        modifier = Modifier.padding(3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        listOf(
+                            PhotoMapTab.EXPLORE to "Explore",
+                            PhotoMapTab.PLACES to "Places",
+                            PhotoMapTab.TIMELINE to "Timeline"
+                        ).forEach { (tab, label) ->
+                            val isSelected = selectedTab == tab
+                            Surface(
+                                onClick = { onSelectTab(tab) },
+                                shape = CircleShape,
+                                color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .testTag("photo_map_tab_${label.lowercase(Locale.ROOT)}")
                             ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    if (tab == PhotoMapTab.TIMELINE && hasTimelineBackgroundActivity && !isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary)
+                                                .testTag("photo_map_timeline_activity_dot")
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -221,75 +238,83 @@ fun PhotoMapTopBar(
         }
 
         Row(
-            modifier = Modifier.align(Alignment.CenterEnd),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (isEditingCustomPlace || selectedTab == PhotoMapTab.EXPLORE) {
-                Box {
+            when {
+                isEditingCustomPlace || selectedTab == PhotoMapTab.EXPLORE -> {
+                    Box {
+                        Surface(
+                            onClick = onOpenLayerMenu,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    if (mapLayer == "Satellite") Icons.Default.SatelliteAlt else Icons.Default.Layers,
+                                    contentDescription = "Map layer: $mapLayer",
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        DropdownMenu(expanded = showMapLayerMenu, onDismissRequest = onDismissLayerMenu) {
+                            DropdownMenuItem(
+                                text = { Text("Standard map") },
+                                leadingIcon = { Icon(Icons.Default.Map, contentDescription = null) },
+                                trailingIcon = { if (mapLayer == "Standard") Icon(Icons.Outlined.Check, contentDescription = "Selected") },
+                                onClick = { onSelectLayer("Standard") }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Satellite") },
+                                leadingIcon = { Icon(Icons.Default.SatelliteAlt, contentDescription = null) },
+                                trailingIcon = { if (mapLayer == "Satellite") Icon(Icons.Outlined.Check, contentDescription = "Selected") },
+                                onClick = { onSelectLayer("Satellite") }
+                            )
+                        }
+                    }
+
                     Surface(
-                        onClick = onOpenLayerMenu,
+                        onClick = if (isEditingCustomPlace) onFitEditingPlace else onFitAllPhotos,
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                if (mapLayer == "Satellite") Icons.Default.SatelliteAlt else Icons.Default.Layers,
-                                contentDescription = "Map layer: $mapLayer",
-                                modifier = Modifier.size(19.dp),
+                                imageVector = Icons.Default.FilterCenterFocus,
+                                contentDescription = if (isEditingCustomPlace) "Fit place radius on map" else "Fit all media",
+                                modifier = Modifier.size(18.dp),
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
-                    DropdownMenu(expanded = showMapLayerMenu, onDismissRequest = onDismissLayerMenu) {
-                        DropdownMenuItem(
-                            text = { Text("Standard map") },
-                            leadingIcon = { Icon(Icons.Default.Map, contentDescription = null) },
-                            trailingIcon = { if (mapLayer == "Standard") Icon(Icons.Outlined.Check, contentDescription = "Selected") },
-                            onClick = { onSelectLayer("Standard") }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Satellite") },
-                            leadingIcon = { Icon(Icons.Default.SatelliteAlt, contentDescription = null) },
-                            trailingIcon = { if (mapLayer == "Satellite") Icon(Icons.Outlined.Check, contentDescription = "Selected") },
-                            onClick = { onSelectLayer("Satellite") }
-                        )
+                }
+
+                selectedTab == PhotoMapTab.TIMELINE -> {
+                    Surface(
+                        onClick = onFitTimelineOverlay,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("photo_map_timeline_fit_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.FilterCenterFocus,
+                                contentDescription = "Fit timeline on map",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
 
-                Surface(
-                    onClick = if (isEditingCustomPlace) onFitEditingPlace else onFitAllPhotos,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.FilterCenterFocus,
-                            contentDescription = if (isEditingCustomPlace) "Fit place radius on map" else "Fit all media",
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            } else {
-                Surface(
-                    onClick = onImportTimeline,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.inverseSurface,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("photo_map_import_timeline_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Default.History,
-                            contentDescription = "Import Google Maps Timeline JSON",
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.inverseOnSurface
-                        )
-                    }
+                else -> {
+                    // Places tab is kept completely free of Timeline controls.
+                    Spacer(Modifier.size(36.dp))
                 }
             }
         }
@@ -2609,4 +2634,829 @@ fun TimelineImportDialog(
             }
         }
     )
+}
+
+@Composable
+fun PhotoMapTimelineTabContent(
+    fileName: String?,
+    isLoading: Boolean,
+    isApplying: Boolean,
+    isReconstructingPolylines: Boolean,
+    errorMessage: String?,
+    sizeWarning: String? = null,
+    summary: TimelineBackupSummary?,
+    report: TrajectoryEstimationReport?,
+    applicableCount: Int,
+    reviewItems: List<TimelineReviewItem> = emptyList(),
+    excludedItemIds: Set<String> = emptySet(),
+    onToggleReviewItem: (String) -> Unit = {},
+    applyTarget: TimelineApplyTarget,
+    onSelectApplyTarget: (TimelineApplyTarget) -> Unit,
+    embeddedBlockedReason: String? = null,
+    folderOptions: List<TimelineFolderOption>,
+    selectedFolders: Set<String>,
+    onToggleFolder: (String) -> Unit,
+    onSelectAllFolders: () -> Unit,
+    onClearFolders: () -> Unit,
+    mediaScope: TimelineMediaScope,
+    hasMatchedVideos: Boolean,
+    onSelectMediaScope: (TimelineMediaScope) -> Unit,
+    maxAccuracyMeters: Double,
+    onSelectMaxAccuracy: (Double) -> Unit,
+    useFileTimeFallback: Boolean = false,
+    onToggleUseFileTimeFallback: (Boolean) -> Unit = {},
+    allowBoundaryExtrapolation: Boolean = false,
+    onToggleAllowBoundaryExtrapolation: (Boolean) -> Unit = {},
+    manualClockOffsetMinutes: Int? = null,
+    onSelectManualClockOffsetMinutes: (Int?) -> Unit = {},
+    selectedDeviceTag: String? = null,
+    onSelectDeviceTag: (String?) -> Unit = {},
+    hasActiveTrajectoryOverlay: Boolean,
+    onToggleTrajectoryPath: () -> Unit,
+    activeMapOnlyPinCount: Int,
+    onClearMapOnlyPins: () -> Unit,
+    statusMessage: String? = null,
+    onCancelWork: (() -> Unit)? = null,
+    onPickFile: () -> Unit,
+    onApplyEstimates: () -> Unit,
+    isExpanded: Boolean = false,
+    onToggleExpand: () -> Unit = {},
+    onSetExpanded: (Boolean) -> Unit = {},
+    cornerRadius: Dp = 20.dp,
+    outerPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val latestOnSetExpanded = rememberUpdatedState(onSetExpanded)
+    val dragThresholdPx = with(density) { 40.dp.toPx() }
+    val safeCornerRadius = cornerRadius.coerceAtLeast(0.dp)
+
+    val formatLabel = when (summary?.format ?: report?.format) {
+        "android_timeline_json" -> "Android Timeline JSON"
+        "ios_timeline_json" -> "iOS Timeline JSON"
+        "takeout_records_json" -> "Takeout Records.json"
+        "takeout_semantic_json" -> "Takeout Semantic History"
+        "takeout_bundle" -> "Takeout Archive"
+        else -> "Timeline Backup"
+    }
+
+    val isEmbeddedTarget = applyTarget == TimelineApplyTarget.SMART_AUTO ||
+        applyTarget == TimelineApplyTarget.EMBEDDED_ONLY
+    val isBlockedForTarget = isEmbeddedTarget && !embeddedBlockedReason.isNullOrBlank()
+
+    val confirmLabel = when (applyTarget) {
+        TimelineApplyTarget.MAP_ONLY -> "Show $applicableCount on map"
+        TimelineApplyTarget.SIDECAR_ONLY -> "Write $applicableCount .xmp"
+        TimelineApplyTarget.SMART_AUTO,
+        TimelineApplyTarget.EMBEDDED_ONLY -> "Apply to $applicableCount"
+    }
+
+    val hasSessionContent = summary != null && report != null
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(outerPadding)
+            .testTag("photo_map_timeline_drawer_card"),
+        shape = RoundedCornerShape(safeCornerRadius),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = if (safeCornerRadius > 0.5.dp) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        } else {
+            null
+        },
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isExpanded) 0.dp else 2.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Drag handle matching Explore & Places drawers
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(dragThresholdPx) {
+                        var cumulativeDrag = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { cumulativeDrag = 0f },
+                            onDragEnd = {
+                                if (cumulativeDrag < -dragThresholdPx) {
+                                    latestOnSetExpanded.value(true)
+                                } else if (cumulativeDrag > dragThresholdPx) {
+                                    latestOnSetExpanded.value(false)
+                                }
+                                cumulativeDrag = 0f
+                            },
+                            onDragCancel = { cumulativeDrag = 0f },
+                            onVerticalDrag = { _, dragAmount ->
+                                cumulativeDrag += dragAmount
+                            }
+                        )
+                    }
+                    .clickable(onClick = onToggleExpand)
+                    .padding(top = 8.dp, bottom = 4.dp)
+                    .testTag("photo_map_timeline_drawer_handle"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f))
+                )
+            }
+
+            // Compact tab header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Timeline",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                    if (!fileName.isNullOrBlank() && (hasSessionContent || isLoading || isApplying || !errorMessage.isNullOrBlank())) {
+                        Text(
+                            text = fileName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (!isLoading && !isApplying && (hasSessionContent || !errorMessage.isNullOrBlank())) {
+                    TextButton(
+                        onClick = onPickFile,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("photo_map_timeline_change_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Change",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
+
+            if (isReconstructingPolylines && !isLoading) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Text(
+                        text = statusMessage ?: "Building path…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            when {
+                isLoading -> {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(32.dp),
+                            strokeWidth = 2.5.dp
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = statusMessage ?: "Processing Timeline…",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                        if (onCancelWork != null) {
+                            Spacer(Modifier.height(12.dp))
+                            TextButton(onClick = onCancelWork) {
+                                Text("Cancel", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+
+                !errorMessage.isNullOrBlank() -> {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = errorMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Button(
+                            onClick = onPickFile,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Pick file", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                !hasSessionContent -> {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.size(64.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "Google Timeline",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Button(
+                            onClick = onPickFile,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                            ),
+                            modifier = Modifier.testTag("photo_map_timeline_import_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Import file", fontWeight = FontWeight.SemiBold)
+                        }
+                        if (activeMapOnlyPinCount > 0) {
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = onClearMapOnlyPins,
+                                shape = CircleShape
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteSweep,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Clear $activeMapOnlyPinCount pin(s)")
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (!sizeWarning.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = sizeWarning,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+
+                        // Backup summary card
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.TravelExplore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Text(
+                                        text = formatLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (summary.earliestTimestampMs > 0L && summary.latestTimestampMs > 0L) {
+                                    Text(
+                                        text = "${formatTimelineLocalDate(summary.earliestTimestampMs)} – ${formatTimelineLocalDate(summary.latestTimestampMs)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = "${summary.cleanObservationCount} GPS fixes · ${summary.visitCount} visits · ${report.anchorCount} EXIF anchors",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (report.appliedClockOffsetSeconds != 0L || report.clockOffsetResidualMeters != null) {
+                                    val residualStr = report.clockOffsetResidualMeters?.let { " (residual ${it.toInt()} m)" }.orEmpty()
+                                    Text(
+                                        text = "Clock offset: ${formatClockOffsetLabel(report.appliedClockOffsetSeconds)}$residualStr",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Text(
+                                    text = if (report.queryCount == 0) {
+                                        "No unlocated items"
+                                    } else {
+                                        "${report.matchedCount}/${report.queryCount} matched"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        if (summary.deviceTags.size > 1) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                MapSectionLabel(
+                                    icon = Icons.Filled.FilterList,
+                                    title = "Device filter"
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    PhotoMapFilterChip(
+                                        label = "All devices",
+                                        selected = selectedDeviceTag == null,
+                                        onClick = { onSelectDeviceTag(null) }
+                                    )
+                                    summary.deviceTags.forEach { tag ->
+                                        PhotoMapFilterChip(
+                                            label = "Device $tag",
+                                            selected = selectedDeviceTag == tag,
+                                            onClick = { onSelectDeviceTag(tag) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MapSectionLabel(
+                                icon = Icons.Filled.Schedule,
+                                title = "Clock & matching"
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    null to "Auto clock",
+                                    0 to "0m",
+                                    -60 to "−1h",
+                                    60 to "+1h",
+                                    -330 to "−5.5h",
+                                    330 to "+5.5h"
+                                ).forEach { (mins, label) ->
+                                    PhotoMapFilterChip(
+                                        label = label,
+                                        selected = manualClockOffsetMinutes == mins,
+                                        onClick = { onSelectManualClockOffsetMinutes(mins) }
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PhotoMapFilterChip(
+                                    label = "Use file time",
+                                    selected = useFileTimeFallback,
+                                    onClick = { onToggleUseFileTimeFallback(!useFileTimeFallback) },
+                                    leadingIcon = if (useFileTimeFallback) Icons.Outlined.Check else null
+                                )
+                                PhotoMapFilterChip(
+                                    label = "Extrapolate ends",
+                                    selected = allowBoundaryExtrapolation,
+                                    onClick = { onToggleAllowBoundaryExtrapolation(!allowBoundaryExtrapolation) },
+                                    leadingIcon = if (allowBoundaryExtrapolation) Icons.Outlined.Check else null
+                                )
+                            }
+                        }
+
+                        if (report.matchedCount > 0) {
+                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                MapSectionLabel(
+                                    icon = Icons.Filled.Layers,
+                                    title = "Target"
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    TimelineApplyTarget.entries.forEach { target ->
+                                        val targetIcon = when (target) {
+                                            TimelineApplyTarget.MAP_ONLY -> Icons.Filled.Map
+                                            TimelineApplyTarget.SIDECAR_ONLY -> Icons.Filled.InsertDriveFile
+                                            TimelineApplyTarget.SMART_AUTO -> Icons.Outlined.AutoAwesome
+                                            TimelineApplyTarget.EMBEDDED_ONLY -> Icons.Outlined.Photo
+                                        }
+                                        PhotoMapFilterChip(
+                                            label = target.chipLabel,
+                                            selected = applyTarget == target,
+                                            onClick = { onSelectApplyTarget(target) },
+                                            leadingIcon = targetIcon
+                                        )
+                                    }
+                                }
+
+                                if (isBlockedForTarget && !embeddedBlockedReason.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = embeddedBlockedReason,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (folderOptions.isNotEmpty()) {
+                                val allSelected = selectedFolders.size == folderOptions.size
+                                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    MapSectionLabel(
+                                        icon = Icons.Outlined.Folder,
+                                        title = "Folders (${selectedFolders.size}/${folderOptions.size})",
+                                        trailing = {
+                                            Text(
+                                                text = if (allSelected) "Clear all" else "Select all",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        if (allSelected) onClearFolders() else onSelectAllFolders()
+                                                    }
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        folderOptions.forEach { folder ->
+                                            val isSelected = folder.folderPath in selectedFolders
+                                            PhotoMapFilterChip(
+                                                label = "${folder.displayName} (${folder.matchedCount})",
+                                                selected = isSelected,
+                                                onClick = { onToggleFolder(folder.folderPath) },
+                                                leadingIcon = if (isSelected) Icons.Outlined.Check else Icons.Outlined.Folder
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (hasMatchedVideos) {
+                                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    MapSectionLabel(
+                                        icon = Icons.Filled.PermMedia,
+                                        title = "Media scope"
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        TimelineMediaScope.entries.forEach { scope ->
+                                            val scopeIcon = when (scope) {
+                                                TimelineMediaScope.ALL -> Icons.Filled.PermMedia
+                                                TimelineMediaScope.PHOTOS_ONLY -> Icons.Outlined.Photo
+                                            }
+                                            PhotoMapFilterChip(
+                                                label = scope.chipLabel,
+                                                selected = mediaScope == scope,
+                                                onClick = { onSelectMediaScope(scope) },
+                                                leadingIcon = scopeIcon
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                MapSectionLabel(
+                                    icon = Icons.Filled.FilterCenterFocus,
+                                    title = "Max accuracy"
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        50.0 to "50m",
+                                        250.0 to "250m",
+                                        500.0 to "500m",
+                                        1000.0 to "1 km"
+                                    ).forEach { (meters, label) ->
+                                        val isSelected = abs(maxAccuracyMeters - meters) < 1.0
+                                        PhotoMapFilterChip(
+                                            label = label,
+                                            selected = isSelected,
+                                            onClick = { onSelectMaxAccuracy(meters) },
+                                            leadingIcon = if (isSelected) Icons.Outlined.Check else null
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (reviewItems.isNotEmpty()) {
+                                val shownRows = if (isExpanded) reviewItems.take(25) else reviewItems.take(12)
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    MapSectionLabel(
+                                        icon = Icons.Outlined.LocationOn,
+                                        title = "Review (${shownRows.size}${if (applicableCount > shownRows.size) " of $applicableCount selected" else " · $applicableCount selected"})"
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            shownRows.forEach { row ->
+                                                val isIncluded = row.item.uri !in excludedItemIds
+                                                val srcLabel = when (row.estimate.source) {
+                                                    "visit_lock" -> "Visit"
+                                                    "exif_anchor_near" -> "EXIF"
+                                                    "rts_boundary" -> "Boundary"
+                                                    else -> "Track"
+                                                }
+                                                val gapText = if (row.estimate.nearestGapSeconds > 0.0) {
+                                                    " · gap ${row.estimate.nearestGapSeconds.toInt()}s"
+                                                } else ""
+                                                val subLine = buildString {
+                                                    append(formatTimelineLocalDate(row.captureTimeMs))
+                                                    if (!row.placeName.isNullOrBlank()) {
+                                                        append(" · ")
+                                                        append(row.placeName)
+                                                    }
+                                                }
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable { onToggleReviewItem(row.item.uri) }
+                                                        .padding(vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Checkbox(
+                                                        checked = isIncluded,
+                                                        onCheckedChange = { onToggleReviewItem(row.item.uri) },
+                                                        modifier = Modifier.size(32.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    AsyncImage(
+                                                        model = row.item.uri,
+                                                        contentDescription = row.item.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier
+                                                            .size(34.dp)
+                                                            .clip(RoundedCornerShape(7.dp))
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = row.item.name,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = subLine,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "$srcLabel · ±${row.estimate.accuracyMeters.toInt()}m$gapText",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isIncluded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onToggleTrajectoryPath,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (hasActiveTrajectoryOverlay) Icons.Filled.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (hasActiveTrajectoryOverlay) "Hide path" else "Show path",
+                                    maxLines = 1
+                                )
+                            }
+
+                            if (activeMapOnlyPinCount > 0) {
+                                OutlinedButton(
+                                    onClick = onClearMapOnlyPins,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteSweep,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Clear $activeMapOnlyPinCount", maxLines = 1)
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(4.dp))
+                    }
+
+                    // Sticky bottom action bar inside Timeline tab
+                    if (applicableCount > 0 || isApplying) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (onCancelWork != null && !isApplying) {
+                                TextButton(onClick = onCancelWork) {
+                                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                            Button(
+                                onClick = onApplyEstimates,
+                                enabled = !isApplying && !isBlockedForTarget && applicableCount > 0,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .testTag("photo_map_timeline_apply_button")
+                            ) {
+                                if (isApplying) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.inverseOnSurface
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Applying…")
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(confirmLabel, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

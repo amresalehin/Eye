@@ -327,13 +327,15 @@ fun PhotoMapScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    var selectedTab by rememberSaveable { mutableStateOf(PhotoMapTab.EXPLORE) }
+    var isDrawerExpanded by rememberSaveable { mutableStateOf(false) }
+
     val locationPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         if (isGranted) viewModel.rescanMedia(media)
     }
 
-    var timelineDialogVisible by remember { mutableStateOf(false) }
     val timelineSession by TimelineImportManager.state.collectAsStateWithLifecycle()
     val timelineFileName = timelineSession.fileName
     val timelineCachePath = timelineSession.cachePath
@@ -419,9 +421,6 @@ fun PhotoMapScreen(
             mapOnlyEstimatedMedia = mapOnlyEstimatedMedia.filter { it.first.uri !in appliedSet }
             viewModel.rescanMedia(media)
         }
-        if (unresolvedCount == 0) {
-            timelineDialogVisible = false
-        }
         val msg = buildString {
             append("Applied GPS (${completed.targetLabel}) to ${applySummary.appliedCount} item(s)")
             if (applySummary.needsC2paUris.isNotEmpty()) {
@@ -473,7 +472,7 @@ fun PhotoMapScreen(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        timelineDialogVisible = true
+        selectedTab = PhotoMapTab.TIMELINE
         TimelineImportManager.startImportFromUri(
             context = context,
             uri = uri,
@@ -885,8 +884,8 @@ fun PhotoMapScreen(
     }
 
     // Reverse-geocode top review items asynchronously for place-name verification
-    LaunchedEffect(timelineDialogVisible, filteredTimelineEstimates) {
-        if (!timelineDialogVisible || filteredTimelineEstimates.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(selectedTab, filteredTimelineEstimates) {
+        if (selectedTab != PhotoMapTab.TIMELINE || filteredTimelineEstimates.isEmpty()) return@LaunchedEffect
         val toResolve = filteredTimelineEstimates.take(12).filter { it.id !in timelinePlaceNames }
         if (toResolve.isEmpty()) return@LaunchedEffect
         val resolved = withContext(Dispatchers.IO) {
@@ -923,10 +922,9 @@ fun PhotoMapScreen(
         }
     }
 
-    var selectedTab by rememberSaveable { mutableStateOf(PhotoMapTab.EXPLORE) }
-    var isDrawerExpanded by rememberSaveable { mutableStateOf(false) }
 
-    BackHandler(enabled = placeEditor != null || uiState.activePlaceAlbumId != null || selectedTab == PhotoMapTab.PLACES || isDrawerExpanded) {
+
+    BackHandler(enabled = placeEditor != null || uiState.activePlaceAlbumId != null || selectedTab != PhotoMapTab.EXPLORE || isDrawerExpanded) {
         when {
             placeEditor != null -> requestCloseEditor()
             uiState.activePlaceAlbumId != null -> viewModel.openPlaceAlbum(null)
@@ -1079,11 +1077,14 @@ fun PhotoMapScreen(
                         }
                     },
                     onAddPlace = { startCreatingPlace(null) },
-                    onImportTimeline = {
-                        if (timelineSession.hasActiveSession) {
-                            timelineDialogVisible = true
+                    hasTimelineBackgroundActivity = timelineLoading || timelineApplying || timelineReconstructingPolylines,
+                    onFitTimelineOverlay = {
+                        val pts = trajectorySegments.flatMap { seg -> seg.points.map { it.toGeoPoint() } } +
+                            mapOnlyEstimatedMedia.map { it.second }
+                        if (pts.isNotEmpty()) {
+                            mapRef?.let { map -> fitPointsToMap(map, pts, animated = true) }
                         } else {
-                            launchTimelinePicker()
+                            onFitAllPhotos()
                         }
                     },
                     isEditingCustomPlace = placeEditor != null,
@@ -1359,7 +1360,7 @@ fun PhotoMapScreen(
                     )
                 }
 
-                else -> {
+                selectedTab == PhotoMapTab.PLACES -> {
                     PhotoMapPlacesTabContent(
                         customPlaceItems = uiState.customPlaceItems,
                         geocodedPlaces = uiState.geocodedPlaces,
@@ -1409,185 +1410,155 @@ fun PhotoMapScreen(
                         modifier = drawerModifier
                     )
                 }
-            }
-        }
 
-        if (timelineDialogVisible) {
-            val hasMediaLocPerm = PhotoMapLocationCache.hasMediaLocationPermission(context)
-            val embeddedBlockedReason = when {
-                !hasMediaLocPerm -> "Grant media-location permission before writing embedded EXIF so existing camera GPS is not overwritten."
-                uiState.loading -> "Wait for the gallery GPS scan to finish before writing embedded EXIF."
-                else -> null
-            }
-            val reviewItems = remember(filteredTimelineEstimates, mediaByUri, timelinePlaceNames, timelineUseFileTime) {
-                filteredTimelineEstimates.take(25).mapNotNull { est ->
-                    val item = mediaByUri[est.id] ?: return@mapNotNull null
-                    TimelineReviewItem(
-                        item = item,
-                        estimate = est,
-                        captureTimeMs = TrajectoryLocationEstimator.resolveCaptureTimestampMs(
-                            item,
-                            allowFileTimeFallback = timelineUseFileTime
-                        ) ?: 0L,
-                        placeName = timelinePlaceNames[est.id]
-                    )
-                }
-            }
-            TimelineImportDialog(
-                fileName = timelineFileName,
-                isLoading = timelineLoading,
-                isApplying = timelineApplying,
-                errorMessage = timelineError,
-                sizeWarning = timelineSizeWarning,
-                summary = timelineSummary,
-                report = timelineReport,
-                applicableCount = selectedTimelineEstimates.size,
-                reviewItems = reviewItems,
-                excludedItemIds = timelineExcludedIds,
-                onToggleReviewItem = { itemId ->
-                    timelineExcludedIds = if (itemId in timelineExcludedIds) {
-                        timelineExcludedIds - itemId
-                    } else {
-                        timelineExcludedIds + itemId
+                selectedTab == PhotoMapTab.TIMELINE -> {
+                    val hasMediaLocPerm = PhotoMapLocationCache.hasMediaLocationPermission(context)
+                    val embeddedBlockedReason = when {
+                        !hasMediaLocPerm -> "Grant media-location permission before writing embedded EXIF so existing camera GPS is not overwritten."
+                        uiState.loading -> "Wait for the gallery GPS scan to finish before writing embedded EXIF."
+                        else -> null
                     }
-                },
-                applyTarget = timelineApplyTarget,
-                onSelectApplyTarget = { TimelineGeotagSettings.setApplyTargetKey(context, it.name) },
-                embeddedBlockedReason = embeddedBlockedReason,
-                folderOptions = timelineFolderOptions,
-                selectedFolders = timelineSelectedFolders,
-                onToggleFolder = { folder ->
-                    timelineSelectedFolders = if (folder in timelineSelectedFolders) {
-                        timelineSelectedFolders - folder
-                    } else {
-                        timelineSelectedFolders + folder
-                    }
-                },
-                onSelectAllFolders = {
-                    timelineSelectedFolders = timelineFolderOptions.mapTo(LinkedHashSet()) { it.folderPath }
-                },
-                onClearFolders = {
-                    timelineSelectedFolders = emptySet()
-                },
-                mediaScope = timelineMediaScope,
-                hasMatchedVideos = timelineHasMatchedVideos,
-                onSelectMediaScope = { timelineMediaScope = it },
-                maxAccuracyMeters = timelineMaxAccuracyMeters,
-                onSelectMaxAccuracy = { TimelineGeotagSettings.setMaxAccuracyMeters(context, it) },
-                useFileTimeFallback = timelineUseFileTime,
-                onToggleUseFileTimeFallback = { enabled ->
-                    TimelineGeotagSettings.setUseFileTimeFallback(context, enabled)
-                    runTimelineEstimation(useFileTime = enabled)
-                },
-                allowBoundaryExtrapolation = timelineAllowBoundary,
-                onToggleAllowBoundaryExtrapolation = { enabled ->
-                    TimelineGeotagSettings.setAllowBoundaryExtrapolation(context, enabled)
-                    runTimelineEstimation(allowBoundary = enabled)
-                },
-                manualClockOffsetMinutes = timelineClockOffsetMinutes,
-                onSelectManualClockOffsetMinutes = { mins ->
-                    runTimelineEstimation(manualOffsetMinutes = mins)
-                },
-                selectedDeviceTag = timelineSelectedDeviceTag,
-                onSelectDeviceTag = { tag ->
-                    runTimelineEstimation(deviceTag = tag)
-                },
-                hasActiveTrajectoryOverlay = trajectorySegments.isNotEmpty(),
-                onToggleTrajectoryPath = {
-                    if (trajectorySegments.isNotEmpty()) {
-                        TimelineImportManager.clearTrajectorySegments()
-                    } else if (timelineCachePath != null) {
-                        timelineDialogVisible = false
-                        TimelineImportManager.reconstructPolylines(
-                            context = context,
-                            media = media
-                        )
-                    }
-                },
-                activeMapOnlyPinCount = mapOnlyEstimatedMedia.size,
-                onClearMapOnlyPins = {
-                    mapOnlyEstimatedMedia = emptyList()
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar(
-                            message = "Cleared map-only estimated pins",
-                            duration = SnackbarDuration.Short
-                        )
-                    }
-                },
-                statusMessage = timelineSession.statusMessage,
-                onCancelWork = {
-                    TimelineImportManager.cancelAndClear(context)
-                    timelineDialogVisible = false
-                },
-                onPickAnotherFile = { launchTimelinePicker() },
-                onApplyEstimates = {
-                    if (timelineApplying || selectedTimelineEstimates.isEmpty()) return@TimelineImportDialog
-                    val writeMode = timelineApplyTarget.writeMode
-                    if (writeMode != null && writeMode != com.amresalehin.emregallery.metadata.MetadataWriteMode.SIDECAR_ONLY && embeddedBlockedReason != null) {
-                        TimelineImportManager.setError(embeddedBlockedReason)
-                        return@TimelineImportDialog
-                    }
-                    if (writeMode == null) {
-                        val previewPins = selectedTimelineEstimates.mapNotNull { est ->
+                    val reviewItems = remember(filteredTimelineEstimates, mediaByUri, timelinePlaceNames, timelineUseFileTime) {
+                        filteredTimelineEstimates.take(25).mapNotNull { est ->
                             val item = mediaByUri[est.id] ?: return@mapNotNull null
-                            item to est.toGeoPoint()
-                        }
-                        mapOnlyEstimatedMedia = previewPins
-                        timelineDialogVisible = false
-                        mapRef?.let { map ->
-                            fitPointsToMap(map, previewPins.map { it.second }, animated = true)
-                        }
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(
-                                message = "${previewPins.size} pins on map",
-                                duration = SnackbarDuration.Short
+                            TimelineReviewItem(
+                                item = item,
+                                estimate = est,
+                                captureTimeMs = TrajectoryLocationEstimator.resolveCaptureTimestampMs(
+                                    item,
+                                    allowFileTimeFallback = timelineUseFileTime
+                                ) ?: 0L,
+                                placeName = timelinePlaceNames[est.id]
                             )
                         }
-                    } else {
-                        TimelineImportManager.applyEstimates(
-                            context = context,
-                            mediaByUri = mediaByUri,
-                            estimates = selectedTimelineEstimates,
-                            maxAccuracyMeters = timelineMaxAccuracyMeters,
-                            writeMode = writeMode,
-                            targetLabel = timelineApplyTarget.chipLabel
-                        )
                     }
-                },
-                onDismiss = {
-                    // Minimize dialog without cancelling background work or deleting the cached backup
-                    timelineDialogVisible = false
-                }
-            )
-        }
-
-        // Non-blocking floating status pill when Timeline import/estimation/apply/path runs in background
-        if (!timelineDialogVisible && (timelineLoading || timelineApplying || timelineReconstructingPolylines)) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-                tonalElevation = 6.dp,
-                shadowElevation = 6.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 74.dp)
-                    .clickable { timelineDialogVisible = true }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(14.dp),
-                        strokeWidth = 2.dp
-                    )
-                    Text(
-                        text = timelineSession.statusMessage ?: if (timelineApplying) "Applying GPS…" else "Processing Timeline…",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                    PhotoMapTimelineTabContent(
+                        fileName = timelineFileName.ifBlank { null },
+                        isLoading = timelineLoading,
+                        isApplying = timelineApplying,
+                        isReconstructingPolylines = timelineReconstructingPolylines,
+                        errorMessage = timelineError,
+                        sizeWarning = timelineSizeWarning,
+                        summary = timelineSummary,
+                        report = timelineReport,
+                        applicableCount = selectedTimelineEstimates.size,
+                        reviewItems = reviewItems,
+                        excludedItemIds = timelineExcludedIds,
+                        onToggleReviewItem = { itemId ->
+                            timelineExcludedIds = if (itemId in timelineExcludedIds) {
+                                timelineExcludedIds - itemId
+                            } else {
+                                timelineExcludedIds + itemId
+                            }
+                        },
+                        applyTarget = timelineApplyTarget,
+                        onSelectApplyTarget = { TimelineGeotagSettings.setApplyTargetKey(context, it.name) },
+                        embeddedBlockedReason = embeddedBlockedReason,
+                        folderOptions = timelineFolderOptions,
+                        selectedFolders = timelineSelectedFolders,
+                        onToggleFolder = { folder ->
+                            timelineSelectedFolders = if (folder in timelineSelectedFolders) {
+                                timelineSelectedFolders - folder
+                            } else {
+                                timelineSelectedFolders + folder
+                            }
+                        },
+                        onSelectAllFolders = {
+                            timelineSelectedFolders = timelineFolderOptions.mapTo(LinkedHashSet()) { it.folderPath }
+                        },
+                        onClearFolders = {
+                            timelineSelectedFolders = emptySet()
+                        },
+                        mediaScope = timelineMediaScope,
+                        hasMatchedVideos = timelineHasMatchedVideos,
+                        onSelectMediaScope = { timelineMediaScope = it },
+                        maxAccuracyMeters = timelineMaxAccuracyMeters,
+                        onSelectMaxAccuracy = { TimelineGeotagSettings.setMaxAccuracyMeters(context, it) },
+                        useFileTimeFallback = timelineUseFileTime,
+                        onToggleUseFileTimeFallback = { enabled ->
+                            TimelineGeotagSettings.setUseFileTimeFallback(context, enabled)
+                            runTimelineEstimation(useFileTime = enabled)
+                        },
+                        allowBoundaryExtrapolation = timelineAllowBoundary,
+                        onToggleAllowBoundaryExtrapolation = { enabled ->
+                            TimelineGeotagSettings.setAllowBoundaryExtrapolation(context, enabled)
+                            runTimelineEstimation(allowBoundary = enabled)
+                        },
+                        manualClockOffsetMinutes = timelineClockOffsetMinutes,
+                        onSelectManualClockOffsetMinutes = { mins ->
+                            runTimelineEstimation(manualOffsetMinutes = mins)
+                        },
+                        selectedDeviceTag = timelineSelectedDeviceTag,
+                        onSelectDeviceTag = { tag ->
+                            runTimelineEstimation(deviceTag = tag)
+                        },
+                        hasActiveTrajectoryOverlay = trajectorySegments.isNotEmpty(),
+                        onToggleTrajectoryPath = {
+                            if (trajectorySegments.isNotEmpty()) {
+                                TimelineImportManager.clearTrajectorySegments()
+                            } else if (timelineCachePath != null) {
+                                isDrawerExpanded = false
+                                TimelineImportManager.reconstructPolylines(
+                                    context = context,
+                                    media = media
+                                )
+                            }
+                        },
+                        activeMapOnlyPinCount = mapOnlyEstimatedMedia.size,
+                        onClearMapOnlyPins = {
+                            mapOnlyEstimatedMedia = emptyList()
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    message = "Cleared map-only estimated pins",
+                                    duration = SnackbarDuration.Short
+                                )
+                            }
+                        },
+                        statusMessage = timelineSession.statusMessage,
+                        onCancelWork = {
+                            TimelineImportManager.cancelAndClear(context)
+                        },
+                        onPickFile = { launchTimelinePicker() },
+                        onApplyEstimates = {
+                            if (timelineApplying || selectedTimelineEstimates.isEmpty()) return@PhotoMapTimelineTabContent
+                            val writeMode = timelineApplyTarget.writeMode
+                            if (writeMode != null && writeMode != com.amresalehin.emregallery.metadata.MetadataWriteMode.SIDECAR_ONLY && embeddedBlockedReason != null) {
+                                TimelineImportManager.setError(embeddedBlockedReason)
+                                return@PhotoMapTimelineTabContent
+                            }
+                            if (writeMode == null) {
+                                val previewPins = selectedTimelineEstimates.mapNotNull { est ->
+                                    val item = mediaByUri[est.id] ?: return@mapNotNull null
+                                    item to est.toGeoPoint()
+                                }
+                                mapOnlyEstimatedMedia = previewPins
+                                isDrawerExpanded = false
+                                mapRef?.let { map ->
+                                    fitPointsToMap(map, previewPins.map { it.second }, animated = true)
+                                }
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        message = "${previewPins.size} pins on map",
+                                        duration = SnackbarDuration.Short
+                                    )
+                                }
+                            } else {
+                                TimelineImportManager.applyEstimates(
+                                    context = context,
+                                    mediaByUri = mediaByUri,
+                                    estimates = selectedTimelineEstimates,
+                                    maxAccuracyMeters = timelineMaxAccuracyMeters,
+                                    writeMode = writeMode,
+                                    targetLabel = timelineApplyTarget.chipLabel
+                                )
+                            }
+                        },
+                        isExpanded = isDrawerExpanded,
+                        onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
+                        onSetExpanded = { isDrawerExpanded = it },
+                        cornerRadius = cornerRadius,
+                        outerPadding = drawerPadding,
+                        modifier = drawerModifier
                     )
                 }
             }

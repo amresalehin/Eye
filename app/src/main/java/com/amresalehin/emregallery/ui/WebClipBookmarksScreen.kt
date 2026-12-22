@@ -123,6 +123,8 @@ import com.amresalehin.emregallery.pkm.WebClipResult
 import com.amresalehin.emregallery.pkm.WebClipRule
 import com.amresalehin.emregallery.pkm.WebClipRuleTrigger
 import com.amresalehin.emregallery.pkm.WebClipperEngine
+import com.amresalehin.emregallery.pkm.normalizeBookmarkTag
+import com.amresalehin.emregallery.pkm.normalizeBookmarkTags
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -368,6 +370,26 @@ fun WebClipBookmarksScreen(
         }
     }
 
+    val tagFilterPills = remember(clips, trashedClips, activeFilter) {
+        val sourceClips = when (activeFilter) {
+            "Archived" -> clips.filter { it.isArchived }
+            "Trash" -> trashedClips
+            else -> clips.filterNot { it.isArchived }
+        }
+        val counts = LinkedHashMap<String, Pair<String, Int>>()
+        sourceClips.forEach { clip ->
+            normalizeBookmarkTags(clip.tags).forEach { tag ->
+                val key = tag.lowercase(Locale.ROOT)
+                val current = counts[key]
+                counts[key] = (current?.first ?: tag) to ((current?.second ?: 0) + 1)
+            }
+        }
+        counts.values.sortedWith(
+            compareByDescending<Pair<String, Int>> { it.second }
+                .thenBy { it.first.lowercase(Locale.ROOT) }
+        )
+    }
+
     val filterPills = remember(clips, trashedClips, allHighlights, settings.lists, settings.smartLists) {
         val activeClips = clips.filterNot { it.isArchived }
         val unreadCount = activeClips.count { !it.isRead }
@@ -433,7 +455,9 @@ fun WebClipBookmarksScreen(
             else -> emptyList()
         }
         val tagScoped = activeTagFilter?.let { tag ->
-            baseScoped.filter { clip -> clip.tags.any { it.equals(tag, ignoreCase = true) } }
+            baseScoped.filter { clip ->
+                clip.tags.any { normalizeBookmarkTag(it)?.equals(tag, ignoreCase = true) == true }
+            }
         } ?: baseScoped
 
         val matched = withContext(Dispatchers.IO) {
@@ -865,7 +889,9 @@ fun WebClipBookmarksScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    activeTagFilter?.let { tag ->
+                    activeTagFilter?.takeIf { selected ->
+                        tagFilterPills.none { it.first.equals(selected, ignoreCase = true) }
+                    }?.let { tag ->
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.inverseSurface,
@@ -880,7 +906,7 @@ fun WebClipBookmarksScreen(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
-                                    text = "#$tag",
+                                    text = tag,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.inverseOnSurface
@@ -928,6 +954,40 @@ fun WebClipBookmarksScreen(
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     }
+                                )
+                            }
+                        }
+                    }
+                    tagFilterPills.forEach { (tag, count) ->
+                        val selected = activeTagFilter.equals(tag, ignoreCase = true)
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(CircleShape)
+                                .clickable { activeTagFilter = if (selected) null else tag }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = tag,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = count.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.72f)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -1059,7 +1119,7 @@ fun WebClipBookmarksScreen(
                             clip = clip,
                             matchSnippet = matchSnippet,
                             isSelected = isSelected,
-                            onTagClick = { tag -> activeTagFilter = tag },
+                            onTagClick = { tag -> activeTagFilter = normalizeBookmarkTag(tag) ?: tag.trim().trimStart('#') },
                             onClick = {
                                 if (isSelectionMode) {
                                     selectedPaths = if (isSelected) selectedPaths - clip.file.absolutePath
@@ -1102,7 +1162,7 @@ fun WebClipBookmarksScreen(
                                     clip = clip,
                                     matchSnippet = matchSnippet,
                                     isSelected = isSelected,
-                                    onTagClick = { tag -> activeTagFilter = tag },
+                                    onTagClick = { tag -> activeTagFilter = normalizeBookmarkTag(tag) ?: tag.trim().trimStart('#') },
                                     onClick = {
                                         if (isSelectionMode) {
                                             selectedPaths = if (isSelected) selectedPaths - clip.file.absolutePath
@@ -1175,7 +1235,7 @@ fun WebClipBookmarksScreen(
                                     thumbnailAspectRatios[thumbKey] = ratio.coerceIn(0.55f, 2.2f)
                                 }
                             },
-                            onTagClick = { tag -> activeTagFilter = tag },
+                            onTagClick = { tag -> activeTagFilter = normalizeBookmarkTag(tag) ?: tag.trim().trimStart('#') },
                             onClick = {
                                 if (isSelectionMode) {
                                     selectedPaths = if (isSelected) selectedPaths - clip.file.absolutePath
@@ -1211,7 +1271,7 @@ fun WebClipBookmarksScreen(
                 },
                 onOpenBrowser = onOpenBrowser,
                 onTagClick = { tag ->
-                    activeTagFilter = tag
+                    activeTagFilter = normalizeBookmarkTag(tag) ?: tag.trim().trimStart('#')
                     if (activeFilter == "Highlights") activeFilter = "All"
                 },
                 onUpdated = { refreshClips() },
@@ -1758,6 +1818,11 @@ fun WebClipBookmarksScreen(
                     }
                 }
 
+                SettingsSectionHeader("AI Request Tuning")
+                BookmarkAiTuningControls(settings = settings) { update ->
+                    WebClipperEngine.updateSettings(context, update)
+                }
+
                 // 3. Bookmark Enhancement Prompt
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsSectionHeader("AI Enhancement Prompt")
@@ -1911,7 +1976,7 @@ fun WebClipBookmarksScreen(
                         val criteria = buildList {
                             if (smart.query.isNotBlank()) add("\"${smart.query}\"")
                             
-                            smart.tag?.let { add("#$it") }
+                            smart.tag?.let { add(it) }
                             smart.clipType?.let { add(it.uppercase(Locale.ROOT)) }
                             if (smart.unreadOnly) add("Unread")
                             if (smart.pinnedOnly) add("Pinned")
@@ -1992,7 +2057,7 @@ fun WebClipBookmarksScreen(
                             add(rule.trigger.label)
                             if (rule.urlContains.isNotBlank()) add("URL: ${rule.urlContains}")
                             if (rule.titleContains.isNotBlank()) add("Title: ${rule.titleContains}")
-                            if (rule.hasTag.isNotBlank()) add("#${rule.hasTag}")
+                            if (rule.hasTag.isNotBlank()) add(rule.hasTag)
                             rule.clipTypeFilter?.let { add(it.uppercase(Locale.ROOT)) }
                         }.joinToString(" · ")
                         val listName = rule.addToListId?.let { id ->
@@ -2000,7 +2065,7 @@ fun WebClipBookmarksScreen(
                         }
                         val actions = buildList {
                             
-                            if (rule.addTags.isNotEmpty()) add(rule.addTags.joinToString(" ") { "#$it" })
+                            if (rule.addTags.isNotEmpty()) add(rule.addTags.joinToString(" "))
                             listName?.let { add("List: $it") }
                             if (rule.autoPin) add("Pin")
                             if (rule.autoArchive) add("Archive")
@@ -2479,7 +2544,7 @@ fun WebClipBookmarksScreen(
                     if (plan.merges.isNotEmpty()) {
                         plan.merges.entries.take(25).forEach { (from, to) ->
                             Text(
-                                text = "#$from → #$to",
+                                text = "$from → $to",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -2842,7 +2907,7 @@ private fun WebClipBookmarkListRow(
                             clip.tags.take(3).forEach { tag ->
                                 val isAi = tag.lowercase(Locale.ROOT) in aiTagSet
                                 Text(
-                                    text = if (isAi) "✦#$tag" else "#$tag",
+                                    text = if (isAi) "✦ $tag" else tag,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                                     modifier = Modifier.clickable { onTagClick(tag) }
@@ -3039,7 +3104,7 @@ private fun WebClipBookmarkCard(
                         clip.tags.take(2).forEach { tag ->
                             val isAi = tag.lowercase(Locale.ROOT) in aiTagSet
                             Text(
-                                text = if (isAi) "✦#$tag" else "#$tag",
+                                text = if (isAi) "✦ $tag" else tag,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                                 maxLines = 1,

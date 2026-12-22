@@ -163,11 +163,73 @@ internal fun normalizeBookmarkAiEnrichmentPrompt(prompt: String?): String {
         .replace("{{categories}}", "")
 }
 
+internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_TIMEOUT_MS = 120_000L
+internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE = 0.15f
+internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS = 512
+internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS = 3500
+internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TAGS = 6
+
+internal fun normalizeBookmarkAiSettings(settings: WebClipperSettings): WebClipperSettings =
+    settings.copy(
+        aiEnrichmentTimeoutMs = settings.aiEnrichmentTimeoutMs.coerceIn(15_000L, 300_000L),
+        aiEnrichmentTemperature = settings.aiEnrichmentTemperature
+            .takeIf { it.isFinite() }
+            ?.coerceIn(0f, 1f)
+            ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE,
+        aiEnrichmentMaxTokens = settings.aiEnrichmentMaxTokens.coerceIn(128, 2048),
+        aiEnrichmentMaxExcerptChars = settings.aiEnrichmentMaxExcerptChars.coerceIn(1000, 10_000),
+        aiEnrichmentMaxTags = settings.aiEnrichmentMaxTags.coerceIn(1, 10)
+    )
+
+internal fun normalizeBookmarkTag(raw: String): String? =
+    TagSpacesSidecarCodec.sanitizeTagTitle(raw.trim().trimStart('#'))
+
+internal fun normalizeBookmarkTags(rawTags: Iterable<String>): List<String> {
+    val unique = LinkedHashMap<String, String>()
+    rawTags.forEach { raw ->
+        val clean = normalizeBookmarkTag(raw) ?: return@forEach
+        unique.putIfAbsent(clean.lowercase(Locale.ROOT), clean)
+    }
+    return unique.values.toList()
+}
+
+internal fun mergeBookmarkAiTags(
+    existingTags: List<String>,
+    existingAiTags: List<String>,
+    suggestedAiTags: List<String>
+): Pair<List<String>, List<String>> {
+    val tagsByKey = LinkedHashMap<String, String>()
+    val aiKeys = LinkedHashSet<String>()
+
+    normalizeBookmarkTags(existingTags).forEach { tag ->
+        tagsByKey.putIfAbsent(tag.lowercase(Locale.ROOT), tag)
+    }
+    normalizeBookmarkTags(existingAiTags).forEach { tag ->
+        val key = tag.lowercase(Locale.ROOT)
+        tagsByKey.putIfAbsent(key, tag)
+        aiKeys.add(key)
+    }
+    normalizeBookmarkTags(suggestedAiTags).forEach { normalized ->
+        val tag = normalized.lowercase(Locale.ROOT)
+        val key = tag.lowercase(Locale.ROOT)
+        if (!tagsByKey.containsKey(key)) {
+            tagsByKey[key] = tag
+            aiKeys.add(key)
+        }
+    }
+    return tagsByKey.values.toList() to aiKeys.mapNotNull(tagsByKey::get)
+}
+
 data class WebClipperSettings(
     val duplicatePolicy: DuplicateClipPolicy = DuplicateClipPolicy.OVERWRITE,
     val searchMode: BookmarkSearchMode = BookmarkSearchMode.HYBRID,
     val autoAiEnrichment: Boolean = true,
     val aiEnrichmentPrompt: String = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT,
+    val aiEnrichmentTimeoutMs: Long = DEFAULT_BOOKMARK_AI_ENRICHMENT_TIMEOUT_MS,
+    val aiEnrichmentTemperature: Float = DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE,
+    val aiEnrichmentMaxTokens: Int = DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS,
+    val aiEnrichmentMaxExcerptChars: Int = DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS,
+    val aiEnrichmentMaxTags: Int = DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TAGS,
     val saveOfflineArchive: Boolean = false,
     val downloadImagesOffline: Boolean = true,
     val autoArchiveOnRead: Boolean = false,
@@ -282,6 +344,11 @@ object WebClipperEngine {
     private const val KEY_SEARCH_MODE = "search_mode"
     private const val KEY_AUTO_AI = "auto_ai_enrichment"
     private const val KEY_AI_ENRICHMENT_PROMPT = "ai_enrichment_prompt"
+    private const val KEY_AI_ENRICHMENT_TIMEOUT_MS = "ai_enrichment_timeout_ms"
+    private const val KEY_AI_ENRICHMENT_TEMPERATURE = "ai_enrichment_temperature"
+    private const val KEY_AI_ENRICHMENT_MAX_TOKENS = "ai_enrichment_max_tokens"
+    private const val KEY_AI_ENRICHMENT_MAX_EXCERPT_CHARS = "ai_enrichment_max_excerpt_chars"
+    private const val KEY_AI_ENRICHMENT_MAX_TAGS = "ai_enrichment_max_tags"
     private const val KEY_BOOKMARK_CATEGORY_MIGRATION = "bookmark_category_migration_v1"
     private const val KEY_SAVE_ARCHIVE = "save_offline_archive"
     private const val KEY_DOWNLOAD_IMAGES_OFFLINE = "download_images_offline"
@@ -753,6 +820,11 @@ object WebClipperEngine {
                 put(KEY_SEARCH_MODE, settings.searchMode.key)
                 put(KEY_AUTO_AI, settings.autoAiEnrichment)
                 put(KEY_AI_ENRICHMENT_PROMPT, settings.aiEnrichmentPrompt)
+                put(KEY_AI_ENRICHMENT_TIMEOUT_MS, settings.aiEnrichmentTimeoutMs)
+                put(KEY_AI_ENRICHMENT_TEMPERATURE, settings.aiEnrichmentTemperature.toDouble())
+                put(KEY_AI_ENRICHMENT_MAX_TOKENS, settings.aiEnrichmentMaxTokens)
+                put(KEY_AI_ENRICHMENT_MAX_EXCERPT_CHARS, settings.aiEnrichmentMaxExcerptChars)
+                put(KEY_AI_ENRICHMENT_MAX_TAGS, settings.aiEnrichmentMaxTags)
                 put(KEY_SAVE_ARCHIVE, settings.saveOfflineArchive)
                 put(KEY_DOWNLOAD_IMAGES_OFFLINE, settings.downloadImagesOffline)
                 put(KEY_AUTO_ARCHIVE_ON_READ, settings.autoArchiveOnRead)
@@ -807,6 +879,43 @@ object WebClipperEngine {
                             prefs.getString(KEY_AI_ENRICHMENT_PROMPT, null)
                                 ?: vaultCfg?.optString(KEY_AI_ENRICHMENT_PROMPT)?.takeIf { it.isNotBlank() }
                         ),
+                        aiEnrichmentTimeoutMs = if (prefs.contains(KEY_AI_ENRICHMENT_TIMEOUT_MS)) {
+                            prefs.getLong(KEY_AI_ENRICHMENT_TIMEOUT_MS, DEFAULT_BOOKMARK_AI_ENRICHMENT_TIMEOUT_MS)
+                        } else {
+                            vaultCfg?.optLong(KEY_AI_ENRICHMENT_TIMEOUT_MS, DEFAULT_BOOKMARK_AI_ENRICHMENT_TIMEOUT_MS)
+                                ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_TIMEOUT_MS
+                        },
+                        aiEnrichmentTemperature = if (prefs.contains(KEY_AI_ENRICHMENT_TEMPERATURE)) {
+                            prefs.getFloat(KEY_AI_ENRICHMENT_TEMPERATURE, DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE)
+                        } else {
+                            vaultCfg?.optDouble(
+                                KEY_AI_ENRICHMENT_TEMPERATURE,
+                                DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE.toDouble()
+                            )?.toFloat() ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE
+                        },
+                        aiEnrichmentMaxTokens = if (prefs.contains(KEY_AI_ENRICHMENT_MAX_TOKENS)) {
+                            prefs.getInt(KEY_AI_ENRICHMENT_MAX_TOKENS, DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS)
+                        } else {
+                            vaultCfg?.optInt(KEY_AI_ENRICHMENT_MAX_TOKENS, DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS)
+                                ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS
+                        },
+                        aiEnrichmentMaxExcerptChars = if (prefs.contains(KEY_AI_ENRICHMENT_MAX_EXCERPT_CHARS)) {
+                            prefs.getInt(
+                                KEY_AI_ENRICHMENT_MAX_EXCERPT_CHARS,
+                                DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS
+                            )
+                        } else {
+                            vaultCfg?.optInt(
+                                KEY_AI_ENRICHMENT_MAX_EXCERPT_CHARS,
+                                DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS
+                            ) ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS
+                        },
+                        aiEnrichmentMaxTags = if (prefs.contains(KEY_AI_ENRICHMENT_MAX_TAGS)) {
+                            prefs.getInt(KEY_AI_ENRICHMENT_MAX_TAGS, DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TAGS)
+                        } else {
+                            vaultCfg?.optInt(KEY_AI_ENRICHMENT_MAX_TAGS, DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TAGS)
+                                ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TAGS
+                        },
                         saveOfflineArchive = if (prefs.contains(KEY_SAVE_ARCHIVE)) prefs.getBoolean(KEY_SAVE_ARCHIVE, false) else vaultCfg?.optBoolean(KEY_SAVE_ARCHIVE, false) ?: false,
                         downloadImagesOffline = if (prefs.contains(KEY_DOWNLOAD_IMAGES_OFFLINE)) prefs.getBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, true) else vaultCfg?.optBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, true) ?: true,
                         autoArchiveOnRead = if (prefs.contains(KEY_AUTO_ARCHIVE_ON_READ)) prefs.getBoolean(KEY_AUTO_ARCHIVE_ON_READ, false) else vaultCfg?.optBoolean(KEY_AUTO_ARCHIVE_ON_READ, false) ?: false,
@@ -815,15 +924,21 @@ object WebClipperEngine {
                         lists = lists,
                         smartLists = smartLists
                     )
-                    _settingsFlow.value = loaded
+                    val normalizedLoaded = normalizeBookmarkAiSettings(loaded)
+                    _settingsFlow.value = normalizedLoaded
                     if (!prefsHasState && vaultCfg != null) {
                         // Hydrate local prefs from restored vault config
                         prefs.edit()
                             .putString(KEY_DUPLICATE_POLICY, loaded.duplicatePolicy.key)
                             .putString(KEY_SEARCH_MODE, loaded.searchMode.key)
-                            .putBoolean(KEY_AUTO_AI, loaded.autoAiEnrichment)
-                            .putString(KEY_AI_ENRICHMENT_PROMPT, loaded.aiEnrichmentPrompt)
-                            .putBoolean(KEY_SAVE_ARCHIVE, loaded.saveOfflineArchive)
+                            .putBoolean(KEY_AUTO_AI, normalizedLoaded.autoAiEnrichment)
+                            .putString(KEY_AI_ENRICHMENT_PROMPT, normalizedLoaded.aiEnrichmentPrompt)
+                            .putLong(KEY_AI_ENRICHMENT_TIMEOUT_MS, normalizedLoaded.aiEnrichmentTimeoutMs)
+                            .putFloat(KEY_AI_ENRICHMENT_TEMPERATURE, normalizedLoaded.aiEnrichmentTemperature)
+                            .putInt(KEY_AI_ENRICHMENT_MAX_TOKENS, normalizedLoaded.aiEnrichmentMaxTokens)
+                            .putInt(KEY_AI_ENRICHMENT_MAX_EXCERPT_CHARS, normalizedLoaded.aiEnrichmentMaxExcerptChars)
+                            .putInt(KEY_AI_ENRICHMENT_MAX_TAGS, normalizedLoaded.aiEnrichmentMaxTags)
+                            .putBoolean(KEY_SAVE_ARCHIVE, normalizedLoaded.saveOfflineArchive)
                             .putBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, loaded.downloadImagesOffline)
                             .putBoolean(KEY_AUTO_ARCHIVE_ON_READ, loaded.autoArchiveOnRead)
                             .putBoolean(KEY_USE_BROWSER_COOKIES, loaded.useBrowserCookies)
@@ -833,7 +948,7 @@ object WebClipperEngine {
                             .apply()
                     }
                     if (prefs.getString(KEY_AI_ENRICHMENT_PROMPT, null) != loaded.aiEnrichmentPrompt) {
-                        prefs.edit().putString(KEY_AI_ENRICHMENT_PROMPT, loaded.aiEnrichmentPrompt).apply()
+                        prefs.edit().putString(KEY_AI_ENRICHMENT_PROMPT, normalizedLoaded.aiEnrichmentPrompt).apply()
                     }
                     settingsInitialized = true
                 }
@@ -844,9 +959,11 @@ object WebClipperEngine {
 
     fun updateSettings(context: Context, update: (WebClipperSettings) -> WebClipperSettings): WebClipperSettings {
         val current = getSettings(context)
-        val next = update(current).let { updated ->
-            updated.copy(aiEnrichmentPrompt = normalizeBookmarkAiEnrichmentPrompt(updated.aiEnrichmentPrompt))
-        }
+        val next = normalizeBookmarkAiSettings(
+            update(current).let { updated ->
+                updated.copy(aiEnrichmentPrompt = normalizeBookmarkAiEnrichmentPrompt(updated.aiEnrichmentPrompt))
+            }
+        )
         val appCtx = context.applicationContext
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
@@ -854,6 +971,11 @@ object WebClipperEngine {
             .putString(KEY_SEARCH_MODE, next.searchMode.key)
             .putBoolean(KEY_AUTO_AI, next.autoAiEnrichment)
             .putString(KEY_AI_ENRICHMENT_PROMPT, next.aiEnrichmentPrompt)
+            .putLong(KEY_AI_ENRICHMENT_TIMEOUT_MS, next.aiEnrichmentTimeoutMs)
+            .putFloat(KEY_AI_ENRICHMENT_TEMPERATURE, next.aiEnrichmentTemperature)
+            .putInt(KEY_AI_ENRICHMENT_MAX_TOKENS, next.aiEnrichmentMaxTokens)
+            .putInt(KEY_AI_ENRICHMENT_MAX_EXCERPT_CHARS, next.aiEnrichmentMaxExcerptChars)
+            .putInt(KEY_AI_ENRICHMENT_MAX_TAGS, next.aiEnrichmentMaxTags)
             .putBoolean(KEY_SAVE_ARCHIVE, next.saveOfflineArchive)
             .putBoolean(KEY_DOWNLOAD_IMAGES_OFFLINE, next.downloadImagesOffline)
             .putBoolean(KEY_AUTO_ARCHIVE_ON_READ, next.autoArchiveOnRead)
@@ -1651,8 +1773,8 @@ object WebClipperEngine {
             ?: extractDomain(url)
         var summary = extracted.description?.trim()?.takeIf { it.isNotEmpty() }
         val mergedTags = LinkedHashSet<String>().apply {
-            existingRecord?.tags?.forEach { if (it.isNotBlank()) add(it) }
-            baseTags.forEach { if (it.isNotBlank()) add(it) }
+            normalizeBookmarkTags(existingRecord?.tags.orEmpty()).forEach(::add)
+            normalizeBookmarkTags(baseTags).forEach(::add)
         }
         var bodyMarkdown = extracted.markdown.trim().ifBlank { url }
         var autoPinned: Boolean? = null
@@ -1661,7 +1783,7 @@ object WebClipperEngine {
             existingRecord?.listIds?.forEach { if (it.isNotBlank()) add(it) }
         }
         val mergedAiTags = LinkedHashSet<String>().apply {
-            existingRecord?.aiTags?.forEach { if (it.isNotBlank()) add(it) }
+            normalizeBookmarkTags(existingRecord?.aiTags.orEmpty()).forEach(::add)
         }
         val detectedClipType = clipTypeOverride?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
             ?: if (url.substringBefore('?').lowercase(Locale.ROOT).endsWith(".pdf")) "pdf" else "link"
@@ -1806,19 +1928,11 @@ object WebClipperEngine {
             }
             if (aiEnrichment != null) {
                 val aiUpdated = updateClipMetadata(appCtx, targetFile, notifyListeners = false) { meta ->
-                    val aiTags = LinkedHashSet<String>().apply { meta.aiTags.forEach { if (it.isNotBlank()) add(it) } }
-                    val allTags = LinkedHashSet<String>().apply { meta.tags.forEach { if (it.isNotBlank()) add(it) } }
-                    aiEnrichment.tags.forEach { tag ->
-                        TagSpacesSidecarCodec.sanitizeTagTitle(tag)?.let { cleanTag ->
-                            val wasAlreadyHuman = cleanTag in allTags && cleanTag !in aiTags
-                            allTags.add(cleanTag)
-                            if (!wasAlreadyHuman) aiTags.add(cleanTag)
-                        }
-                    }
+                    val merged = mergeBookmarkAiTags(meta.tags, meta.aiTags, aiEnrichment.tags)
                     meta.copy(
                         summary = aiEnrichment.summary ?: meta.summary,
-                        tags = allTags.toList(),
-                        aiTags = aiTags.toList()
+                        tags = merged.first,
+                        aiTags = merged.second
                     )
                 }
                 if (aiUpdated != null) notifyClipsChanged()
@@ -2189,14 +2303,15 @@ object WebClipperEngine {
     }
 
     fun bulkAddTags(context: Context, files: List<File>, tagsToAdd: List<String>) {
-        val clean = tagsToAdd.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct()
+        val clean = normalizeBookmarkTags(tagsToAdd)
         if (clean.isEmpty()) return
         val rules = getSettings(context).rules.filter { it.trigger == WebClipRuleTrigger.ON_TAG_CHANGE }
         files.forEach { file ->
             updateClipMetadata(context, file, notifyListeners = false) { meta ->
                 val updated = meta.copy(
-                    tags = (meta.tags + clean).distinct(),
-                    aiTags = meta.aiTags.filterNot { ai -> clean.any { it.equals(ai, ignoreCase = true) } }
+                    tags = normalizeBookmarkTags(meta.tags + clean),
+                    aiTags = normalizeBookmarkTags(meta.aiTags)
+                        .filterNot { ai -> clean.any { it.equals(ai, ignoreCase = true) } }
                 )
                 if (rules.isNotEmpty()) applyRulesToMetadata(updated, rules) else updated
             }
@@ -2205,13 +2320,14 @@ object WebClipperEngine {
     }
 
     fun updateTags(context: Context, file: File, tags: List<String>): WebClipRecord? {
-        val cleanTags = tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct()
+        val cleanTags = normalizeBookmarkTags(tags)
         val rules = getSettings(context).rules.filter { it.trigger == WebClipRuleTrigger.ON_TAG_CHANGE }
         return updateClipMetadata(context, file) { meta ->
             val cleanLower = cleanTags.map { it.lowercase(Locale.ROOT) }.toSet()
             val updated = meta.copy(
                 tags = cleanTags,
-                aiTags = meta.aiTags.filter { it.lowercase(Locale.ROOT) in cleanLower }
+                aiTags = normalizeBookmarkTags(meta.aiTags)
+                    .filter { it.lowercase(Locale.ROOT) in cleanLower }
             )
             if (rules.isNotEmpty()) applyRulesToMetadata(updated, rules) else updated
         }
@@ -2237,7 +2353,8 @@ object WebClipperEngine {
             if (!title.lowercase(Locale.ROOT).contains(rule.titleContains.lowercase(Locale.ROOT))) return false
         }
         if (rule.hasTag.isNotBlank()) {
-            if (tags.none { it.equals(rule.hasTag, ignoreCase = true) }) return false
+            val expectedTag = normalizeBookmarkTag(rule.hasTag) ?: return false
+            if (tags.none { normalizeBookmarkTag(it)?.equals(expectedTag, ignoreCase = true) == true }) return false
         }
         if (!rule.clipTypeFilter.isNullOrBlank()) {
             if (!clipType.equals(rule.clipTypeFilter, ignoreCase = true)) return false
@@ -2250,7 +2367,9 @@ object WebClipperEngine {
         val clipType = meta.clipType ?: if (meta.sourceUrl.isNullOrBlank()) "note" else "link"
         for (rule in rules) {
             if (ruleMatchesValues(rule, current.sourceUrl, current.title, current.tags, clipType)) {
-                val nextTags = (current.tags + rule.addTags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }).distinct()
+                val nextTags = normalizeBookmarkTags(
+                    current.tags + rule.addTags.mapNotNull(::normalizeBookmarkTag)
+                )
                 val nextLists = rule.addToListId?.takeIf { it.isNotBlank() }?.let { (current.listIds + it).distinct() } ?: current.listIds
                 current = current.copy(
                     tags = nextTags,
@@ -2401,13 +2520,11 @@ object WebClipperEngine {
             }.getOrNull()
             if (aiEnrichment != null) {
                 if (!aiEnrichment.summary.isNullOrBlank()) summary = aiEnrichment.summary
-                aiEnrichment.tags.forEach { t ->
-                    TagSpacesSidecarCodec.sanitizeTagTitle(t)?.let { cleanTag ->
-                        val wasHuman = cleanTag in mergedTags && cleanTag !in mergedAiTags
-                        mergedTags.add(cleanTag)
-                        if (!wasHuman) mergedAiTags.add(cleanTag)
-                    }
-                }
+                val merged = mergeBookmarkAiTags(mergedTags.toList(), mergedAiTags.toList(), aiEnrichment.tags)
+                mergedTags.clear()
+                mergedTags.addAll(merged.first)
+                mergedAiTags.clear()
+                mergedAiTags.addAll(merged.second)
             }
         }
 
@@ -2501,13 +2618,11 @@ object WebClipperEngine {
             }.getOrNull()
             if (aiEnrichment != null) {
                 if (!aiEnrichment.summary.isNullOrBlank()) summary = aiEnrichment.summary
-                aiEnrichment.tags.forEach { t ->
-                    TagSpacesSidecarCodec.sanitizeTagTitle(t)?.let { cleanTag ->
-                        val wasHuman = cleanTag in mergedTags && cleanTag !in mergedAiTags
-                        mergedTags.add(cleanTag)
-                        if (!wasHuman) mergedAiTags.add(cleanTag)
-                    }
-                }
+                val merged = mergeBookmarkAiTags(mergedTags.toList(), mergedAiTags.toList(), aiEnrichment.tags)
+                mergedTags.clear()
+                mergedTags.addAll(merged.first)
+                mergedAiTags.clear()
+                mergedAiTags.addAll(merged.second)
             }
         }
 
@@ -2815,7 +2930,16 @@ object WebClipperEngine {
         return runCatching {
             val raw = file.readText(Charsets.UTF_8)
             val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = file.nameWithoutExtension)
-            val updatedMeta = transform(parsed.metadata).copy(category = null, updatedIso = KnowledgeVaultManager.nowIsoUtc())
+            val transformedMeta = transform(parsed.metadata)
+            val normalizedTags = normalizeBookmarkTags(transformedMeta.tags)
+            val normalizedTagKeys = normalizedTags.map { it.lowercase(Locale.ROOT) }.toSet()
+            val updatedMeta = transformedMeta.copy(
+                category = null,
+                tags = normalizedTags,
+                aiTags = normalizeBookmarkTags(transformedMeta.aiTags)
+                    .filter { it.lowercase(Locale.ROOT) in normalizedTagKeys },
+                updatedIso = KnowledgeVaultManager.nowIsoUtc()
+            )
             file.writeText(
                 KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, parsed.body),
                 Charsets.UTF_8
@@ -3168,7 +3292,7 @@ object WebClipperEngine {
                 isArchived = meta.isArchived,
                 isVideo = isVideoUrl(meta.sourceUrl),
                 readingMinutes = meta.readingMinutes ?: estimateReadingMinutes(parsed.body),
-                tags = meta.tags,
+                tags = normalizeBookmarkTags(meta.tags),
                 createdMillis = createdMillis,
                 sizeBytes = file.length(),
                 isRead = meta.isRead,
@@ -3178,7 +3302,7 @@ object WebClipperEngine {
                 highlightsCount = highlightsCount,
                 clipType = meta.clipType?.takeIf { it.isNotBlank() }
                     ?: if (meta.sourceUrl.isNullOrBlank()) "note" else "link",
-                aiTags = meta.aiTags,
+                aiTags = normalizeBookmarkTags(meta.aiTags),
                 listIds = meta.listIds
             )
             clipCache[file.absolutePath] = fp to record
@@ -3299,8 +3423,6 @@ object WebClipperEngine {
 
     private const val BOOKMARK_ENRICHMENT_SYSTEM_PROMPT =
         "You are a concise metadata extractor. Return ONLY a single valid JSON object matching the requested schema. No markdown fences, no commentary."
-    private const val AI_ENRICHMENT_TIMEOUT_MS = 120_000L
-
     internal data class AiClipEnrichment(
         val summary: String?,
         val tags: List<String>
@@ -3310,8 +3432,8 @@ object WebClipperEngine {
         val counts = HashMap<String, Int>()
         val excluded = setOf("web-clip", "quick-note", "image", "pdf", "ocr")
         for (clip in listClips(context)) {
-            for (tag in clip.tags) {
-                val clean = tag.trim().lowercase(Locale.ROOT)
+            for (tag in normalizeBookmarkTags(clip.tags)) {
+                val clean = tag.lowercase(Locale.ROOT)
                 if (clean.isNotEmpty() && clean !in excluded) {
                     counts[clean] = (counts[clean] ?: 0) + 1
                 }
@@ -3372,9 +3494,12 @@ object WebClipperEngine {
      * Resilient JSON parser for LLM enrichment output:
      * - Strips <think>...</think> reasoning blocks and markdown fences
      * - Extracts balanced JSON objects even if commentary contains braces
-     * - Accepts tags as either a JSON array or a comma-separated string
+     * - Accepts tags as an array, JSON-encoded array, or delimited string
      */
-    internal fun parseAiEnrichmentJson(rawOutput: String): AiClipEnrichment? {
+    internal fun parseAiEnrichmentJson(
+        rawOutput: String,
+        maxTags: Int = DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TAGS
+    ): AiClipEnrichment? {
         val stripped = rawOutput
             .replace(Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""```(?:json)?""", RegexOption.IGNORE_CASE), "")
@@ -3383,25 +3508,45 @@ object WebClipperEngine {
         if (stripped.isEmpty()) return null
 
         val json = extractFirstEnrichmentJsonObject(stripped) ?: return null
-        val aiSummary = json.optString("summary").trim().takeIf { it.isNotBlank() }?.take(260)
+        val summaryKey = json.keys().asSequence().firstOrNull { it.equals("summary", ignoreCase = true) }
+        val aiSummary = summaryKey?.let { json.optString(it).trim() }
+            ?.takeIf { it.isNotBlank() && it != "null" }
+            ?.take(260)
 
-        val rawTags = LinkedHashSet<String>()
-        val tagsArr = json.optJSONArray("tags")
-        if (tagsArr != null) {
-            for (i in 0 until tagsArr.length()) {
-                tagsArr.optString(i)?.let { rawTags.add(it) }
+        val rawTags = ArrayList<String>()
+        val tagsKey = json.keys().asSequence().firstOrNull {
+            it.equals("tags", ignoreCase = true) ||
+                it.equals("keywords", ignoreCase = true) ||
+                it.equals("labels", ignoreCase = true)
+        }
+        when (val tagsValue = tagsKey?.let { json.opt(it) }) {
+            is JSONArray -> {
+                for (i in 0 until tagsValue.length()) {
+                    tagsValue.optString(i).takeIf { it.isNotBlank() && it != "null" }?.let { rawTags.add(it) }
+                }
             }
-        } else {
-            val tagString = json.optString("tags").trim()
-            if (tagString.isNotEmpty() && !tagString.startsWith("[")) {
-                tagString.split(',', ';').forEach { rawTags.add(it) }
+            is String -> {
+                val tagText = tagsValue.trim()
+                if (tagText.startsWith("[")) {
+                    val embeddedArray = runCatching { JSONArray(tagText) }.getOrNull()
+                    if (embeddedArray != null) {
+                        for (i in 0 until embeddedArray.length()) {
+                            embeddedArray.optString(i).takeIf { it.isNotBlank() && it != "null" }?.let { rawTags.add(it) }
+                        }
+                    }
+                } else if (tagText.isNotEmpty()) {
+                    tagText.split(Regex("[,;\\n]+"))
+                        .map { it.trim().trimStart('-', '*', '•').trim() }
+                        .filter { it.isNotEmpty() }
+                        .forEach { rawTags.add(it) }
+                }
             }
         }
-        val tags = rawTags
-            .map { it.trim().removePrefix("#").lowercase(Locale.ROOT).replace(Regex("""\s+"""), "-") }
-            .filter { it.isNotBlank() && it.length <= 32 }
-            .distinct()
-            .take(6)
+
+        val tags = normalizeBookmarkTags(rawTags)
+            .map { it.lowercase(Locale.ROOT) }
+            .filter { it.length <= 32 }
+            .take(maxTags.coerceIn(1, 10))
 
         if (aiSummary == null && tags.isEmpty()) return null
         return AiClipEnrichment(summary = aiSummary, tags = tags)
@@ -3466,24 +3611,16 @@ object WebClipperEngine {
             if (parsed.body.trim().length < 40) return@withContext false
 
             val enrichment = generateAiEnrichment(appCtx, parsed.metadata.title, parsed.body) ?: return@withContext false
-            val mergedTags = LinkedHashSet<String>().apply {
-                parsed.metadata.tags.forEach { if (it.isNotBlank()) add(it) }
-            }
-            val mergedAiTags = LinkedHashSet<String>().apply {
-                parsed.metadata.aiTags.forEach { if (it.isNotBlank()) add(it) }
-            }
-            enrichment.tags.forEach { t ->
-                TagSpacesSidecarCodec.sanitizeTagTitle(t)?.let { cleanTag ->
-                    val wasHuman = cleanTag in mergedTags && cleanTag !in mergedAiTags
-                    mergedTags.add(cleanTag)
-                    if (!wasHuman) mergedAiTags.add(cleanTag)
-                }
-            }
+            val mergedTags = mergeBookmarkAiTags(
+                existingTags = parsed.metadata.tags,
+                existingAiTags = parsed.metadata.aiTags,
+                suggestedAiTags = enrichment.tags
+            )
             val updatedMeta = parsed.metadata.copy(
                 summary = enrichment.summary ?: parsed.metadata.summary,
                 category = null,
-                tags = mergedTags.toList(),
-                aiTags = mergedAiTags.toList()
+                tags = mergedTags.first,
+                aiTags = mergedTags.second
             )
             clip.file.writeText(KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, parsed.body))
             UnifiedKnowledgeIndexer.indexSingleFile(appCtx, clip.file, isVaultRoot = true)
@@ -3503,16 +3640,20 @@ object WebClipperEngine {
         title: String,
         bodyMarkdown: String
     ): AiClipEnrichment? {
-        val excerpt = prepareAiExcerpt(bodyMarkdown, maxChars = 3500)
+        val bookmarkSettings = getSettings(context)
+        val excerpt = prepareAiExcerpt(
+            bodyMarkdown,
+            maxChars = bookmarkSettings.aiEnrichmentMaxExcerptChars
+        )
         if (excerpt.length < 40) return null
 
         val existingTags = runCatching { collectExistingTagVocabulary(context, limit = 40) }.getOrDefault(emptyList())
         val prompt = buildAiEnrichmentPrompt(
             title = title,
             excerpt = excerpt,
-            template = getSettings(context).aiEnrichmentPrompt,
+            template = bookmarkSettings.aiEnrichmentPrompt,
             existingTags = existingTags
-        )
+        ) + "\nReturn no more than ${bookmarkSettings.aiEnrichmentMaxTags} tags."
 
         // Use the provider selected for the Bookmarks feature directly. This avoids a separate
         // availability pre-check disagreeing with the provider that the request actually uses.
@@ -3525,20 +3666,20 @@ object WebClipperEngine {
             !(providerConfig.strictLocalOnly && !providerConfig.isLocalEndpoint)
         ) {
             try {
-                val raw = withTimeoutOrNull(AI_ENRICHMENT_TIMEOUT_MS) {
+                val raw = withTimeoutOrNull(bookmarkSettings.aiEnrichmentTimeoutMs) {
                     CustomAiClient.shared.streamChat(
                         config = providerConfig,
                         messages = listOf(AiChatMessage("user", prompt)),
                         systemPrompt = BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
-                        temperature = 0.15,
-                        maxTokens = 512,
+                        temperature = bookmarkSettings.aiEnrichmentTemperature.toDouble(),
+                        maxTokens = bookmarkSettings.aiEnrichmentMaxTokens,
                         onDelta = {}
                     ).getOrThrow()
                 }
                 if (raw == null) {
                     Log.w("WebClipperEngine", "Cloud bookmark AI enrichment timed out")
                 } else {
-                    val parsed = parseAiEnrichmentJson(raw)
+                    val parsed = parseAiEnrichmentJson(raw, maxTags = bookmarkSettings.aiEnrichmentMaxTags)
                     if (parsed != null) return parsed
                     Log.w("WebClipperEngine", "Bookmark AI provider returned no parseable summary or tags")
                 }
@@ -3562,7 +3703,7 @@ object WebClipperEngine {
         }
 
         return try {
-            val answer = withTimeoutOrNull(AI_ENRICHMENT_TIMEOUT_MS) {
+            val answer = withTimeoutOrNull(bookmarkSettings.aiEnrichmentTimeoutMs) {
                 VaultGroundedQaEngine.streamChat(
                     context = context,
                     userMessage = prompt,
@@ -3574,8 +3715,8 @@ object WebClipperEngine {
                     onRequestReview = { draft ->
                         draft.copy(
                             systemPrompt = BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
-                            temperature = 0.15,
-                            maxTokens = 512
+                            temperature = bookmarkSettings.aiEnrichmentTemperature.toDouble(),
+                            maxTokens = bookmarkSettings.aiEnrichmentMaxTokens
                         )
                     },
                     onStatus = {},
@@ -3589,7 +3730,7 @@ object WebClipperEngine {
                 Log.w("WebClipperEngine", "Local bookmark AI enrichment unavailable: ${answer.answerText.take(180)}")
                 return null
             }
-            parseAiEnrichmentJson(answer.answerText).also {
+            parseAiEnrichmentJson(answer.answerText, maxTags = bookmarkSettings.aiEnrichmentMaxTags).also {
                 if (it == null) Log.w("WebClipperEngine", "Local bookmark model returned no parseable enrichment JSON")
             }
         } catch (e: CancellationException) {

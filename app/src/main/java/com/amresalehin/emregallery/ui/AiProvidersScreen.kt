@@ -44,8 +44,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -57,6 +59,7 @@ import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.AiProviderProfile
 import com.amresalehin.emregallery.data.preferences.isOllamaEndpoint
 import com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emregallery.pkm.WebClipperEngine
 import kotlinx.coroutines.launch
 
 @Composable
@@ -68,9 +71,14 @@ internal fun AiProvidersScreen(
     onBack: () -> Unit,
     bottomBar: (@Composable () -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val aiClient = CustomAiClient.shared
+    val initialBookmarkSettings = remember(context) { WebClipperEngine.getSettings(context) }
+    val bookmarkSettings by WebClipperEngine.settingsFlow.collectAsStateWithLifecycle(
+        initialValue = initialBookmarkSettings
+    )
 
     val configuredProviders = remember(providers) { providers.filter { it.isConfigured } }
     val remoteProviders = remember(providers) {
@@ -318,6 +326,13 @@ internal fun AiProvidersScreen(
                         }
                     }
                 }
+            }
+        }
+
+        AiSectionLabel("Bookmark AI tuning")
+        AiGroupedCard {
+            BookmarkAiTuningControls(settings = bookmarkSettings) { update ->
+                WebClipperEngine.updateSettings(context, update)
             }
         }
 

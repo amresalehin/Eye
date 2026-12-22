@@ -666,6 +666,13 @@ internal fun AiBookmarksScreen(
             )
         }
 
+        AiSectionLabel("Request tuning")
+        AiGroupedCard {
+            BookmarkAiTuningControls(settings = settings) { update ->
+                WebClipperEngine.updateSettings(context, update)
+            }
+        }
+
         AiSectionLabel("Prompt")
         Surface(
             shape = RoundedCornerShape(20.dp),

@@ -48,6 +48,17 @@ enum class WhisperModelTier(
         tokenizerUrl = "https://huggingface.co/onnx-community/whisper-base/resolve/main/tokenizer.json",
         minEncoderBytes = 18_000_000L,
         minDecoderBytes = 40_000_000L
+    ),
+    SMALL_MULTILINGUAL(
+        id = "whisper_small_q8",
+        shortLabel = "Small (245 MB)",
+        sizeLabel = "245 MB",
+        subdir = "models/whisper_small_q8",
+        encoderUrl = "https://huggingface.co/onnx-community/whisper-small/resolve/main/onnx/encoder_model_quantized.onnx",
+        decoderUrl = "https://huggingface.co/onnx-community/whisper-small/resolve/main/onnx/decoder_model_quantized.onnx",
+        tokenizerUrl = "https://huggingface.co/onnx-community/whisper-small/resolve/main/tokenizer.json",
+        minEncoderBytes = 75_000_000L,
+        minDecoderBytes = 140_000_000L
     );
 
     companion object {
@@ -88,6 +99,7 @@ data class SpeechToTextConfig(
     val language: SpeechLanguage = SpeechLanguage.AUTO,
     val whisperTier: WhisperModelTier = WhisperModelTier.TINY_MULTILINGUAL,
     val autoTranscribeVaultAudio: Boolean = true,
+    val autoStopOnSilence: Boolean = true,
     val cloudEndpointOverride: String = "",
     val cloudApiKeyOverride: String = "",
     val cloudModelOverride: String = ""
@@ -99,6 +111,7 @@ object SpeechToTextSettings {
     private const val KEY_LANGUAGE = "language_iso"
     private const val KEY_WHISPER_TIER = "whisper_tier"
     private const val KEY_AUTO_VAULT_AUDIO = "auto_vault_audio"
+    private const val KEY_AUTO_STOP_SILENCE = "auto_stop_silence"
     private const val KEY_CLOUD_ENDPOINT = "cloud_endpoint"
     private const val KEY_CLOUD_API_KEY = "cloud_api_key"
     private const val KEY_CLOUD_MODEL = "cloud_model"
@@ -116,6 +129,7 @@ object SpeechToTextSettings {
             language = SpeechLanguage.fromIso(prefs.getString(KEY_LANGUAGE, "")),
             whisperTier = WhisperModelTier.fromId(prefs.getString(KEY_WHISPER_TIER, null)),
             autoTranscribeVaultAudio = prefs.getBoolean(KEY_AUTO_VAULT_AUDIO, true),
+            autoStopOnSilence = prefs.getBoolean(KEY_AUTO_STOP_SILENCE, true),
             cloudEndpointOverride = prefs.getString(KEY_CLOUD_ENDPOINT, "").orEmpty(),
             cloudApiKeyOverride = prefs.getString(KEY_CLOUD_API_KEY, "").orEmpty(),
             cloudModelOverride = prefs.getString(KEY_CLOUD_MODEL, "").orEmpty()
@@ -150,5 +164,11 @@ object SpeechToTextSettings {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_AUTO_VAULT_AUDIO, enabled).apply()
         _state.value = current(context).copy(autoTranscribeVaultAudio = enabled)
+    }
+
+    fun setAutoStopOnSilence(context: Context, enabled: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_AUTO_STOP_SILENCE, enabled).apply()
+        _state.value = current(context).copy(autoStopOnSilence = enabled)
     }
 }

@@ -218,20 +218,32 @@ object WhisperOnnxEngine {
             val out = StringBuilder()
             val totalSamples = pcm16k.size
             var offset = 0
+            var prevChunkTail = ""
             while (offset < totalSamples) {
                 val len = min(CHUNK_SAMPLES, totalSamples - offset)
                 if (len < SAMPLE_RATE / 4 && offset > 0) break
-                val slice = FloatArray(CHUNK_SAMPLES)
-                System.arraycopy(pcm16k, offset, slice, 0, len)
-                val mel = computeLogMelSpectrogram(slice)
-                val chunkText = runChunkInference(env, enc, dec, vocab, mel, language)
-                if (chunkText.isNotBlank()) {
-                    if (out.isNotEmpty()) out.append(if (includeTimestamps) "\n" else " ")
-                    if (includeTimestamps && totalSamples > CHUNK_SAMPLES) {
-                        val sec = offset / SAMPLE_RATE
-                        out.append(String.format(Locale.ROOT, "[%02d:%02d] ", sec / 60, sec % 60))
+                val chunkRms = computeRms(pcm16k, offset, len)
+                // Energy VAD gate: skip near-silent 30s windows to prevent Whisper hallucinations
+                if (chunkRms >= 0.004f) {
+                    val slice = FloatArray(CHUNK_SAMPLES)
+                    System.arraycopy(pcm16k, offset, slice, 0, len)
+                    val mel = computeLogMelSpectrogram(slice, activeSamples = len)
+                    val rawChunk = runChunkInference(env, enc, dec, vocab, mel, language).trim()
+                    val cleaned = if (isLikelyHallucination(rawChunk, chunkRms)) "" else rawChunk
+                    val merged = if (prevChunkTail.isNotEmpty() && cleaned.isNotEmpty()) {
+                        stripOverlapPrefix(prevChunkTail, cleaned)
+                    } else {
+                        cleaned
                     }
-                    out.append(chunkText.trim())
+                    if (merged.isNotBlank()) {
+                        if (out.isNotEmpty()) out.append(if (includeTimestamps) "\n" else " ")
+                        if (includeTimestamps && totalSamples > CHUNK_SAMPLES) {
+                            val sec = offset / SAMPLE_RATE
+                            out.append(String.format(Locale.ROOT, "[%02d:%02d] ", sec / 60, sec % 60))
+                        }
+                        out.append(merged)
+                        prevChunkTail = merged.takeLast(120)
+                    }
                 }
                 if (offset + CHUNK_SAMPLES >= totalSamples) break
                 offset += STRIDE_SAMPLES
@@ -489,18 +501,21 @@ object WhisperOnnxEngine {
             encResult = enc.run(mapOf(encInputName to melTensor))
             val hiddenTensor = encResult[0] as? OnnxTensor ?: return ""
 
-            val prompt = ArrayList<Int>(4)
-            prompt.add(vocab.sotId)
-            if (language.isoCode.isNotEmpty()) {
-                val langTok = vocab.specialTokens["<|${language.isoCode}|>"]
-                if (langTok != null) prompt.add(langTok)
-            }
-            prompt.add(vocab.transcribeId)
-            prompt.add(vocab.noTimestampsId)
-
             val decInputNames = dec.inputNames
             val idsName = decInputNames.firstOrNull { it.contains("input_ids") } ?: "input_ids"
             val hiddenName = decInputNames.firstOrNull { it.contains("encoder_hidden") } ?: "encoder_hidden_states"
+
+            val prompt = ArrayList<Int>(4)
+            prompt.add(vocab.sotId)
+            val langTok = if (language.isoCode.isNotEmpty()) {
+                vocab.specialTokens["<|${language.isoCode}|>"]
+            } else {
+                // Proper 1-step Whisper Auto-Language Detection over language token range
+                detectLanguageToken(env, dec, idsName, hiddenName, hiddenTensor, vocab)
+            }
+            if (langTok != null) prompt.add(langTok)
+            prompt.add(vocab.transcribeId)
+            prompt.add(vocab.noTimestampsId)
 
             val generated = ArrayList<Int>(MAX_DECODE_TOKENS)
             val seq = ArrayList<Long>(prompt.size + MAX_DECODE_TOKENS)
@@ -520,12 +535,8 @@ object WhisperOnnxEngine {
                     dec.run(inputs).use { decOut ->
                         val nextId = extractArgMaxLastToken(decOut[0].value)
                         if (nextId < 0 || nextId == vocab.eotId) return decodeTokens(generated, vocab)
-                        // Guard against degenerate repetition loops
-                        if (generated.size >= 4 &&
-                            generated[generated.size - 1] == nextId &&
-                            generated[generated.size - 2] == nextId &&
-                            generated[generated.size - 3] == nextId
-                        ) {
+                        // Guard against 1-token and 2..5-token n-gram repetition loops
+                        if (isRepetitionLoop(generated, nextId)) {
                             return decodeTokens(generated, vocab)
                         }
                         seq.add(nextId.toLong())
@@ -561,6 +572,116 @@ object WhisperOnnxEngine {
             }
         }
         return bestIdx
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun detectLanguageToken(
+        env: OrtEnvironment,
+        dec: OrtSession,
+        idsName: String,
+        hiddenName: String,
+        hiddenTensor: OnnxTensor,
+        vocab: WhisperVocab
+    ): Int? {
+        val sotArr = longArrayOf(vocab.sotId.toLong())
+        val sotTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(sotArr), longArrayOf(1L, 1L))
+        return try {
+            val inputs = HashMap<String, OnnxTensor>(2)
+            inputs[idsName] = sotTensor
+            inputs[hiddenName] = hiddenTensor
+            dec.run(inputs).use { decOut ->
+                val arr3d = decOut[0].value as? Array<Array<FloatArray>> ?: return@use null
+                if (arr3d.isEmpty() || arr3d[0].isEmpty()) return@use null
+                val logits = arr3d[0][0]
+                // Whisper language tokens occupy (sotId + 1)..(transcribeId - 1) [50259..50358]
+                val startId = (vocab.sotId + 1).coerceAtLeast(0)
+                val endId = (vocab.transcribeId - 1).coerceAtMost(logits.lastIndex)
+                var bestId = -1
+                var bestVal = Float.NEGATIVE_INFINITY
+                for (id in startId..endId) {
+                    val v = logits[id]
+                    if (v > bestVal) {
+                        bestVal = v
+                        bestId = id
+                    }
+                }
+                if (bestId >= startId) bestId else vocab.specialTokens["<|en|>"]
+            }
+        } catch (_: Throwable) {
+            vocab.specialTokens["<|en|>"]
+        } finally {
+            sotTensor.close()
+        }
+    }
+
+    private fun isRepetitionLoop(generated: List<Int>, nextId: Int): Boolean {
+        val n = generated.size
+        if (n >= 3 && generated[n - 1] == nextId && generated[n - 2] == nextId && generated[n - 3] == nextId) {
+            return true
+        }
+        // Check repeating 2..5-token n-grams (3 consecutive occurrences)
+        for (gram in 2..5) {
+            if (n >= gram * 3 - 1) {
+                var allMatch = true
+                for (k in 0 until gram) {
+                    val c0 = if (k == 0) nextId else generated[n - k]
+                    val c1 = generated[n - gram - k]
+                    val c2 = generated[n - 2 * gram - k]
+                    if (c0 != c1 || c1 != c2) {
+                        allMatch = false
+                        break
+                    }
+                }
+                if (allMatch) return true
+            }
+        }
+        return false
+    }
+
+    private fun computeRms(pcm: FloatArray, offset: Int, len: Int): Float {
+        if (len <= 0) return 0f
+        var sumSq = 0.0
+        val end = min(pcm.size, offset + len)
+        for (i in offset until end) {
+            val v = pcm[i].toDouble()
+            sumSq += v * v
+        }
+        return kotlin.math.sqrt(sumSq / (end - offset).coerceAtLeast(1)).toFloat()
+    }
+
+    private val SILENCE_HALLUCINATIONS = setOf(
+        "thank you", "thank you.", "thanks for watching", "thanks for watching.",
+        "thank you for watching", "thank you for watching.", "you", "you.",
+        "...", "subtitles by the amara.org community", "[blank_audio]", "(music)", "[music]"
+    )
+
+    private fun isLikelyHallucination(text: String, chunkRms: Float): Boolean {
+        val norm = text.trim().lowercase(Locale.ROOT)
+        if (norm.isEmpty()) return true
+        if (chunkRms < 0.015f && norm in SILENCE_HALLUCINATIONS) return true
+        return false
+    }
+
+    private fun stripOverlapPrefix(prevTail: String, current: String): String {
+        val prevWords = prevTail.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val curWords = current.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (prevWords.isEmpty() || curWords.isEmpty()) return current
+        val maxOverlap = min(6, min(prevWords.size, curWords.size))
+        for (k in maxOverlap downTo 1) {
+            var match = true
+            for (i in 0 until k) {
+                val a = prevWords[prevWords.size - k + i].trim('.', ',', '!', '?', ';', ':')
+                val b = curWords[i].trim('.', ',', '!', '?', ';', ':')
+                if (!a.equals(b, ignoreCase = true)) {
+                    match = false
+                    break
+                }
+            }
+            if (match) {
+                return curWords.drop(k).joinToString(" ")
+            }
+        }
+        return current
     }
 
     /**
@@ -681,32 +802,60 @@ object WhisperOnnxEngine {
     }
 
     private val melFilters: Array<FloatArray> by lazy {
-        buildSlaneyMelFilterbank(SAMPLE_RATE, FFT_SIZE, N_MELS)
+        buildSlaneyMelFilterbank(SAMPLE_RATE, N_FFT, N_MELS)
     }
 
-    private fun computeLogMelSpectrogram(pcm: FloatArray): FloatArray {
-        val nFreqs = FFT_SIZE / 2 + 1
-        val melSpec = FloatArray(N_MELS * N_FRAMES)
-        val re = FloatArray(FFT_SIZE)
-        val im = FloatArray(FFT_SIZE)
+    // Exact 400-point DFT twiddle tables (201 frequency bins x 400 samples) matching OpenAI whisper/audio.py
+    private val dftCos: FloatArray by lazy {
+        val nFreqs = N_FFT / 2 + 1
+        FloatArray(nFreqs * N_FFT) { idx ->
+            val k = idx / N_FFT
+            val n = idx % N_FFT
+            cos(2.0 * PI * k * n / N_FFT).toFloat()
+        }
+    }
+
+    private val dftSin: FloatArray by lazy {
+        val nFreqs = N_FFT / 2 + 1
+        FloatArray(nFreqs * N_FFT) { idx ->
+            val k = idx / N_FFT
+            val n = idx % N_FFT
+            sin(-2.0 * PI * k * n / N_FFT).toFloat()
+        }
+    }
+
+    private fun computeLogMelSpectrogram(pcm: FloatArray, activeSamples: Int = pcm.size): FloatArray {
+        val nFreqs = N_FFT / 2 + 1
+        val halfPad = N_FFT / 2
+        val melSpec = FloatArray(N_MELS * N_FRAMES) { -10.0f }
+        val windowed = FloatArray(N_FFT)
         val magSq = FloatArray(nFreqs)
         val win = hannWindow
         val filters = melFilters
-        var maxLog = -1e10f
+        val cosT = dftCos
+        val sinT = dftSin
+        val activeFrames = ((activeSamples + halfPad) / HOP_LENGTH + 2).coerceIn(1, N_FRAMES)
+        var maxLog = -10.0f
 
-        for (frame in 0 until N_FRAMES) {
-            val start = frame * HOP_LENGTH
-            re.fill(0f)
-            im.fill(0f)
+        for (frame in 0 until activeFrames) {
+            val center = frame * HOP_LENGTH
             for (i in 0 until N_FFT) {
-                val idx = start + i
-                if (idx < pcm.size) {
-                    re[i] = pcm[idx] * win[i]
-                }
+                var idx = center - halfPad + i
+                // Reflect padding at start/end matching PyTorch torch.stft(center=True)
+                if (idx < 0) idx = -idx
+                if (idx >= pcm.size) idx = (2 * pcm.size - 2 - idx).coerceIn(0, pcm.lastIndex)
+                windowed[i] = pcm[idx] * win[i]
             }
-            fftRadix2(re, im)
             for (k in 0 until nFreqs) {
-                magSq[k] = re[k] * re[k] + im[k] * im[k]
+                val rowOff = k * N_FFT
+                var re = 0f
+                var im = 0f
+                for (n in 0 until N_FFT) {
+                    val x = windowed[n]
+                    re += x * cosT[rowOff + n]
+                    im += x * sinT[rowOff + n]
+                }
+                magSq[k] = re * re + im * im
             }
             for (m in 0 until N_MELS) {
                 val f = filters[m]

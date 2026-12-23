@@ -185,11 +185,20 @@ fun rememberVoiceInputController(
     }
 
     fun startPcmCapture(ctx: Context): Boolean {
-        val started = pcmRecorder.start { db ->
-            scope.launch(Dispatchers.Main) {
-                if (activePcmMode) rmsDb = db
+        val autoStop = SpeechToTextSettings.current(ctx.applicationContext).autoStopOnSilence
+        val started = pcmRecorder.start(
+            onRmsDb = { db ->
+                scope.launch(Dispatchers.Main) {
+                    if (activePcmMode) rmsDb = db
+                }
+            },
+            autoStopOnSilence = autoStop,
+            onAutoStop = {
+                scope.launch(Dispatchers.Main) {
+                    if (activePcmMode) stopPcmAndTranscribe(ctx)
+                }
             }
-        }
+        )
         if (started) {
             activePcmMode = true
             isListening = true

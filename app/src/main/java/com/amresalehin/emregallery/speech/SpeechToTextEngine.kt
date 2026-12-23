@@ -87,7 +87,8 @@ object SpeechToTextEngine {
         languageOverride: SpeechLanguage? = null,
         modeOverride: SpeechEngineMode? = null
     ): SpeechTranscriptResult = withContext(Dispatchers.IO) {
-        if (pcm16k.size < WhisperOnnxEngine.SAMPLE_RATE / 5) {
+        val trimmed = trimSilence(pcm16k)
+        if (trimmed.size < WhisperOnnxEngine.SAMPLE_RATE / 5) {
             return@withContext SpeechTranscriptResult("", "none", "No speech detected")
         }
         val appCtx = context.applicationContext
@@ -98,7 +99,7 @@ object SpeechToTextEngine {
         // 1. Local Whisper ONNX when LOCAL or AUTO (if installed)
         if (mode == SpeechEngineMode.LOCAL || (mode == SpeechEngineMode.AUTO && WhisperOnnxEngine.anyTierInstalled(appCtx) != null)) {
             if (WhisperOnnxEngine.anyTierInstalled(appCtx) != null) {
-                val localText = WhisperOnnxEngine.transcribePcm16k(appCtx, pcm16k, lang, cfg.whisperTier)
+                val localText = WhisperOnnxEngine.transcribePcm16k(appCtx, trimmed, lang, cfg.whisperTier)
                 if (localText.isNotBlank()) {
                     return@withContext SpeechTranscriptResult(localText, "Whisper Local")
                 }
@@ -114,7 +115,7 @@ object SpeechToTextEngine {
             if (cloudCfg != null) {
                 val wavFile = File(appCtx.cacheDir, "stt_live_${System.nanoTime()}.wav")
                 try {
-                    writePcm16kToWav(pcm16k, wavFile)
+                    writePcm16kToWav(trimmed, wavFile)
                     val res = transcribeFileWithCloud(wavFile, cloudCfg, lang)
                     if (res.text.isNotBlank()) return@withContext res
                     if (mode == SpeechEngineMode.CLOUD) return@withContext res
@@ -178,15 +179,37 @@ object SpeechToTextEngine {
             ) {
                 return@withContext transcribeFileWithCloud(file, cloudCfg, lang)
             }
-            val pcm = WhisperOnnxEngine.decodeMediaToPcm16k(file, maxDurationSeconds = 300)
+            val pcm = WhisperOnnxEngine.decodeMediaToPcm16k(file, maxDurationSeconds = 1800)
             if (pcm.isNotEmpty()) {
-                val tmpWav = File(appCtx.cacheDir, "stt_file_${System.nanoTime()}.wav")
-                try {
-                    writePcm16kToWav(pcm, tmpWav)
-                    return@withContext transcribeFileWithCloud(tmpWav, cloudCfg, lang)
-                } finally {
-                    runCatching { if (tmpWav.exists()) tmpWav.delete() }
+                val chunkSamples = WhisperOnnxEngine.SAMPLE_RATE * 240 // 4 min (~7.6 MB WAV per chunk)
+                val out = StringBuilder()
+                var offset = 0
+                var lastEngine = "Cloud STT"
+                var lastErr: String? = null
+                while (offset < pcm.size) {
+                    val len = minOf(chunkSamples, pcm.size - offset)
+                    val slice = pcm.copyOfRange(offset, offset + len)
+                    val tmpWav = File(appCtx.cacheDir, "stt_file_${System.nanoTime()}.wav")
+                    try {
+                        writePcm16kToWav(slice, tmpWav)
+                        val res = transcribeFileWithCloud(tmpWav, cloudCfg, lang)
+                        lastEngine = res.engineUsed
+                        if (res.text.isNotBlank()) {
+                            if (out.isNotEmpty()) out.append("\n")
+                            if (pcm.size > chunkSamples) {
+                                val sec = offset / WhisperOnnxEngine.SAMPLE_RATE
+                                out.append(String.format(java.util.Locale.ROOT, "[%02d:%02d] ", sec / 60, sec % 60))
+                            }
+                            out.append(res.text.trim())
+                        } else if (res.error != null) {
+                            lastErr = res.error
+                        }
+                    } finally {
+                        runCatching { if (tmpWav.exists()) tmpWav.delete() }
+                    }
+                    offset += len
                 }
+                return@withContext SpeechTranscriptResult(out.toString().trim(), lastEngine, if (out.isEmpty()) lastErr else null)
             }
         }
 
@@ -221,6 +244,7 @@ object SpeechToTextEngine {
             config.modelId.contains("whisper", ignoreCase = true) ||
                 config.modelId.contains("transcribe", ignoreCase = true) -> config.modelId
             base.contains("groq.com", ignoreCase = true) -> "whisper-large-v3-turbo"
+            base.contains("api.openai.com", ignoreCase = true) -> "gpt-4o-mini-transcribe"
             else -> "whisper-1"
         }
         val mime = when (audioFile.extension.lowercase()) {
@@ -347,6 +371,37 @@ object SpeechToTextEngine {
     }
 
     /**
+     * Trims leading and trailing silence (keeping 150 ms padding) to speed up Whisper/Cloud STT
+     * and eliminate silence hallucinations.
+     */
+    fun trimSilence(pcm: FloatArray, threshold: Float = 0.008f): FloatArray {
+        if (pcm.isEmpty()) return pcm
+        val frameSize = 320 // 20 ms at 16 kHz
+        var firstSpeech = -1
+        var lastSpeech = -1
+        var pos = 0
+        while (pos < pcm.size) {
+            val end = minOf(pcm.size, pos + frameSize)
+            var sumSq = 0.0
+            for (i in pos until end) {
+                val v = pcm[i].toDouble()
+                sumSq += v * v
+            }
+            val rms = sqrt(sumSq / (end - pos).coerceAtLeast(1)).toFloat()
+            if (rms >= threshold) {
+                if (firstSpeech < 0) firstSpeech = pos
+                lastSpeech = end
+            }
+            pos = end
+        }
+        if (firstSpeech < 0 || lastSpeech <= firstSpeech) return FloatArray(0)
+        val pad = WhisperOnnxEngine.SAMPLE_RATE / 6 // ~166 ms padding
+        val start = (firstSpeech - pad).coerceAtLeast(0)
+        val end = (lastSpeech + pad).coerceAtMost(pcm.size)
+        return pcm.copyOfRange(start, end)
+    }
+
+    /**
      * Lightweight 16 kHz mono PCM microphone recorder for live dictation into Local Whisper or Cloud STT.
      */
     class LivePcmRecorder {
@@ -355,7 +410,13 @@ object SpeechToTextEngine {
         private val pcmOut = ByteArrayOutputStream(65_536)
 
         @SuppressLint("MissingPermission")
-        fun start(onRmsDb: (Float) -> Unit): Boolean {
+        fun start(
+            onRmsDb: (Float) -> Unit,
+            autoStopOnSilence: Boolean = true,
+            silenceTimeoutMs: Long = 1_500L,
+            maxDurationMs: Long = 45_000L,
+            onAutoStop: (() -> Unit)? = null
+        ): Boolean {
             if (!recording.compareAndSet(false, true)) return false
             pcmOut.reset()
             val minBuf = AudioRecord.getMinBufferSize(
@@ -380,6 +441,12 @@ object SpeechToTextEngine {
             worker = Thread({
                 val buf = ShortArray(1024)
                 val byteBuf = ByteBuffer.allocate(buf.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+                val startMs = System.currentTimeMillis()
+                var speechDetected = false
+                var lastSpeechMs = startMs
+                var noiseFloor = 0.008
+                var calibrationFrames = 0
+                var triggeredAutoStop = false
                 try {
                     recorder.startRecording()
                     while (recording.get()) {
@@ -398,12 +465,36 @@ object SpeechToTextEngine {
                             val rms = sqrt(sumSq / read) / 32768.0
                             val db = if (rms > 1e-5) (20.0 * log10(rms) + 60.0).toFloat().coerceIn(0f, 60f) else 0f
                             onRmsDb(db / 6f)
+
+                            val now = System.currentTimeMillis()
+                            if (calibrationFrames < 4) {
+                                noiseFloor = (noiseFloor * calibrationFrames + rms) / (calibrationFrames + 1)
+                                calibrationFrames++
+                            } else {
+                                val speechThreshold = maxOf(0.015, noiseFloor * 2.4)
+                                if (rms >= speechThreshold) {
+                                    speechDetected = true
+                                    lastSpeechMs = now
+                                } else if (!speechDetected) {
+                                    noiseFloor = noiseFloor * 0.92 + rms * 0.08
+                                }
+                            }
+                            if (now - startMs >= maxDurationMs ||
+                                (autoStopOnSilence && speechDetected && (now - lastSpeechMs) >= silenceTimeoutMs)
+                            ) {
+                                triggeredAutoStop = true
+                                recording.set(false)
+                                break
+                            }
                         }
                     }
                 } finally {
                     runCatching { recorder.stop() }
                     runCatching { recorder.release() }
                     onRmsDb(0f)
+                }
+                if (triggeredAutoStop) {
+                    onAutoStop?.invoke()
                 }
             }, "EmreLivePcmRecorder").apply { start() }
             return true

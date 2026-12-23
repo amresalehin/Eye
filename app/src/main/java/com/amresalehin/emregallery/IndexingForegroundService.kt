@@ -1633,6 +1633,28 @@ class IndexingForegroundService : Service() {
                     null
                 }
 
+                VISUAL_GRAPH_MODE_GLINER_REMOVE -> {
+                    updateState(
+                        task = TASK_VISUAL_GRAPH,
+                        running = true,
+                        paused = false,
+                        processed = 0,
+                        total = 1,
+                        stage = "Removing GLiNER",
+                        error = null
+                    )
+                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Removing GLiNER model…", 0, 1, force = true)
+                    awaitResume(TASK_VISUAL_GRAPH)
+                    val removed = withContext(Dispatchers.IO) {
+                        com.amresalehin.emregallery.pkm.GlinerOnnxNerEngine.deleteModel(appCtx)
+                    }
+                    if (!removed) "Could not remove GLiNER model" else {
+                        updateState(task = TASK_VISUAL_GRAPH, running = true, processed = 1, total = 1, stage = "GLiNER removed")
+                        postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "GLiNER model removed", 1, 1, force = true)
+                        null
+                    }
+                }
+
                 VISUAL_GRAPH_MODE_GLINER_DOWNLOAD -> {
                     updateState(
                         task = TASK_VISUAL_GRAPH,
@@ -2354,6 +2376,7 @@ class IndexingForegroundService : Service() {
         const val VISUAL_GRAPH_MODE_ENRICH = "enrich"
         const val VISUAL_GRAPH_MODE_DEDUPE = "dedupe"
         const val VISUAL_GRAPH_MODE_GLINER_DOWNLOAD = "gliner_download"
+        const val VISUAL_GRAPH_MODE_GLINER_REMOVE = "gliner_remove"
         private const val CHANNEL_ID = AppNotifications.CHANNEL_INDEXING
         private const val NOTIFICATION_ID = AppNotifications.INDEXING_NOTIFICATION_ID
         private const val NOTIFICATION_THROTTLE_MS = 450L
@@ -2519,7 +2542,8 @@ class IndexingForegroundService : Service() {
                         VISUAL_GRAPH_MODE_REBUILD,
                         VISUAL_GRAPH_MODE_ENRICH,
                         VISUAL_GRAPH_MODE_DEDUPE,
-                        VISUAL_GRAPH_MODE_GLINER_DOWNLOAD
+                        VISUAL_GRAPH_MODE_GLINER_DOWNLOAD,
+                        VISUAL_GRAPH_MODE_GLINER_REMOVE
                     )
                 } ?: VISUAL_GRAPH_MODE_REBUILD
 

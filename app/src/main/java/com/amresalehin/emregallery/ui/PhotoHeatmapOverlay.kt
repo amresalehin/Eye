@@ -450,7 +450,7 @@ class PhotoHeatmapOverlay(
         // Google Photos-inspired density progression: purple -> green -> yellow -> orange -> red.
         // Approximate colours; Google does not publish the exact heatmap HEX values.
         val COLOR_STOPS = listOf(
-            0.00f to Color.rgb(156, 39, 176),  // purple (sparse)
+            0.00f to Color.rgb(98, 91, 196),  // purple-blue indigo (sparse)
             0.25f to Color.rgb(52, 168, 83),   // green
             0.50f to Color.rgb(251, 188, 4),   // yellow
             0.75f to Color.rgb(251, 140, 0),   // orange

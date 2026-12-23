@@ -350,9 +350,7 @@ object KnowledgeGraphExtractor {
                 val chunk = chunks[idx]
                 // Cross-chunk context carryover so pronouns in chunks 2..N resolve cleanly
                 val contextualChunk = if (idx == 0) {
-                    if (cleanTitle.isNotBlank()) "Document: $cleanTitle
-
-$chunk" else chunk
+                    if (cleanTitle.isNotBlank()) "Document: $cleanTitle\n\n$chunk" else chunk
                 } else {
                     val known = carryoverEntities.take(8).joinToString(", ")
                     buildString {
@@ -361,9 +359,7 @@ $chunk" else chunk
                             if (isNotEmpty()) append(" | ")
                             append("Known entities from earlier sections: ").append(known)
                         }
-                        if (isNotEmpty()) append("
-
-")
+                        if (isNotEmpty()) append("\n\n")
                         append(chunk)
                     }
                 }

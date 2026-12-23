@@ -328,7 +328,7 @@ object UnifiedKnowledgeIndexer {
                 speechConfig.audioTranscriptionFolders.any { selectedRoot ->
                     isPathInsideRoot(file.absolutePath, selectedRoot)
                 }
-            if ((speechConfig.autoTranscribeVaultAudio && inSelectedAudioScope) || forceAudioTranscription) {
+            if (inSelectedAudioScope || forceAudioTranscription) {
                 runCatching {
                     SpeechToTextEngine.transcribeAudioFile(appCtx, file).text
                 }.getOrDefault("")

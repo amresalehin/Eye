@@ -447,15 +447,15 @@ class PhotoHeatmapOverlay(
         const val ALPHA_START = 0.02f
         const val ALPHA_FULL = 0.55f
         const val MAX_HEAT_ALPHA = 185f
-        // Calm, satellite-friendly density progression inspired by Google Photos.
-        // Muted purple -> dusty rose -> ochre -> soft orange -> terracotta.
-        // Blue and green are intentionally avoided for better separation from satellite imagery.
+        // Brighter warm density progression for satellite imagery.
+        // Soft violet -> rose -> golden yellow -> orange -> coral red.
+        // Blue and green are intentionally avoided to remain distinct from map terrain.
         val COLOR_STOPS = listOf(
-            0.00f to Color.rgb(128, 97, 143),  // muted purple (sparse)
-            0.25f to Color.rgb(170, 113, 133), // dusty rose
-            0.50f to Color.rgb(212, 177, 92),  // muted ochre
-            0.75f to Color.rgb(217, 135, 86),  // soft orange
-            1.00f to Color.rgb(190, 91, 91)    // muted terracotta red (hotspot core)
+            0.00f to Color.rgb(151, 105, 174), // brighter muted violet (sparse)
+            0.25f to Color.rgb(196, 111, 145), // rose
+            0.50f to Color.rgb(235, 190, 92),  // golden yellow
+            0.75f to Color.rgb(240, 137, 76),  // warm orange
+            1.00f to Color.rgb(220, 91, 89)    // coral red (hotspot core)
         )
         val RENDER_EXECUTOR = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "Emre-PhotoHeatmap").apply { isDaemon = true }

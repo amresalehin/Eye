@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -42,7 +43,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,18 +61,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.amresalehin.emregallery.pkm.GlinerOnnxNerEngine
 import com.amresalehin.emregallery.pkm.GraphNodeKind
-import com.amresalehin.emregallery.pkm.KnowledgeGraphExtractor
 import com.amresalehin.emregallery.pkm.KnowledgeGraphStats
 import com.amresalehin.emregallery.pkm.KnowledgeGraphStore
 import com.amresalehin.emregallery.pkm.KnowledgeGraphEvents
-import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
-import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.semantic.VisualKnowledgeGraphEngine
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
+import com.amresalehin.emregallery.IndexingForegroundService
 
 @Composable
 private fun KnowledgeGraphIcon(
@@ -125,26 +121,42 @@ fun KnowledgeGraphIndexingCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val kgStore = remember(context) { KnowledgeGraphStore.getInstance(context.applicationContext) }
     val kgVersion by KnowledgeGraphEvents.version.collectAsState()
+    val allTaskStates by IndexingForegroundService.taskStates.collectAsState()
+    val graphTask = allTaskStates[IndexingForegroundService.TASK_VISUAL_GRAPH]
 
     var expanded by rememberSaveable { mutableStateOf(false) }
     var stats by remember { mutableStateOf(KnowledgeGraphStats(0, 0, emptyMap())) }
-    var isRunning by remember { mutableStateOf(false) }
-    var runModeLabel by remember { mutableStateOf("") }
-    var progressCurrent by remember { mutableIntStateOf(0) }
-    var progressTotal by remember { mutableIntStateOf(0) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
     var glinerInstalled by remember { mutableStateOf(false) }
 
-    LaunchedEffect(kgVersion) {
+    val isRunning = graphTask?.running == true
+    val isPaused = graphTask?.paused == true
+    val progressCurrent = graphTask?.processed ?: 0
+    val progressTotal = graphTask?.total ?: 0
+    val runModeLabel = graphTask?.stage.orEmpty()
+
+    LaunchedEffect(kgVersion, graphTask?.running) {
         val (loadedStats, hasGliner) = withContext(Dispatchers.IO) {
             kgStore.getGraphStats() to GlinerOnnxNerEngine.isInstalled(context.applicationContext)
         }
         stats = loadedStats
         glinerInstalled = hasGliner
+    }
+
+    LaunchedEffect(graphTask?.running, graphTask?.error, graphTask?.stage, graphTask?.currentItemStatus) {
+        val taskError = graphTask?.error
+        statusMessage = when {
+            !taskError.isNullOrBlank() && taskError != "Cancelled" -> taskError
+            taskError == "Cancelled" -> "Stopped"
+            isRunning -> graphTask?.stage?.takeIf { it.isNotBlank() }
+            graphTask?.stage?.endsWith("complete", ignoreCase = true) == true ||
+                graphTask?.stage == "GLiNER ready" ||
+                graphTask?.stage == "GLiNER removed" ->
+                graphTask.currentItemStatus.takeIf { it.isNotBlank() } ?: graphTask.stage
+            else -> statusMessage
+        }
     }
 
     val rawProgress = if (isRunning && progressTotal > 0) {
@@ -156,149 +168,47 @@ fun KnowledgeGraphIndexingCard(
     }
     val animatedProgress by animateFloatAsState(targetValue = rawProgress, label = "kg_index_progress")
 
+    fun startOperation(mode: String) {
+        if (isRunning) return
+        statusMessage = null
+        IndexingForegroundService.startVisualGraph(context.applicationContext, mode)
+    }
+
     fun startRebuildFromVault() {
-        if (isRunning) return
-        activeJob = scope.launch(Dispatchers.IO) {
-            isRunning = true
-            runModeLabel = "Rebuilding"
-            statusMessage = null
-            progressCurrent = 0
-            progressTotal = 0
-            var addedTotal = 0
-            try {
-                val appCtx = context.applicationContext
-                val modelId = SemanticIndexingSettings.getSelectedProfile(appCtx).knowledgeModelId
-                val mediaStore = MediaKnowledgeStore.getInstance(appCtx)
-                val docs = mediaStore.listIndexedDocuments(
-                    modelId = modelId,
-                    onlyFilesAndNotes = true,
-                    limit = 500
-                )
-                progressTotal = docs.size
-                for (i in docs.indices) {
-                    val doc = docs[i]
-                    val text = mediaStore.getDocumentFullText(doc.mediaUri, modelId = modelId)
-                    if (!text.isNullOrBlank()) {
-                        addedTotal += KnowledgeGraphExtractor.ingestHeuristicTriples(
-                            context = appCtx,
-                            sourceUri = doc.mediaUri,
-                            docTitle = doc.title,
-                            sourceText = text
-                        )
-                    }
-                    progressCurrent = i + 1
-                }
-                runModeLabel = "Linking similar"
-                val similarLinks = KnowledgeGraphExtractor.linkSemanticallySimilarDocuments(appCtx)
-                stats = kgStore.getGraphStats()
-                statusMessage = when {
-                    docs.isEmpty() -> "No indexed documents found"
-                    similarLinks > 0 -> "Scanned ${docs.size} docs · $addedTotal links · $similarLinks similar"
-                    else -> "Scanned ${docs.size} docs · $addedTotal links"
-                }
-            } finally {
-                isRunning = false
-                runModeLabel = ""
-            }
-        }
+        startOperation(IndexingForegroundService.VISUAL_GRAPH_MODE_REBUILD)
     }
 
-    fun startBatchAiEnrich(limit: Int = 25) {
-        if (isRunning) return
-        activeJob = scope.launch(Dispatchers.IO) {
-            isRunning = true
-            runModeLabel = "AI enriching"
-            statusMessage = null
-            progressCurrent = 0
-            progressTotal = 0
-            var addedTotal = 0
-            var llmHits = 0
-            try {
-                val activeModelId = SemanticIndexingSettings.getSelectedProfile(context.applicationContext).knowledgeModelId
-                val docs = MediaKnowledgeStore.getInstance(context.applicationContext)
-                    .listIndexedDocuments(modelId = activeModelId, onlyFilesAndNotes = true, limit = limit)
-                progressTotal = docs.size
-                for (i in docs.indices) {
-                    val doc = docs[i]
-                    val res = KnowledgeGraphExtractor.enrichSource(
-                        context = context.applicationContext,
-                        sourceUri = doc.mediaUri,
-                        docTitle = doc.title
-                    )
-                    addedTotal += res.triplesAdded
-                    if (res.usedLlm) llmHits++
-                    progressCurrent = i + 1
-                }
-                stats = kgStore.getGraphStats()
-                statusMessage = when {
-                    docs.isEmpty() -> "No indexed documents found"
-                    llmHits > 0 -> "AI enriched $llmHits/${docs.size} · $addedTotal links"
-                    else -> "Local pass on ${docs.size} docs · $addedTotal links"
-                }
-            } finally {
-                isRunning = false
-                runModeLabel = ""
-            }
-        }
+    fun startBatchAiEnrich() {
+        startOperation(IndexingForegroundService.VISUAL_GRAPH_MODE_ENRICH)
     }
-
 
     fun startDeduplicate() {
-        if (isRunning) return
-        activeJob = scope.launch(Dispatchers.IO) {
-            isRunning = true
-            runModeLabel = "Deduplicating"
-            statusMessage = null
-            progressCurrent = 0
-            progressTotal = 0
-            try {
-                val merged = KnowledgeGraphExtractor.deduplicateEntitiesWithEmbeddings(
-                    context = context.applicationContext
-                )
-                stats = kgStore.getGraphStats()
-                statusMessage = if (merged > 0) {
-                    "Merged $merged duplicate entities"
-                } else {
-                    "No duplicate entities found"
-                }
-            } finally {
-                isRunning = false
-                runModeLabel = ""
-            }
-        }
+        startOperation(IndexingForegroundService.VISUAL_GRAPH_MODE_DEDUPE)
     }
 
     fun toggleGlinerModel() {
-        if (isRunning) return
-        activeJob = scope.launch(Dispatchers.IO) {
+        startOperation(
             if (glinerInstalled) {
-                GlinerOnnxNerEngine.deleteModel(context.applicationContext)
-                glinerInstalled = false
-                statusMessage = "Removed GLiNER model"
-                return@launch
+                IndexingForegroundService.VISUAL_GRAPH_MODE_GLINER_REMOVE
+            } else {
+                IndexingForegroundService.VISUAL_GRAPH_MODE_GLINER_DOWNLOAD
             }
-            isRunning = true
-            runModeLabel = "GLiNER"
-            statusMessage = null
-            progressCurrent = 0
-            progressTotal = 100
-            try {
-                val res = GlinerOnnxNerEngine.downloadModel(context.applicationContext) { dl, total ->
-                    if (total > 0L) {
-                        progressCurrent = ((dl * 100L) / total).toInt().coerceIn(0, 100)
-                    }
-                }
-                glinerInstalled = GlinerOnnxNerEngine.isInstalled(context.applicationContext)
-                statusMessage = if (res.isSuccess && glinerInstalled) {
-                    "GLiNER NER ready for offline indexing"
-                } else {
-                    res.exceptionOrNull()?.message ?: "GLiNER download failed"
-                }
-            } finally {
-                isRunning = false
-                runModeLabel = ""
-            }
+        )
+    }
+
+    fun togglePause() {
+        if (!isRunning) return
+        if (isPaused) {
+            IndexingForegroundService.resume(context.applicationContext, IndexingForegroundService.TASK_VISUAL_GRAPH)
+        } else {
+            IndexingForegroundService.pause(context.applicationContext, IndexingForegroundService.TASK_VISUAL_GRAPH)
         }
+    }
+
+    fun stopOperation() {
+        if (!isRunning) return
+        statusMessage = "Stopping…"
+        IndexingForegroundService.cancel(context.applicationContext, IndexingForegroundService.TASK_VISUAL_GRAPH)
     }
 
     Card(
@@ -344,12 +254,18 @@ fun KnowledgeGraphIndexingCard(
 
                 if (isRunning) {
                     IconButton(
-                        onClick = {
-                            activeJob?.cancel()
-                            isRunning = false
-                            runModeLabel = ""
-                            statusMessage = "Stopped"
-                        },
+                        onClick = { togglePause() },
+                        modifier = Modifier.size(34.dp).testTag("knowledge_graph_pause_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                            contentDescription = if (isPaused) "Resume" else "Pause",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { stopOperation() },
                         modifier = Modifier
                             .size(34.dp)
                             .testTag("knowledge_graph_stop_button")
@@ -405,7 +321,7 @@ fun KnowledgeGraphIndexingCard(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (progressTotal > 0) "$progressCurrent/$progressTotal" else runModeLabel,
+                                    text = if (isPaused) "Paused" else if (progressTotal > 0) "$progressCurrent/$progressTotal" else runModeLabel,
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary
@@ -538,17 +454,41 @@ fun KnowledgeGraphIndexingCard(
                         if (isRunning) {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { togglePause() }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (isPaused) "Resume" else "Pause",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.inverseSurface,
                                 contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                                 modifier = Modifier
                                     .height(36.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .clickable {
-                                        activeJob?.cancel()
-                                        isRunning = false
-                                        runModeLabel = ""
-                                        statusMessage = "Stopped"
-                                    }
+                                    .clickable { stopOperation() }
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
@@ -597,7 +537,7 @@ fun KnowledgeGraphIndexingCard(
                                 modifier = Modifier
                                     .height(36.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .clickable { startBatchAiEnrich(limit = 25) }
+                                    .clickable { startBatchAiEnrich() }
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,

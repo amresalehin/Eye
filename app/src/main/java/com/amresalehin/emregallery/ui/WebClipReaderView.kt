@@ -94,6 +94,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -894,6 +895,10 @@ internal fun WebClipReaderOverlay(
 
                 // Summary callout
                 if (!clip.summary.isNullOrBlank()) {
+                    val isFallbackNotice = clip.summary.startsWith("Preview unavailable.") ||
+                        clip.summary == "Fetching article in background…" ||
+                        clip.clipStatus.equals("failed", ignoreCase = true) ||
+                        clip.clipStatus.equals("partial", ignoreCase = true)
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = palette.surface,
@@ -907,7 +912,10 @@ internal fun WebClipReaderOverlay(
                                 lineHeight = 22.sp
                             ),
                             color = palette.onBackground,
-                            modifier = Modifier.padding(14.dp)
+                            textAlign = if (isFallbackNotice) TextAlign.Center else TextAlign.Start,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp)
                         )
                     }
                 }

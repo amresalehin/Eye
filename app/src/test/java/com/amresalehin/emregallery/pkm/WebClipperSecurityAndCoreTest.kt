@@ -159,4 +159,35 @@ class WebClipperSecurityAndCoreTest {
             assertEquals(chunk.size, data.getStringArray("clip_batch_urls")?.size)
         }
     }
+
+    @Test
+    fun jsShellDetection_flagsJsDisabledPagesAndAllowsRealArticles() {
+        assertTrue(HeadlessWebViewClipper.containsJsShellMarker("JavaScript is disabled in this browser."))
+        assertTrue(HeadlessWebViewClipper.containsJsShellMarker("JavaScript is not available. Please enable JavaScript to continue."))
+        assertTrue(HeadlessWebViewClipper.containsJsShellMarker("Please enable JavaScript or switch to a supported browser."))
+
+        val blockedPage = ExtractedWebPage(
+            title = "JavaScript is not available.",
+            description = "We've detected that JavaScript is disabled in this browser.",
+            imageUrl = null,
+            author = null,
+            siteName = "x.com",
+            markdown = "JavaScript is disabled in this browser. Please enable JavaScript or switch to a supported browser."
+        )
+        assertTrue(HeadlessWebViewClipper.isJsShellOrBlockedPage(blockedPage))
+
+        val realArticleBody = "JavaScript is disabled by default in some hardened profiles, " +
+            "so progressive enhancement remains a core principle of resilient web engineering. ".repeat(18)
+        val realArticle = ExtractedWebPage(
+            title = "Resilient Web Engineering",
+            description = "Why progressive enhancement matters for modern web apps.",
+            imageUrl = "https://example.com/hero.jpg",
+            author = "Ada",
+            siteName = "example.com",
+            markdown = realArticleBody
+        )
+        assertFalse(HeadlessWebViewClipper.isJsShellOrBlockedPage(realArticle))
+        assertFalse(HeadlessWebViewClipper.containsJsShellMarker(realArticle.title))
+        assertFalse(HeadlessWebViewClipper.containsJsShellMarker(realArticle.description))
+    }
 }

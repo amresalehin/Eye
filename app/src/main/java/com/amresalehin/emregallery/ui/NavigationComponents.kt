@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -714,10 +715,11 @@ fun GalleryFloatingSnackbarHost(
                 }
                 .testTag("gallery_floating_snackbar")
         ) {
+            val hasAction = snackbarData.visuals.actionLabel != null
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 20.dp, end = 12.dp),
+                    .padding(start = 20.dp, end = if (hasAction) 12.dp else 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -725,6 +727,7 @@ fun GalleryFloatingSnackbarHost(
                     text = snackbarData.visuals.message,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = if (hasAction) TextAlign.Start else TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)

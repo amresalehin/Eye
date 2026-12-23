@@ -20,12 +20,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.Request
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 data class HeadlessWebViewCaptureResult(
     val extracted: ExtractedWebPage?,
@@ -44,7 +48,8 @@ data class HeadlessWebViewCaptureResult(
  * - Every initial URL, redirect, and subresource request is validated against
  *   [WebClipperEngine.isSafePublicHttpUrl] and executed through the DNS-pinned safe HTTP client.
  *   Browser cookies are read from the shared session jar only when the user enables
- *   `useBrowserCookies`; the clipper never writes response cookies back to the browser session.
+ *   `useBrowserCookies`; response cookies are kept in a capture-scoped ephemeral jar and never
+ *   written back to the browser session.
  *   Public-IP validation blocks loopback, RFC1918, link-local, metadata, and IPv6 ULA hosts.
  * - Local file and content URI access are explicitly disabled on the WebView.
  *
@@ -67,8 +72,12 @@ object HeadlessWebViewClipper {
         "enable javascript",
         "javascript is required",
         "javascript is disabled",
+        "javascript is not available",
+        "please enable javascript",
         "please turn on javascript",
         "you need to enable javascript",
+        "switch to a supported browser",
+        "browser is no longer supported",
         "checking your browser",
         "just a moment...",
         "requires javascript",
@@ -79,6 +88,88 @@ object HeadlessWebViewClipper {
         "verify you are human",
         "checking your connection"
     )
+
+    private val FORWARDED_REQUEST_HEADERS = setOf(
+        "accept",
+        "accept-language",
+        "referer",
+        "origin",
+        "sec-fetch-dest",
+        "sec-fetch-mode",
+        "sec-fetch-site",
+        "sec-fetch-user",
+        "sec-ch-ua",
+        "sec-ch-ua-mobile",
+        "sec-ch-ua-platform",
+        "x-requested-with",
+        "x-csrf-token",
+        "content-type"
+    )
+
+    /**
+     * Per-capture in-memory cookie jar so sites that set a JS/guest/challenge cookie during
+     * page load receive it on subsequent subresource requests without mutating the shared
+     * in-app browser session jar.
+     */
+    private class EphemeralCaptureCookieJar(
+        private val useBrowserCookies: Boolean
+    ) : CookieJar {
+        private val lock = Any()
+        private val cookiesByDomain = ConcurrentHashMap<String, MutableList<Cookie>>()
+
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            if (cookies.isEmpty()) return
+            synchronized(lock) {
+                for (cookie in cookies) {
+                    val key = cookie.domain.lowercase(Locale.ROOT)
+                    val list = cookiesByDomain.getOrPut(key) { mutableListOf() }
+                    list.removeAll {
+                        it.name == cookie.name &&
+                            it.domain.equals(cookie.domain, ignoreCase = true) &&
+                            it.path == cookie.path
+                    }
+                    list.add(cookie)
+                }
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            val now = System.currentTimeMillis()
+            val host = url.host.lowercase(Locale.ROOT)
+            val combined = mutableListOf<Cookie>()
+
+            synchronized(lock) {
+                var current = host
+                while (current.isNotEmpty()) {
+                    cookiesByDomain[current]?.let { list ->
+                        list.removeAll { it.expiresAt <= now }
+                        for (cookie in list) {
+                            if (cookie.matches(url) &&
+                                combined.none { it.name == cookie.name && it.path == cookie.path }
+                            ) {
+                                combined.add(cookie)
+                            }
+                        }
+                    }
+                    val dot = current.indexOf('.')
+                    if (dot < 0 || dot == current.lastIndex) break
+                    current = current.substring(dot + 1)
+                }
+            }
+
+            if (useBrowserCookies) {
+                val browserCookies = runCatching {
+                    OkHttpDownloader.sharedCookieJar.loadForRequest(url)
+                }.getOrDefault(emptyList())
+                for (cookie in browserCookies) {
+                    if (combined.none { it.name == cookie.name && it.path == cookie.path }) {
+                        combined.add(cookie)
+                    }
+                }
+            }
+            return combined
+        }
+    }
 
     private fun blockedWebResourceResponse(): WebResourceResponse =
         WebResourceResponse(
@@ -91,15 +182,38 @@ object HeadlessWebViewClipper {
         )
 
     /**
+     * Returns true when a short text snippet (title, description, or rendered body text)
+     * appears to be a JS-disabled warning, unsupported-browser stub, or anti-bot gate.
+     */
+    internal fun containsJsShellMarker(text: String?): Boolean {
+        val trimmed = text?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length >= 900) return false
+        val lower = trimmed.lowercase(Locale.ROOT)
+        return JS_SHELL_MARKERS.any { lower.contains(it) }
+    }
+
+    /**
+     * Returns true when an extracted page consists primarily of a JS-disabled / anti-bot shell.
+     */
+    internal fun isJsShellOrBlockedPage(extracted: ExtractedWebPage?): Boolean {
+        if (extracted == null) return false
+        val md = extracted.markdown.trim()
+        if (md.length < 900 && containsJsShellMarker(md)) return true
+        if (md.length < 400 && (containsJsShellMarker(extracted.title) || containsJsShellMarker(extracted.description))) {
+            return true
+        }
+        return false
+    }
+
+    /**
      * Heuristic to decide if a raw OkHttp + Jsoup extraction likely hit a JS-rendered SPA
      * or anti-bot shell and should fall back to an off-screen [WebView] DOM capture.
      */
     internal fun isLikelyJsShellOrThinExtraction(extracted: ExtractedWebPage?, rawHtml: String?): Boolean {
         if (extracted == null) return true
+        if (isJsShellOrBlockedPage(extracted)) return true
         val md = extracted.markdown.trim()
         if (md.length < 240) return true
-        val lowerMd = md.lowercase(Locale.ROOT)
-        if (md.length < 900 && JS_SHELL_MARKERS.any { lowerMd.contains(it) }) return true
         val lowerHtml = rawHtml.orEmpty().lowercase(Locale.ROOT)
         if (md.length < 400 && (lowerHtml.contains("__next_data__") || lowerHtml.contains("id=\"root\"") || lowerHtml.contains("id=\"app\""))) {
             return true
@@ -122,6 +236,14 @@ object HeadlessWebViewClipper {
 
         val appCtx = context.applicationContext
         val loadImages = saveArchiveFile != null || saveScreenshotFile != null
+        val ephemeralCookieJar = EphemeralCaptureCookieJar(useBrowserCookies)
+        val subresourceClient = WebClipperEngine.activeHttpClient(useBrowserCookies = false)
+            .newBuilder()
+            .cookieJar(ephemeralCookieJar)
+            .connectTimeout(SUBRESOURCE_CONNECT_TIMEOUT_SEC, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(SUBRESOURCE_READ_TIMEOUT_SEC, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(SUBRESOURCE_CALL_TIMEOUT_SEC, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
 
         runCatching {
             withContext(Dispatchers.Main.immediate) {
@@ -129,6 +251,11 @@ object HeadlessWebViewClipper {
                 try {
                     val wv = WebView(appCtx)
                     webView = wv
+                    val nativeUa = wv.settings.userAgentString
+                        ?.replace("; wv)", ")")
+                        ?.takeIf { it.isNotBlank() }
+                        ?: OkHttpDownloader.DEFAULT_USER_AGENT
+
                     @Suppress("DEPRECATION")
                     wv.settings.apply {
                         javaScriptEnabled = true
@@ -138,10 +265,12 @@ object HeadlessWebViewClipper {
                         allowContentAccess = false
                         allowFileAccessFromFileURLs = false
                         allowUniversalAccessFromFileURLs = false
+                        useWideViewPort = true
+                        loadWithOverviewMode = true
                         loadsImagesAutomatically = loadImages
                         blockNetworkImage = !loadImages
                         cacheMode = WebSettings.LOAD_NO_CACHE
-                        userAgentString = OkHttpDownloader.DEFAULT_USER_AGENT
+                        userAgentString = nativeUa
                         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     }
                     // Never enable or mutate global CookieManager.setAcceptCookie (shared with DirectBrowserView).
@@ -175,12 +304,15 @@ object HeadlessWebViewClipper {
                                 val origin = req.requestHeaders?.entries
                                     ?.firstOrNull { it.key.equals("Origin", ignoreCase = true) }
                                     ?.value
-                                    ?.takeIf { it.isNotBlank() } ?: "*"
+                                    ?.takeIf { it.isNotBlank() }
                                 val preflightHeaders = linkedMapOf(
-                                    "Access-Control-Allow-Origin" to origin,
-                                    "Access-Control-Allow-Methods" to "GET, HEAD, OPTIONS",
+                                    "Access-Control-Allow-Origin" to (origin ?: "*"),
+                                    "Access-Control-Allow-Methods" to "GET, HEAD, POST, OPTIONS",
                                     "Access-Control-Allow-Headers" to "*"
                                 )
+                                if (origin != null) {
+                                    preflightHeaders["Access-Control-Allow-Credentials"] = "true"
+                                }
                                 return WebResourceResponse(
                                     "text/plain",
                                     "utf-8",
@@ -191,31 +323,23 @@ object HeadlessWebViewClipper {
                                 )
                             }
                             // Proxy GET/HEAD requests through the DNS-pinned safe HTTP client with
-                            // bounded subresource timeouts so a single hanging tracker/asset never
-                            // stalls webViewMutex for 45s.
+                            // bounded subresource timeouts and per-capture ephemeral cookies.
                             val isHead = req.method.equals("HEAD", ignoreCase = true)
                             if (!req.method.equals("GET", ignoreCase = true) && !isHead) {
                                 return blockedWebResourceResponse()
                             }
                             val okReqBuilder = Request.Builder()
                                 .url(reqUrl)
-                                .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
+                                .header("User-Agent", nativeUa)
                                 .apply { if (isHead) head() else get() }
                             req.requestHeaders?.forEach { (k, v) ->
-                                if (k.equals("Accept", ignoreCase = true) ||
-                                    k.equals("Accept-Language", ignoreCase = true) ||
-                                    k.equals("Referer", ignoreCase = true) ||
-                                    k.equals("Origin", ignoreCase = true)
+                                val lowerKey = k.lowercase(Locale.ROOT)
+                                if (lowerKey in FORWARDED_REQUEST_HEADERS ||
+                                    (useBrowserCookies && lowerKey == "authorization")
                                 ) {
                                     okReqBuilder.header(k, v)
                                 }
                             }
-                            val subresourceClient = WebClipperEngine.activeHttpClient(useBrowserCookies)
-                                .newBuilder()
-                                .connectTimeout(SUBRESOURCE_CONNECT_TIMEOUT_SEC, java.util.concurrent.TimeUnit.SECONDS)
-                                .readTimeout(SUBRESOURCE_READ_TIMEOUT_SEC, java.util.concurrent.TimeUnit.SECONDS)
-                                .callTimeout(SUBRESOURCE_CALL_TIMEOUT_SEC, java.util.concurrent.TimeUnit.SECONDS)
-                                .build()
                             val resp = runCatching {
                                 WebClipperEngine.executeSafeRequest(
                                     initialRequest = okReqBuilder.build(),
@@ -296,9 +420,6 @@ object HeadlessWebViewClipper {
                     }
                     wv.loadUrl(url)
                     val loaded = withTimeoutOrNull(PAGE_LOAD_TIMEOUT_MS) { pageFinished.await() } ?: false
-                    // A failed main-frame navigation can still leave a useful login, consent,
-                    // challenge, or partially rendered page on screen. Keep it when a screenshot
-                    // was requested; isMostlyBlankFrame() rejects genuinely empty captures below.
                     if (!loaded && saveScreenshotFile == null) {
                         return@withContext null
                     }
@@ -332,14 +453,31 @@ object HeadlessWebViewClipper {
                             savedArchivePath = withTimeoutOrNull(ARCHIVE_TIMEOUT_MS) { archiveDeferred.await() }
                         }
                     } else {
-                        // A navigation timeout may still leave a partially rendered page.
-                        // Capture that visual state rather than discarding the preview entirely.
-                        // Give a partially rendered/error page a little more time to paint.
+                        // Give a partially rendered page a brief paint window before checking text.
                         delay(1_250L)
                     }
 
+                    // Inspect visible text even on partial/non-loaded frames so we never persist
+                    // a screenshot of a "JavaScript is disabled" or anti-bot error screen.
+                    var renderedLooksLikeJsError = isJsShellOrBlockedPage(extracted)
+                    if (!renderedLooksLikeJsError && saveScreenshotFile != null) {
+                        val textCheckDeferred = CompletableDeferred<String>()
+                        wv.evaluateJavascript(
+                            "(function(){try{return ((document.title||'')+'\\n'+((document.body&&document.body.innerText)||'')).slice(0,1000);}catch(e){return '';}})();"
+                        ) { raw ->
+                            if (!textCheckDeferred.isCompleted) textCheckDeferred.complete(raw.orEmpty())
+                        }
+                        val rawText = withTimeoutOrNull(1_500L) { textCheckDeferred.await() }
+                        val visibleText = rawText?.let {
+                            runCatching { JSONTokener(it).nextValue() as? String ?: "" }.getOrDefault("")
+                        }
+                        if (containsJsShellMarker(visibleText)) {
+                            renderedLooksLikeJsError = true
+                        }
+                    }
+
                     var savedScreenshotPath: String? = null
-                    if (saveScreenshotFile != null) {
+                    if (saveScreenshotFile != null && !renderedLooksLikeJsError) {
                         wv.invalidate()
                         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
                             val visualReady = CompletableDeferred<Unit>()
@@ -389,6 +527,8 @@ object HeadlessWebViewClipper {
                                 }
                             }
                         }.getOrNull()
+                    } else if (saveScreenshotFile != null && saveScreenshotFile.exists()) {
+                        runCatching { saveScreenshotFile.delete() }
                     }
 
                     HeadlessWebViewCaptureResult(

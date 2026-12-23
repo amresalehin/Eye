@@ -1622,12 +1622,15 @@ object WebClipperEngine {
                     resolvedArchivePath = wvCapture.archivePath
                 }
                 val wvPage = wvCapture.extracted
-                if (wvPage != null && needsSpaFallback) {
+                if (wvPage != null && needsSpaFallback && !HeadlessWebViewClipper.isJsShellOrBlockedPage(wvPage)) {
                     val prevLen = extracted?.markdown?.length ?: 0
-                    if (wvPage.markdown.length > prevLen || extracted == null) {
+                    val prevWasJsShell = HeadlessWebViewClipper.isJsShellOrBlockedPage(extracted)
+                    if (prevWasJsShell || wvPage.markdown.length > prevLen || extracted == null) {
                         extracted = wvPage.copy(
-                            title = wvPage.title?.takeIf { it.isNotBlank() } ?: extracted?.title,
-                            description = wvPage.description?.takeIf { it.isNotBlank() } ?: extracted?.description,
+                            title = wvPage.title?.takeIf { it.isNotBlank() && !HeadlessWebViewClipper.containsJsShellMarker(it) }
+                                ?: extracted?.title?.takeIf { !HeadlessWebViewClipper.containsJsShellMarker(it) },
+                            description = wvPage.description?.takeIf { it.isNotBlank() && !HeadlessWebViewClipper.containsJsShellMarker(it) }
+                                ?: extracted?.description?.takeIf { !HeadlessWebViewClipper.containsJsShellMarker(it) },
                             imageUrl = wvPage.imageUrl?.takeIf { it.isNotBlank() } ?: extracted?.imageUrl,
                             author = wvPage.author?.takeIf { it.isNotBlank() } ?: extracted?.author,
                             siteName = wvPage.siteName?.takeIf { it.isNotBlank() } ?: extracted?.siteName,
@@ -1913,21 +1916,33 @@ object WebClipperEngine {
             ReadItLaterParsers.extractUserAnnotations(readClipBody(it))
         }
 
-        val effectiveTitle = extracted.title?.trim()?.takeIf { it.isNotEmpty() }
-            ?: existingRecord?.title?.takeIf { it.isNotBlank() }
+        val sanitizedTitle = extracted.title?.trim()?.takeIf {
+            it.isNotEmpty() && !HeadlessWebViewClipper.containsJsShellMarker(it)
+        }
+        val effectiveTitle = sanitizedTitle
+            ?: existingRecord?.title?.takeIf { it.isNotBlank() && !HeadlessWebViewClipper.containsJsShellMarker(it) }
             ?: extractDomain(url)
         val existingUsableSummary = existingRecord?.summary?.trim()?.takeIf {
             it.isNotEmpty() &&
                 it != "Fetching article in background…" &&
-                !it.startsWith("Preview unavailable.")
+                !it.startsWith("Preview unavailable.") &&
+                !HeadlessWebViewClipper.containsJsShellMarker(it)
         }
-        var summary = extracted.description?.trim()?.takeIf { it.isNotEmpty() }
+        val sanitizedDescription = extracted.description?.trim()?.takeIf {
+            it.isNotEmpty() && !HeadlessWebViewClipper.containsJsShellMarker(it)
+        }
+        var summary = sanitizedDescription
             ?: existingUsableSummary
         val mergedTags = LinkedHashSet<String>().apply {
             normalizeBookmarkTags(existingRecord?.tags.orEmpty()).forEach(::add)
             normalizeBookmarkTags(baseTags).forEach(::add)
         }
-        var bodyMarkdown = extracted.markdown.trim().ifBlank { url }
+        val rawBody = extracted.markdown.trim()
+        var bodyMarkdown = if (rawBody.isBlank() || HeadlessWebViewClipper.isJsShellOrBlockedPage(extracted)) {
+            url
+        } else {
+            rawBody
+        }
         var autoPinned: Boolean? = null
         var autoArchived: Boolean? = null
         val mergedListIds = LinkedHashSet<String>().apply {

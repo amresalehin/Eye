@@ -13,8 +13,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -183,10 +190,29 @@ fun SpeechIndexingCard(
         SpeechEngineMode.LOCAL -> whisperAvailable
         SpeechEngineMode.CLOUD -> cloudReady
     }
-    val readinessLabel = when (config.engineMode) {
-        SpeechEngineMode.AUTO -> if (whisperAvailable) "Offline" else if (cloudReady) "Cloud" else "Setup"
-        SpeechEngineMode.LOCAL -> if (whisperAvailable) "Offline" else "Get model"
-        SpeechEngineMode.CLOUD -> if (cloudReady) "Cloud" else "Configure"
+    val needsCloudConfiguration =
+        config.engineMode == SpeechEngineMode.CLOUD && !cloudReady
+    val needsModelDownload = !whisperAvailable && (
+        config.engineMode == SpeechEngineMode.LOCAL ||
+            (config.engineMode == SpeechEngineMode.AUTO && !cloudReady)
+        )
+    val hasCompletedRun = statusMessage?.let { message ->
+        message.startsWith("Indexed ") ||
+            message == "No audio files in selected folders" ||
+            message.startsWith("Retried ")
+    } == true
+    val headerActionLabel = when {
+        isRunning -> if (progressTotal > 0) "$progressCurrent/$progressTotal" else runModeLabel
+        needsCloudConfiguration -> "Configure"
+        needsModelDownload -> "Download"
+        failedAudioFiles.isNotEmpty() && engineReady -> "Retry (${failedAudioFiles.size})"
+        hasCompletedRun -> "Rerun"
+        else -> "Transcribe"
+    }
+    val headerActionEnabled = !isRunning && when {
+        needsCloudConfiguration || needsModelDownload -> true
+        failedAudioFiles.isNotEmpty() && engineReady -> true
+        else -> engineReady && availableFolders.isNotEmpty()
     }
     val progress = if (isRunning && progressTotal > 0)
         (progressCurrent.toFloat() / progressTotal.toFloat()).coerceIn(0f, 1f) else 0f
@@ -226,7 +252,7 @@ fun SpeechIndexingCard(
         }
     }
 
-    fun transcribeSelectedAudio() {
+    fun transcribeSelectedAudio(rescanAll: Boolean = false) {
         if (isRunning || availableFolders.isEmpty()) return
         val roots = if (selectedFolders.isEmpty()) availableFolders
             else availableFolders.filter { it.absolutePath in selectedFolders }
@@ -254,7 +280,7 @@ fun SpeechIndexingCard(
                                 file.absolutePath, vaultRoot.absolutePath)
                             val didIndex = UnifiedKnowledgeIndexer.indexSingleFile(
                                 context=context, file=file, isVaultRoot=inVault,
-                                forceAudioTranscription=true)
+                                forceAudioTranscription=true, rescanAll=rescanAll)
                             if (didIndex) indexed++ else skipped++
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -372,37 +398,62 @@ fun SpeechIndexingCard(
                     Spacer(Modifier.width(6.dp))
                 }
                 Surface(
-                    onClick={
-                        if (!isRunning) when {
-                            config.engineMode==SpeechEngineMode.CLOUD && !cloudReady ->
-                                if (onOpenAiSettings!=null) onOpenAiSettings() else expanded=true
-                            config.engineMode!=SpeechEngineMode.CLOUD && !whisperAvailable -> toggleWhisperModel()
-                            else -> expanded=!expanded
+                    onClick = {
+                        when {
+                            needsCloudConfiguration -> onOpenAiSettings?.invoke() ?: run { expanded = true }
+                            needsModelDownload -> toggleWhisperModel()
+                            failedAudioFiles.isNotEmpty() && engineReady -> retryFailedAudio()
+                            hasCompletedRun -> transcribeSelectedAudio(rescanAll = true)
+                            else -> transcribeSelectedAudio()
                         }
                     },
-                    enabled=!isRunning,shape=RoundedCornerShape(14.dp),
-                    color=if(engineReady) MaterialTheme.colorScheme.primaryContainer.copy(alpha=0.7f)
+                    enabled = headerActionEnabled,
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isRunning) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                         else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border=BorderStroke(1.dp,if(engineReady) MaterialTheme.colorScheme.primary.copy(alpha=0.5f)
-                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha=0.5f)),
-                    modifier=Modifier.height(40.dp).defaultMinSize(minWidth=92.dp)
+                    border = BorderStroke(
+                        1.dp,
+                        if (isRunning) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier.height(40.dp).defaultMinSize(minWidth = 92.dp)
                         .testTag("speech_engine_status_action")
                 ) {
-                    Row(Modifier.padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,
-                        horizontalArrangement=Arrangement.Center) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
                         if (isRunning) {
-                            CircularProgressIndicator(Modifier.size(13.dp),strokeWidth=2.dp,
-                                color=MaterialTheme.colorScheme.primary)
+                            CircularProgressIndicator(
+                                Modifier.size(13.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                             Spacer(Modifier.width(6.dp))
+                        } else {
+                            val actionIcon = when {
+                                needsCloudConfiguration -> Icons.Outlined.Settings
+                                needsModelDownload -> Icons.Default.Download
+                                failedAudioFiles.isNotEmpty() && engineReady -> Icons.Outlined.Refresh
+                                hasCompletedRun -> Icons.Outlined.Refresh
+                                else -> Icons.Outlined.Mic
+                            }
+                            Icon(
+                                imageVector = actionIcon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
                         }
                         Text(
-                            if (isRunning) {
-                                if (progressTotal > 0) "$progressCurrent/$progressTotal" else runModeLabel
-                            } else readinessLabel,
-                            style=MaterialTheme.typography.labelMedium,
-                            fontWeight=FontWeight.SemiBold,
-                            color=if(engineReady || isRunning) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface
+                            headerActionLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isRunning) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
                         )
                     }
                 }
@@ -515,42 +566,73 @@ fun SpeechIndexingCard(
                             color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
 
-                    CenteredScrollablePillRow(rowModifier=Modifier.testTag("speech_actions_row"),
-                        spacing=6.dp,outlinedRow=true) {
-                        if (failedAudioFiles.isNotEmpty()) {
-                            SpeechActionPill(
-                                "Retry failed (" + failedAudioFiles.size + ")",
-                                enabled = !isRunning && engineReady,
-                                onClick = { retryFailedAudio() }
+                    IndexingCardActionButtonGrid(
+                        modifier = Modifier.testTag("speech_actions_grid"),
+                        actions = buildList {
+                            if (isRunning) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Stop",
+                                        onClick = { activeJob?.cancel(); statusMessage = "Stopping…" },
+                                        isDestructive = true,
+                                        leadingIcon = Icons.Default.Stop,
+                                        testTag = "speech_action_stop"
+                                    )
+                                )
+                            }
+                            if (failedAudioFiles.isNotEmpty()) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Retry (${failedAudioFiles.size})",
+                                        onClick = { retryFailedAudio() },
+                                        enabled = !isRunning && engineReady,
+                                        leadingIcon = Icons.Outlined.Refresh,
+                                        testTag = "speech_action_retry"
+                                    )
+                                )
+                            }
+                            if (config.engineMode != SpeechEngineMode.CLOUD) {
+                                add(
+                                    IndexingCardAction(
+                                        label = if (whisperInstalled) "Remove model" else "Download model",
+                                        onClick = { toggleWhisperModel() },
+                                        enabled = !isRunning,
+                                        isDestructive = whisperInstalled,
+                                        leadingIcon = if (whisperInstalled) Icons.Outlined.DeleteOutline
+                                            else Icons.Default.Download,
+                                        testTag = "speech_action_model"
+                                    )
+                                )
+                            }
+                            if (needsCloudConfiguration) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Configure AI",
+                                        onClick = { onOpenAiSettings?.invoke() },
+                                        enabled = !isRunning && onOpenAiSettings != null,
+                                        leadingIcon = Icons.Outlined.Settings,
+                                        testTag = "speech_action_configure_ai"
+                                    )
+                                )
+                            }
+                            add(
+                                IndexingCardAction(
+                                    label = if (hasCompletedRun) "Rerun" else "Transcribe",
+                                    onClick = {
+                                        if (hasCompletedRun) transcribeSelectedAudio(rescanAll = true)
+                                        else transcribeSelectedAudio()
+                                    },
+                                    enabled = !isRunning && engineReady && availableFolders.isNotEmpty(),
+                                    leadingIcon = if (hasCompletedRun) Icons.Outlined.Refresh
+                                        else Icons.Outlined.Mic,
+                                    testTag = "speech_action_transcribe"
+                                )
                             )
                         }
-                        if(config.engineMode!=SpeechEngineMode.CLOUD) {
-                            SpeechActionPill(if(whisperInstalled) "Remove model" else "Download model",
-                                enabled=!isRunning,onClick={toggleWhisperModel()})
-                        }
-                        if(config.engineMode==SpeechEngineMode.CLOUD && !cloudReady) {
-                            SpeechActionPill("Configure AI",enabled=!isRunning && onOpenAiSettings!=null,
-                                onClick={onOpenAiSettings?.invoke()})
-                        }
-                        SpeechActionPill("Transcribe",enabled=!isRunning && engineReady && availableFolders.isNotEmpty(),
-                            onClick={transcribeSelectedAudio()})
-                    }
+                    )
                 }
             }
         }
     }
 }
 
-@Composable
-private fun SpeechActionPill(label:String,enabled:Boolean,onClick:()->Unit) {
-    Surface(onClick=onClick,enabled=enabled,shape=RoundedCornerShape(16.dp),
-        color=MaterialTheme.colorScheme.surfaceContainerHigh,
-        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant.copy(alpha=0.35f)),
-        modifier=Modifier.height(36.dp)) {
-        Box(Modifier.padding(horizontal=14.dp),contentAlignment=Alignment.Center) {
-            Text(label,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold,
-                color=if(enabled) MaterialTheme.colorScheme.onSurface
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=0.5f),maxLines=1)
-        }
-    }
-}

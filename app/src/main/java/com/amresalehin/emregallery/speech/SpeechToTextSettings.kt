@@ -99,6 +99,7 @@ data class SpeechToTextConfig(
     val language: SpeechLanguage = SpeechLanguage.AUTO,
     val whisperTier: WhisperModelTier = WhisperModelTier.TINY_MULTILINGUAL,
     val autoTranscribeVaultAudio: Boolean = true,
+    val audioTranscriptionFolders: Set<String> = emptySet(),
     val autoStopOnSilence: Boolean = true,
     val enableSpeakerDiarization: Boolean = true,
     val cloudEndpointOverride: String = "",
@@ -112,6 +113,7 @@ object SpeechToTextSettings {
     private const val KEY_LANGUAGE = "language_iso"
     private const val KEY_WHISPER_TIER = "whisper_tier"
     private const val KEY_AUTO_VAULT_AUDIO = "auto_vault_audio"
+    private const val KEY_AUDIO_FOLDERS = "audio_transcription_folders"
     private const val KEY_AUTO_STOP_SILENCE = "auto_stop_silence"
     private const val KEY_SPEAKER_DIARIZATION = "speaker_diarization"
     private const val KEY_CLOUD_ENDPOINT = "cloud_endpoint"
@@ -131,6 +133,7 @@ object SpeechToTextSettings {
             language = SpeechLanguage.fromIso(prefs.getString(KEY_LANGUAGE, "")),
             whisperTier = WhisperModelTier.fromId(prefs.getString(KEY_WHISPER_TIER, null)),
             autoTranscribeVaultAudio = prefs.getBoolean(KEY_AUTO_VAULT_AUDIO, true),
+            audioTranscriptionFolders = prefs.getStringSet(KEY_AUDIO_FOLDERS, emptySet()).orEmpty().toSet(),
             autoStopOnSilence = prefs.getBoolean(KEY_AUTO_STOP_SILENCE, true),
             enableSpeakerDiarization = prefs.getBoolean(KEY_SPEAKER_DIARIZATION, true),
             cloudEndpointOverride = prefs.getString(KEY_CLOUD_ENDPOINT, "").orEmpty(),
@@ -167,6 +170,13 @@ object SpeechToTextSettings {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_AUTO_VAULT_AUDIO, enabled).apply()
         _state.value = current(context).copy(autoTranscribeVaultAudio = enabled)
+    }
+
+    fun setAudioTranscriptionFolders(context: Context, folders: Set<String>) {
+        val clean = folders.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putStringSet(KEY_AUDIO_FOLDERS, clean).apply()
+        _state.value = current(context).copy(audioTranscriptionFolders = clean)
     }
 
     fun setAutoStopOnSilence(context: Context, enabled: Boolean) {

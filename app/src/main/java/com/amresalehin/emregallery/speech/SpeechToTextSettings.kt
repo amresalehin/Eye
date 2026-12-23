@@ -98,7 +98,6 @@ data class SpeechToTextConfig(
     val engineMode: SpeechEngineMode = SpeechEngineMode.AUTO,
     val language: SpeechLanguage = SpeechLanguage.AUTO,
     val whisperTier: WhisperModelTier = WhisperModelTier.TINY_MULTILINGUAL,
-    val autoTranscribeVaultAudio: Boolean = true,
     val audioTranscriptionFolders: Set<String> = emptySet(),
     val autoStopOnSilence: Boolean = true,
     val enableSpeakerDiarization: Boolean = true,
@@ -128,11 +127,13 @@ object SpeechToTextSettings {
 
     fun load(context: Context): SpeechToTextConfig {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.contains(KEY_AUTO_VAULT_AUDIO)) {
+            prefs.edit().remove(KEY_AUTO_VAULT_AUDIO).apply()
+        }
         val cfg = SpeechToTextConfig(
             engineMode = SpeechEngineMode.fromId(prefs.getString(KEY_ENGINE_MODE, null)),
             language = SpeechLanguage.fromIso(prefs.getString(KEY_LANGUAGE, "")),
             whisperTier = WhisperModelTier.fromId(prefs.getString(KEY_WHISPER_TIER, null)),
-            autoTranscribeVaultAudio = prefs.getBoolean(KEY_AUTO_VAULT_AUDIO, true),
             audioTranscriptionFolders = prefs.getStringSet(KEY_AUDIO_FOLDERS, emptySet()).orEmpty().toSet(),
             autoStopOnSilence = prefs.getBoolean(KEY_AUTO_STOP_SILENCE, true),
             enableSpeakerDiarization = prefs.getBoolean(KEY_SPEAKER_DIARIZATION, true),
@@ -164,12 +165,6 @@ object SpeechToTextSettings {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_WHISPER_TIER, tier.id).apply()
         _state.value = current(context).copy(whisperTier = tier)
-    }
-
-    fun setAutoTranscribeVaultAudio(context: Context, enabled: Boolean) {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putBoolean(KEY_AUTO_VAULT_AUDIO, enabled).apply()
-        _state.value = current(context).copy(autoTranscribeVaultAudio = enabled)
     }
 
     fun setAudioTranscriptionFolders(context: Context, folders: Set<String>) {

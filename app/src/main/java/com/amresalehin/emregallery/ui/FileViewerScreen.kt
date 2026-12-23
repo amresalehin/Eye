@@ -228,6 +228,7 @@ fun FileViewerScreen(
             onOpenInGander = openInDocumentView,
             onOpenExternal = openExternal,
             onSwitchToHex = { activeMode = FileViewerMode.HEX },
+            onShowMessage = onShowMessage,
             forceReadOnly = isRclonePreviewCache,
             readOnlyBadgeLabel = if (isRclonePreviewCache) "Cloud preview · Read-only" else null,
             onSave = { updated, onSaved ->
@@ -1617,6 +1618,7 @@ private fun TextEditorContent(
     onOpenInGander: () -> Unit,
     onOpenExternal: () -> Unit,
     onSwitchToHex: () -> Unit,
+    onShowMessage: (String) -> Unit = {},
     onSave: (String, onSaved: () -> Unit) -> Unit,
     forceReadOnly: Boolean = false,
     readOnlyBadgeLabel: String? = null
@@ -1625,6 +1627,20 @@ private fun TextEditorContent(
     var loadError by remember(entry.path) { mutableStateOf<String?>(null) }
     var savedText by remember(entry.path) { mutableStateOf("") }
     var content by remember(entry.path) { mutableStateOf("") }
+    val editorVoice = rememberVoiceInputController(
+        onPartialResult = {},
+        onFinalResult = { spoken ->
+            val clean = spoken.trim()
+            if (clean.isNotEmpty()) {
+                content = when {
+                    content.isEmpty() -> clean
+                    content.last().isWhitespace() -> content + clean
+                    else -> "$content $clean"
+                }
+            }
+        },
+        onError = { err -> onShowMessage(err) }
+    )
     var currentChunk by remember(entry.path) { mutableStateOf<TextFileChunk?>(null) }
     var pageStartOffsets by remember(entry.path) { mutableStateOf(listOf(0L)) }
     var pageIndex by remember(entry.path) { mutableIntStateOf(0) }
@@ -1741,20 +1757,6 @@ private fun TextEditorContent(
                     Icon(Icons.Outlined.Search, contentDescription = "Find in file", modifier = Modifier.size(20.dp))
                 }
                 if (canEditInline) {
-                    val editorVoice = rememberVoiceInputController(
-                        onPartialResult = {},
-                        onFinalResult = { spoken ->
-                            val clean = spoken.trim()
-                            if (clean.isNotEmpty()) {
-                                content = when {
-                                    content.isEmpty() -> clean
-                                    content.last().isWhitespace() -> content + clean
-                                    else -> "$content $clean"
-                                }
-                            }
-                        },
-                        onError = { err -> onShowMessage(err) }
-                    )
                     IconButton(
                         onClick = editorVoice.toggleListening,
                         modifier = Modifier.size(38.dp)

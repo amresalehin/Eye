@@ -57,9 +57,9 @@ object SpeechToTextEngine {
             .build()
     }
 
-    fun isCloudSttConfigured(context: Context): Boolean = resolveCloudConfig(context) != null
+    suspend fun isCloudSttConfigured(context: Context): Boolean = resolveCloudConfig(context) != null
 
-    private fun resolveCloudConfig(context: Context): AiConfig? {
+    private suspend fun resolveCloudConfig(context: Context): AiConfig? {
         val sttCfg = SpeechToTextSettings.current(context)
         if (sttCfg.cloudEndpointOverride.isNotBlank() && sttCfg.cloudApiKeyOverride.isNotBlank()) {
             return AiConfig(

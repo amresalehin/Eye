@@ -247,15 +247,17 @@ fun rememberVoiceInputController(
     }
 
     fun startNativeOrFallback(ctx: Context) {
-        val sttCfg = SpeechToTextSettings.current(ctx.applicationContext)
-        val hasLocalWhisper = WhisperOnnxEngine.anyTierInstalled(ctx.applicationContext) != null
-        val hasCloudStt = SpeechToTextEngine.isCloudSttConfigured(ctx.applicationContext)
-
-        val shouldUsePcmEngine = when (sttCfg.engineMode) {
+        scope.launch {
+            val sttCfg = SpeechToTextSettings.current(ctx.applicationContext)
+            val (hasLocalWhisper, hasCloudStt) = withContext(Dispatchers.IO) {
+                (WhisperOnnxEngine.anyTierInstalled(ctx.applicationContext) != null) to
+                    SpeechToTextEngine.isCloudSttConfigured(ctx.applicationContext)
+            }
+            val shouldUsePcmEngine = when (sttCfg.engineMode) {
             SpeechEngineMode.CLOUD -> {
                 if (!hasCloudStt) {
                     currentOnError("Configure a Cloud AI key in AI Settings to use Cloud STT")
-                    return
+                    return@launch
                 }
                 true
             }
@@ -265,7 +267,7 @@ fun rememberVoiceInputController(
 
         if (shouldUsePcmEngine) {
             startPcmCapture(ctx)
-            return
+            return@launch
         }
 
         val preferOffline = sttCfg.engineMode == SpeechEngineMode.LOCAL
@@ -281,7 +283,7 @@ fun rememberVoiceInputController(
                 isListening = false
                 currentOnError("Voice recognition is unavailable on this device")
             }
-            return
+            return@launch
         }
 
         // Recreate recognizer so on-device vs standard mode matches current settings
@@ -333,6 +335,7 @@ fun rememberVoiceInputController(
             isListening = false
             rmsDb = 0f
             currentOnError("Unable to start voice recognition")
+        }
         }
     }
 

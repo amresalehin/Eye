@@ -743,6 +743,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             Destination.MAP,
             Destination.PEOPLE,
             Destination.CONSTELLATION,
+            Destination.VISUAL_GRAPH,
             Destination.IMAGE_TOOLBOX,
             Destination.VIDEO_EDITOR,
             Destination.BATCH_ORGANIZER,

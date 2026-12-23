@@ -459,22 +459,11 @@ fun GalleryDestinationHost(
 
         Destination.MAP -> {
             val mapMedia = visibleMediaState.homeVisibleMedia
-            val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
             PhotoMapScreen(
                 media = mapMedia,
                 focusItem = navState.mapFocusItem,
                 onBack = onBack,
-                onOpen = { photo -> onOpenInViewer(photo, mapMedia) },
-                onShareSelected = { actions.shareItems(it) },
-                onMoveSelectedToLocked = { selectedItems ->
-                    actions.moveItemsToLocked(selectedItems.map { it.uri }.toSet(), generalPrefs.lockedFolderPinHash) {
-                        modalState.showLockedFolderSetupPrompt = true
-                    }
-                },
-                onMoveSelectedToBin = { actions.moveToDeviceTrash(it) },
-                onAddSelectedToAlbum = { selectedItems ->
-                    if (selectedItems.isNotEmpty()) modalState.openAddToAlbum(selectedItems)
-                }
+                onOpen = { photo -> onOpenInViewer(photo, mapMedia) }
             )
         }
 
@@ -482,6 +471,15 @@ fun GalleryDestinationHost(
             val constellationMedia = visibleMediaState.homeVisibleMedia
             ConstellationScreen(
                 media = constellationMedia,
+                onBack = onBack,
+                onOpenMedia = { item, list -> onOpenInViewer(item, list) }
+            )
+        }
+
+        Destination.VISUAL_GRAPH -> {
+            val visualMedia = visibleMediaState.homeVisibleMedia
+            VisualGraphScreen(
+                media = visualMedia,
                 onBack = onBack,
                 onOpenMedia = { item, list -> onOpenInViewer(item, list) }
             )
@@ -1161,6 +1159,7 @@ private val ALBUM_SHORTCUT_FILTERS = setOf(
     "Albums",
     "Tag Tree",
     "Constellation",
+    "Visual",
     "Image Toolbox",
     "Video Editor",
     "Favourites",

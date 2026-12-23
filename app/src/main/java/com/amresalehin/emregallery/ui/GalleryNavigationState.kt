@@ -420,6 +420,7 @@ class GalleryNavigationController {
                 "Albums" -> applyNavigation(s, Destination.ALBUM_CATALOG)
                 "Tag Tree" -> applyNavigation(s, Destination.TAG_TREE)
                 "Constellation" -> applyNavigation(s, Destination.CONSTELLATION)
+                "Visual" -> applyNavigation(s, Destination.VISUAL_GRAPH)
                 "Bookmarks" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.BOOKMARKS)
                 "Image Toolbox" -> applyNavigation(s, Destination.IMAGE_TOOLBOX, newImageToolboxRequest = ImageToolboxRequest())
                 "Video Editor" -> applyNavigation(s, Destination.VIDEO_EDITOR, newVideoEditorRequest = VideoEditorRequest())
@@ -677,6 +678,7 @@ class GalleryNavigationController {
             Destination.PEOPLE,
             Destination.MAP,
             Destination.CONSTELLATION,
+            Destination.VISUAL_GRAPH,
             Destination.IMAGE_TOOLBOX,
             Destination.VIDEO_EDITOR,
             Destination.BATCH_ORGANIZER,

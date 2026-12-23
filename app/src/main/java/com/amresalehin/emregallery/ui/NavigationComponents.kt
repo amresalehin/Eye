@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -399,6 +400,7 @@ fun SideNavigationDrawer(
                             Triple(Destination.PEOPLE, "People & pets", Icons.Outlined.Face),
                             Triple(Destination.MAP, "Map & Places", Icons.Default.Map),
                             Triple(Destination.CONSTELLATION, "Constellation", Icons.Outlined.AutoAwesome),
+                            Triple(Destination.VISUAL_GRAPH, "Visual", Icons.Outlined.Layers),
                             Triple(Destination.IMAGE_TOOLBOX, "Image Toolbox", Icons.Outlined.Tune),
                             Triple(Destination.VIDEO_EDITOR, "Video Editor", Icons.Default.VideoLibrary),
                             Triple(Destination.BATCH_ORGANIZER, "Batch Organizer", Icons.Outlined.DriveFileMove),

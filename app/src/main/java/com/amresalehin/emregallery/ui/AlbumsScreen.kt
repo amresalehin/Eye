@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Face
@@ -545,7 +546,15 @@ fun AlbumsScreen(
                     onClick = { onFilter("Bookmarks") },
                     modifier = Modifier.weight(1f).testTag("albums_bookmarks_tile")
                 )
-                Spacer(Modifier.weight(1f))
+                CollectionTile(
+                    title = "Visual",
+                    count = "Knowledge graph",
+                    icon = Icons.Outlined.Layers,
+                    iconTint = MaterialTheme.colorScheme.onSurface,
+                    iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    onClick = { onFilter("Visual") },
+                    modifier = Modifier.weight(1f).testTag("albums_visual_tile")
+                )
             }
         }
 

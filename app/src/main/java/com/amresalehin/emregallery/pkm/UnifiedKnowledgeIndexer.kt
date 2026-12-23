@@ -418,6 +418,14 @@ object UnifiedKnowledgeIndexer {
                 text = extractedText
             )
         }
+        runCatching {
+            KnowledgeGraphExtractor.ingestHeuristicTriples(
+                context = appCtx,
+                sourceUri = canonicalUri,
+                docTitle = file.name,
+                sourceText = extractedText
+            )
+        }
         fastFingerprintCache[fpKey] = currentFp
         return true
     }

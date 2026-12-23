@@ -15,6 +15,7 @@ enum class Destination {
     MAP,
     PEOPLE,
     CONSTELLATION,
+    VISUAL_GRAPH,
     IMAGE_TOOLBOX,
     VIDEO_EDITOR,
     BATCH_ORGANIZER,

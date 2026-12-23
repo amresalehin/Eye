@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -76,6 +78,43 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 
+@Composable
+private fun KnowledgeVaultIcon(
+    modifier: Modifier = Modifier,
+    tint: Color = Color.Unspecified
+) {
+    Box(
+        modifier = modifier.size(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeWidth = 1.6.dp.toPx()
+            val cornerLength = 4.5.dp.toPx()
+            val w = size.width
+            val h = size.height
+
+            // Match the scanner-frame corners used by OCR, Vision, Search, and Face icons.
+            drawLine(tint, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(cornerLength, 0f), strokeWidth)
+            drawLine(tint, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(0f, cornerLength), strokeWidth)
+
+            drawLine(tint, androidx.compose.ui.geometry.Offset(w, 0f), androidx.compose.ui.geometry.Offset(w - cornerLength, 0f), strokeWidth)
+            drawLine(tint, androidx.compose.ui.geometry.Offset(w, 0f), androidx.compose.ui.geometry.Offset(w, cornerLength), strokeWidth)
+
+            drawLine(tint, androidx.compose.ui.geometry.Offset(0f, h), androidx.compose.ui.geometry.Offset(cornerLength, h), strokeWidth)
+            drawLine(tint, androidx.compose.ui.geometry.Offset(0f, h), androidx.compose.ui.geometry.Offset(0f, h - cornerLength), strokeWidth)
+
+            drawLine(tint, androidx.compose.ui.geometry.Offset(w, h), androidx.compose.ui.geometry.Offset(w - cornerLength, h), strokeWidth)
+            drawLine(tint, androidx.compose.ui.geometry.Offset(w, h), androidx.compose.ui.geometry.Offset(w, h - cornerLength), strokeWidth)
+        }
+        Icon(
+            imageVector = Icons.Outlined.FolderCopy,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = tint
+        )
+    }
+}
+
 private data class VaultIndexingSnapshot(
     val totalFiles: Int = 0,
     val indexedDocs: Int = 0,
@@ -131,8 +170,9 @@ fun KnowledgeVaultIndexingCard(
         KnowledgeLinkEvents.version.collect { refreshTick++ }
     }
 
+    // Stage 1 (Instant): discover top-level folders + indexed SQLite count without blocking on recursive storage walk.
     LaunchedEffect(refreshTick, isModelInstalled) {
-        snapshot = withContext(Dispatchers.IO) {
+        val fastSnapshot = withContext(Dispatchers.IO) {
             runCatching {
                 val appCtx = context.applicationContext
                 val root = KnowledgeVaultManager.resolveVaultRoot(appCtx)
@@ -161,7 +201,6 @@ fun KnowledgeVaultIndexingCard(
                         .filter { it.exists() && it.isDirectory }
                         .forEach { add(it) }
                 }.distinctBy { it.absolutePath }
-                val totalFiles = UnifiedKnowledgeIndexer.countAllKnowledgeFiles(appCtx)
                 val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
                 val modelReady = SemanticModelManager.isInstalled(appCtx, profile)
                 val indexedKeys = MediaKnowledgeStore.getInstance(appCtx)
@@ -171,8 +210,7 @@ fun KnowledgeVaultIndexingCard(
                     it.startsWith("note://", ignoreCase = true) ||
                         it.startsWith("file://", ignoreCase = true)
                 }
-                VaultIndexingSnapshot(
-                    totalFiles = totalFiles,
+                snapshot.copy(
                     indexedDocs = indexedVault,
                     vaultPathDisplay = root.name.ifBlank { "Device Storage" },
                     vaultFullPath = root.absolutePath,
@@ -182,8 +220,17 @@ fun KnowledgeVaultIndexingCard(
                     availableFolders = discoveredFolders,
                     localModelInstalled = modelReady
                 )
-            }.getOrDefault(VaultIndexingSnapshot())
+            }.getOrDefault(snapshot)
         }
+        snapshot = fastSnapshot
+
+        // Stage 2 (Background): compute recursive file count asynchronously so folders render immediately.
+        val countedTotal = withContext(Dispatchers.IO) {
+            runCatching {
+                UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context.applicationContext)
+            }.getOrDefault(fastSnapshot.totalFiles)
+        }
+        snapshot = snapshot.copy(totalFiles = countedTotal)
     }
 
     val effectiveModelInstalled = isModelInstalled ?: snapshot.localModelInstalled
@@ -297,12 +344,7 @@ fun KnowledgeVaultIndexingCard(
                     modifier = Modifier.size(46.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.FolderCopy,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        KnowledgeVaultIcon(tint = MaterialTheme.colorScheme.onSurface)
                     }
                 }
 

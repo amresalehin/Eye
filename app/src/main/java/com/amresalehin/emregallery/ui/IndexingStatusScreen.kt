@@ -445,6 +445,13 @@ fun IndexingStatusScreen(
                 onStopDownload = viewModel::stopSemanticIndexing
             )
 
+            // 4. Visual Knowledge Graph Indexing Card
+            KnowledgeGraphIndexingCard(
+                cardBackground = cardBackground,
+                cardBorder = cardBorder,
+                numberFormat = numberFormat
+            )
+
             Spacer(Modifier.navigationBarsPadding())
             Spacer(Modifier.height(16.dp))
         }

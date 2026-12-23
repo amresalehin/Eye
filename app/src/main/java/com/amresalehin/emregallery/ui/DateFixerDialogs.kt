@@ -1,7 +1,8 @@
 package com.amresalehin.emregallery.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -10,25 +11,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Deselect
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.amresalehin.emregallery.datefixer.*
 import java.io.File
 import java.util.TimeZone
@@ -60,35 +59,22 @@ internal fun DateFixerPreviewDialog(
         }
     }
     val selectedCount = remember(items) { items.count { it.selected && it.canApply } }
+    val allSelected = remember(visibleItems) {
+        visibleItems.any { it.canApply } && visibleItems.filter { it.canApply }.all { it.selected }
+    }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.88f),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow
-        ) {
-            Column(modifier = Modifier.fillMaxSize().padding(18.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+    BackHandler(onBack = onDismiss)
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            FileToolFloatingTopBar(
+                title = title,
+                onBack = onDismiss,
+                actions = {
                     IconButton(
                         onClick = {
-                            val allSelected = visibleItems.any { it.canApply } &&
-                                visibleItems.filter { it.canApply }.all { it.selected }
                             val visibleIds = visibleItems.map { it.id }.toSet()
                             onUpdateItems(items.map { item ->
                                 if (item.id in visibleIds && item.canApply) {
@@ -97,149 +83,37 @@ internal fun DateFixerPreviewDialog(
                             })
                         }
                     ) {
-                        val allSelected = visibleItems.any { it.canApply } &&
-                            visibleItems.filter { it.canApply }.all { it.selected }
                         Icon(
-                            imageVector = if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
-                            contentDescription = "Toggle all"
+                            imageVector = if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
+                            contentDescription = "Toggle all",
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close")
-                    }
                 }
-
+            )
+        },
+        bottomBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 4.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PreviewFilter.entries.forEach { f ->
-                        val count = when (f) {
-                            PreviewFilter.ALL -> items.size
-                            PreviewFilter.CHANGES -> items.count { it.hasChange }
-                            PreviewFilter.UNCHANGED -> items.count { it.afterEpochMillis != null && !it.hasChange }
-                            PreviewFilter.MISSING -> items.count { it.afterEpochMillis == null }
-                        }
-                        DateFixerChoicePill(
-                            label = "${f.label} ($count)",
-                            selected = filter == f,
-                            onClick = { filter = f }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                if (visibleItems.isEmpty()) {
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "No matching files",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(visibleItems, key = { it.id }) { item ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(enabled = item.canApply) {
-                                            onUpdateItems(items.map {
-                                                if (it.id == item.id) it.copy(selected = !it.selected) else it
-                                            })
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = item.selected && item.canApply,
-                                        enabled = item.canApply,
-                                        onCheckedChange = { checked ->
-                                            onUpdateItems(items.map {
-                                                if (it.id == item.id) it.copy(selected = checked) else it
-                                            })
-                                        }
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = item.displayName,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.surfaceContainerHighest
-                                            ) {
-                                                Text(
-                                                    text = item.sourceKind.label,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = "${DateFixerEngine.formatDisplayDate(item.beforeEpochMillis)} -> ${DateFixerEngine.formatDisplayDate(item.afterEpochMillis)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (item.hasChange) {
-                                                MaterialTheme.colorScheme.onSurface
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (item.matchedDetail.isNotBlank()) {
-                                            Text(
-                                                text = item.matchedDetail,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    IconButton(onClick = { editingItem = item }) {
-                                        Icon(
-                                            Icons.Outlined.Edit,
-                                            contentDescription = "Edit date",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text("Cancel") }
+                    TextButton(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ) {
+                        Text("Cancel")
+                    }
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = onApply,
@@ -250,9 +124,146 @@ internal fun DateFixerPreviewDialog(
                             contentColor = MaterialTheme.colorScheme.inverseOnSurface
                         )
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Apply ($selectedCount)")
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                FileToolScrollableChoicePillRow(
+                    options = PreviewFilter.entries,
+                    selectedOption = filter,
+                    labelFor = { f ->
+                        val count = when (f) {
+                            PreviewFilter.ALL -> items.size
+                            PreviewFilter.CHANGES -> items.count { it.hasChange }
+                            PreviewFilter.UNCHANGED -> items.count { it.afterEpochMillis != null && !it.hasChange }
+                            PreviewFilter.MISSING -> items.count { it.afterEpochMillis == null }
+                        }
+                        "${f.label} ($count)"
+                    },
+                    onSelect = { filter = it }
+                )
+            }
+
+            if (visibleItems.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No matching files",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(visibleItems, key = { it.id }) { item ->
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            tonalElevation = 2.dp,
+                            shadowElevation = 3.5.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = item.canApply) {
+                                        onUpdateItems(items.map {
+                                            if (it.id == item.id) it.copy(selected = !it.selected) else it
+                                        })
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = item.selected && item.canApply,
+                                    enabled = item.canApply,
+                                    onCheckedChange = { checked ->
+                                        onUpdateItems(items.map {
+                                            if (it.id == item.id) it.copy(selected = checked) else it
+                                        })
+                                    }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = item.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                        ) {
+                                            Text(
+                                                text = item.sourceKind.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "${DateFixerEngine.formatDisplayDate(item.beforeEpochMillis)} -> ${DateFixerEngine.formatDisplayDate(item.afterEpochMillis)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (item.hasChange) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (item.matchedDetail.isNotBlank()) {
+                                        Text(
+                                            text = item.matchedDetail,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { editingItem = item }) {
+                                    Icon(
+                                        Icons.Outlined.Edit,
+                                        contentDescription = "Edit date",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -369,10 +380,7 @@ internal fun DateFixerFilterDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                DateFixerOutlinedPillRow {
                     DateFixerChoicePill(label = "Images", selected = images, onClick = { images = !images })
                     DateFixerChoicePill(label = "Videos", selected = videos, onClick = { videos = !videos })
                     DateFixerChoicePill(label = "PDF", selected = pdfs, onClick = { pdfs = !pdfs })
@@ -495,10 +503,7 @@ internal fun DateFixerFilenameConfigDialog(
             ) {
                 ToggleRow("Multi-format mode", multiFormat) { multiFormat = it }
 
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                DateFixerOutlinedPillRow {
                     builtIns.forEach { (id, label) ->
                         val selected = id in enabledIds
                         DateFixerChoicePill(
@@ -548,7 +553,7 @@ internal fun DateFixerFilenameConfigDialog(
                                 )
                             )
                         }) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Save pattern")
                         }
@@ -640,18 +645,12 @@ internal fun DateFixerManualEditDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ManualEditMode.entries.forEach { m ->
-                        DateFixerChoicePill(
-                            label = m.label,
-                            selected = mode == m,
-                            onClick = { mode = m }
-                        )
-                    }
-                }
+                FileToolScrollableChoicePillRow(
+                    options = ManualEditMode.entries,
+                    selectedOption = mode,
+                    labelFor = { it.label },
+                    onSelect = { mode = it }
+                )
 
                 when (mode) {
                     ManualEditMode.SINGLE_DATE, ManualEditMode.INCREMENT_STEP -> {
@@ -671,18 +670,12 @@ internal fun DateFixerManualEditDialog(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                IncrementUnit.entries.forEach { u ->
-                                    DateFixerChoicePill(
-                                        label = u.label,
-                                        selected = stepUnit == u,
-                                        onClick = { stepUnit = u }
-                                    )
-                                }
-                            }
+                            FileToolScrollableChoicePillRow(
+                                options = IncrementUnit.entries,
+                                selectedOption = stepUnit,
+                                labelFor = { it.label },
+                                onSelect = { stepUnit = it }
+                            )
                         }
                     }
                     ManualEditMode.TIME_OFFSET -> {
@@ -772,18 +765,12 @@ internal fun DateFixerUtcConfigDialog(
         title = { Text("UTC Date Conversion") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    UtcConversionStrategy.entries.forEach { s ->
-                        DateFixerChoicePill(
-                            label = s.label,
-                            selected = strategy == s,
-                            onClick = { strategy = s }
-                        )
-                    }
-                }
+                FileToolScrollableChoicePillRow(
+                    options = UtcConversionStrategy.entries,
+                    selectedOption = strategy,
+                    labelFor = { it.label },
+                    onSelect = { strategy = it }
+                )
                 if (strategy == UtcConversionStrategy.AUTO || strategy == UtcConversionStrategy.MANUAL_TIMEZONE) {
                     OutlinedTextField(
                         value = tzId,
@@ -835,15 +822,12 @@ internal fun DateFixerCreationOrderDialog(
         title = { Text("Fix Creation Date Order") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CreationOrderDirection.entries.forEach { d ->
-                        DateFixerChoicePill(
-                            label = d.label,
-                            selected = direction == d,
-                            onClick = { direction = d }
-                        )
-                    }
-                }
+                FileToolScrollableChoicePillRow(
+                    options = CreationOrderDirection.entries,
+                    selectedOption = direction,
+                    labelFor = { it.label },
+                    onSelect = { direction = it }
+                )
                 ToggleRow("Sort by EXIF/QuickTime date", useMeta) { useMeta = it }
             }
         },
@@ -975,6 +959,29 @@ private fun ToggleRow(
     }
 }
 
+@Composable
+internal fun DateFixerOutlinedPillRow(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(40.dp)
+    ) {
+        CenteredScrollablePillRow(
+            modifier = Modifier.fillMaxSize(),
+            rowModifier = Modifier.fillMaxHeight(),
+            spacing = 4.dp,
+            contentPadding = PaddingValues(3.dp),
+            outlinedRow = false,
+            content = content
+        )
+    }
+}
 
 @Composable
 internal fun DateFixerChoicePill(
@@ -986,23 +993,26 @@ internal fun DateFixerChoicePill(
     trailingIcon: ImageVector? = null
 ) {
     Surface(
+        onClick = onClick,
         shape = CircleShape,
-        color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-        modifier = modifier.clickable(onClick = onClick)
+        color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+        contentColor = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.fillMaxHeight()
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 12.dp)
         ) {
             if (leadingIcon != null) {
                 Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(16.dp))
             }
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
             if (trailingIcon != null) {

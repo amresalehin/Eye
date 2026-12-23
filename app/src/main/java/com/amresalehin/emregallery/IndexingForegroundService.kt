@@ -828,9 +828,11 @@ class IndexingForegroundService : Service() {
         }
     }
 
-    private suspend fun awaitResume(task: String) {
+    private suspend fun awaitResume(task: String, waitForUiIdle: Boolean = true) {
         pauseSignalFor(task).first { paused -> !paused }
-        com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
+        if (waitForUiIdle) {
+            com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
+        }
         currentCoroutineContext().ensureActive()
     }
 
@@ -1611,7 +1613,7 @@ class IndexingForegroundService : Service() {
                     postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Deduplicating entities…", 0, 1, force = true)
                     val merged = extractor.deduplicateEntitiesWithEmbeddings(
                         context = appCtx,
-                        beforeEachBatch = { awaitResume(TASK_VISUAL_GRAPH) },
+                        beforeEachBatch = { awaitResume(TASK_VISUAL_GRAPH, waitForUiIdle = false) },
                         onProgress = { processed, total ->
                             updateState(
                                 task = TASK_VISUAL_GRAPH,
@@ -1665,7 +1667,7 @@ class IndexingForegroundService : Service() {
                     postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Downloading GLiNER…", 0, 100, force = true)
                     val result = com.amresalehin.emregallery.pkm.GlinerOnnxNerEngine.downloadModel(
                         context = appCtx,
-                        awaitIfResumed = { awaitResume(TASK_VISUAL_GRAPH) },
+                        awaitIfResumed = { awaitResume(TASK_VISUAL_GRAPH, waitForUiIdle = false) },
                         onProgress = { downloaded, totalBytes ->
                             val pct = if (totalBytes > 0L) {
                                 ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)

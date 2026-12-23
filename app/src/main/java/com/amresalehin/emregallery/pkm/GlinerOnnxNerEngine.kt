@@ -107,6 +107,7 @@ object GlinerOnnxNerEngine {
 
     suspend fun downloadModel(
         context: Context,
+        awaitIfResumed: suspend () -> Unit = {},
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
@@ -122,6 +123,7 @@ object GlinerOnnxNerEngine {
             val estimatedTotal = 165_000_000L
             for ((name, urlStr, minBytes) in artifacts) {
                 currentCoroutineContext().ensureActive()
+                awaitIfResumed()
                 val target = File(dir, name)
                 if (target.isFile && target.length() >= minBytes) {
                     completedBase += target.length()
@@ -130,7 +132,7 @@ object GlinerOnnxNerEngine {
                 }
                 val tmp = File(dir, "$name.part")
                 if (tmp.exists()) tmp.delete()
-                downloadFile(urlStr, tmp) { fileBytes, fileTotal ->
+                downloadFile(urlStr, tmp, awaitIfResumed) { fileBytes, fileTotal ->
                     val total = if (fileTotal > 0L) maxOf(estimatedTotal, completedBase + fileTotal) else estimatedTotal
                     onProgress(completedBase + fileBytes, total)
                 }
@@ -153,6 +155,7 @@ object GlinerOnnxNerEngine {
     private suspend fun downloadFile(
         urlStr: String,
         destination: File,
+        awaitIfResumed: suspend () -> Unit,
         onProgress: (Long, Long) -> Unit
     ) {
         var currentUrl = urlStr
@@ -184,6 +187,7 @@ object GlinerOnnxNerEngine {
                     destination.outputStream().use { output ->
                         while (true) {
                             currentCoroutineContext().ensureActive()
+                            awaitIfResumed()
                             val n = input.read(buf)
                             if (n <= 0) break
                             output.write(buf, 0, n)

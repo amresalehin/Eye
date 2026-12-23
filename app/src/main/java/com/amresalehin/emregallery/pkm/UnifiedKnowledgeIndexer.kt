@@ -329,10 +329,19 @@ object UnifiedKnowledgeIndexer {
         }.getOrNull().orEmpty()
 
         // Scanned-PDF OCR fallback when embedded PDF text streams are empty or near-empty.
-        if (ext == "pdf" && extractedText.trim().length < PdfOcrExtractor.MIN_EMBEDDED_TEXT_CHARS) {
-            val ocrText = PdfOcrExtractor.extractTextFromScannedPdf(appCtx, file)
-            if (ocrText.isNotBlank()) {
-                extractedText = if (extractedText.isBlank()) ocrText else "$extractedText\n\n$ocrText"
+        if (ext == "pdf") {
+            if (extractedText.trim().length < PdfOcrExtractor.MIN_EMBEDDED_TEXT_CHARS) {
+                val ocrText = PdfOcrExtractor.extractTextFromScannedPdf(appCtx, file)
+                if (ocrText.isNotBlank()) {
+                    extractedText = if (extractedText.isBlank()) ocrText else "$extractedText\n\n$ocrText"
+                }
+            }
+            // Optional on-device VLM captioning for PDF pages containing charts, diagrams, or figures
+            val visualCaptions = runCatching {
+                PdfOcrExtractor.extractVisualDiagramCaptions(appCtx, file, maxPages = 3)
+            }.getOrDefault("")
+            if (visualCaptions.isNotBlank()) {
+                extractedText = if (extractedText.isBlank()) visualCaptions else "$extractedText\n\n$visualCaptions"
             }
         }
 

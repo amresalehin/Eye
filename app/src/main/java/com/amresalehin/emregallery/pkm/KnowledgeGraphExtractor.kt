@@ -343,9 +343,31 @@ object KnowledgeGraphExtractor {
         if (cloudReady && remoteConfig != null) {
             val chunks = splitIntoChunks(text, chunkSize = 2600, overlap = 240, maxChunks = 4)
             val allExtracted = ArrayList<ExtractedTriple>()
+            val carryoverEntities = LinkedHashSet<String>()
             val client = CustomAiClient()
-            for (chunk in chunks) {
-                val prompt = buildExtractionPrompt(chunk, maxTriples = 12)
+            val cleanTitle = docTitle.trim().take(80)
+            for (idx in chunks.indices) {
+                val chunk = chunks[idx]
+                // Cross-chunk context carryover so pronouns in chunks 2..N resolve cleanly
+                val contextualChunk = if (idx == 0) {
+                    if (cleanTitle.isNotBlank()) "Document: $cleanTitle
+
+$chunk" else chunk
+                } else {
+                    val known = carryoverEntities.take(8).joinToString(", ")
+                    buildString {
+                        if (cleanTitle.isNotBlank()) append("Document: ").append(cleanTitle)
+                        if (known.isNotBlank()) {
+                            if (isNotEmpty()) append(" | ")
+                            append("Known entities from earlier sections: ").append(known)
+                        }
+                        if (isNotEmpty()) append("
+
+")
+                        append(chunk)
+                    }
+                }
+                val prompt = buildExtractionPrompt(contextualChunk, maxTriples = 12)
                 val sb = StringBuilder()
                 val result = runCatching {
                     client.streamChat(
@@ -360,7 +382,13 @@ object KnowledgeGraphExtractor {
 
                 if (result != null && result.isSuccess) {
                     val raw = result.getOrNull().orEmpty().ifBlank { sb.toString() }
-                    allExtracted.addAll(parseLlmJson(raw))
+                    val parsed = parseLlmJson(raw)
+                    allExtracted.addAll(parsed)
+                    for (t in parsed) {
+                        if (carryoverEntities.size >= 12) break
+                        if (t.subject.length in 2..40) carryoverEntities.add(t.subject)
+                        if (t.obj.length in 2..40) carryoverEntities.add(t.obj)
+                    }
                 }
             }
 

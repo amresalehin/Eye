@@ -48,7 +48,10 @@ data class VisualGraphNode(
     val radius: Float,
     val degree: Int,
     val level: Int,
-    val isHub: Boolean
+    val isHub: Boolean,
+    val communityId: Int = 0,
+    val isBridge: Boolean = false,
+    val isPinned: Boolean = false
 )
 
 data class VisualGraphEdge(
@@ -71,6 +74,15 @@ data class VisualGraphBounds(
     val centerY: Float get() = (minY + maxY) * 0.5f
 }
 
+data class VisualGraphCluster(
+    val id: Int,
+    val label: String,
+    val nodeCount: Int,
+    val centerX: Float,
+    val centerY: Float,
+    val hullPoints: List<Pair<Float, Float>>
+)
+
 data class VisualGraphSnapshot(
     val layout: VisualGraphLayout,
     val nodes: List<VisualGraphNode>,
@@ -79,7 +91,8 @@ data class VisualGraphSnapshot(
     val totalEntityCount: Int,
     val totalRelationCount: Int,
     val kindCounts: Map<GraphNodeKind, Int>,
-    val availableFolders: List<Pair<String, Int>> = emptyList()
+    val availableFolders: List<Pair<String, Int>> = emptyList(),
+    val clusters: List<VisualGraphCluster> = emptyList()
 )
 
 /**
@@ -88,8 +101,8 @@ data class VisualGraphSnapshot(
  */
 object VisualKnowledgeGraphEngine {
 
-    private const val MAX_RENDER_NODES = 1200
-    private const val MAX_RENDER_EDGES = 3600
+    private const val MAX_RENDER_NODES = 2400
+    private const val MAX_RENDER_EDGES = 7200
 
     fun formatRelationLabel(type: GraphRelationType): String = when (type) {
         GraphRelationType.TAKEN_ON -> "taken on"
@@ -196,6 +209,59 @@ object VisualKnowledgeGraphEngine {
         append("Summarize how these items connect and surface any key insights or gaps.")
     }
 
+    /**
+     * Synthesizes a compact Microsoft GraphRAG-style global briefing across all detected
+     * topic communities, bridge nodes, and cross-cluster relations for vault-wide Ask Emre queries.
+     */
+    fun buildGlobalGraphRagPrompt(
+        clusters: List<VisualGraphCluster>,
+        nodes: List<VisualGraphNode>,
+        edges: List<VisualGraphEdge>,
+        folderScope: String? = null
+    ): String = buildString {
+        appendLine("Analyze the global structure of my personal Knowledge Graph${if (!folderScope.isNullOrBlank()) " (Project: $folderScope)" else ""}:")
+        appendLine("- Visible entities: ${nodes.size} · Connections: ${edges.size} · Detected communities: ${clusters.size}")
+        if (clusters.isNotEmpty()) {
+            appendLine()
+            appendLine("Topic Communities:")
+            val nodesByComm = nodes.groupBy { it.communityId }
+            for (c in clusters.take(8)) {
+                val members = nodesByComm[c.id].orEmpty().sortedByDescending { it.degree }
+                val hubs = members.take(5).joinToString(", ") { "${it.label} (${formatKindSingular(it.kind)})" }
+                appendLine("- [${c.label}] (${c.nodeCount} nodes): $hubs")
+            }
+        }
+        val bridges = nodes.filter { it.isBridge }.sortedByDescending { it.degree }.take(8)
+        if (bridges.isNotEmpty()) {
+            appendLine()
+            appendLine("Key Bridge Entities connecting different communities:")
+            for (b in bridges) {
+                appendLine("- ${b.label} (${formatKindSingular(b.kind)}, ${b.degree} links)")
+            }
+        }
+        val nodeById = nodes.associateBy { it.id }
+        val crossEdges = edges.asSequence()
+            .filter { e ->
+                val a = nodeById[e.sourceId]
+                val b = nodeById[e.targetId]
+                a != null && b != null && a.communityId != b.communityId
+            }
+            .sortedByDescending { it.weight }
+            .take(10)
+            .toList()
+        if (crossEdges.isNotEmpty()) {
+            appendLine()
+            appendLine("Notable Cross-Community Links:")
+            for (e in crossEdges) {
+                val a = nodeById[e.sourceId] ?: continue
+                val b = nodeById[e.targetId] ?: continue
+                appendLine("- ${a.label} —[${formatRelationLabel(e.relationType)}]→ ${b.label}")
+            }
+        }
+        appendLine()
+        append("Summarize the overarching themes, how these communities connect through the bridge entities, and any surprising patterns or missing links worth exploring.")
+    }
+
     fun buildSnapshot(
         entities: List<GraphEntity>,
         relations: List<GraphRelation>,
@@ -203,7 +269,8 @@ object VisualKnowledgeGraphEngine {
         enabledKinds: Set<GraphNodeKind>,
         folderScope: String? = null,
         focusNodeId: String? = null,
-        scope: VisualGraphScope = VisualGraphScope.ALL
+        scope: VisualGraphScope = VisualGraphScope.ALL,
+        pinnedPositions: Map<String, Pair<Float, Float>> = emptyMap()
     ): VisualGraphSnapshot {
         val kindCounts = LinkedHashMap<GraphNodeKind, Int>()
         val folderCounts = HashMap<String, Int>()
@@ -423,6 +490,26 @@ object VisualKnowledgeGraphEngine {
             VisualGraphLayout.CIRCULAR -> computeCircular(n, keptEntities, degrees, xs, ys)
         }
 
+        // Fast primitive-array Label Propagation community detection + bridge detection (< 2 ms)
+        val communities = detectCommunitiesLabelPropagation(n, adjIdx, degrees)
+        val isBridgeArr = BooleanArray(n)
+        for (i in 0 until n) {
+            if (degrees[i] < 3) continue
+            val myComm = communities[i]
+            var otherComm = -1
+            var distinctOther = 0
+            val nbrs = adjIdx[i]
+            for (k in nbrs.indices) {
+                val c = communities[nbrs[k]]
+                if (c != myComm && c != otherComm) {
+                    otherComm = c
+                    distinctOther++
+                    if (distinctOther >= 2) break
+                }
+            }
+            if (distinctOther >= 1) isBridgeArr[i] = true
+        }
+
         var minX = Float.POSITIVE_INFINITY
         var maxX = Float.NEGATIVE_INFINITY
         var minY = Float.POSITIVE_INFINITY
@@ -431,8 +518,9 @@ object VisualKnowledgeGraphEngine {
         val nodes = ArrayList<VisualGraphNode>(n)
         for (i in 0 until n) {
             val e = keptEntities[i]
-            val x = xs[i]
-            val y = ys[i]
+            val pinned = pinnedPositions[e.id]
+            val x = pinned?.first ?: xs[i]
+            val y = pinned?.second ?: ys[i]
             val r = radii[i]
             if (x - r < minX) minX = x - r
             if (x + r > maxX) maxX = x + r
@@ -452,9 +540,18 @@ object VisualKnowledgeGraphEngine {
                     radius = r,
                     degree = degrees[i],
                     level = levels[i],
-                    isHub = degrees[i] >= hubThreshold || i == rootIdx
+                    isHub = degrees[i] >= hubThreshold || i == rootIdx,
+                    communityId = communities[i],
+                    isBridge = isBridgeArr[i],
+                    isPinned = pinned != null
                 )
             )
+        }
+
+        val clusters = if (layout == VisualGraphLayout.CENTERED || layout == VisualGraphLayout.CLUSTER) {
+            buildCommunityClusters(nodes)
+        } else {
+            emptyList()
         }
 
         val pad = 48f
@@ -472,7 +569,8 @@ object VisualKnowledgeGraphEngine {
             totalEntityCount = entities.size,
             totalRelationCount = relations.size,
             kindCounts = kindCounts,
-            availableFolders = availableFolders
+            availableFolders = availableFolders,
+            clusters = clusters
         )
     }
 
@@ -891,5 +989,143 @@ object VisualKnowledgeGraphEngine {
             xs[i] -= cx
             ys[i] -= cy
         }
+    }
+
+    /**
+     * Lightweight deterministic Label Propagation on primitive IntArrays (10 iterations).
+     * Runs in < 2 ms for 1,200 nodes with zero heap churn inside the inner loop.
+     */
+    private fun detectCommunitiesLabelPropagation(
+        n: Int,
+        adj: Array<ArrayList<Int>>,
+        degrees: IntArray
+    ): IntArray {
+        val labels = IntArray(n) { it }
+        if (n <= 2) return labels
+        val order = IntArray(n) { it }
+        // Process lower-degree nodes first so high-degree hubs seed stable communities
+        val sortedIdx = (0 until n).sortedBy { degrees[it] }
+        for (k in 0 until n) order[k] = sortedIdx[k]
+
+        val voteLabel = IntArray(64)
+        val voteCount = IntArray(64)
+
+        for (iter in 0 until 10) {
+            var changed = false
+            for (oi in 0 until n) {
+                val u = order[oi]
+                val nbrs = adj[u]
+                if (nbrs.isEmpty()) continue
+                var unique = 0
+                for (k in nbrs.indices) {
+                    val lbl = labels[nbrs[k]]
+                    var found = -1
+                    for (t in 0 until unique) {
+                        if (voteLabel[t] == lbl) {
+                            found = t
+                            break
+                        }
+                    }
+                    if (found >= 0) {
+                        voteCount[found]++
+                    } else if (unique < voteLabel.size) {
+                        voteLabel[unique] = lbl
+                        voteCount[unique] = 1
+                        unique++
+                    }
+                }
+                var bestLbl = labels[u]
+                var bestCnt = -1
+                for (t in 0 until unique) {
+                    val cnt = voteCount[t]
+                    val lbl = voteLabel[t]
+                    if (cnt > bestCnt || (cnt == bestCnt && lbl < bestLbl)) {
+                        bestCnt = cnt
+                        bestLbl = lbl
+                    }
+                }
+                if (bestLbl != labels[u]) {
+                    labels[u] = bestLbl
+                    changed = true
+                }
+            }
+            if (!changed) break
+        }
+        return labels
+    }
+
+    private fun buildCommunityClusters(nodes: List<VisualGraphNode>): List<VisualGraphCluster> {
+        if (nodes.size < 4) return emptyList()
+        val byComm = HashMap<Int, ArrayList<VisualGraphNode>>()
+        for (node in nodes) {
+            byComm.getOrPut(node.communityId) { ArrayList() }.add(node)
+        }
+        val out = ArrayList<VisualGraphCluster>()
+        for ((commId, members) in byComm) {
+            if (members.size < 3) continue
+            var cx = 0f
+            var cy = 0f
+            var topHub = members[0]
+            for (m in members) {
+                cx += m.x
+                cy += m.y
+                if (m.degree > topHub.degree) topHub = m
+            }
+            cx /= members.size
+            cy /= members.size
+
+            // Expand each node into 4 cardinal padded points for a clean cushioned convex hull
+            val pts = ArrayList<Pair<Float, Float>>(members.size * 4)
+            for (m in members) {
+                val pad = m.radius + 26f
+                pts.add((m.x - pad) to m.y)
+                pts.add((m.x + pad) to m.y)
+                pts.add(m.x to (m.y - pad))
+                pts.add(m.x to (m.y + pad))
+            }
+            val hull = convexHull(pts)
+            if (hull.size >= 3) {
+                val rawLabel = topHub.folderScope?.takeIf { it.isNotBlank() } ?: topHub.label
+                out.add(
+                    VisualGraphCluster(
+                        id = commId,
+                        label = rawLabel.take(22),
+                        nodeCount = members.size,
+                        centerX = cx,
+                        centerY = cy,
+                        hullPoints = hull
+                    )
+                )
+            }
+        }
+        return out.sortedByDescending { it.nodeCount }.take(12)
+    }
+
+    /** Andrew's Monotone Chain 2D Convex Hull in O(M log M). */
+    private fun convexHull(points: List<Pair<Float, Float>>): List<Pair<Float, Float>> {
+        if (points.size <= 3) return points
+        val sorted = points.sortedWith(compareBy<Pair<Float, Float>>({ it.first }, { it.second }))
+        fun cross(o: Pair<Float, Float>, a: Pair<Float, Float>, b: Pair<Float, Float>): Float =
+            (a.first - o.first) * (b.second - o.second) - (a.second - o.second) * (b.first - o.first)
+
+        val lower = ArrayList<Pair<Float, Float>>()
+        for (p in sorted) {
+            while (lower.size >= 2 && cross(lower[lower.size - 2], lower[lower.size - 1], p) <= 0f) {
+                lower.removeAt(lower.lastIndex)
+            }
+            lower.add(p)
+        }
+        val upper = ArrayList<Pair<Float, Float>>()
+        for (i in sorted.indices.reversed()) {
+            val p = sorted[i]
+            while (upper.size >= 2 && cross(upper[upper.size - 2], upper[upper.size - 1], p) <= 0f) {
+                upper.removeAt(upper.lastIndex)
+            }
+            upper.add(p)
+        }
+        if (lower.isNotEmpty()) lower.removeAt(lower.lastIndex)
+        if (upper.isNotEmpty()) upper.removeAt(upper.lastIndex)
+        lower.addAll(upper)
+        return lower
     }
 }

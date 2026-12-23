@@ -4,6 +4,18 @@ import android.content.Intent
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.util.Size
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.unit.IntOffset
+import com.amresalehin.emregallery.semantic.VisualGraphBounds
+import com.amresalehin.emregallery.semantic.VisualGraphCluster
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -54,6 +66,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Fullscreen
@@ -137,8 +150,8 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
 
-private const val VISUAL_MIN_ZOOM = 0.16f
-private const val VISUAL_MAX_ZOOM = 4.5f
+private const val VISUAL_MIN_ZOOM = 0.015f
+private const val VISUAL_MAX_ZOOM = 8.0f
 
 @Composable
 fun VisualGraphScreen(
@@ -248,14 +261,14 @@ fun VisualGraphScreen(
         viewModel.consumeCameraFocus()
     }
 
-    BackHandler(enabled = searchExpanded || uiState.isPickingPathTarget || uiState.pathNodeIds.size >= 2 || uiState.selectedNodeId != null) {
+    BackHandler(enabled = searchExpanded || uiState.isLinkingTarget || uiState.isPickingPathTarget || uiState.pathNodeIds.size >= 2 || uiState.selectedNodeId != null) {
         when {
             searchExpanded -> {
                 searchExpanded = false
                 viewModel.updateSearchQuery("")
                 focusManager.clearFocus()
             }
-            uiState.isPickingPathTarget || uiState.pathNodeIds.size >= 2 -> {
+            uiState.isLinkingTarget || uiState.isPickingPathTarget || uiState.pathNodeIds.size >= 2 -> {
                 viewModel.clearPath()
             }
             uiState.selectedNodeId != null -> {
@@ -312,6 +325,7 @@ fun VisualGraphScreen(
                     VisualViewMode.GRAPH -> VisualGraphCanvas(
                     nodes = uiState.nodes,
                     edges = uiState.edges,
+                    clusters = uiState.clusters,
                     selectedNodeId = uiState.selectedNodeId,
                     pathNodeIds = uiState.pathNodeIds,
                     searchMatchIds = remember(uiState.searchMatchIds) { uiState.searchMatchIds.toSet() },
@@ -477,6 +491,7 @@ fun VisualGraphScreen(
 
                 // Path-Finder / Status Pill
                 val statusBanner = when {
+                    uiState.isLinkingTarget -> "Tap another node to link"
                     uiState.isPickingPathTarget -> "Tap another node to trace path"
                     uiState.pathNodeIds.size >= 2 -> "Path · ${uiState.pathNodeIds.size - 1} hops"
                     !uiState.enrichStatusMessage.isNullOrBlank() -> uiState.enrichStatusMessage
@@ -569,10 +584,48 @@ fun VisualGraphScreen(
                     )
                     VisualControlButton(
                         icon = Icons.Outlined.Refresh,
-                        contentDescription = "Relayout",
-                        onClick = { viewModel.relayout() }
+                        contentDescription = if (uiState.pinnedCount > 0) "Reset layout & pins" else "Relayout",
+                        onClick = {
+                            if (uiState.pinnedCount > 0) viewModel.clearAllPins() else viewModel.relayout()
+                        }
+                    )
+                    VisualControlButton(
+                        icon = Icons.Outlined.AutoAwesome,
+                        contentDescription = "Ask Graph",
+                        onClick = {
+                            val prompt = viewModel.buildGlobalAskEmrePrompt()
+                            if (!prompt.isNullOrBlank()) {
+                                runCatching {
+                                    context.startActivity(
+                                        AskEmreIntent.create(context, initialPrompt = prompt, autoSend = false)
+                                    )
+                                }
+                            }
+                        }
                     )
                 }
+            }
+
+            // Compact Monochrome Wireframe Mini-Map (bottom-right above floating nav bar, zero recomposition)
+            if (uiState.viewMode == VisualViewMode.GRAPH &&
+                uiState.nodes.size >= 8 &&
+                selectedNode == null &&
+                canvasSize.width > 0 &&
+                canvasSize.height > 0
+            ) {
+                VisualGraphMiniMap(
+                    nodes = uiState.nodes,
+                    bounds = uiState.bounds,
+                    viewportSize = canvasSize,
+                    camXProvider = { camX.value },
+                    camYProvider = { camY.value },
+                    camZoomProvider = { camZoom.value },
+                    onTapFit = { fitToBounds(animated = true) },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 16.dp, bottom = 92.dp)
+                )
             }
 
             // Bottom Soft Gradient Scrim behind Floating Bottom Navigation Bar
@@ -612,7 +665,10 @@ fun VisualGraphScreen(
                         canEnrich = canEnrichVisualNode(node),
                         isEnriching = uiState.isEnrichingNode,
                         isPathActive = uiState.isPickingPathTarget || uiState.pathNodeIds.size >= 2,
+                        isLinking = uiState.isLinkingTarget,
                         onScopeChange = { viewModel.setScope(it) },
+                        onToggleLink = { viewModel.startLinkFromSelected() },
+                        onUnpin = { viewModel.unpinSelectedNode() },
                         onOpen = { openNodeTarget(node) },
                         onAskEmre = {
                             val prompt = viewModel.buildAskEmrePromptForSelected()
@@ -1046,7 +1102,10 @@ private fun VisualNodeInspectorCard(
     canEnrich: Boolean,
     isEnriching: Boolean,
     isPathActive: Boolean,
+    isLinking: Boolean,
     onScopeChange: (VisualGraphScope) -> Unit,
+    onToggleLink: () -> Unit,
+    onUnpin: () -> Unit,
     onOpen: () -> Unit,
     onAskEmre: () -> Unit,
     onTogglePath: () -> Unit,
@@ -1118,7 +1177,11 @@ private fun VisualNodeInspectorCard(
                     VisualChoicePill(label = "Open", selected = true, onClick = onOpen)
                 }
                 VisualChoicePill(label = "Ask", selected = false, onClick = onAskEmre)
+                VisualChoicePill(label = "Link", selected = isLinking, onClick = onToggleLink)
                 VisualChoicePill(label = "Path", selected = isPathActive, onClick = onTogglePath)
+                if (node.isPinned) {
+                    VisualChoicePill(label = "Unpin", selected = false, onClick = onUnpin)
+                }
                 if (canEnrich) {
                     VisualChoicePill(
                         label = if (isEnriching) "Enriching…" else "Enrich",
@@ -1167,6 +1230,7 @@ private data class ResolvedVisualEdge(
 private fun VisualGraphCanvas(
     nodes: List<VisualGraphNode>,
     edges: List<VisualGraphEdge>,
+    clusters: List<VisualGraphCluster>,
     selectedNodeId: String?,
     pathNodeIds: List<String>,
     searchMatchIds: Set<String>,
@@ -1234,7 +1298,51 @@ private fun VisualGraphCanvas(
     }
     val baseEdges = partitionedEdges.first
     val highlightedEdges = partitionedEdges.second
+    val context = LocalContext.current
     val reusableArrowPath = remember { Path() }
+    val reusableEdgePath = remember { Path() }
+    val reusableHullPath = remember { Path() }
+    val reusableClipPath = remember { Path() }
+    val dashedEdgeEffect = remember(densityPx) {
+        PathEffect.dashPathEffect(floatArrayOf(8f * densityPx, 5f * densityPx), 0f)
+    }
+    val dottedEdgeEffect = remember(densityPx) {
+        PathEffect.dashPathEffect(floatArrayOf(2.5f * densityPx, 4.5f * densityPx), 0f)
+    }
+    val photoThumbs = remember { androidx.compose.runtime.mutableStateMapOf<String, ImageBitmap>() }
+    val photoNodes = remember(nodes) {
+        nodes.filter { it.kind == GraphNodeKind.PHOTO }.take(48)
+    }
+    LaunchedEffect(photoNodes) {
+        if (photoNodes.isEmpty()) return@LaunchedEffect
+        val appCtx = context.applicationContext
+        withContext(Dispatchers.IO) {
+            for (pn in photoNodes) {
+                if (photoThumbs.containsKey(pn.id)) continue
+                val uriStr = pn.sourceUri.ifBlank { pn.id }
+                if (!uriStr.startsWith("content://")) continue
+                val bmp = runCatching {
+                    val uri = Uri.parse(uriStr)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        appCtx.contentResolver.loadThumbnail(uri, Size(96, 96), null)
+                    } else {
+                        appCtx.contentResolver.openInputStream(uri)?.use { ins ->
+                            val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
+                            BitmapFactory.decodeStream(ins, null, opts)
+                        }
+                    }
+                }.getOrNull()
+                if (bmp != null) {
+                    val img = bmp.asImageBitmap()
+                    withContext(Dispatchers.Main) {
+                        if (photoThumbs.size < 48) {
+                            photoThumbs[pn.id] = img
+                        }
+                    }
+                }
+            }
+        }
+    }
     val focusedNeighborIds = remember(selectedNodeId, edges) {
         if (selectedNodeId == null) emptySet()
         else {
@@ -1289,6 +1397,15 @@ private fun VisualGraphCanvas(
             style = Paint.Style.FILL
         }
     }
+    val clusterLabelPaint = remember(colorOnSurfaceVar, densityPx) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorOnSurfaceVar.copy(alpha = 0.62f).toArgb()
+            textAlign = Paint.Align.CENTER
+            textSize = 10f * densityPx
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            letterSpacing = 0.08f
+        }
+    }
 
     fun hitTestNode(screenPos: Offset): VisualGraphNode? {
         val w = viewportSize.width.toFloat()
@@ -1299,7 +1416,7 @@ private fun VisualGraphCanvas(
         val wy = camYProvider() + (screenPos.y - h * 0.5f) / zoom
         var best: VisualGraphNode? = null
         var bestDistSq = Float.POSITIVE_INFINITY
-        val minTouchWorld = (22f * densityPx) / zoom.coerceAtLeast(0.25f)
+        val minTouchWorld = (22f * densityPx) / zoom.coerceAtLeast(VISUAL_MIN_ZOOM)
         for (node in latestNodes) {
             val hitR = maxOf(node.radius * 1.25f, minTouchWorld)
             val dx = wx - node.x
@@ -1407,8 +1524,66 @@ private fun VisualGraphCanvas(
             dotColor = colorOutline.copy(alpha = 0.22f)
         )
 
-        // 1. Draw Edges (pre-resolved endpoints: zero HashMap lookups & zero String allocations)
-        val baseEdgeColor = colorOutline.copy(alpha = if (hasPath || hasFocus) 0.10f else 0.32f)
+        // 0. Draw Soft Translucent Community Cluster Hulls (monochrome macro-structure)
+        if (clusters.isNotEmpty() && !hasPath) {
+            val hullFill = colorSurfaceHigh.copy(alpha = if (hasFocus) 0.16f else 0.34f)
+            val hullStroke = colorOutline.copy(alpha = if (hasFocus) 0.14f else 0.30f)
+            for (ci in clusters.indices) {
+                val cluster = clusters[ci]
+                val pts = cluster.hullPoints
+                if (pts.size < 3) continue
+                var minSX = Float.POSITIVE_INFINITY
+                var maxSX = Float.NEGATIVE_INFINITY
+                var minSY = Float.POSITIVE_INFINITY
+                var maxSY = Float.NEGATIVE_INFINITY
+                for (p in pts) {
+                    val px = worldToScreenX(p.first)
+                    val py = worldToScreenY(p.second)
+                    if (px < minSX) minSX = px
+                    if (px > maxSX) maxSX = px
+                    if (py < minSY) minSY = py
+                    if (py > maxSY) maxSY = py
+                }
+                if (maxSX < -40f || minSX > w + 40f || maxSY < -40f || minSY > h + 40f) continue
+
+                reusableHullPath.reset()
+                val last = pts[pts.lastIndex]
+                val first = pts[0]
+                reusableHullPath.moveTo(
+                    (worldToScreenX(last.first) + worldToScreenX(first.first)) * 0.5f,
+                    (worldToScreenY(last.second) + worldToScreenY(first.second)) * 0.5f
+                )
+                for (pi in pts.indices) {
+                    val curr = pts[pi]
+                    val next = pts[(pi + 1) % pts.size]
+                    val cx = worldToScreenX(curr.first)
+                    val cy = worldToScreenY(curr.second)
+                    val mx = (cx + worldToScreenX(next.first)) * 0.5f
+                    val my = (cy + worldToScreenY(next.second)) * 0.5f
+                    reusableHullPath.quadraticTo(cx, cy, mx, my)
+                }
+                reusableHullPath.close()
+                drawPath(reusableHullPath, color = hullFill)
+                drawPath(
+                    reusableHullPath,
+                    color = hullStroke,
+                    style = Stroke(width = 1f * densityPx, pathEffect = dashedEdgeEffect)
+                )
+                if (camZoom >= 0.42f && (maxSX - minSX) > 76f * densityPx) {
+                    val labelX = (minSX + maxSX) * 0.5f
+                    val labelY = minSY + 15f * densityPx
+                    val titleText = "${cluster.label.uppercase()} · ${cluster.nodeCount}"
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.drawText(titleText, labelX, labelY, clusterLabelPaint)
+                    }
+                }
+            }
+        }
+
+        // 1. Draw Edges (pre-resolved endpoints + monochrome stroke semantics: solid / dashed / dotted)
+        val baseEdgeAlpha = if (hasPath || hasFocus) 0.10f else 0.34f
+        val baseEdgeColor = colorOutline.copy(alpha = baseEdgeAlpha)
+        val similarEdgeColor = colorOnSurfaceVar.copy(alpha = if (hasPath || hasFocus) 0.12f else 0.42f)
         val baseStrokeW = (1.1f * densityPx).coerceAtMost(2.2f)
         for (i in baseEdges.indices) {
             val re = baseEdges[i]
@@ -1420,16 +1595,35 @@ private fun VisualGraphCanvas(
                 maxOf(y1, y2) < -40f || minOf(y1, y2) > h + 40f
             ) continue
 
+            val relType = re.edge.relationType
+            // Zoom LOD: when zoomed far out on dense graphs (>1200 edges), skip low-priority dotted edges
+            if (camZoom < 0.45f && baseEdges.size > 1200 &&
+                (relType == GraphRelationType.CO_OCCURS || relType == GraphRelationType.TAGGED_WITH)
+            ) continue
+            val effect = when (relType) {
+                GraphRelationType.SIMILAR_TO -> dashedEdgeEffect
+                GraphRelationType.CO_OCCURS,
+                GraphRelationType.TAGGED_WITH,
+                GraphRelationType.MENTIONS_DATE,
+                GraphRelationType.APPEARS_IN -> dottedEdgeEffect
+                else -> null
+            }
+            val edgeW = if (relType == GraphRelationType.SIMILAR_TO) {
+                (baseStrokeW * (0.85f + re.edge.weight * 0.7f)).coerceAtMost(2.6f * densityPx)
+            } else {
+                baseStrokeW
+            }
             drawLine(
-                color = baseEdgeColor,
+                color = if (relType == GraphRelationType.SIMILAR_TO) similarEdgeColor else baseEdgeColor,
                 start = Offset(x1, y1),
                 end = Offset(x2, y2),
-                strokeWidth = baseStrokeW,
-                cap = StrokeCap.Round
+                strokeWidth = edgeW,
+                cap = StrokeCap.Round,
+                pathEffect = effect
             )
         }
 
-        val focusEdgeColor = colorOnSurface.copy(alpha = 0.72f)
+        val focusEdgeColor = colorOnSurface.copy(alpha = 0.76f)
         for (i in highlightedEdges.indices) {
             val (re, isOnPath) = highlightedEdges[i]
             val edge = re.edge
@@ -1451,17 +1645,27 @@ private fun VisualGraphCanvas(
 
             val edgeColor = if (isOnPath) colorPrimary else focusEdgeColor
             val edgeWidth = (if (isOnPath) 2.6f else 1.8f) * densityPx
+            val hlEffect = if (!isOnPath && edge.relationType == GraphRelationType.SIMILAR_TO) {
+                dashedEdgeEffect
+            } else {
+                null
+            }
 
-            drawLine(
+            // Gentle quadratic Bezier curve so dense hubs and bidirectional links stay legible
+            val curveOffset = (dist * 0.08f).coerceAtMost(24f * densityPx)
+            val ctrlX = (x1 + endX) * 0.5f - uy * curveOffset
+            val ctrlY = (y1 + endY) * 0.5f + ux * curveOffset
+            reusableEdgePath.reset()
+            reusableEdgePath.moveTo(x1, y1)
+            reusableEdgePath.quadraticTo(ctrlX, ctrlY, endX, endY)
+            drawPath(
+                path = reusableEdgePath,
                 color = edgeColor,
-                start = Offset(x1, y1),
-                end = Offset(endX, endY),
-                strokeWidth = edgeWidth,
-                cap = StrokeCap.Round
+                style = Stroke(width = edgeWidth, cap = StrokeCap.Round, pathEffect = hlEffect)
             )
 
             val arrowLen = (if (isOnPath) 8.5f else 7f) * densityPx
-            val angle = atan2(dy, dx)
+            val angle = atan2(endY - ctrlY, endX - ctrlX)
             val a1 = angle - 2.65f
             val a2 = angle + 2.65f
             reusableArrowPath.reset()
@@ -1472,8 +1676,8 @@ private fun VisualGraphCanvas(
             drawPath(reusableArrowPath, color = edgeColor)
 
             if (showEdgeLabels && dist > 60f * densityPx) {
-                val mx = (x1 + endX) * 0.5f
-                val my = (y1 + endY) * 0.5f
+                val mx = 0.25f * x1 + 0.5f * ctrlX + 0.25f * endX
+                val my = 0.25f * y1 + 0.5f * ctrlY + 0.25f * endY
                 val relText = VisualKnowledgeGraphEngine.formatRelationLabel(edge.relationType)
                 drawIntoCanvas { canvas ->
                     val tw = edgeLabelPaint.measureText(relText)
@@ -1503,7 +1707,7 @@ private fun VisualGraphCanvas(
         for (node in nodes) {
             val sx = worldToScreenX(node.x)
             val sy = worldToScreenY(node.y)
-            val sr = (node.radius * camZoom).coerceIn(4.5f * densityPx, 42f * densityPx)
+            val sr = (node.radius * camZoom).coerceIn(1.8f * densityPx, 48f * densityPx)
             if (sx + sr < -32f || sx - sr > w + 32f || sy + sr < -32f || sy - sr > h + 32f) continue
 
             val isSelected = node.id == selectedNodeId
@@ -1541,7 +1745,48 @@ private fun VisualGraphCanvas(
 
             val strokeW = (if (isSelected || isOnPath || node.isHub) 2.2f else 1.4f) * densityPx
 
-            if (node.isHub) {
+            // Concentric monochrome outer halo for high-betweenness bridge nodes
+            if (node.isBridge && !dimmed) {
+                drawCircle(
+                    color = strokeColor.copy(alpha = 0.32f),
+                    radius = sr + 4.5f * densityPx,
+                    center = Offset(sx, sy),
+                    style = Stroke(width = 1.1f * densityPx)
+                )
+            }
+
+            val photoThumb = if (node.kind == GraphNodeKind.PHOTO && camZoom >= 0.72f && sr >= 10f * densityPx) {
+                photoThumbs[node.id]
+            } else {
+                null
+            }
+
+            if (photoThumb != null && !node.isHub) {
+                reusableClipPath.reset()
+                reusableClipPath.addOval(
+                    androidx.compose.ui.geometry.Rect(
+                        left = sx - sr,
+                        top = sy - sr,
+                        right = sx + sr,
+                        bottom = sy + sr
+                    )
+                )
+                clipPath(reusableClipPath) {
+                    val dstSize = (sr * 2f).toInt().coerceAtLeast(1)
+                    drawImage(
+                        image = photoThumb,
+                        dstOffset = IntOffset((sx - sr).toInt(), (sy - sr).toInt()),
+                        dstSize = IntSize(dstSize, dstSize),
+                        alpha = alpha
+                    )
+                }
+                drawCircle(
+                    color = strokeColor,
+                    radius = sr,
+                    center = Offset(sx, sy),
+                    style = Stroke(width = strokeW)
+                )
+            } else if (node.isHub) {
                 drawHexagonNode(
                     center = Offset(sx, sy),
                     radius = sr,
@@ -1559,11 +1804,24 @@ private fun VisualGraphCanvas(
                 )
             }
 
-            if (isSelected || isOnPath || isSearchHit || (!dimmed && sr >= 9f * densityPx)) {
+            if (photoThumb == null && (isSelected || isOnPath || isSearchHit || (!dimmed && sr >= 9f * densityPx))) {
                 drawCircle(
                     color = if (isSelected || isOnPath) colorInverseOnSurface else kindAccent.copy(alpha = alpha * 0.8f),
                     radius = (sr * 0.28f).coerceIn(2f * densityPx, 6f * densityPx),
                     center = Offset(sx, sy)
+                )
+            }
+            if (node.isPinned && !dimmed) {
+                val pinOff = sr * 0.72f
+                drawCircle(
+                    color = colorSurface,
+                    radius = 3.2f * densityPx,
+                    center = Offset(sx + pinOff, sy - pinOff)
+                )
+                drawCircle(
+                    color = colorOnSurface,
+                    radius = 2.0f * densityPx,
+                    center = Offset(sx + pinOff, sy - pinOff)
                 )
             }
 
@@ -1625,6 +1883,8 @@ private fun DrawScope.drawSubtleGrid(
     dotColor: Color
 ) {
     val worldStep = when {
+        camZoom < 0.08f -> 900f
+        camZoom < 0.22f -> 400f
         camZoom < 0.45f -> 180f
         camZoom < 1.1f -> 90f
         else -> 48f
@@ -1857,6 +2117,81 @@ private fun VisualPeerNodeRow(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun VisualGraphMiniMap(
+    nodes: List<VisualGraphNode>,
+    bounds: VisualGraphBounds,
+    viewportSize: IntSize,
+    camXProvider: () -> Float,
+    camYProvider: () -> Float,
+    camZoomProvider: () -> Float,
+    onTapFit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val dotColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    val hubColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+    val viewportStroke = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+    val viewportFill = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        shadowElevation = 2.dp,
+        modifier = modifier
+            .size(width = 88.dp, height = 62.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onTapFit)
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(6.dp)
+        ) {
+            val bw = bounds.width.coerceAtLeast(1f)
+            val bh = bounds.height.coerceAtLeast(1f)
+            val scale = minOf(size.width / bw, size.height / bh)
+            val offX = (size.width - bw * scale) * 0.5f
+            val offY = (size.height - bh * scale) * 0.5f
+
+            for (i in nodes.indices) {
+                val n = nodes[i]
+                val nx = (n.x - bounds.minX) * scale + offX
+                val ny = (n.y - bounds.minY) * scale + offY
+                drawCircle(
+                    color = if (n.isHub) hubColor else dotColor,
+                    radius = if (n.isHub) 2.0f else 1.15f,
+                    center = Offset(nx, ny)
+                )
+            }
+
+            val zoom = camZoomProvider().coerceAtLeast(VISUAL_MIN_ZOOM)
+            val halfWorldW = (viewportSize.width * 0.5f) / zoom
+            val halfWorldH = (viewportSize.height * 0.5f) / zoom
+            val cx = camXProvider()
+            val cy = camYProvider()
+            val left = ((cx - halfWorldW - bounds.minX) * scale + offX).coerceIn(0f, size.width)
+            val top = ((cy - halfWorldH - bounds.minY) * scale + offY).coerceIn(0f, size.height)
+            val right = ((cx + halfWorldW - bounds.minX) * scale + offX).coerceIn(0f, size.width)
+            val bottom = ((cy + halfWorldH - bounds.minY) * scale + offY).coerceIn(0f, size.height)
+            val rw = (right - left).coerceAtLeast(4f)
+            val rh = (bottom - top).coerceAtLeast(4f)
+
+            drawRect(
+                color = viewportFill,
+                topLeft = Offset(left, top),
+                size = androidx.compose.ui.geometry.Size(rw, rh)
+            )
+            drawRect(
+                color = viewportStroke,
+                topLeft = Offset(left, top),
+                size = androidx.compose.ui.geometry.Size(rw, rh),
+                style = Stroke(width = 1.2f)
+            )
         }
     }
 }

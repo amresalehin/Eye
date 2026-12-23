@@ -158,6 +158,29 @@ class KnowledgeGraphStore private constructor(context: Context) :
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_source ON $TABLE_RELATIONS(source_id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_target ON $TABLE_RELATIONS(target_id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_type ON $TABLE_RELATIONS(relation_type)")
+        ensurePinnedPositionsTable(db)
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        if (!db.isReadOnly) {
+            runCatching { ensurePinnedPositionsTable(db) }
+        }
+    }
+
+    private fun ensurePinnedPositionsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PINNED_POSITIONS (
+                entity_id TEXT NOT NULL,
+                layout_key TEXT NOT NULL,
+                x REAL NOT NULL,
+                y REAL NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (entity_id, layout_key)
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -847,6 +870,94 @@ class KnowledgeGraphStore private constructor(context: Context) :
         return inserted
     }
 
+    /**
+     * Persists a manually authored edge between two existing entities in the graph.
+     */
+    fun upsertManualRelation(
+        sourceId: String,
+        targetId: String,
+        relationType: GraphRelationType = GraphRelationType.RELATES_TO,
+        description: String = "Manual link"
+    ): Boolean {
+        val cleanSrc = sourceId.trim()
+        val cleanDst = targetId.trim()
+        if (cleanSrc.isBlank() || cleanDst.isBlank() || cleanSrc == cleanDst) return false
+        val now = System.currentTimeMillis()
+        var ok = false
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                if (getEntityByIdTx(db, cleanSrc) != null && getEntityByIdTx(db, cleanDst) != null) {
+                    upsertRelationTx(db, cleanSrc, cleanDst, relationType, 1.0f, description, now)
+                    ok = true
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        if (ok) KnowledgeGraphEvents.notifyChanged()
+        return ok
+    }
+
+    /** Persists a user-dragged node position for a specific graph layout board. */
+    fun savePinnedPosition(entityId: String, layoutKey: String, x: Float, y: Float) {
+        if (entityId.isBlank() || layoutKey.isBlank()) return
+        runCatching {
+            val db = writableDatabase
+            ensurePinnedPositionsTable(db)
+            val cv = ContentValues().apply {
+                put("entity_id", entityId)
+                put("layout_key", layoutKey)
+                put("x", x.toDouble())
+                put("y", y.toDouble())
+                put("updated_at", System.currentTimeMillis())
+            }
+            db.insertWithOnConflict(TABLE_PINNED_POSITIONS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    /** Loads all user-pinned node coordinates for [layoutKey]. */
+    fun loadPinnedPositions(layoutKey: String): Map<String, Pair<Float, Float>> {
+        if (layoutKey.isBlank()) return emptyMap()
+        val out = HashMap<String, Pair<Float, Float>>()
+        runCatching {
+            val db = readableDatabase
+            db.rawQuery(
+                "SELECT entity_id, x, y FROM $TABLE_PINNED_POSITIONS WHERE layout_key = ?",
+                arrayOf(layoutKey)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    out[c.getString(0)] = c.getDouble(1).toFloat() to c.getDouble(2).toFloat()
+                }
+            }
+        }
+        return out
+    }
+
+    fun unpinPosition(entityId: String, layoutKey: String) {
+        if (entityId.isBlank() || layoutKey.isBlank()) return
+        runCatching {
+            writableDatabase.delete(
+                TABLE_PINNED_POSITIONS,
+                "entity_id = ? AND layout_key = ?",
+                arrayOf(entityId, layoutKey)
+            )
+        }
+    }
+
+    fun clearPinnedPositions(layoutKey: String) {
+        if (layoutKey.isBlank()) return
+        runCatching {
+            writableDatabase.delete(
+                TABLE_PINNED_POSITIONS,
+                "layout_key = ?",
+                arrayOf(layoutKey)
+            )
+        }
+    }
+
     private fun resolveTypedTripleNodeTx(
         db: SQLiteDatabase,
         rawLabel: String,
@@ -1122,6 +1233,7 @@ class KnowledgeGraphStore private constructor(context: Context) :
         private const val DB_VERSION = 1
         private const val TABLE_ENTITIES = "kg_entities"
         private const val TABLE_RELATIONS = "kg_relations"
+        private const val TABLE_PINNED_POSITIONS = "kg_pinned_positions"
 
         private val ABBREVS = mapOf(
             "st" to "saint",

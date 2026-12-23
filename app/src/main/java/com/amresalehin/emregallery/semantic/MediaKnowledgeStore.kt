@@ -819,6 +819,9 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
     private fun isDocumentUri(uri: String): Boolean =
         uri.startsWith("note://") || uri.startsWith("file://") || uri.startsWith("web://")
 
+    private fun isPhotoUri(uri: String): Boolean =
+        uri.startsWith("content://")
+
     private fun maxPairwiseChunkSim(
         chunksA: Array<QuantizedVector>,
         chunksB: Array<QuantizedVector>
@@ -845,6 +848,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         sourceUri: String,
         modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
         onlyFilesAndNotes: Boolean = true,
+        includeCrossModalPhotos: Boolean = true,
         topK: Int = 3,
         minSimilarity: Float = 0.60f
     ): List<Pair<String, Float>> {
@@ -852,6 +856,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         val chunksByUri = loadAllChunkVectors(modelId)
         val rawSource = chunksByUri[sourceUri] ?: return emptyList()
         if (rawSource.isEmpty()) return emptyList()
+        val sourceIsPhoto = isPhotoUri(sourceUri)
         val srcCount = minOf(rawSource.size, 3)
         val sourceVecs = Array(srcCount) { rawSource[it].embedding }
 
@@ -862,7 +867,16 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
 
         for ((candidateUri, candidateChunks) in chunksByUri) {
             if (candidateUri == sourceUri || candidateChunks.isEmpty()) continue
-            if (onlyFilesAndNotes && !isDocumentUri(candidateUri)) continue
+            val candIsDoc = isDocumentUri(candidateUri)
+            val candIsPhoto = isPhotoUri(candidateUri)
+            if (onlyFilesAndNotes) {
+                val allowed = if (includeCrossModalPhotos) {
+                    if (sourceIsPhoto) candIsDoc else (candIsDoc || candIsPhoto)
+                } else {
+                    candIsDoc
+                }
+                if (!allowed) continue
+            }
             val candCount = minOf(candidateChunks.size, 3)
             var bestSim = Float.NEGATIVE_INFINITY
             for (i in 0 until srcCount) {
@@ -911,6 +925,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
     fun findTopSimilarDocumentPairs(
         modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
         onlyFilesAndNotes: Boolean = true,
+        includeCrossModalPhotos: Boolean = true,
         topK: Int = 3,
         minSimilarity: Float = 0.60f,
         maxDocs: Int = 400
@@ -921,26 +936,51 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
 
         val uriList = ArrayList<String>(minOf(chunksByUri.size, maxDocs))
         val vecList = ArrayList<Array<QuantizedVector>>(minOf(chunksByUri.size, maxDocs))
+        val isPhotoList = ArrayList<Boolean>(minOf(chunksByUri.size, maxDocs))
+        // Prioritize documents first so photos never crowd out notes/files
         for ((uri, chunks) in chunksByUri) {
             if (chunks.isEmpty()) continue
-            if (onlyFilesAndNotes && !isDocumentUri(uri)) continue
+            if (!isDocumentUri(uri)) continue
             uriList.add(uri)
+            isPhotoList.add(false)
             val cnt = minOf(chunks.size, 3)
             vecList.add(Array(cnt) { chunks[it].embedding })
             if (uriList.size >= maxDocs) break
+        }
+        if (includeCrossModalPhotos && uriList.size < maxDocs) {
+            val photoCap = minOf(maxDocs, uriList.size + 160)
+            for ((uri, chunks) in chunksByUri) {
+                if (chunks.isEmpty()) continue
+                if (!isPhotoUri(uri)) continue
+                uriList.add(uri)
+                isPhotoList.add(true)
+                val cnt = minOf(chunks.size, 2)
+                vecList.add(Array(cnt) { chunks[it].embedding })
+                if (uriList.size >= photoCap) break
+            }
+        } else if (!onlyFilesAndNotes && uriList.size < maxDocs) {
+            for ((uri, chunks) in chunksByUri) {
+                if (chunks.isEmpty() || isDocumentUri(uri)) continue
+                uriList.add(uri)
+                isPhotoList.add(isPhotoUri(uri))
+                val cnt = minOf(chunks.size, 3)
+                vecList.add(Array(cnt) { chunks[it].embedding })
+                if (uriList.size >= maxDocs) break
+            }
         }
         val m = uriList.size
         if (m < 2) return emptyList()
 
         val uris = uriList.toTypedArray()
         val vecs = vecList.toTypedArray()
+        val isPhoto = BooleanArray(m) { isPhotoList[it] }
         val nbrIdx = IntArray(m * topK) { -1 }
         val nbrSim = FloatArray(m * topK) { Float.NEGATIVE_INFINITY }
         val nbrCount = IntArray(m)
 
         fun offerNeighbor(owner: Int, other: Int, sim: Float) {
             val baseOff = owner * topK
-            var count = nbrCount[owner]
+            val count = nbrCount[owner]
             if (count == topK && sim <= nbrSim[baseOff + topK - 1]) return
             var pos = count
             while (pos > 0 && nbrSim[baseOff + pos - 1] < sim) {
@@ -957,10 +997,21 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             }
         }
 
-        // Upper triangle only: exact 2x fewer Int8 dot products
+        fun hasNeighbor(owner: Int, target: Int): Boolean {
+            val baseOff = owner * topK
+            val count = nbrCount[owner]
+            for (k in 0 until count) {
+                if (nbrIdx[baseOff + k] == target) return true
+            }
+            return false
+        }
+
+        // Upper triangle only: exact 2x fewer Int8 dot products; skip photo-to-photo spam
         for (i in 0 until m) {
             val chunksA = vecs[i]
+            val photoA = isPhoto[i]
             for (j in i + 1 until m) {
+                if (photoA && isPhoto[j]) continue
                 val sim = maxPairwiseChunkSim(chunksA, vecs[j])
                 if (sim >= minSimilarity) {
                     offerNeighbor(i, j, sim)
@@ -969,6 +1020,9 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             }
         }
 
+        // Mutual-kNN boost: mutual pairs pass at minSimilarity with 1.06x weight bonus;
+        // one-way hub-gravity pairs require a stricter margin (+0.03)
+        val oneWayFloor = (minSimilarity + 0.03f).coerceAtMost(0.98f)
         val seenPacked = HashSet<Long>(m * topK)
         val result = ArrayList<Triple<String, String, Float>>(m * topK)
         for (i in 0 until m) {
@@ -981,10 +1035,14 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                 val hi = if (i < j) j else i
                 val packed = (lo.toLong() shl 32) or (hi.toLong() and 0xFFFFFFFFL)
                 if (!seenPacked.add(packed)) continue
+                val rawSim = nbrSim[baseOff + k]
+                val mutual = hasNeighbor(j, i)
+                if (!mutual && rawSim < oneWayFloor) continue
+                val effectiveSim = if (mutual) (rawSim * 1.06f).coerceAtMost(1.0f) else rawSim
                 val uA = uris[i]
                 val uB = uris[j]
                 val (a, b) = if (uA < uB) uA to uB else uB to uA
-                result.add(Triple(a, b, nbrSim[baseOff + k]))
+                result.add(Triple(a, b, effectiveSim))
             }
         }
         result.sortByDescending { it.third }

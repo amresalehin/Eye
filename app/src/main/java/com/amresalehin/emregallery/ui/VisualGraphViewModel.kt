@@ -8,9 +8,9 @@ import com.amresalehin.emregallery.pkm.GraphNodeKind
 import com.amresalehin.emregallery.pkm.GraphRelation
 import com.amresalehin.emregallery.pkm.GraphRelationType
 import com.amresalehin.emregallery.pkm.KnowledgeGraphExtractor
-import com.amresalehin.emregallery.pkm.KnowledgeGraphEvents
 import com.amresalehin.emregallery.pkm.KnowledgeGraphStore
 import com.amresalehin.emregallery.semantic.VisualGraphBounds
+import com.amresalehin.emregallery.semantic.VisualGraphCluster
 import com.amresalehin.emregallery.semantic.VisualGraphEdge
 import com.amresalehin.emregallery.semantic.VisualGraphLayout
 import com.amresalehin.emregallery.semantic.VisualGraphNode
@@ -55,6 +55,7 @@ data class VisualGraphUiState(
     val availableFolders: List<Pair<String, Int>> = emptyList(),
     val nodes: List<VisualGraphNode> = emptyList(),
     val edges: List<VisualGraphEdge> = emptyList(),
+    val clusters: List<VisualGraphCluster> = emptyList(),
     val bounds: VisualGraphBounds = VisualGraphBounds(-100f, 100f, -100f, 100f),
     val totalEntityCount: Int = 0,
     val totalRelationCount: Int = 0,
@@ -62,6 +63,8 @@ data class VisualGraphUiState(
     val selectedNodeId: String? = null,
     val selectedNeighbors: List<VisualGraphNeighbor> = emptyList(),
     val isPickingPathTarget: Boolean = false,
+    val isLinkingTarget: Boolean = false,
+    val pinnedCount: Int = 0,
     val pathNodeIds: List<String> = emptyList(),
     val isEnrichingNode: Boolean = false,
     val enrichStatusMessage: String? = null,
@@ -91,7 +94,7 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
 
     init {
         viewModelScope.launch {
-            KnowledgeGraphEvents.version.collectLatest {
+            store.version.collectLatest {
                 reloadFromStore(fitAfter = cachedEntities.isEmpty())
             }
         }
@@ -171,11 +174,63 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun clearPath() {
-        _uiState.update { it.copy(isPickingPathTarget = false, pathNodeIds = emptyList()) }
+        _uiState.update { it.copy(isPickingPathTarget = false, isLinkingTarget = false, pathNodeIds = emptyList()) }
+    }
+
+    fun startLinkFromSelected() {
+        val state = _uiState.value
+        if (state.selectedNodeId == null) return
+        _uiState.update {
+            it.copy(
+                isLinkingTarget = !it.isLinkingTarget,
+                isPickingPathTarget = false,
+                enrichStatusMessage = null
+            )
+        }
+    }
+
+    fun unpinSelectedNode() {
+        val state = _uiState.value
+        val nodeId = state.selectedNodeId ?: return
+        val layoutKey = state.layout.name
+        viewModelScope.launch(Dispatchers.IO) {
+            store.unpinPosition(nodeId, layoutKey)
+            recomputeLayoutAsync(fitAfter = false)
+        }
+    }
+
+    fun clearAllPins() {
+        val layoutKey = _uiState.value.layout.name
+        viewModelScope.launch(Dispatchers.IO) {
+            store.clearPinnedPositions(layoutKey)
+            recomputeLayoutAsync(fitAfter = true)
+        }
+    }
+
+    fun buildGlobalAskEmrePrompt(): String? {
+        val state = _uiState.value
+        if (state.nodes.isEmpty()) return null
+        return VisualKnowledgeGraphEngine.buildGlobalGraphRagPrompt(
+            clusters = state.clusters,
+            nodes = state.nodes,
+            edges = state.edges,
+            folderScope = state.selectedFolder
+        )
     }
 
     fun selectNode(nodeId: String?, flyTo: Boolean = false) {
         val current = _uiState.value
+        // If user is picking a target node for manual edge authoring
+        if (current.isLinkingTarget && current.selectedNodeId != null && nodeId != null && nodeId != current.selectedNodeId) {
+            val srcId = current.selectedNodeId
+            _uiState.update { it.copy(isLinkingTarget = false, enrichStatusMessage = "Linked nodes") }
+            viewModelScope.launch(Dispatchers.IO) {
+                if (store.upsertManualRelation(srcId, nodeId)) {
+                    reloadFromStore(fitAfter = false)
+                }
+            }
+            return
+        }
         // If user is picking a destination node for shortest-path trace
         if (current.isPickingPathTarget && current.selectedNodeId != null && nodeId != null && nodeId != current.selectedNodeId) {
             val path = VisualKnowledgeGraphEngine.findShortestPath(
@@ -286,11 +341,18 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun moveNode(nodeId: String, newX: Float, newY: Float) {
+        val layoutKey = _uiState.value.layout.name
         _uiState.update { state ->
+            var pinnedCnt = 0
             val updatedNodes = state.nodes.map { n ->
-                if (n.id == nodeId) n.copy(x = newX, y = newY) else n
+                val updated = if (n.id == nodeId) n.copy(x = newX, y = newY, isPinned = true) else n
+                if (updated.isPinned) pinnedCnt++
+                updated
             }
-            state.copy(nodes = updatedNodes)
+            state.copy(nodes = updatedNodes, pinnedCount = pinnedCnt)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            store.savePinnedPosition(nodeId, layoutKey, newX, newY)
         }
     }
 
@@ -312,6 +374,7 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun recomputeSnapshotInternal(fitAfter: Boolean) {
         val state = _uiState.value
+        val pinnedPositions = store.loadPinnedPositions(state.layout.name)
         val snapshot = VisualKnowledgeGraphEngine.buildSnapshot(
             entities = cachedEntities,
             relations = cachedRelations,
@@ -319,7 +382,8 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
             enabledKinds = state.enabledKinds,
             folderScope = state.selectedFolder,
             focusNodeId = state.selectedNodeId,
-            scope = state.scope
+            scope = state.scope,
+            pinnedPositions = pinnedPositions
         )
         val validSelected = state.selectedNodeId?.takeIf { id -> snapshot.nodes.any { it.id == id } }
         val neighbors = computeNeighbors(validSelected, snapshot.nodes, snapshot.edges)
@@ -335,6 +399,8 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
                 isComputingLayout = false,
                 nodes = snapshot.nodes,
                 edges = snapshot.edges,
+                clusters = snapshot.clusters,
+                pinnedCount = snapshot.nodes.count { it.isPinned },
                 bounds = snapshot.bounds,
                 totalEntityCount = snapshot.totalEntityCount,
                 totalRelationCount = snapshot.totalRelationCount,

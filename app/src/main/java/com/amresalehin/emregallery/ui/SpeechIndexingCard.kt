@@ -48,26 +48,77 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-private fun SpeechScannerIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
-    Canvas(modifier) {
-        val w = size.width; val h = size.height
-        val stroke = w * 0.085f; val corner = w * 0.24f; val inset = w * 0.08f
-        val cap = StrokeCap.Round
-        drawLine(tint, Offset(inset, inset + corner), Offset(inset, inset), stroke, cap)
-        drawLine(tint, Offset(inset, inset), Offset(inset + corner, inset), stroke, cap)
-        drawLine(tint, Offset(w-inset-corner, inset), Offset(w-inset, inset), stroke, cap)
-        drawLine(tint, Offset(w-inset, inset), Offset(w-inset, inset+corner), stroke, cap)
-        drawLine(tint, Offset(inset, h-inset-corner), Offset(inset, h-inset), stroke, cap)
-        drawLine(tint, Offset(inset, h-inset), Offset(inset+corner, h-inset), stroke, cap)
-        drawLine(tint, Offset(w-inset-corner, h-inset), Offset(w-inset, h-inset), stroke, cap)
-        drawLine(tint, Offset(w-inset, h-inset), Offset(w-inset, h-inset-corner), stroke, cap)
-        val cx = w * 0.5f; val micW = w * 0.22f
-        drawRoundRect(tint, Offset(cx-micW*0.5f, h*0.24f),
-            androidx.compose.ui.geometry.Size(micW, h*0.32f),
-            androidx.compose.ui.geometry.CornerRadius(micW*0.5f, micW*0.5f), style=Stroke(stroke))
-        drawArc(tint, 0f, 180f, false, Offset(cx-w*0.22f, h*0.34f),
-            androidx.compose.ui.geometry.Size(w*0.44f, h*0.32f), style=Stroke(stroke, cap=cap))
-        drawLine(tint, Offset(cx,h*0.66f), Offset(cx,h*0.78f), stroke, cap)
+private fun SpeechScannerIcon(tint: Color, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.size(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeWidth = 1.6.dp.toPx()
+            val cornerLength = 4.5.dp.toPx()
+            val w = size.width
+            val h = size.height
+
+            // Match the scanner-frame geometry used by the other indexing cards.
+            drawLine(tint, Offset(0f, 0f), Offset(cornerLength, 0f), strokeWidth)
+            drawLine(tint, Offset(0f, 0f), Offset(0f, cornerLength), strokeWidth)
+
+            drawLine(tint, Offset(w, 0f), Offset(w - cornerLength, 0f), strokeWidth)
+            drawLine(tint, Offset(w, 0f), Offset(w, cornerLength), strokeWidth)
+
+            drawLine(tint, Offset(0f, h), Offset(cornerLength, h), strokeWidth)
+            drawLine(tint, Offset(0f, h), Offset(0f, h - cornerLength), strokeWidth)
+
+            drawLine(tint, Offset(w, h), Offset(w - cornerLength, h), strokeWidth)
+            drawLine(tint, Offset(w, h), Offset(w, h - cornerLength), strokeWidth)
+
+            // Draw a compact 14dp microphone glyph in the centre, matching sibling icon scale.
+            val glyphInset = (24.dp.toPx() - 14.dp.toPx()) / 2f
+            val glyphCenterX = w / 2f
+            val micWidth = 4.6.dp.toPx()
+            val micTop = glyphInset + 2.1.dp.toPx()
+            val micHeight = 6.8.dp.toPx()
+            val micRadius = micWidth / 2f
+            val roundCap = StrokeCap.Round
+
+            drawRoundRect(
+                color = tint,
+                topLeft = Offset(glyphCenterX - micWidth / 2f, micTop),
+                size = androidx.compose.ui.geometry.Size(micWidth, micHeight),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(micRadius, micRadius),
+                style = Stroke(strokeWidth)
+            )
+
+            val cradleWidth = 9.2.dp.toPx()
+            val cradleTop = glyphInset + 5.3.dp.toPx()
+            val cradleHeight = 6.2.dp.toPx()
+            drawArc(
+                color = tint,
+                startAngle = 0f,
+                sweepAngle = 180f,
+                useCenter = false,
+                topLeft = Offset(glyphCenterX - cradleWidth / 2f, cradleTop),
+                size = androidx.compose.ui.geometry.Size(cradleWidth, cradleHeight),
+                style = Stroke(strokeWidth, cap = roundCap)
+            )
+
+            val stemTop = cradleTop + cradleHeight / 2f
+            val stemBottom = glyphInset + 13.2.dp.toPx()
+            drawLine(
+                tint,
+                Offset(glyphCenterX, stemTop),
+                Offset(glyphCenterX, stemBottom),
+                strokeWidth,
+                roundCap
+            )
+            drawLine(
+                tint,
+                Offset(glyphCenterX - 2.6.dp.toPx(), stemBottom),
+                Offset(glyphCenterX + 2.6.dp.toPx(), stemBottom),
+                strokeWidth,
+                roundCap
+            )
+        }
     }
 }
 

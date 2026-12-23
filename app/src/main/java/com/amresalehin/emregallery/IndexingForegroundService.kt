@@ -41,6 +41,7 @@ import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.semantic.SemanticModelManager
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -252,7 +253,7 @@ class IndexingForegroundService : Service() {
         if (action == ACTION_STATUS) {
             val activeKeys = taskJobs.filterValues { it.isActive }.keys
             if (activeKeys.isEmpty()) {
-                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI, TASK_SEMANTIC, TASK_SEMANTIC_MODEL, TASK_KNOWLEDGE).forEach { t ->
+                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI, TASK_SEMANTIC, TASK_SEMANTIC_MODEL, TASK_KNOWLEDGE, TASK_SPEECH).forEach { t ->
                     updateState(task = t, running = false, paused = false, error = null)
                 }
                 stopServiceIfIdle()
@@ -272,6 +273,7 @@ class IndexingForegroundService : Service() {
             ACTION_START_SEMANTIC -> TASK_SEMANTIC
             ACTION_DOWNLOAD_SEMANTIC_MODEL -> TASK_SEMANTIC_MODEL
             ACTION_START_KNOWLEDGE -> TASK_KNOWLEDGE
+            ACTION_START_SPEECH -> TASK_SPEECH
             else -> return START_NOT_STICKY
         }
         val title = taskDisplayName(taskKey)
@@ -340,6 +342,12 @@ class IndexingForegroundService : Service() {
                             rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true
                         )
                     }
+                    ACTION_START_SPEECH -> {
+                        finalError = runSpeechTranscription(
+                            rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
+                            retryFailedOnly = intent?.getBooleanExtra(EXTRA_RETRY_FAILED_ONLY, false) == true
+                        )
+                    }
                 }
                 if (taskKey in RESUMABLE_TASKS && finalError == null) {
                     markTaskUnfinished(applicationContext, taskKey, false)
@@ -389,6 +397,7 @@ class IndexingForegroundService : Service() {
         TASK_SEMANTIC -> "Semantic"
         TASK_SEMANTIC_MODEL -> "CLIP Model"
         TASK_KNOWLEDGE -> "Knowledge"
+        TASK_SPEECH -> "Speech to Text"
         else -> "Indexing"
     }
 
@@ -1241,6 +1250,198 @@ class IndexingForegroundService : Service() {
         return if (failedCount > 0) lastError else null
     }
 
+
+    private suspend fun runSpeechTranscription(
+        rescanAll: Boolean,
+        retryFailedOnly: Boolean
+    ): String? {
+        val appCtx = applicationContext
+        val config = com.amresalehin.emregallery.speech.SpeechToTextSettings.current(appCtx)
+        val fullStorage = com.amresalehin.emregallery.pkm.KnowledgeVaultManager
+            .resolveFullExternalStorageRoot()
+        val availableRoots = buildList {
+            com.amresalehin.emregallery.pkm.KnowledgeVaultManager.getAllKnowledgeRoots(appCtx)
+                .forEach { (root, _) ->
+                    if (fullStorage != null && root.absolutePath == fullStorage.absolutePath) {
+                        val children = root.listFiles()
+                            ?.filter { it.isDirectory && it.canRead() }
+                            ?.sortedBy { it.name.lowercase() }
+                            .orEmpty()
+                        if (children.isEmpty()) add(root) else addAll(children)
+                    } else if (root.exists() && root.isDirectory && root.canRead()) {
+                        add(root)
+                    }
+                }
+        }.distinctBy { it.absolutePath }
+        val configuredFolders = config.audioTranscriptionFolders
+            .filter { path -> availableRoots.any { it.absolutePath == path } }
+            .toSet()
+        val roots = if (configuredFolders.isEmpty()) {
+            availableRoots
+        } else {
+            availableRoots.filter { it.absolutePath in configuredFolders }
+        }
+
+        val audioFiles = roots.asSequence()
+            .flatMap { root ->
+                root.walkTopDown()
+                    .onEnter { dir ->
+                        !com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
+                            .isIgnoredDirectoryName(dir.name)
+                    }
+                    .filter { file ->
+                        file.isFile && file.extension.lowercase() in
+                            com.amresalehin.emregallery.speech.SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS
+                    }
+            }
+            .distinctBy { it.absolutePath }
+            .toList()
+
+        val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+        val knowledgeStore = MediaKnowledgeStore.getInstance(appCtx)
+        val initiallyFailedUris = if (retryFailedOnly) {
+            runCatching { knowledgeStore.getFailedHashes(profile.knowledgeModelId).keys }
+                .getOrDefault(emptySet())
+        } else {
+            emptySet()
+        }
+        val targetFiles = if (retryFailedOnly) {
+            audioFiles.filter { file ->
+                com.amresalehin.emregallery.pkm.KnowledgeUri.forFile(file.absolutePath) in initiallyFailedUris
+            }
+        } else {
+            audioFiles
+        }
+
+        updateState(
+            task = TASK_SPEECH,
+            running = true,
+            paused = pauseSignalFor(TASK_SPEECH).value,
+            processed = 0,
+            total = targetFiles.size,
+            failed = 0,
+            currentItemName = "",
+            currentItemStatus = "",
+            error = null
+        )
+        postProgress(
+            TASK_SPEECH,
+            "Speech to Text",
+            if (targetFiles.isEmpty()) "No audio files" else "0 / ${targetFiles.size}",
+            0,
+            targetFiles.size,
+            force = true
+        )
+
+        if (targetFiles.isEmpty()) {
+            val message = if (retryFailedOnly) {
+                "No failed audio files to retry"
+            } else {
+                "No audio files in selected folders"
+            }
+            updateState(
+                task = TASK_SPEECH,
+                running = true,
+                processed = 0,
+                total = 0,
+                currentItemStatus = message
+            )
+            return null
+        }
+
+        val vaultRoot = com.amresalehin.emregallery.pkm.KnowledgeVaultManager.resolveVaultRoot(appCtx)
+        var indexed = 0
+        var skipped = 0
+        var failedByException = 0
+        val exceptionPaths = mutableSetOf<String>()
+
+        targetFiles.forEachIndexed { index, file ->
+            awaitResume(TASK_SPEECH)
+            currentCoroutineContext().ensureActive()
+            try {
+                val inVault = com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.isPathInsideRoot(
+                    file.absolutePath,
+                    vaultRoot.absolutePath
+                )
+                val didIndex = com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.indexSingleFile(
+                    context = appCtx,
+                    file = file,
+                    isVaultRoot = inVault,
+                    forceAudioTranscription = true,
+                    rescanAll = rescanAll || retryFailedOnly
+                )
+                if (didIndex) indexed++ else skipped++
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                failedByException++
+                exceptionPaths += file.absolutePath
+                android.util.Log.w(
+                    "IndexingService",
+                    "Speech transcription failed for ${file.name}: ${error.message}",
+                    error
+                )
+            }
+
+            val processed = index + 1
+            updateState(
+                task = TASK_SPEECH,
+                running = true,
+                paused = pauseSignalFor(TASK_SPEECH).value,
+                processed = processed,
+                total = targetFiles.size,
+                failed = failedByException,
+                currentItemName = file.name
+            )
+            refreshWakeLockLease()
+            postProgress(
+                TASK_SPEECH,
+                "Speech to Text",
+                "$processed / ${targetFiles.size}",
+                processed,
+                targetFiles.size,
+                force = processed == targetFiles.size
+            )
+            kotlinx.coroutines.yield()
+        }
+
+        val failedUris = runCatching {
+            knowledgeStore.getFailedHashes(profile.knowledgeModelId).keys
+        }.getOrDefault(emptySet())
+        val failedFiles = targetFiles.filter { file ->
+            com.amresalehin.emregallery.pkm.KnowledgeUri.forFile(file.absolutePath) in failedUris ||
+                file.absolutePath in exceptionPaths
+        }
+        val reportedFailed = maxOf(failedByException, failedFiles.size)
+        val reportedSkipped = (skipped - failedFiles.size).coerceAtLeast(0)
+        val summary = if (retryFailedOnly) {
+            "Retried ${targetFiles.size} failed files · indexed $indexed" +
+                (if (failedFiles.isNotEmpty()) " · ${failedFiles.size} still failing" else "")
+        } else {
+            "Indexed $indexed of ${targetFiles.size}" +
+                (if (reportedSkipped > 0) " · $reportedSkipped unchanged/skipped" else "") +
+                (if (reportedFailed > 0) " · $reportedFailed failed" else "")
+        }
+        updateState(
+            task = TASK_SPEECH,
+            running = true,
+            processed = targetFiles.size,
+            total = targetFiles.size,
+            failed = reportedFailed,
+            currentItemName = "",
+            currentItemStatus = summary
+        )
+        postProgress(
+            TASK_SPEECH,
+            "Speech to Text",
+            "${targetFiles.size} / ${targetFiles.size}",
+            targetFiles.size,
+            targetFiles.size,
+            force = true
+        )
+        return null
+    }
+
     private suspend fun runKnowledge(rescanAll: Boolean): String? {
         val appCtx = applicationContext
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
@@ -1903,6 +2104,7 @@ class IndexingForegroundService : Service() {
         const val TASK_SEMANTIC = "semantic"
         const val TASK_SEMANTIC_MODEL = "semantic_model"
         const val TASK_KNOWLEDGE = "knowledge"
+        const val TASK_SPEECH = "speech"
         private const val CHANNEL_ID = AppNotifications.CHANNEL_INDEXING
         private const val NOTIFICATION_ID = AppNotifications.INDEXING_NOTIFICATION_ID
         private const val NOTIFICATION_THROTTLE_MS = 450L
@@ -1917,6 +2119,7 @@ class IndexingForegroundService : Service() {
         private const val ACTION_START_SEMANTIC = "com.amresalehin.emregallery.indexing.START_SEMANTIC"
         private const val ACTION_DOWNLOAD_SEMANTIC_MODEL = "com.amresalehin.emregallery.indexing.DOWNLOAD_SEMANTIC_MODEL"
         private const val ACTION_START_KNOWLEDGE = "com.amresalehin.emregallery.indexing.START_KNOWLEDGE"
+        private const val ACTION_START_SPEECH = "com.amresalehin.emregallery.indexing.START_SPEECH"
         private const val ACTION_PAUSE = "com.amresalehin.emregallery.indexing.PAUSE"
         private const val ACTION_RESUME = "com.amresalehin.emregallery.indexing.RESUME"
         private const val ACTION_CANCEL = "com.amresalehin.emregallery.indexing.CANCEL"
@@ -2032,6 +2235,16 @@ class IndexingForegroundService : Service() {
                 putExtra(EXTRA_RESCAN_ALL, rescanAll)
             }
 
+        fun startSpeechTranscription(
+            context: Context,
+            rescanAll: Boolean = false,
+            retryFailedOnly: Boolean = false
+        ) =
+            command(context, ACTION_START_SPEECH) {
+                putExtra(EXTRA_RESCAN_ALL, rescanAll)
+                putExtra(EXTRA_RETRY_FAILED_ONLY, retryFailedOnly)
+            }
+
         fun downloadSemanticModel(
             context: Context,
             force: Boolean = false
@@ -2063,7 +2276,7 @@ class IndexingForegroundService : Service() {
         private const val TIMEOUT_CANCEL_REASON = "Foreground service time limit reached"
         private const val KEY_PENDING_RESUME_TASKS = "pending_timeout_resume_tasks"
         private const val KEY_UNFINISHED_TASKS = "unfinished_active_tasks"
-        private val RESUMABLE_TASKS = setOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_AI, TASK_SEMANTIC)
+        private val RESUMABLE_TASKS = setOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_AI, TASK_SEMANTIC, TASK_SPEECH)
         private val taskPrefsLock = Any()
 
         fun markTaskUnfinished(context: Context, task: String, unfinished: Boolean) {
@@ -2140,6 +2353,16 @@ class IndexingForegroundService : Service() {
                 TASK_SEMANTIC -> SemanticModelManager.isInstalled(appCtx)
                 TASK_FACE -> FaceEngineRegistry.getFactory(FaceRecognitionSettings.getActiveEngine(appCtx))
                     ?.isInstalled(appCtx) == true
+                TASK_SPEECH -> {
+                    val speechConfig = com.amresalehin.emregallery.speech.SpeechToTextSettings.current(appCtx)
+                    val localReady = com.amresalehin.emregallery.speech.WhisperOnnxEngine.anyTierInstalled(appCtx) != null
+                    val cloudReady = com.amresalehin.emregallery.speech.SpeechToTextEngine.isCloudSttConfigured(appCtx)
+                    when (speechConfig.engineMode) {
+                        com.amresalehin.emregallery.speech.SpeechEngineMode.AUTO -> localReady || cloudReady
+                        com.amresalehin.emregallery.speech.SpeechEngineMode.LOCAL -> localReady
+                        com.amresalehin.emregallery.speech.SpeechEngineMode.CLOUD -> cloudReady
+                    }
+                }
                 else -> true
             }
         }.getOrDefault(false)
@@ -2193,6 +2416,7 @@ class IndexingForegroundService : Service() {
                         TASK_LOCATION -> startLocation(appCtx, rescanAll = false)
                         TASK_AI -> startAi(appCtx, rescanAll = false)
                         TASK_SEMANTIC -> startSemantic(appCtx, rescanAll = false)
+                        TASK_SPEECH -> startSpeechTranscription(appCtx, rescanAll = false)
                     }
                 } catch (cancelled: CancellationException) {
                     failed.add(task)

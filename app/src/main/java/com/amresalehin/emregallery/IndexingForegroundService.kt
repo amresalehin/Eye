@@ -1525,8 +1525,8 @@ class IndexingForegroundService : Service() {
                         task = TASK_VISUAL_GRAPH,
                         running = true,
                         paused = pauseSignalFor(TASK_VISUAL_GRAPH).value,
-                        processed = docs.size,
-                        total = docs.size,
+                        processed = 0,
+                        total = 0,
                         stage = "Linking similar documents",
                         currentItemName = ""
                     )
@@ -1538,8 +1538,8 @@ class IndexingForegroundService : Service() {
                     updateState(
                         task = TASK_VISUAL_GRAPH,
                         running = true,
-                        processed = docs.size,
-                        total = docs.size,
+                        processed = 1,
+                        total = 1,
                         stage = "Rebuild complete",
                         currentItemStatus = summary
                     )

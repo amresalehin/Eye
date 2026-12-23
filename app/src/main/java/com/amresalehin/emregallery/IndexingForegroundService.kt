@@ -1628,7 +1628,7 @@ class IndexingForegroundService : Service() {
                         }
                     )
                     com.amresalehin.emregallery.pkm.KnowledgeGraphEvents.notifyChanged()
-                    updateState(task = TASK_VISUAL_GRAPH, running = true, stage = "Deduplication complete", currentItemStatus = "Merged ${merged} duplicates")
+                    updateState(task = TASK_VISUAL_GRAPH, running = true, processed = 1, total = 1, stage = "Deduplication complete", currentItemStatus = "Merged ${merged} duplicates")
                     postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Merged ${merged} duplicates", 1, 1, force = true)
                     null
                 }
@@ -2726,6 +2726,7 @@ class IndexingForegroundService : Service() {
                         TASK_AI -> startAi(appCtx, rescanAll = false)
                         TASK_SEMANTIC -> startSemantic(appCtx, rescanAll = false)
                         TASK_SPEECH -> startSpeechTranscription(appCtx, rescanAll = false)
+                        TASK_VISUAL_GRAPH -> startVisualGraph(appCtx)
                     }
                 } catch (cancelled: CancellationException) {
                     failed.add(task)

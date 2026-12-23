@@ -77,6 +77,9 @@ class IndexingResumeWorker(
                     IndexingForegroundService.TASK_SPEECH -> {
                         IndexingForegroundService.startSpeechTranscription(applicationContext, rescanAll = false)
                     }
+                    IndexingForegroundService.TASK_VISUAL_GRAPH -> {
+                        IndexingForegroundService.startVisualGraph(applicationContext)
+                    }
                 }
                 remaining.remove(task)
             }

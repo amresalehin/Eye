@@ -169,11 +169,8 @@ object PdfOcrExtractor {
                                     ).trim()
                                 }.getOrDefault("")
                                 if (caption.isNotBlank() && !caption.equals("NONE", ignoreCase = true)) {
-                                    if (sb.isNotEmpty()) sb.append("
-
-")
-                                    sb.append("[Page ").append(pageIndex + 1).append(" — Visual/Diagram]
-")
+                                    if (sb.isNotEmpty()) sb.append("\n\n")
+                                    sb.append("[Page ").append(pageIndex + 1).append(" — Visual/Diagram]\n")
                                     sb.append(caption)
                                 }
                             } finally {

@@ -84,6 +84,7 @@ fun SpeechIndexingCard(
     val config by SpeechToTextSettings.state.collectAsState()
     var expanded by rememberSaveable { mutableStateOf(false) }
     var whisperInstalled by remember { mutableStateOf(false) }
+    var whisperAvailable by remember { mutableStateOf(false) }
     var cloudReady by remember { mutableStateOf(false) }
     var isRunning by remember { mutableStateOf(false) }
     var runModeLabel by remember { mutableStateOf("") }
@@ -112,24 +113,28 @@ fun SpeechIndexingCard(
     }
     LaunchedEffect(config.whisperTier, config.engineMode) {
         val ready = withContext(Dispatchers.IO) {
-            WhisperOnnxEngine.isInstalled(context, config.whisperTier) to
+            Triple(
+                WhisperOnnxEngine.isInstalled(context, config.whisperTier),
+                WhisperOnnxEngine.anyTierInstalled(context) != null,
                 SpeechToTextEngine.isCloudSttConfigured(context)
+            )
         }
         whisperInstalled = ready.first
-        cloudReady = ready.second
+        whisperAvailable = ready.second
+        cloudReady = ready.third
     }
 
     val selectedFolders = config.audioTranscriptionFolders
         .filter { path -> availableFolders.any { it.absolutePath == path } }.toSet()
     val allFoldersSelected = selectedFolders.isEmpty()
     val engineReady = when (config.engineMode) {
-        SpeechEngineMode.AUTO -> whisperInstalled || cloudReady
-        SpeechEngineMode.LOCAL -> whisperInstalled
+        SpeechEngineMode.AUTO -> whisperAvailable || cloudReady
+        SpeechEngineMode.LOCAL -> whisperAvailable
         SpeechEngineMode.CLOUD -> cloudReady
     }
     val readinessLabel = when (config.engineMode) {
-        SpeechEngineMode.AUTO -> if (whisperInstalled) "Offline" else if (cloudReady) "Cloud" else "Setup"
-        SpeechEngineMode.LOCAL -> if (whisperInstalled) "Offline" else "Get model"
+        SpeechEngineMode.AUTO -> if (whisperAvailable) "Offline" else if (cloudReady) "Cloud" else "Setup"
+        SpeechEngineMode.LOCAL -> if (whisperAvailable) "Offline" else "Get model"
         SpeechEngineMode.CLOUD -> if (cloudReady) "Cloud" else "Configure"
     }
     val progress = if (isRunning && progressTotal > 0)
@@ -148,6 +153,7 @@ fun SpeechIndexingCard(
                 if (whisperInstalled) {
                     val removed = WhisperOnnxEngine.deleteModel(context, tier)
                     whisperInstalled = WhisperOnnxEngine.isInstalled(context, tier)
+                    whisperAvailable = WhisperOnnxEngine.anyTierInstalled(context) != null
                     statusMessage = if (removed && !whisperInstalled) "Whisper model removed"
                         else "Could not remove Whisper model"
                 } else {
@@ -155,6 +161,7 @@ fun SpeechIndexingCard(
                         if (total > 0L) progressCurrent = ((bytes * 100L) / total).toInt().coerceIn(0,100)
                     }
                     whisperInstalled = WhisperOnnxEngine.isInstalled(context, tier)
+                    whisperAvailable = WhisperOnnxEngine.anyTierInstalled(context) != null
                     statusMessage = if (result.isSuccess && whisperInstalled) "Whisper model ready"
                         else result.exceptionOrNull()?.message ?: "Whisper download failed"
                 }
@@ -210,9 +217,11 @@ fun SpeechIndexingCard(
                     failedAudioFiles = audioFiles.filter { file ->
                         KnowledgeUri.forFile(file.absolutePath) in failedUris || file.absolutePath in exceptionPaths
                     }
+                    val reportedFailed = maxOf(failed, failedAudioFiles.size)
+                    val reportedSkipped = (skipped - failedAudioFiles.size).coerceAtLeast(0)
                     statusMessage = "Indexed " + indexed + " of " + audioFiles.size +
-                        (if (skipped > 0) " · " + skipped + " unchanged/skipped" else "") +
-                        (if (failed > 0) " · " + failed + " failed" else "")
+                        (if (reportedSkipped > 0) " · " + reportedSkipped + " unchanged/skipped" else "") +
+                        (if (reportedFailed > 0) " · " + reportedFailed + " failed" else "")
                 }
             } catch (cancelled: CancellationException) {
                 statusMessage = "Stopped · processed " + progressCurrent + " of " + progressTotal
@@ -316,7 +325,7 @@ fun SpeechIndexingCard(
                         if (!isRunning) when {
                             config.engineMode==SpeechEngineMode.CLOUD && !cloudReady ->
                                 if (onOpenAiSettings!=null) onOpenAiSettings() else expanded=true
-                            config.engineMode!=SpeechEngineMode.CLOUD && !whisperInstalled -> toggleWhisperModel()
+                            config.engineMode!=SpeechEngineMode.CLOUD && !whisperAvailable -> toggleWhisperModel()
                             else -> expanded=!expanded
                         }
                     },
@@ -328,11 +337,22 @@ fun SpeechIndexingCard(
                     modifier=Modifier.height(40.dp).defaultMinSize(minWidth=92.dp)
                         .testTag("speech_engine_status_action")
                 ) {
-                    Box(Modifier.padding(horizontal=12.dp),contentAlignment=Alignment.Center) {
-                        Text(readinessLabel,style=MaterialTheme.typography.labelMedium,
+                    Row(Modifier.padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.Center) {
+                        if (isRunning) {
+                            CircularProgressIndicator(Modifier.size(13.dp),strokeWidth=2.dp,
+                                color=MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            if (isRunning) {
+                                if (progressTotal > 0) "$progressCurrent/$progressTotal" else runModeLabel
+                            } else readinessLabel,
+                            style=MaterialTheme.typography.labelMedium,
                             fontWeight=FontWeight.SemiBold,
-                            color=if(engineReady) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface)
+                            color=if(engineReady || isRunning) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
                 Spacer(Modifier.width(4.dp))
@@ -458,16 +478,15 @@ fun SpeechIndexingCard(
                             color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
 
-                    if (failedAudioFiles.isNotEmpty()) {
-                        SpeechActionPill(
-                            "Retry failed (" + failedAudioFiles.size + ")",
-                            enabled = !isRunning && engineReady,
-                            onClick = { retryFailedAudio() }
-                        )
-                    }
-
                     CenteredScrollablePillRow(rowModifier=Modifier.testTag("speech_actions_row"),
                         spacing=6.dp,outlinedRow=true) {
+                        if (failedAudioFiles.isNotEmpty()) {
+                            SpeechActionPill(
+                                "Retry failed (" + failedAudioFiles.size + ")",
+                                enabled = !isRunning && engineReady,
+                                onClick = { retryFailedAudio() }
+                            )
+                        }
                         if(config.engineMode!=SpeechEngineMode.CLOUD) {
                             SpeechActionPill(if(whisperInstalled) "Remove model" else "Download model",
                                 enabled=!isRunning,onClick={toggleWhisperModel()})

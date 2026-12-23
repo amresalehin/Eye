@@ -18,6 +18,7 @@ enum class Destination {
     IMAGE_TOOLBOX,
     VIDEO_EDITOR,
     BATCH_ORGANIZER,
+    DATE_FIXER,
     DEVICE_FOLDERS,
     HIDDEN_FOLDERS,
     ALBUM_CATALOG,

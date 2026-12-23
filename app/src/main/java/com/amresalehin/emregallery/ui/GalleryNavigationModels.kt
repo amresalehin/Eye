@@ -7,6 +7,7 @@ import com.amresalehin.emregallery.data.SearchFilterState
 import com.amresalehin.emregallery.data.StoryGroup
 import com.amresalehin.emregallery.capcraft.VideoEditorRequest
 import com.amresalehin.emregallery.batchorganizer.BatchOrganizerRequest
+import com.amresalehin.emregallery.datefixer.DateFixerRequest
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxRequest
 
 data class NavBackStackEntry(
@@ -25,7 +26,8 @@ data class NavBackStackEntry(
     val fileViewerRequest: FileViewerRequest? = null,
     val imageToolboxRequest: ImageToolboxRequest? = null,
     val videoEditorRequest: VideoEditorRequest? = null,
-    val batchOrganizerRequest: BatchOrganizerRequest? = null
+    val batchOrganizerRequest: BatchOrganizerRequest? = null,
+    val dateFixerRequest: DateFixerRequest? = null
 )
 
 @Immutable
@@ -53,6 +55,7 @@ data class GalleryNavigationState(
     val imageToolboxRequest: ImageToolboxRequest? = null,
     val videoEditorRequest: VideoEditorRequest? = null,
     val batchOrganizerRequest: BatchOrganizerRequest? = null,
+    val dateFixerRequest: DateFixerRequest? = null,
     val filesRefreshNonce: Int = 0,
     val pendingRevealFilePath: String? = null,
     val pendingRevealFileNonce: Int = 0,

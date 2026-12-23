@@ -113,6 +113,12 @@ fun SettingsScreen(
                 keywords = listOf("Batch Organizer", "Rename", "Organize", "Workflow", "Watcher", "Automation", "EXIF", "GPX", "SMB", "Tasker", "WebP")
             ),
             SettingsTileEntry(
+                title = "Date Fixer",
+                routeKey = "Date Fixer",
+                icon = Icons.Default.Schedule,
+                keywords = listOf("Date Fixer", "EXIF", "QuickTime", "WhatsApp", "Filename", "UTC", "Creation Date", "Google Takeout", "Meta", "Snapchat", "ExifTool", "Undo")
+            ),
+            SettingsTileEntry(
                 title = "Storage",
                 routeKey = "Storage & Clear Data",
                 icon = Icons.Default.DeleteSweep,

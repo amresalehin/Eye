@@ -110,6 +110,8 @@ fun FilesScreen(
     onOpenFileInViewer: (FileEntry, FileViewerMode) -> Unit,
     onNotifyMediaStoreChanged: () -> Unit,
     onOpenBatchOrganizer: () -> Unit = {},
+    onOpenDateFixer: () -> Unit = {},
+    onOpenDateFixer: () -> Unit = {},
     onShowMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -1563,6 +1565,7 @@ fun FilesScreen(
                                         activeToolScreen = FileExplorerToolScreen.RCLONE
                                     },
                                     onOpenBatchOrganizer = onOpenBatchOrganizer,
+                                    onOpenDateFixer = onOpenDateFixer,
                                     vaultNoteCount = vaultNoteCount,
                                     onOpenVault = {
                                         scope.launch {
@@ -3010,7 +3013,8 @@ private fun FilesRootDashboard(
                 onOpenAppManager = onOpenAppManager,
                 onOpenTree = onOpenTree,
                 onOpenConvert = onOpenConvert,
-                onOpenBatchOrganizer = onOpenBatchOrganizer
+                onOpenBatchOrganizer = onOpenBatchOrganizer,
+                onOpenDateFixer = onOpenDateFixer
             )
         }
     }

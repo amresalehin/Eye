@@ -526,6 +526,20 @@ fun GalleryDestinationHost(
             )
         }
 
+        Destination.DATE_FIXER -> {
+            val dateFixerRequest = navState.dateFixerRequest
+                ?: com.amresalehin.emregallery.datefixer.DateFixerRequest()
+            DateFixerScreen(
+                request = dateFixerRequest,
+                onBack = onBack,
+                onShowMessage = { actions.showMessage(it) },
+                onFilesChanged = {
+                    viewModel.refreshMedia(userInitiated = true)
+                    viewModel.navigation.notifyFilesChanged()
+                }
+            )
+        }
+
         Destination.VIDEO_EDITOR -> {
             val videoRequest = navState.videoEditorRequest ?: VideoEditorRequest()
             VideoEditorScreen(
@@ -819,6 +833,7 @@ private fun PersistentFilesHost(
             onOpenFileInViewer = { entry, mode -> viewModel.navigation.openFileInViewer(entry, mode) },
             onNotifyMediaStoreChanged = { viewModel.refreshMedia() },
             onOpenBatchOrganizer = { viewModel.navigation.openBatchOrganizer() },
+            onOpenDateFixer = { viewModel.navigation.openDateFixer() },
             onShowMessage = { actions.showMessage(it) },
             onBack = onBack
         )

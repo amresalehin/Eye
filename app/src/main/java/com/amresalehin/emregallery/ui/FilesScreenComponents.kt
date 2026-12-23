@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Layers
@@ -644,6 +645,7 @@ fun FilesQuickToolsRow(
     onOpenTree: () -> Unit,
     onOpenConvert: () -> Unit,
     onOpenBatchOrganizer: () -> Unit = {},
+    onOpenDateFixer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tileBackground = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -655,7 +657,8 @@ fun FilesQuickToolsRow(
         FilesQuickToolTile("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager"),
         FilesQuickToolTile("Tree", "Disk space analyzer", Icons.Default.AutoAwesomeMosaic, onOpenTree, "files_tool_tree"),
         FilesQuickToolTile("Convert", "Format converter", Icons.Default.CompareArrows, onOpenConvert, "files_tool_convert"),
-        FilesQuickToolTile("Batch Organizer", "Rename, rules & EXIF", Icons.Default.DriveFileMove, onOpenBatchOrganizer, "files_tool_batch_organizer")
+        FilesQuickToolTile("Batch Organizer", "Rename, rules & EXIF", Icons.Default.DriveFileMove, onOpenBatchOrganizer, "files_tool_batch_organizer"),
+        FilesQuickToolTile("Date Fixer", "EXIF, WhatsApp & archives", Icons.Default.Schedule, onOpenDateFixer, "files_tool_date_fixer")
     )
 
     Column(

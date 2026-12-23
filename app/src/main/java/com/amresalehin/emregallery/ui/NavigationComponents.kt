@@ -399,7 +399,8 @@ fun SideNavigationDrawer(
                             Triple(Destination.CONSTELLATION, "Constellation", Icons.Outlined.AutoAwesome),
                             Triple(Destination.IMAGE_TOOLBOX, "Image Toolbox", Icons.Outlined.Tune),
                             Triple(Destination.VIDEO_EDITOR, "Video Editor", Icons.Default.VideoLibrary),
-                            Triple(Destination.BATCH_ORGANIZER, "Batch Organizer", Icons.Default.DriveFileMove)
+                            Triple(Destination.BATCH_ORGANIZER, "Batch Organizer", Icons.Default.DriveFileMove),
+                            Triple(Destination.DATE_FIXER, "Date Fixer", Icons.Default.Schedule)
                         ),
                         listOf(
                             Triple(Destination.LOCKED_FOLDER, "Locked folder", Icons.Outlined.Lock),

@@ -465,8 +465,8 @@ object KnowledgeGraphExtractor {
             // Pass 1: Fast lexical stem/punctuation normalization
             val lexicalCanonicalByNorm = HashMap<String, GraphEntity>(sorted.size)
             val survivors = ArrayList<GraphEntity>(sorted.size)
-            for (entity in sorted) {
-                beforeEachBatch()
+            for ((entityIndex, entity) in sorted.withIndex()) {
+                if (entityIndex % 16 == 0) beforeEachBatch()
                 val norm = normalizeForDedup(entity.label)
                 if (norm.length >= 3) {
                     val existing = lexicalCanonicalByNorm[norm]
@@ -478,7 +478,9 @@ object KnowledgeGraphExtractor {
                     }
                 }
                 processedEntities++
-                onProgress(processedEntities, totalEntities)
+                if (processedEntities % 4 == 0 || processedEntities >= totalEntities) {
+                    onProgress(processedEntities, totalEntities)
+                }
             }
 
             // Pass 2: Dense E5-Base / MiniLM cosine similarity deduplication
@@ -493,7 +495,7 @@ object KnowledgeGraphExtractor {
                 )
                 val mergedIndices = BooleanArray(survivors.size)
                 for (i in survivors.indices) {
-                    beforeEachBatch()
+                    if (i % 16 == 0) beforeEachBatch()
                     if (mergedIndices[i]) continue
                     val vecI = vectors[i] ?: continue
                     val canonical = survivors[i]

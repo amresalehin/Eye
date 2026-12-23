@@ -327,7 +327,7 @@ internal fun RcloneScreen(
                             RcloneTasksTab(
                                 savedTasks = state.savedTasks,
                                 hasRemotes = state.remotes.isNotEmpty(),
-                                isTransferBusy = transferState.isRunning,
+                                isTransferBusy = transferState.activeTransfer != null,
                                 lastStatusMessage = transferState.lastStatusMessage,
                                 onCreateTask = {
                                     if (state.remotes.isEmpty()) {

@@ -459,11 +459,22 @@ fun GalleryDestinationHost(
 
         Destination.MAP -> {
             val mapMedia = visibleMediaState.homeVisibleMedia
+            val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
             PhotoMapScreen(
                 media = mapMedia,
                 focusItem = navState.mapFocusItem,
                 onBack = onBack,
-                onOpen = { photo -> onOpenInViewer(photo, mapMedia) }
+                onOpen = { photo -> onOpenInViewer(photo, mapMedia) },
+                onShareSelected = { actions.shareItems(it) },
+                onMoveSelectedToLocked = { selectedItems ->
+                    actions.moveItemsToLocked(selectedItems.map { it.uri }.toSet(), generalPrefs.lockedFolderPinHash) {
+                        modalState.showLockedFolderSetupPrompt = true
+                    }
+                },
+                onMoveSelectedToBin = { actions.moveToDeviceTrash(it) },
+                onAddSelectedToAlbum = { selectedItems ->
+                    if (selectedItems.isNotEmpty()) modalState.openAddToAlbum(selectedItems)
+                }
             )
         }
 

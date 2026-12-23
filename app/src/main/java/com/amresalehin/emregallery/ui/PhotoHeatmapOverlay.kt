@@ -446,14 +446,14 @@ class PhotoHeatmapOverlay(
         const val MIN_VISIBLE_DENSITY = 0.012f
         const val ALPHA_START = 0.02f
         const val ALPHA_FULL = 0.55f
-        const val MAX_HEAT_ALPHA = 185f
+        const val MAX_HEAT_ALPHA = 148f
         val COLOR_STOPS = listOf(
-            0.00f to Color.rgb(33, 102, 243),  // deep blue (sparse)
-            0.22f to Color.rgb(0, 200, 215),   // cyan
-            0.45f to Color.rgb(46, 204, 113),  // emerald green
-            0.68f to Color.rgb(255, 214, 10),  // warm yellow
-            0.85f to Color.rgb(255, 122, 0),   // vibrant orange
-            1.00f to Color.rgb(235, 38, 38)    // crimson red (hotspot core)
+            0.00f to Color.rgb(186, 218, 245), // soft mist sky blue (sparse)
+            0.22f to Color.rgb(168, 224, 218), // calm pale aqua
+            0.45f to Color.rgb(184, 226, 196), // soft sage mint
+            0.68f to Color.rgb(245, 228, 176), // warm pastel sand
+            0.85f to Color.rgb(244, 196, 160), // gentle soft apricot
+            1.00f to Color.rgb(235, 162, 158)  // calm muted rose (hotspot core)
         )
         val RENDER_EXECUTOR = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "Emre-PhotoHeatmap").apply { isDaemon = true }

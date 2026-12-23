@@ -278,10 +278,10 @@ fun AskEmreScreen(
 
     var composerText by rememberSaveable { mutableStateOf("") }
     var useVaultContext by rememberSaveable {
-        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_USE_VAULT_CONTEXT_KEY, true))
+        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_USE_VAULT_CONTEXT_KEY, false))
     }
     var showBottomNavBar by rememberSaveable {
-        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_SHOW_BOTTOM_NAV_KEY, false))
+        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_SHOW_BOTTOM_NAV_KEY, true))
     }
     var reviewRequestsBeforeSend by rememberSaveable {
         mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_REVIEW_REQUESTS_KEY, false))

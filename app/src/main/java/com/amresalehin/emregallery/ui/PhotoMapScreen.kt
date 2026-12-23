@@ -8,6 +8,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -319,6 +325,10 @@ fun PhotoMapScreen(
     focusItem: MediaItem? = null,
     onBack: () -> Unit,
     onOpen: (MediaItem) -> Unit,
+    onShareSelected: (List<MediaItem>) -> Unit = {},
+    onMoveSelectedToLocked: (List<MediaItem>) -> Unit = {},
+    onMoveSelectedToBin: (List<MediaItem>) -> Unit = {},
+    onAddSelectedToAlbum: (List<MediaItem>) -> Unit = {},
     viewModel: PhotoMapViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -329,6 +339,22 @@ fun PhotoMapScreen(
 
     var selectedTab by rememberSaveable { mutableStateOf(PhotoMapTab.EXPLORE) }
     var isDrawerExpanded by rememberSaveable { mutableStateOf(false) }
+    var selectedMediaUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(selectedTab) {
+        if (selectedMediaUris.isNotEmpty()) {
+            selectedMediaUris = emptySet()
+        }
+    }
+    LaunchedEffect(media) {
+        if (selectedMediaUris.isNotEmpty()) {
+            val validUris = media.mapTo(HashSet()) { it.uri }
+            val pruned = selectedMediaUris.filterTo(LinkedHashSet()) { it in validUris }
+            if (pruned.size != selectedMediaUris.size) {
+                selectedMediaUris = pruned
+            }
+        }
+    }
 
     val locationPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -958,8 +984,15 @@ fun PhotoMapScreen(
 
 
 
-    BackHandler(enabled = placeEditor != null || uiState.activePlaceAlbumId != null || selectedTab != PhotoMapTab.EXPLORE || isDrawerExpanded) {
+    BackHandler(
+        enabled = selectedMediaUris.isNotEmpty() ||
+            placeEditor != null ||
+            uiState.activePlaceAlbumId != null ||
+            selectedTab != PhotoMapTab.EXPLORE ||
+            isDrawerExpanded
+    ) {
         when {
+            selectedMediaUris.isNotEmpty() -> selectedMediaUris = emptySet()
             placeEditor != null -> requestCloseEditor()
             uiState.activePlaceAlbumId != null -> viewModel.openPlaceAlbum(null)
             isDrawerExpanded -> isDrawerExpanded = false
@@ -1403,6 +1436,14 @@ fun PhotoMapScreen(
                         selectedPlaceName = uiState.activePlaceAlbum?.name,
                         onClearSelectedPlace = { viewModel.openPlaceAlbum(null) },
                         onPhotoClick = { photo, _ -> onOpen(photo) },
+                        selectedUris = selectedMediaUris,
+                        onToggleSelect = { uri ->
+                            selectedMediaUris = if (uri in selectedMediaUris) {
+                                selectedMediaUris - uri
+                            } else {
+                                selectedMediaUris + uri
+                            }
+                        },
                         isExpanded = isDrawerExpanded,
                         onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
                         onSetExpanded = { isDrawerExpanded = it },
@@ -1522,6 +1563,14 @@ fun PhotoMapScreen(
                                 timelineExcludedIds - itemId
                             } else {
                                 timelineExcludedIds + itemId
+                            }
+                        },
+                        selectedUris = selectedMediaUris,
+                        onToggleSelect = { uri ->
+                            selectedMediaUris = if (uri in selectedMediaUris) {
+                                selectedMediaUris - uri
+                            } else {
+                                selectedMediaUris + uri
                             }
                         },
                         applyTarget = timelineApplyTarget,
@@ -1657,6 +1706,82 @@ fun PhotoMapScreen(
                 dismissButton = {
                     TextButton(onClick = { showDiscardEditorDialog = false }) {
                         Text("Keep editing")
+                    }
+                }
+            )
+        }
+
+        val selectablePool = remember(selectedTab, uiState.drawerMedia, filteredTimelineEstimates, uiState.visibleBounds, mediaByUri) {
+            when (selectedTab) {
+                PhotoMapTab.EXPLORE -> uiState.drawerMedia.map { it.first }
+                PhotoMapTab.TIMELINE -> {
+                    val bounds = uiState.visibleBounds
+                    val viewportEstimates = if (bounds == null) {
+                        filteredTimelineEstimates
+                    } else {
+                        filteredTimelineEstimates.filter { est ->
+                            est.latitude <= bounds.latNorth && est.latitude >= bounds.latSouth &&
+                                if (bounds.lonWest <= bounds.lonEast) {
+                                    est.longitude >= bounds.lonWest && est.longitude <= bounds.lonEast
+                                } else {
+                                    est.longitude >= bounds.lonWest || est.longitude <= bounds.lonEast
+                                }
+                        }
+                    }
+                    viewportEstimates.mapNotNull { mediaByUri[it.id] }
+                }
+                else -> emptyList()
+            }
+        }
+        val selectedItems = remember(selectedMediaUris, mediaByUri) {
+            selectedMediaUris.mapNotNull { mediaByUri[it] }
+        }
+        AnimatedVisibility(
+            visible = selectedMediaUris.isNotEmpty(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 16.dp),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 }
+        ) {
+            HomeSelectionToolbar(
+                selectedUris = selectedMediaUris,
+                totalCount = selectablePool.size,
+                onClose = { selectedMediaUris = emptySet() },
+                onSelectAllToggle = {
+                    val poolUris = selectablePool.mapTo(LinkedHashSet()) { it.uri }
+                    selectedMediaUris = if (poolUris.isNotEmpty() && selectedMediaUris.containsAll(poolUris)) {
+                        emptySet()
+                    } else {
+                        poolUris
+                    }
+                },
+                onShare = {
+                    if (selectedItems.isNotEmpty()) {
+                        onShareSelected(selectedItems)
+                    }
+                },
+                onMoveToLocked = {
+                    val targets = selectedItems
+                    selectedMediaUris = emptySet()
+                    if (targets.isNotEmpty()) {
+                        onMoveSelectedToLocked(targets)
+                    }
+                },
+                onMoveToBin = {
+                    val targets = selectedItems
+                    selectedMediaUris = emptySet()
+                    if (targets.isNotEmpty()) {
+                        onMoveSelectedToBin(targets)
+                    }
+                },
+                onAddToAlbum = {
+                    val targets = selectedItems
+                    selectedMediaUris = emptySet()
+                    if (targets.isNotEmpty()) {
+                        onAddSelectedToAlbum(targets)
                     }
                 }
             )

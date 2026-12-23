@@ -16,6 +16,15 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -651,6 +660,7 @@ fun calculateMapBounds(map: MapView, context: Context): BoundingBox? {
 /**
  * Bottom card displaying photos within the visible viewport, grouped by day.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PhotoMapDetailsCard(
     viewportCount: Int,
@@ -669,6 +679,8 @@ fun PhotoMapDetailsCard(
     selectedPlaceName: String? = null,
     onClearSelectedPlace: () -> Unit = {},
     onPhotoClick: (MediaItem, GeoPoint) -> Unit,
+    selectedUris: Set<String> = emptySet(),
+    onToggleSelect: (String) -> Unit = {},
     isExpanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
     onSetExpanded: (Boolean) -> Unit = {},
@@ -678,6 +690,8 @@ fun PhotoMapDetailsCard(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val selectionMode = selectedUris.isNotEmpty()
     val latestOnSetExpanded = rememberUpdatedState(onSetExpanded)
     val dragThresholdPx = with(density) { 40.dp.toPx() }
     val hasActiveFilters = mediaTypeFilter != "all" || selectedYear != null
@@ -834,7 +848,12 @@ fun PhotoMapDetailsCard(
                         state = mapGridState,
                         columns = GridCells.Adaptive(minSize = 104.dp),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = 10.dp,
+                            bottom = if (selectionMode) 88.dp else 10.dp
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -849,10 +868,36 @@ fun PhotoMapDetailsCard(
                                 }
                             }
                             items(entries, key = { it.first.uri }) { (photo, point) ->
+                                val isSelected = photo.uri in selectedUris
                                 Box(
-                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onPhotoClick(photo, point) }
+                                        .then(
+                                            if (isSelected) {
+                                                Modifier.border(
+                                                    width = 2.dp,
+                                                    color = MaterialTheme.colorScheme.inverseSurface,
+                                                    shape = RoundedCornerShape(12.dp)
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (selectionMode) {
+                                                    onToggleSelect(photo.uri)
+                                                } else {
+                                                    onPhotoClick(photo, point)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onToggleSelect(photo.uri)
+                                            }
+                                        )
                                 ) {
                                     AsyncImage(
                                         model = remember(photo.uri, photo.dateModifiedSeconds, photo.sizeBytes, photo.durationMillis, photo.isVideo, context) {
@@ -866,6 +911,13 @@ fun PhotoMapDetailsCard(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.22f))
+                                        )
+                                    }
                                     if (photo.isVideo) {
                                         Surface(
                                             modifier = Modifier.align(Alignment.Center).size(32.dp),
@@ -882,6 +934,32 @@ fun PhotoMapDetailsCard(
                                             }
                                         }
                                     }
+                                    if (selectionMode) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.inverseSurface
+                                            } else {
+                                                Color.Black.copy(alpha = 0.35f)
+                                            },
+                                            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(6.dp)
+                                                .size(22.dp)
+                                        ) {
+                                            if (isSelected) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Check,
+                                                        contentDescription = "Selected",
+                                                        tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -893,8 +971,8 @@ fun PhotoMapDetailsCard(
                         previewSections = mapSections
                     )
                     CollectionBackToTopButton(
-                        visible = showMapBackToTop,
-                        onClick = { mapScope.launch { mapGridState.animateScrollToItem(0) } },
+                        visible = showMapBackToTop && !selectionMode,
+                        onClick = { mapScope.launch { mapGridState.scrollToItem(0) } },
                         bottomPadding = 12.dp
                     )
                 }
@@ -994,7 +1072,7 @@ private fun PhotoMapFilterChip(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             modifier = Modifier.padding(
                 start = if (leadingIcon != null) 10.dp else 12.dp,
                 end = 12.dp
@@ -1311,8 +1389,18 @@ fun PhotoMapPlacesTabContent(
                 }
 
                 else -> {
+                    val placesGridState = rememberLazyGridState()
+                    val placesScope = rememberCoroutineScope()
+                    val showPlacesBackToTop by remember(placesGridState) {
+                        derivedStateOf {
+                            placesGridState.firstVisibleItemIndex > 0 ||
+                                placesGridState.firstVisibleItemScrollOffset > 0
+                        }
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyVerticalGrid(
                         flingBehavior = rememberGalleryFlingBehavior(),
+                        state = placesGridState,
                         columns = GridCells.Fixed(2),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
@@ -1367,6 +1455,12 @@ fun PhotoMapPlacesTabContent(
                                 )
                             }
                         }
+                    }
+                    CollectionBackToTopButton(
+                        visible = showPlacesBackToTop,
+                        onClick = { placesScope.launch { placesGridState.scrollToItem(0) } },
+                        bottomPadding = 12.dp
+                    )
                     }
                 }
             }
@@ -2709,6 +2803,7 @@ private enum class TimelineSheetSubTab {
     SETTINGS
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PhotoMapTimelineTabContent(
     fileName: String?,
@@ -2724,6 +2819,8 @@ fun PhotoMapTimelineTabContent(
     excludedItemIds: Set<String> = emptySet(),
     onOpenPhoto: (MediaItem) -> Unit = {},
     onToggleReviewItem: (String) -> Unit = {},
+    selectedUris: Set<String> = emptySet(),
+    onToggleSelect: (String) -> Unit = {},
     applyTarget: TimelineApplyTarget,
     onSelectApplyTarget: (TimelineApplyTarget) -> Unit,
     embeddedBlockedReason: String? = null,
@@ -2764,6 +2861,8 @@ fun PhotoMapTimelineTabContent(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val selectionMode = selectedUris.isNotEmpty()
     val latestOnSetExpanded = rememberUpdatedState(onSetExpanded)
     val dragThresholdPx = with(density) { 40.dp.toPx() }
     val safeCornerRadius = cornerRadius.coerceAtLeast(0.dp)
@@ -2970,7 +3069,7 @@ fun PhotoMapTimelineTabContent(
                             )
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.FolderOpen,
+                                imageVector = Icons.Outlined.FolderOpen,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -2996,7 +3095,7 @@ fun PhotoMapTimelineTabContent(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Filled.History,
+                                    imageVector = Icons.Outlined.History,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(28.dp)
@@ -3021,7 +3120,7 @@ fun PhotoMapTimelineTabContent(
                             modifier = Modifier.testTag("photo_map_timeline_import_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.FolderOpen,
+                                imageVector = Icons.Outlined.FolderOpen,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -3035,7 +3134,7 @@ fun PhotoMapTimelineTabContent(
                                 shape = CircleShape
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.DeleteSweep,
+                                    imageVector = Icons.Outlined.DeleteSweep,
                                     contentDescription = null,
                                     modifier = Modifier.size(17.dp)
                                 )
@@ -3159,7 +3258,12 @@ fun PhotoMapTimelineTabContent(
                                     state = photosGridState,
                                     columns = GridCells.Adaptive(minSize = 104.dp),
                                     modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    contentPadding = PaddingValues(
+                                        start = 12.dp,
+                                        end = 12.dp,
+                                        top = 10.dp,
+                                        bottom = if (selectionMode) 88.dp else 10.dp
+                                    ),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -3185,12 +3289,36 @@ fun PhotoMapTimelineTabContent(
                                         items(entries, key = { it.item.uri }) { row ->
                                             val photo = row.item
                                             val isIncluded = photo.uri !in excludedItemIds
+                                            val isSelected = photo.uri in selectedUris
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .aspectRatio(1f)
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .clickable { onOpenPhoto(photo) }
+                                                    .then(
+                                                        if (isSelected) {
+                                                            Modifier.border(
+                                                                width = 2.dp,
+                                                                color = MaterialTheme.colorScheme.inverseSurface,
+                                                                shape = RoundedCornerShape(12.dp)
+                                                            )
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            if (selectionMode) {
+                                                                onToggleSelect(photo.uri)
+                                                            } else {
+                                                                onOpenPhoto(photo)
+                                                            }
+                                                        },
+                                                        onLongClick = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            onToggleSelect(photo.uri)
+                                                        }
+                                                    )
                                             ) {
                                                 AsyncImage(
                                                     model = remember(
@@ -3212,6 +3340,13 @@ fun PhotoMapTimelineTabContent(
                                                     alpha = if (isIncluded) 1f else 0.42f,
                                                     modifier = Modifier.fillMaxSize()
                                                 )
+                                                if (isSelected) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .background(Color.Black.copy(alpha = 0.22f))
+                                                    )
+                                                }
                                                 if (photo.isVideo) {
                                                     Surface(
                                                         modifier = Modifier.align(Alignment.Center).size(32.dp),
@@ -3228,28 +3363,55 @@ fun PhotoMapTimelineTabContent(
                                                         }
                                                     }
                                                 }
-                                                Surface(
-                                                    onClick = { onToggleReviewItem(photo.uri) },
-                                                    shape = CircleShape,
-                                                    color = if (isIncluded) {
-                                                        MaterialTheme.colorScheme.inverseSurface
-                                                    } else {
-                                                        Color.Black.copy(alpha = 0.45f)
-                                                    },
-                                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .padding(6.dp)
-                                                        .size(22.dp)
-                                                ) {
-                                                    if (isIncluded) {
-                                                        Box(contentAlignment = Alignment.Center) {
-                                                            Icon(
-                                                                imageVector = Icons.Outlined.Check,
-                                                                contentDescription = null,
-                                                                tint = MaterialTheme.colorScheme.inverseOnSurface,
-                                                                modifier = Modifier.size(14.dp)
-                                                            )
+                                                if (selectionMode) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = if (isSelected) {
+                                                            MaterialTheme.colorScheme.inverseSurface
+                                                        } else {
+                                                            Color.Black.copy(alpha = 0.35f)
+                                                        },
+                                                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopStart)
+                                                            .padding(6.dp)
+                                                            .size(22.dp)
+                                                    ) {
+                                                        if (isSelected) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    imageVector = Icons.Outlined.Check,
+                                                                    contentDescription = "Selected",
+                                                                    tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                                                    modifier = Modifier.size(14.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    Surface(
+                                                        onClick = { onToggleReviewItem(photo.uri) },
+                                                        shape = CircleShape,
+                                                        color = if (isIncluded) {
+                                                            MaterialTheme.colorScheme.inverseSurface
+                                                        } else {
+                                                            Color.Black.copy(alpha = 0.45f)
+                                                        },
+                                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .padding(6.dp)
+                                                            .size(22.dp)
+                                                    ) {
+                                                        if (isIncluded) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    imageVector = Icons.Outlined.Check,
+                                                                    contentDescription = null,
+                                                                    tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                                                    modifier = Modifier.size(14.dp)
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -3264,56 +3426,54 @@ fun PhotoMapTimelineTabContent(
                                     previewSections = timelineSections
                                 )
                                 CollectionBackToTopButton(
-                                    visible = showTimelineBackToTop,
-                                    onClick = { timelineGridScope.launch { photosGridState.animateScrollToItem(0) } },
+                                    visible = showTimelineBackToTop && !selectionMode,
+                                    onClick = { timelineGridScope.launch { photosGridState.scrollToItem(0) } },
                                     bottomPadding = 12.dp
                                 )
                             }
                         }
                     } else {
-                        // Settings & controls sub-tab: clean compact chips, zero extra prose
+                        // Settings & controls sub-tab: separated minimal cards, text-only headers, centered pills
                         Column(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
                                 .verticalScroll(settingsScrollState)
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            // File & map overlay quick row
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                PhotoMapFilterChip(
-                                    label = fileName?.takeIf { it.isNotBlank() } ?: "Change file",
-                                    selected = false,
-                                    onClick = onPickFile,
-                                    leadingIcon = Icons.Filled.FolderOpen,
-                                    modifier = Modifier.testTag("photo_map_timeline_change_button")
-                                )
-                                PhotoMapFilterChip(
-                                    label = if (hasActiveTrajectoryOverlay) "Hide path" else "Show path",
-                                    selected = hasActiveTrajectoryOverlay,
-                                    onClick = onToggleTrajectoryPath,
-                                    leadingIcon = if (hasActiveTrajectoryOverlay) Icons.Filled.VisibilityOff else Icons.Outlined.Visibility
-                                )
-                                if (activeMapOnlyPinCount > 0) {
+                            TimelineSettingsCard(title = "Source") {
+                                CenteredScrollablePillRow(
+                                    spacing = 8.dp,
+                                    outlinedRow = false
+                                ) {
                                     PhotoMapFilterChip(
-                                        label = "Clear $activeMapOnlyPinCount",
+                                        label = fileName?.takeIf { it.isNotBlank() } ?: "Change file",
                                         selected = false,
-                                        onClick = onClearMapOnlyPins,
-                                        leadingIcon = Icons.Filled.DeleteSweep
+                                        onClick = onPickFile,
+                                        leadingIcon = Icons.Outlined.FolderOpen,
+                                        modifier = Modifier.testTag("photo_map_timeline_change_button")
                                     )
+                                    PhotoMapFilterChip(
+                                        label = if (hasActiveTrajectoryOverlay) "Hide path" else "Show path",
+                                        selected = hasActiveTrajectoryOverlay,
+                                        onClick = onToggleTrajectoryPath,
+                                        leadingIcon = if (hasActiveTrajectoryOverlay) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility
+                                    )
+                                    if (activeMapOnlyPinCount > 0) {
+                                        PhotoMapFilterChip(
+                                            label = "Clear $activeMapOnlyPinCount",
+                                            selected = false,
+                                            onClick = onClearMapOnlyPins,
+                                            leadingIcon = Icons.Outlined.DeleteSweep
+                                        )
+                                    }
                                 }
                             }
 
                             if (!sizeWarning.isNullOrBlank()) {
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -3321,17 +3481,16 @@ fun PhotoMapTimelineTabContent(
                                         text = sizeWarning,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp)
                                     )
                                 }
                             }
 
                             if (report.matchedCount > 0) {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    MapSectionLabel(
-                                        icon = Icons.Filled.Layers,
-                                        title = "Target"
-                                    )
+                                TimelineSettingsCard(title = "Target") {
                                     FileToolScrollableChoicePillRow(
                                         options = TimelineApplyTarget.entries,
                                         selectedOption = applyTarget,
@@ -3342,16 +3501,14 @@ fun PhotoMapTimelineTabContent(
                                         Text(
                                             text = embeddedBlockedReason,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.error
+                                            color = MaterialTheme.colorScheme.error,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                     }
                                 }
 
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    MapSectionLabel(
-                                        icon = Icons.Filled.FilterCenterFocus,
-                                        title = "Confidence"
-                                    )
+                                TimelineSettingsCard(title = "Confidence") {
                                     val accuracyOptions = listOf(50.0, 250.0, 500.0, 1000.0)
                                     FileToolScrollableChoicePillRow(
                                         options = accuracyOptions,
@@ -3377,29 +3534,27 @@ fun PhotoMapTimelineTabContent(
 
                                 if (folderOptions.isNotEmpty()) {
                                     val allSelected = selectedFolders.size == folderOptions.size
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        MapSectionLabel(
-                                            icon = Icons.Outlined.Folder,
-                                            title = "Folders (${selectedFolders.size}/${folderOptions.size})",
-                                            trailing = {
-                                                Text(
-                                                    text = if (allSelected) "Clear" else "All",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .clickable {
-                                                            if (allSelected) onClearFolders() else onSelectAllFolders()
-                                                        }
-                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        )
+                                    TimelineSettingsCard(
+                                        title = "Folders (${selectedFolders.size}/${folderOptions.size})",
+                                        trailing = {
+                                            Text(
+                                                text = if (allSelected) "Clear" else "All",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        if (allSelected) onClearFolders() else onSelectAllFolders()
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    ) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(40.dp)
@@ -3441,11 +3596,7 @@ fun PhotoMapTimelineTabContent(
                                 }
 
                                 if (hasMatchedVideos) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        MapSectionLabel(
-                                            icon = Icons.Filled.PermMedia,
-                                            title = "Scope"
-                                        )
+                                    TimelineSettingsCard(title = "Scope") {
                                         FileToolScrollableChoicePillRow(
                                             options = TimelineMediaScope.entries,
                                             selectedOption = mediaScope,
@@ -3456,11 +3607,7 @@ fun PhotoMapTimelineTabContent(
                                 }
                             }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                MapSectionLabel(
-                                    icon = Icons.Filled.Schedule,
-                                    title = "Clock"
-                                )
+                            TimelineSettingsCard(title = "Clock") {
                                 val offsetOptions: List<Int?> = listOf(null, 0, -60, 60, -330, 330)
                                 FileToolScrollableChoicePillRow(
                                     options = offsetOptions,
@@ -3480,8 +3627,8 @@ fun PhotoMapTimelineTabContent(
                                 )
                                 Surface(
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(40.dp)
@@ -3524,11 +3671,7 @@ fun PhotoMapTimelineTabContent(
                             }
 
                             if (summary.deviceTags.size > 1) {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    MapSectionLabel(
-                                        icon = Icons.Filled.FilterList,
-                                        title = "Device"
-                                    )
+                                TimelineSettingsCard(title = "Device") {
                                     val deviceOptions: List<String?> = listOf(null) + summary.deviceTags
                                     FileToolScrollableChoicePillRow(
                                         options = deviceOptions,
@@ -3543,9 +3686,9 @@ fun PhotoMapTimelineTabContent(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 4.dp, bottom = 8.dp),
+                                        .padding(top = 4.dp, bottom = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     if (onCancelWork != null && !isApplying) {
                                         TextButton(onClick = onCancelWork) {
@@ -3562,7 +3705,7 @@ fun PhotoMapTimelineTabContent(
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(42.dp)
+                                            .height(44.dp)
                                             .testTag("photo_map_timeline_apply_button")
                                     ) {
                                         if (isApplying) {
@@ -3585,12 +3728,54 @@ fun PhotoMapTimelineTabContent(
                                     }
                                 }
                             } else {
-                                Spacer(Modifier.height(4.dp))
+                                Spacer(Modifier.height(10.dp))
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TimelineSettingsCard(
+    title: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (title != null || trailing != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    if (title != null) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    trailing?.invoke()
+                }
+            }
+            content()
         }
     }
 }

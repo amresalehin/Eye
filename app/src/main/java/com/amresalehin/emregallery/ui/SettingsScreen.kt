@@ -9,15 +9,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -97,7 +104,7 @@ fun SettingsScreen(
             SettingsTileEntry(
                 title = "Indexing",
                 routeKey = "Indexing Status",
-                icon = Icons.Default.Storage,
+                icon = Icons.Outlined.Storage,
                 keywords = listOf("Indexing Status", "Scan", "OCR", "Faces", "Semantic")
             ),
             SettingsTileEntry(
@@ -109,19 +116,19 @@ fun SettingsScreen(
             SettingsTileEntry(
                 title = "Batch Organizer",
                 routeKey = "Batch Organizer",
-                icon = Icons.Default.DriveFileMove,
+                icon = Icons.Outlined.DriveFileMove,
                 keywords = listOf("Batch Organizer", "Rename", "Organize", "Workflow", "Watcher", "Automation", "EXIF", "GPX", "SMB", "Tasker", "WebP")
             ),
             SettingsTileEntry(
                 title = "Date Fixer",
                 routeKey = "Date Fixer",
-                icon = Icons.Default.Schedule,
+                icon = Icons.Outlined.Schedule,
                 keywords = listOf("Date Fixer", "EXIF", "QuickTime", "WhatsApp", "Filename", "UTC", "Creation Date", "Google Takeout", "Meta", "Snapchat", "ExifTool", "Undo")
             ),
             SettingsTileEntry(
                 title = "Storage",
                 routeKey = "Storage & Clear Data",
-                icon = Icons.Default.DeleteSweep,
+                icon = Icons.Outlined.DeleteSweep,
                 keywords = listOf("Storage & Clear Data", "Cache", "Clear Data", "Temp", "Junk", "Cleanup", "Models")
             ),
             SettingsTileEntry(
@@ -184,7 +191,7 @@ fun SettingsScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        Icons.Default.SearchOff,
+                                        Icons.Outlined.SearchOff,
                                         contentDescription = null,
                                         modifier = Modifier.size(28.dp),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -240,9 +247,9 @@ fun SettingsScreen(
                                 ) {
                                     Icon(
                                         imageVector = when (theme) {
-                                            "dark" -> Icons.Default.DarkMode
-                                            "light" -> Icons.Default.LightMode
-                                            else -> Icons.Default.BrightnessAuto
+                                            "dark" -> Icons.Outlined.DarkMode
+                                            "light" -> Icons.Outlined.LightMode
+                                            else -> Icons.Outlined.BrightnessAuto
                                         },
                                         contentDescription = null,
                                         modifier = Modifier.size(22.dp),
@@ -283,7 +290,7 @@ fun SettingsScreen(
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                Icons.Default.BrightnessAuto,
+                                                Icons.Outlined.BrightnessAuto,
                                                 contentDescription = "Auto theme",
                                                 tint = if (isAuto) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp)
@@ -303,7 +310,7 @@ fun SettingsScreen(
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                Icons.Default.LightMode,
+                                                Icons.Outlined.LightMode,
                                                 contentDescription = "Light mode",
                                                 tint = if (isLight) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp)
@@ -323,7 +330,7 @@ fun SettingsScreen(
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                Icons.Default.DarkMode,
+                                                Icons.Outlined.DarkMode,
                                                 contentDescription = "Dark mode",
                                                 tint = if (isDark) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp)

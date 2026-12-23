@@ -23,7 +23,8 @@ enum class VisualGraphLayout(val label: String) {
     HIERARCHICAL("Hierarchical"),
     BREADTH_FIRST("Tree"),
     CONCENTRIC("Concentric"),
-    CIRCULAR("Circular")
+    CIRCULAR("Circular"),
+    CLUSTER("Cluster")
 }
 
 /**
@@ -483,7 +484,8 @@ object VisualKnowledgeGraphEngine {
         val ys = FloatArray(n)
 
         when (layout) {
-            VisualGraphLayout.CENTERED -> computeForceCentered(n, adjIdx, degrees, levels, radii, xs, ys)
+            VisualGraphLayout.CENTERED,
+            VisualGraphLayout.CLUSTER -> computeForceCentered(n, adjIdx, degrees, levels, radii, xs, ys)
             VisualGraphLayout.HIERARCHICAL -> computeHierarchical(n, outAdjIdx, adjIdx, inDegree, degrees, xs, ys)
             VisualGraphLayout.BREADTH_FIRST -> computeBreadthFirst(n, levels, degrees, xs, ys)
             VisualGraphLayout.CONCENTRIC -> computeConcentric(n, degrees, levels, rootIdx, xs, ys)

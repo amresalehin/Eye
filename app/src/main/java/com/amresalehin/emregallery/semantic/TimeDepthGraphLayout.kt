@@ -249,7 +249,7 @@ object TimeDepthGraphLayout {
     private fun formatBucket(date: LocalDate, granularity: TimeBucketGranularity): String =
         when (granularity) {
             TimeBucketGranularity.DAY -> date.toString()
-            TimeBucketGranularity.MONTH -> "%04d-%02d".format(date.year, date.monthValue)
+            TimeBucketGranularity.MONTH -> String.format(java.util.Locale.US, "%04d-%02d", date.year, date.monthValue)
         }
 
     private fun hashStr(s: String): Int {

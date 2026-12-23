@@ -76,6 +76,12 @@ data class GraphNeighborHit(
     val hopDepth: Int
 )
 
+data class KnowledgeGraphStats(
+    val totalEntities: Int,
+    val totalRelations: Int,
+    val countsByKind: Map<GraphNodeKind, Int>
+)
+
 object KnowledgeGraphEvents {
     private val _version = MutableStateFlow(0L)
     val version: StateFlow<Long> = _version.asStateFlow()
@@ -190,6 +196,19 @@ class KnowledgeGraphStore private constructor(context: Context) :
                         sourceUri = cleanUri,
                         timestampMillis = effectiveTs,
                         updatedAt = now
+                    )
+                )
+
+                // Replace prior EXIF/face dimension edges so edited dates, geotags, or untagged people don't leave stale links
+                db.delete(
+                    TABLE_RELATIONS,
+                    "source_id = ? AND relation_type IN (?, ?, ?, ?)",
+                    arrayOf(
+                        cleanUri,
+                        GraphRelationType.TAKEN_ON.wire,
+                        GraphRelationType.TAKEN_AT.wire,
+                        GraphRelationType.CAPTURED_WITH.wire,
+                        GraphRelationType.FEATURES_PERSON.wire
                     )
                 )
 
@@ -692,6 +711,74 @@ class KnowledgeGraphStore private constructor(context: Context) :
             now = now
         )
     }
+
+    /**
+     * Atomically merges [duplicateId] into [canonicalId], rewiring all incident
+     * relations without creating self-loops and deleting the duplicate entity.
+     */
+    fun mergeEntities(duplicateId: String, canonicalId: String): Boolean {
+        val dup = duplicateId.trim()
+        val canon = canonicalId.trim()
+        if (dup.isBlank() || canon.isBlank() || dup == canon) return false
+        var merged = false
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                val dupEntity = getEntityByIdTx(db, dup)
+                val canonEntity = getEntityByIdTx(db, canon)
+                if (dupEntity != null && canonEntity != null) {
+                    val incident = queryIncidentRelations(db, dup)
+                    for (rel in incident) {
+                        val newSource = if (rel.sourceId == dup) canon else rel.sourceId
+                        val newTarget = if (rel.targetId == dup) canon else rel.targetId
+                        if (newSource != newTarget) {
+                            upsertRelationTx(
+                                db = db,
+                                sourceId = newSource,
+                                targetId = newTarget,
+                                type = rel.relationType,
+                                weight = rel.weight,
+                                description = rel.description,
+                                now = rel.updatedAt
+                            )
+                        }
+                    }
+                    db.delete(TABLE_RELATIONS, "source_id = ? OR target_id = ?", arrayOf(dup, dup))
+                    db.delete(TABLE_ENTITIES, "id = ?", arrayOf(dup))
+                    merged = true
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        if (merged) KnowledgeGraphEvents.notifyChanged()
+        return merged
+    }
+
+    fun getGraphStats(): KnowledgeGraphStats = runCatching {
+        val db = readableDatabase
+        val counts = LinkedHashMap<GraphNodeKind, Int>()
+        var totalEntities = 0
+        db.rawQuery("SELECT kind, COUNT(*) FROM $TABLE_ENTITIES GROUP BY kind", null).use { c ->
+            while (c.moveToNext()) {
+                val kind = GraphNodeKind.fromWire(c.getString(0))
+                val cnt = c.getInt(1)
+                counts[kind] = cnt
+                totalEntities += cnt
+            }
+        }
+        var totalRelations = 0
+        db.rawQuery("SELECT COUNT(*) FROM $TABLE_RELATIONS", null).use { c ->
+            if (c.moveToFirst()) totalRelations = c.getInt(0)
+        }
+        KnowledgeGraphStats(
+            totalEntities = totalEntities,
+            totalRelations = totalRelations,
+            countsByKind = counts
+        )
+    }.getOrDefault(KnowledgeGraphStats(0, 0, emptyMap()))
 
     fun getAllEntities(limit: Int = 5000): List<GraphEntity> = runCatching {
         val out = ArrayList<GraphEntity>()

@@ -1332,6 +1332,7 @@ object VaultGroundedQaEngine {
             if (temporalRange != null) {
                 val temporalEntities = kgStore.getContentEntitiesInDateRange(temporalRange, limit = 24)
                 for (ent in temporalEntities) {
+                    if (isScopedWorkspace && ent.id !in candidateUris) continue
                     if (ent.id in coveredUris) continue
                     val fullText = store.getDocumentFullText(ent.id, profile.knowledgeModelId)
                         ?.takeIf { it.isNotBlank() }
@@ -1356,6 +1357,7 @@ object VaultGroundedQaEngine {
                 val graphHits = kgStore.getNeighborhood(seedIds = seedUris, maxDepth = 1, maxNodes = 20)
                 for (hit in graphHits) {
                     val uri = hit.entity.sourceUri.ifBlank { hit.entity.id }
+                    if (isScopedWorkspace && uri !in candidateUris) continue
                     if (uri in coveredUris) continue
                     val fullText = store.getDocumentFullText(uri, profile.knowledgeModelId)
                         ?.takeIf { it.isNotBlank() }

@@ -1135,6 +1135,10 @@ fun ConstellationScreen(
                         if (focusedUri != null) {
                             focusedUri = null
                         }
+                        if (focusedSpatialNodeId != null) {
+                            focusedSpatialNodeId = null
+                            viewModel.refreshTimeDepthGraph(focusedNodeId = null)
+                        }
                     },
                     onToggleExpanded = {
                         if (graphExpanded) {
@@ -1177,6 +1181,10 @@ fun ConstellationScreen(
                     },
                     onClearFocus = {
                         focusedUri = null
+                        if (focusedSpatialNodeId != null) {
+                            focusedSpatialNodeId = null
+                            viewModel.refreshTimeDepthGraph(focusedNodeId = null)
+                        }
                         if (selectedClusterId == null && !searchActive) {
                             animateScale3D(1f)
                         }
@@ -2147,28 +2155,37 @@ private fun EmbeddingGraphCanvasCard(
                             }
                         }
                     }
-                    val entityPills = remember(spatialNodes, scale, yawRad, pitchRad, canvasSize) {
+                    val entityPills = remember(spatialNodes, spatialProjectedById, focusedSpatialNodeId, canvasSize) {
                         val w = canvasSize.width.toFloat()
                         val h = canvasSize.height.toFloat()
-                        val out = ArrayList<Pair<com.amresalehin.emregallery.semantic.SpatialGraphNode, ProjectedPoint3D>>()
+                        val candidates = ArrayList<Pair<com.amresalehin.emregallery.semantic.SpatialGraphNode, ProjectedPoint3D>>()
                         for (sNode in spatialNodes) {
                             if (sNode.kind == com.amresalehin.emregallery.pkm.GraphNodeKind.PHOTO) continue
-                            val proj = EmbeddingGraphEngine.project3D(
-                                x = sNode.x,
-                                y = sNode.y,
-                                z = sNode.z,
-                                yawRad = yawRad,
-                                pitchRad = pitchRad,
-                                scale = scale,
-                                viewportWidth = w,
-                                viewportHeight = h
-                            )
-                            if (proj.visible && proj.screenX in 24f..(w - 24f) && proj.screenY in 24f..(h - 24f)) {
-                                out.add(sNode to proj)
+                            val proj = spatialProjectedById[sNode.id] ?: continue
+                            if (proj.screenX in 24f..(w - 24f) && proj.screenY in 24f..(h - 24f)) {
+                                candidates.add(sNode to proj)
                             }
                         }
-                        out.sortBy { it.second.depth }
-                        out.take(32)
+                        candidates.sortWith(
+                            compareByDescending<Pair<com.amresalehin.emregallery.semantic.SpatialGraphNode, ProjectedPoint3D>> {
+                                it.first.id == focusedSpatialNodeId
+                            }.thenBy { it.second.depth }
+                        )
+                        // Screen-space declutter so non-photo pills never stack on top of each other
+                        val kept = ArrayList<Pair<com.amresalehin.emregallery.semantic.SpatialGraphNode, ProjectedPoint3D>>(28)
+                        val minDx = 84f * densityPxPerDp
+                        val minDy = 30f * densityPxPerDp
+                        for (cand in candidates) {
+                            if (kept.size >= 28) break
+                            val p = cand.second
+                            val collides = kept.any { (_, existing) ->
+                                abs(p.screenX - existing.screenX) < minDx && abs(p.screenY - existing.screenY) < minDy
+                            }
+                            if (!collides || cand.first.id == focusedSpatialNodeId) {
+                                kept.add(cand)
+                            }
+                        }
+                        kept
                     }
                     for ((sNode, proj) in entityPills) {
                         val accent = when (sNode.kind) {

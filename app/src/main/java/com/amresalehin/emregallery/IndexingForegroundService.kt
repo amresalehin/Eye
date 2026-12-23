@@ -1494,6 +1494,11 @@ class IndexingForegroundService : Service() {
             }
             if (staleKnowledgeUris.isNotEmpty()) {
                 knowledgeStore.deleteBatch(staleKnowledgeUris, profile.knowledgeModelId)
+                runCatching {
+                    com.amresalehin.emregallery.pkm.KnowledgeLinkStore
+                        .getInstance(applicationContext)
+                        .deleteSources(staleKnowledgeUris)
+                }
             }
         }
 

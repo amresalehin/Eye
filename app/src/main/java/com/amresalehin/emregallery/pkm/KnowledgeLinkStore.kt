@@ -338,6 +338,7 @@ class KnowledgeLinkStore private constructor(context: Context) :
                 runCatching { instance?.close() }
                 instance = null
             }
+            KnowledgeGraphStore.resetInstanceForRestore()
         }
     }
 }

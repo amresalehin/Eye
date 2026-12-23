@@ -357,18 +357,15 @@ class IndexingForegroundService : Service() {
                         )
                     }
                 }
-                if (taskKey == TASK_VISUAL_GRAPH && finalError == null) {
-                    clearVisualGraphMode(applicationContext)
-                }
                 if (taskKey in RESUMABLE_TASKS && finalError == null) {
                     markTaskUnfinished(applicationContext, taskKey, false)
+                }
+                if (taskKey == TASK_VISUAL_GRAPH && finalError == null) {
+                    clearVisualGraphMode(applicationContext)
                 }
                 updateState(task = taskKey, running = false, paused = false, error = finalError)
             } catch (cancelled: CancellationException) {
                 val wasTimedOut = timedOutTasks.remove(taskKey) || cancelled.message == TIMEOUT_CANCEL_REASON
-                if (taskKey == TASK_VISUAL_GRAPH && !wasTimedOut) {
-                    clearVisualGraphMode(applicationContext)
-                }
                 if (!wasTimedOut) {
                     updateState(task = taskKey, running = false, paused = false, error = "Cancelled")
                 }

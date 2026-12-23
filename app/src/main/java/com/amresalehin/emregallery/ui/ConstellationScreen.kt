@@ -27,6 +27,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -140,6 +141,7 @@ import com.amresalehin.emregallery.semantic.EmbeddingCluster
 import com.amresalehin.emregallery.semantic.EmbeddingGraphEdge
 import com.amresalehin.emregallery.semantic.EmbeddingGraphEngine
 import com.amresalehin.emregallery.semantic.EmbeddingGraphNode
+import com.amresalehin.emregallery.semantic.ProjectedPoint3D
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
